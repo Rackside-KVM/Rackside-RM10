@@ -60,3 +60,38 @@ O caminho `/dev/v4l-subdev5` vem da ordem do device tree; o certo é achar o sub
 
 - Enquanto o teste roda, a web do fabricante (443) fica sem vídeo: o `gl-pion` e o `kvmd-media` só leem
   a versão 8.
+
+## kvmd
+
+Sobre `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), um patch por assunto, gerados com `git format-patch`:
+
+| Patch | O que faz |
+| :--- | :--- |
+| `0001` | Usa o nome padrão da biblioteca (`libc.so.6`, `libxkbcommon.so.0`) quando `find_library()` falha: o Comet não tem `ldconfig`, `gcc` nem `ld` |
+| `0002` | Aceita `kvmd/info/hw/vcgencmd_cmd: []`, porque o `vcgencmd` só existe no Raspberry Pi |
+| `0003` | Lista os extras sem systemd; sem ele, um extra instalado é considerado ligado |
+
+O kvmd original pede Python 3.14 e usa recursos do 3.13 em diante: não roda no Python 3.12 da imagem do
+fabricante. A montagem do sistema (fase 4) precisa de Python 3.14.
+
+### No aparelho (2026-12-06)
+
+Teste ao lado do sistema do fabricante, sem mexer nele: o kvmd 4.242 roda de `/userdata/rackside-test`
+com um Python 3.14 independente (`python-build-standalone`) e as bibliotecas do kvmd, e a web original
+sobe num nginx próprio na porta 8889. Os arquivos estão em [`teste/kvmd-original`](../teste/kvmd-original).
+O kvmd do fabricante fica parado durante o teste.
+
+Funcionou: login com a senha da web do fabricante (o mesmo `htpasswd`), vídeo WebRTC H.264 em 4K pelo
+`ustreamer` com MPP, teclado e mouse USB (o gadget do fabricante tem os mesmos relatórios HID do
+PiKVM com roda horizontal) e o terminal (extra `kvmd-webterm` 0.53, de `pikvm/packages`). O app Rackside,
+entrando pela porta 443 do fabricante, também funcionou com vídeo, teclado e mouse, porque aquele nginx
+repassa para os mesmos sockets: o app já fala com o kvmd original sem mudança.
+
+Ainda não: mídia virtual (o PiKVM espera o gadget USB `kvmd` e o fabricante monta `rockchip`), ATX,
+página de log (o PiKVM lê o journal do systemd; o teste usa um substituto que só avisa a falta).
+
+**Segurança.** O kvmd original dá acesso sem senha a quem conecta como `root` pelo socket UNIX
+(`kvmd/auth/usc/kvmd_users`). Se o nginx roda como `root`, como no sistema do fabricante, toda requisição
+da web entra sem login. No teste isso aconteceu por alguns minutos na rede local, até ser visto e
+desligado com `kvmd_users: []`. No sistema montado, o nginx precisa rodar com usuário próprio, como no
+PiKVM, ou essa opção precisa ficar vazia.

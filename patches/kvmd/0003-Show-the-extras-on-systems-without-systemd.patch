@@ -1,0 +1,48 @@
+From a4299868a95962608ac1554aa1d9011a36dad1da Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 19:51:41 -0300
+Subject: [PATCH 3/3] Show the extras on systems without systemd
+
+Without systemd the extras list failed entirely. Now the daemon state is
+unknown there, and an installed extra is assumed to be running.
+---
+ kvmd/apps/kvmd/info/extras.py | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/kvmd/apps/kvmd/info/extras.py b/kvmd/apps/kvmd/info/extras.py
+index 90f7f1d6..e2f21628 100644
+--- a/kvmd/apps/kvmd/info/extras.py
++++ b/kvmd/apps/kvmd/info/extras.py
+@@ -23,6 +23,7 @@
+ import os
+ import re
+ import asyncio
++import contextlib
+ 
+ from typing import AsyncGenerator
+ 
+@@ -47,7 +48,13 @@ class ExtrasInfoSubmanager(BaseInfoSubmanager):
+ 
+     async def get_state(self) -> (dict | None):
+         try:
+-            async with sysunit.SystemdUnitInfo() as sui:
++            async with contextlib.AsyncExitStack() as stack:
++                sui: (sysunit.SystemdUnitInfo | None) = None
++                try:
++                    sui = await stack.enter_async_context(sysunit.SystemdUnitInfo())
++                except Exception as ex:
++                    # Systems without systemd: the extras are listed, but their daemons are shown as stopped
++                    get_logger(0).info("Can't connect to systemd, assuming installed extras are running: %s", tools.efmt(ex))
+                 extras: dict[str, dict] = {}
+                 for extra in (await asyncio.gather(*[
+                     self.__read_extra(sui, name)
+@@ -84,7 +91,8 @@ class ExtrasInfoSubmanager(BaseInfoSubmanager):
+     async def __rewrite_app_daemon(self, sui: (sysunit.SystemdUnitInfo | None), extra: dict) -> None:
+         daemon = extra.get("daemon", "")
+         if isinstance(daemon, str) and daemon.strip():
+-            extra["enabled"] = extra["started"] = False
++            # Without systemd the daemon state is unknown: an installed extra is expected to be running
++            extra["enabled"] = extra["started"] = (sui is None)
+             if sui is not None:
+                 try:
+                     (extra["enabled"], extra["started"]) = await sui.get_status(daemon)

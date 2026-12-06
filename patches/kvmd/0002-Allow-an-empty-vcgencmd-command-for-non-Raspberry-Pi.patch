@@ -1,0 +1,40 @@
+From 43a6df5c79e9d517438b2c73a8f3f80a62a0a35e Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 19:51:41 -0300
+Subject: [PATCH 2/3] Allow an empty vcgencmd command for non-Raspberry Pi
+ boards
+
+The throttling info comes from vcgencmd, which exists only on the
+Raspberry Pi. With kvmd/info/hw/vcgencmd_cmd set to [] the throttling
+state is not polled.
+---
+ kvmd/apps/_scheme.py          | 2 +-
+ kvmd/apps/kvmd/info/health.py | 2 ++
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/kvmd/apps/_scheme.py b/kvmd/apps/_scheme.py
+index 51a0226f..100d533a 100644
+--- a/kvmd/apps/_scheme.py
++++ b/kvmd/apps/_scheme.py
+@@ -328,7 +328,7 @@ def make_config_scheme() -> dict:
+                 "extras": Option("/usr/share/kvmd/extras", type=valid_abs_path),
+                 "hw": {
+                     "platform":      Option("/usr/lib/kvmd/platform", type=valid_abs_path, unpack_as="platform_path"),
+-                    "vcgencmd_cmd":  Option(["/usr/bin/vcgencmd"], type=valid_command),
++                    "vcgencmd_cmd":  Option(["/usr/bin/vcgencmd"], type=valid_command, if_empty=[]),
+                     "ignore_past":   Option(False, type=valid_bool),
+                     "state_poll":    Option(5.0,   type=valid_float_f01),
+                 },
+diff --git a/kvmd/apps/kvmd/info/health.py b/kvmd/apps/kvmd/info/health.py
+index c046d317..01567fb2 100644
+--- a/kvmd/apps/kvmd/info/health.py
++++ b/kvmd/apps/kvmd/info/health.py
+@@ -167,6 +167,8 @@ class HealthInfoSubmanager(BaseInfoSubmanager):
+         return None
+ 
+     async def __parse_vcgencmd(self, arg: str, parser: Callable[[str], _RetvalT]) -> (_RetvalT | None):
++        if not self.__vcgencmd_cmd:  # Not a Raspberry Pi, see kvmd/info/hw/vcgencmd_cmd
++            return None
+         cmd = [*self.__vcgencmd_cmd, arg]
+         try:
+             text = (await aioproc.read_process(cmd, err_to_null=True))[1]
