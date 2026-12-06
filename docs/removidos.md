@@ -7,7 +7,7 @@ Estado: inventário da fase 1, ainda não aplicado nem testado no aparelho.
 
 Critério: sai o que fala com a infraestrutura do fabricante sem o usuário escolher, ou o que não
 tem função para quem usa o KVM (testes de fábrica e de bancada). Fica tudo o que o próprio usuário
-liga por escolha, mesmo que use serviço externo.
+liga por escolha, mesmo que use serviço externo, e tudo o que é padrão oficial do PiKVM.
 
 ## Acesso remoto pela nuvem
 
@@ -51,9 +51,9 @@ protege é a instalação limpa e a visibilidade do que roda no boot, não apaga
 | `gl-route-monitor` | Escuta mudanças de rota (netlink) em `wlan0` e `wwan0` e atualiza gateway e DNS; não contacta nenhum endereço |
 | Tailscale, NetBird, ZeroTier, Cloudflare Tunnel | Só sobem se o usuário configurar pela web; os binários do fabricante serão trocados por builds do fonte oficial na fase de build completo |
 
-## Saídas para a internet que ficam no padrão
+## Saídas para a internet
 
 | Origem | Destino | Proposta |
 | :--- | :--- | :--- |
-| connman | Checagem de conectividade em servidor externo | Mantém o padrão; documentar como desligar |
-| janus | STUN do Google, padrão do PiKVM, usado pelo WebRTC fora da rede local | Mantém o padrão; documentar como desligar no `override.yaml` |
+| connman | Checagem de conectividade em servidor externo | Desligada (`EnableOnlineCheck = false`); nada no sistema lê esse estado e o connman não é do PiKVM |
+| janus | STUN do Google, padrão do PiKVM, anunciado aos clientes WebRTC (web e app) | Mantém o padrão; documentar como desligar no `override.yaml` |
