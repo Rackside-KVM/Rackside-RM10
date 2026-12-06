@@ -24,6 +24,23 @@ Medido no aparelho em 2026-12-06, com o HDMI em 3840x2160 a 30 quadros:
 Compilação usada no teste: container `debian:trixie-slim` arm64 (mesma glibc 2.41 do aparelho), com os
 cabeçalhos de `rockchip-linux/mpp` e ligado à `librockchip_mpp` da própria imagem.
 
-Ainda não testado: o Janus. O Janus e o `kvmd-media` da imagem do fabricante leem a memória
-compartilhada na versão 8 (`ustreamer` 6.37 do fabricante); o PiKVM atual usa a versão 11. Eles entram
-juntos, do PiKVM, na fase 4.
+### Com o Janus, no navegador (2026-12-06)
+
+O Janus e o `kvmd-media` da imagem do fabricante leem a memória compartilhada na versão 8 (`ustreamer`
+6.37 do fabricante); o PiKVM 6.67 usa a versão 11. Para o teste, o plugin `janus/` do mesmo commit do
+`ustreamer` foi compilado contra os cabeçalhos do Janus 1.3.1 (a versão do aparelho), sem mudança no
+código, e o kvmd e o `kvmd-janus` do aparelho foram apontados para os binários novos pelo
+`override.yaml`.
+
+Resultado na web do PiKVM (porta 8888), modo WebRTC H.264: vídeo 4K30, `ustreamer` com 9% de um núcleo
+e Janus com 10%. Com o padrão do kvmd, 2 Mbps, a imagem ficou mais comprimida e o atraso pareceu maior
+que o da web do fabricante; com 20 Mbps (a taxa que o fabricante usa em 4K), o usuário avaliou os dois
+como iguais ao do fabricante. O padrão do Rackside OS em 4K deve ser 20 Mbps.
+
+Ainda falta:
+- Resolução automática: o teste fixou `--resolution=3840x2160`; com `--dv-timings` a captura não entregou
+  quadros. Se o computador controlado mudar de resolução, a captura precisa acompanhar.
+- JPEG a partir de NV12, para o modo MJPEG e as capturas de tela (`/api/streamer/snapshot`).
+- 1080p60.
+- Enquanto o teste roda, a web do fabricante (443) fica sem vídeo: o `gl-pion` e o `kvmd-media` só leem
+  a versão 8.
