@@ -29,6 +29,7 @@ celular. Tudo o que não der para refazer do nosso lado entra nela. A lista, o q
 cópia fica guardada estão em [oem.md](oem.md).
 
 Cada fase termina com algo que roda no aparelho e não remove nenhuma função que a anterior entregava.
+Exceção conhecida: a webcam virtual sai na fase 3 com o `gl-pion` e volta no fim do projeto.
 
 ## Fase 0: conhecer o aparelho (feita)
 
