@@ -3,7 +3,7 @@
 Base: `glkvm-RM10-1.10.3-1122-1795347044.img`, sha256
 `6ef5d59f011440c3914713fa0bc0efee61ebd0d44567fc4eb157397876e889bd`.
 
-Estado: inventário da fase 1, ainda não aplicado nem testado no aparelho.
+Estado: aplicado pelo build da fase 1 e conferido arquivo por arquivo contra a imagem oficial; ainda não testado no aparelho.
 
 Critério: sai o que fala com a infraestrutura do fabricante sem o usuário escolher, ou o que não
 tem função para quem usa o KVM (testes de fábrica e de bancada). Fica tudo o que o próprio usuário
@@ -13,11 +13,14 @@ liga por escolha, mesmo que use serviço externo, e tudo o que é padrão oficia
 
 | Componente | O que faz | Ação |
 | :--- | :--- | :--- |
-| `S99gl-cloud`, `gl-cloud`, `check_cloud_status.sh` | Agente da nuvem GoodCloud | Remover; o script de inicialização vira um stub que não faz nada, porque a telinha o chama |
+| `S99gl-cloud`, `gl-cloud`, `check_cloud_status.sh`, módulos Lua `cloud/*` e `gl/cloud.so` | Agente da nuvem GoodCloud; os módulos só são carregados por ele | Remover; o script de inicialização vira um stub que não faz nada, porque a telinha o chama |
 | `gl_aw` | Monta o túnel `mptun` do AstroWarp com configuração vinda da nuvem | Remover |
 | `gl-p2p-daemon` | Conexão P2P iniciada pelo agente da nuvem | Remover |
 | `S99rtty`, `rtty`, `check_rtty_status.sh`, `/etc/glinet/rtty` | Terminal remoto por servidores da GL.iNet | Remover; stub no script, porque a telinha o chama |
 | `S99gl_kvm_monitor`, `gl_kvm_monitor` | Acompanha o vínculo com a nuvem | Remover |
+
+Além disso, `/etc/glinet/gl-cloud.conf` passa a vir com `"enable": false` (o oficial vem com `true`),
+para a telinha mostrar a nuvem como desligada, e o build grava `/etc/firmware-build` com a origem da imagem.
 
 ## Testes de fábrica
 

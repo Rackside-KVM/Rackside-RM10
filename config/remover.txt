@@ -1,0 +1,34 @@
+# Caminhos removidos do rootfs, relativos à raiz. O motivo de cada grupo está em
+# docs/removidos.md. O build falha se algum caminho não existir na imagem base:
+# assim uma mudança do fabricante não passa despercebida.
+
+# Nuvem GoodCloud (os scripts S99gl-cloud e S99rtty viram stubs, ver aplicar.sh)
+usr/bin/gl-cloud
+usr/bin/check_cloud_status.sh
+usr/lib/lua/5.4/cloud
+usr/lib/lua/5.4/gl/cloud.so
+
+# AstroWarp e P2P
+usr/bin/gl_aw
+usr/bin/gl-p2p-daemon
+
+# Terminal remoto
+usr/bin/rtty
+usr/bin/check_rtty_status.sh
+etc/glinet/rtty
+
+# Monitor do vínculo com a nuvem
+etc/init.d/S99gl_kvm_monitor
+usr/bin/gl_kvm_monitor
+
+# Testes de fábrica
+etc/init.d/S99test_cold_boot
+usr/bin/test_cold_boot
+etc/init.d/S99test_mqtt
+usr/bin/test_mqtt
+etc/init.d/S99test_plugin
+usr/bin/test_plugin
+
+# Execução de código a partir da área gravável
+etc/init.d/S99custom
+etc/init.d/S99-auto-reboot
