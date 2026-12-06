@@ -31,12 +31,12 @@ Só sobem com o arquivo-gatilho `/etc/glinet/enable_testing`, mas não têm uso 
 
 ## Execução de código a partir da área gravável
 
-A camada gravável cobre todo o `/etc`, então quem já tem root persiste em qualquer arquivo. O que
-protege é a instalação limpa e a visibilidade do que roda no boot, não apagar recurso.
+Sem o `rtty`, a nuvem auto-hospedada do fabricante (`glkvm-cloud`) não funciona neste firmware: quem
+quer a nuvem do fabricante usa o firmware oficial.
 
 | Componente | O que faz | Ação |
 | :--- | :--- | :--- |
-| `S99custom` | Executa como root, a cada boot, qualquer `S??*` em `/etc/kvmd/user/scripts/` | Fica (recurso do PiKVM); passa a registrar no log cada script executado |
+| `S99custom` | Executa como root, a cada boot, qualquer `S??*` em `/etc/kvmd/user/scripts/` | Remover; não é do PiKVM, nenhuma interface usa, e o único uso publicado é o instalador da nuvem auto-hospedada do fabricante, que sobe o `rtty` por ele |
 | `S99-auto-reboot` | Executa scripts de teste em `/userdata/rockchip-test/` se existirem | Remover; teste de bancada sem função para o usuário |
 
 ## O que fica
@@ -55,5 +55,5 @@ protege é a instalação limpa e a visibilidade do que roda no boot, não apaga
 
 | Origem | Destino | Proposta |
 | :--- | :--- | :--- |
-| connman | Checagem de conectividade em servidor externo | Desligada (`EnableOnlineCheck = false`); nada no sistema lê esse estado e o connman não é do PiKVM |
+| connman | Checagem de conectividade em servidor externo | Desligada (`EnableOnlineCheck = false`); nada no sistema lê esse estado e o connman não é do PiKVM. Teste obrigatório no aparelho: Wi-Fi sozinho, troca de Wi-Fi pela telinha e pela web, cabo e Wi-Fi juntos |
 | janus | STUN do Google, padrão do PiKVM, anunciado aos clientes WebRTC (web e app) | Mantém o padrão; documentar como desligar no `override.yaml` |
