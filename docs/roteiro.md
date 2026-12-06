@@ -75,4 +75,7 @@ atualização passa a ser assinada com chave do próprio projeto.
   `/dev/rkvenc`), com CPU quase parada. Medido dividindo o codificador com o `ustreamer` do fabricante,
   que transmitia 4K30 a 20 Mbps ao mesmo tempo: sobraram cerca de 15 quadros por segundo em 4K e 32 em
   1080p, ou seja, o hardware aguenta mais que 4K30 sozinho. A captura HDMI entrega NV12, o formato que
-  a MPP recebe direto, sem conversão. Falta o teste com o `ustreamer` do PiKVM lendo o HDMI.
+  a MPP recebe direto, sem conversão.
+  Segundo teste, no mesmo dia: o `ustreamer` do PiKVM com o nosso codificador MPP leu o HDMI em 4K30 e
+  entregou H.264 válido a 20 Mbps, com 11% da CPU. O patch e as medidas estão em
+  [patches/README.md](../patches/README.md). O vídeo da base PiKVM fica de pé sem o Rockit.

@@ -1,0 +1,452 @@
+diff --git a/src/Makefile b/src/Makefile
+index d719ddd..11a623c 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -66,6 +66,11 @@ override _USTR_LDFLAGS += -lgpiod
+ override _USTR_SRCS += $(shell ls ustreamer/gpio/*.c)
+ endif
+ 
++ifneq ($(MK_WITH_MPP),)
++override _CFLAGS += -DMK_WITH_MPP -DWITH_MPP
++override _USTR_LDFLAGS += -lrockchip_mpp
++endif
++
+ ifneq ($(MK_WITH_SYSTEMD),)
+ override _CFLAGS += -DMK_WITH_SYSTEMD -DWITH_SYSTEMD
+ override _USTR_LDFLAGS += -lsystemd
+diff --git a/src/libs/capture.c b/src/libs/capture.c
+index f5412b3..76739c9 100644
+--- a/src/libs/capture.c
++++ b/src/libs/capture.c
+@@ -72,6 +72,7 @@ static const struct {
+ 	{"YVYU",	V4L2_PIX_FMT_YVYU,		MEDIA_BUS_FMT_YVYU8_1X16},
+ 	{"UYVY",	V4L2_PIX_FMT_UYVY,		MEDIA_BUS_FMT_UYVY8_1X16},
+ 	{"YUV420",	V4L2_PIX_FMT_YUV420,	MEDIA_BUS_FMT_YUV8_1X24},
++	{"NV12",	V4L2_PIX_FMT_NV12,		0},
+ 	{"YVU420",	V4L2_PIX_FMT_YVU420,	0},
+ 	{"GREY",	V4L2_PIX_FMT_GREY,		MEDIA_BUS_FMT_Y8_1X8},
+ 	{"RGB565",	V4L2_PIX_FMT_RGB565,	MEDIA_BUS_FMT_RGB565_1X16},
+diff --git a/src/ustreamer/m2m.c b/src/ustreamer/m2m.c
+index d0b08ae..6a721cd 100644
+--- a/src/ustreamer/m2m.c
++++ b/src/ustreamer/m2m.c
+@@ -77,6 +77,13 @@ static int _m2m_encoder_compress_raw(
+ 
+ 
+ us_m2m_encoder_s *us_m2m_h264_encoder_init(const char *name, const char *path, uint bitrate, uint gop, bool boost) {
++#	ifdef WITH_MPP
++	if (path != NULL && !strcmp(path, US_MPP_DEVICE_NAME)) {
++		us_m2m_encoder_s *const enc = _m2m_encoder_init(name, path, V4L2_PIX_FMT_H264, bitrate * 1000, gop, 0, true, boost);
++		enc->mpp = us_mpp_h264_encoder_init(bitrate, gop);
++		return enc;
++	}
++#	endif
+ 	bitrate *= 1000; // From Kbps
+ 	return _m2m_encoder_init(name, path, V4L2_PIX_FMT_H264, bitrate, gop, 0, true, boost);
+ }
+@@ -99,6 +106,9 @@ us_m2m_encoder_s *us_m2m_jpeg_encoder_init(const char *name, const char *path, u
+ 
+ void us_m2m_encoder_destroy(us_m2m_encoder_s *enc) {
+ 	_LOG_INFO("Destroying encoder ...");
++#	ifdef WITH_MPP
++	US_DELETE(enc->mpp, us_mpp_encoder_destroy);
++#	endif
+ 	_m2m_encoder_cleanup(enc);
+ 	free(enc->path);
+ 	free(enc->name);
+@@ -108,6 +118,12 @@ void us_m2m_encoder_destroy(us_m2m_encoder_s *enc) {
+ int us_m2m_encoder_compress(us_m2m_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key) {
+ 	us_m2m_encoder_runtime_s *const run = enc->run;
+ 
++#	ifdef WITH_MPP
++	if (enc->mpp != NULL) {
++		return us_mpp_encoder_compress(enc->mpp, src, dest, force_key);
++	}
++#	endif
++
+ 	uint dest_format = enc->out_format;
+ 	switch (enc->out_format) {
+ 		case V4L2_PIX_FMT_JPEG:
+diff --git a/src/ustreamer/m2m.h b/src/ustreamer/m2m.h
+index 366eb45..61d3ee8 100644
+--- a/src/ustreamer/m2m.h
++++ b/src/ustreamer/m2m.h
+@@ -23,6 +23,9 @@
+ #pragma once
+ 
+ #include "../libs/types.h"
++#ifdef WITH_MPP
++#	include "mpp.h"
++#endif
+ #include "../libs/frame.h"
+ 
+ 
+@@ -61,6 +64,9 @@ typedef struct {
+ 	bool	boost;
+ 
+ 	us_m2m_encoder_runtime_s *run;
++#	ifdef WITH_MPP
++	us_mpp_encoder_s *mpp; // Rockchip MPP instead of V4L2 M2M
++#	endif
+ } us_m2m_encoder_s;
+ 
+ 
+diff --git a/src/ustreamer/mpp.c b/src/ustreamer/mpp.c
+new file mode 100644
+index 0000000..3b9eb1b
+--- /dev/null
++++ b/src/ustreamer/mpp.c
+@@ -0,0 +1,319 @@
++/*****************************************************************************
++#                                                                            #
++#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
++#                                                                            #
++#    H.264 encoder over the Rockchip Media Process Platform (MPP).           #
++#                                                                            #
++#    This program is free software: you can redistribute it and/or modify    #
++#    it under the terms of the GNU General Public License as published by    #
++#    the Free Software Foundation, either version 3 of the License, or       #
++#    (at your option) any later version.                                     #
++#                                                                            #
++*****************************************************************************/
++
++
++#ifdef WITH_MPP
++#include "mpp.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++#include <linux/videodev2.h>
++
++#include <rockchip/rk_mpi.h>
++#include <rockchip/mpp_buffer.h>
++#include <rockchip/mpp_frame.h>
++#include <rockchip/mpp_packet.h>
++#include <rockchip/rk_venc_cfg.h>
++
++#include "../libs/types.h"
++#include "../libs/tools.h"
++#include "../libs/logging.h"
++#include "../libs/frame.h"
++
++
++struct us_mpp_encoder_s {
++	uint			bitrate; // bps
++	uint			gop;
++
++	MppCtx			ctx;
++	MppApi			*mpi;
++	MppEncCfg		cfg;
++	MppBufferGroup	copy_grp;
++	MppBuffer		copy_buf;
++	uz				copy_size;
++
++	uint	p_width;
++	uint	p_height;
++	uint	p_stride;
++	uint	p_format;
++	bool	ready;
++	bool	failed;
++	int		last_online;
++	ldf		last_encode_ts;
++};
++
++
++#define _LOG_ERROR(x_msg, ...)	US_LOG_ERROR("H264: MPP: " x_msg, ##__VA_ARGS__)
++#define _LOG_INFO(x_msg, ...)	US_LOG_INFO("H264: MPP: " x_msg, ##__VA_ARGS__)
++#define _LOG_DEBUG(x_msg, ...)	US_LOG_DEBUG("H264: MPP: " x_msg, ##__VA_ARGS__)
++
++
++static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame);
++static void _mpp_encoder_cleanup(us_mpp_encoder_s *enc);
++static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBuffer *buf, bool *imported);
++static bool _has_idr(const u8 *data, uz size);
++
++
++us_mpp_encoder_s *us_mpp_h264_encoder_init(uint bitrate, uint gop) {
++	us_mpp_encoder_s *enc;
++	US_CALLOC(enc, 1);
++	enc->bitrate = bitrate * 1000; // From Kbps
++	enc->gop = gop;
++	enc->last_online = -1;
++	return enc;
++}
++
++void us_mpp_encoder_destroy(us_mpp_encoder_s *enc) {
++	_LOG_INFO("Destroying encoder ...");
++	_mpp_encoder_cleanup(enc);
++	free(enc);
++}
++
++int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key) {
++	if (src->format != V4L2_PIX_FMT_NV12) {
++		static bool reported = false;
++		if (!reported) {
++			_LOG_ERROR("Only NV12 input is supported, use --format=NV12");
++			reported = true;
++		}
++		return -1;
++	}
++
++	if (
++		!enc->ready
++		|| enc->p_width != src->width
++		|| enc->p_height != src->height
++		|| enc->p_stride != src->stride
++	) {
++		if (enc->failed && enc->p_width == src->width && enc->p_height == src->height) {
++			return -1; // Already tried with this geometry
++		}
++		_mpp_encoder_cleanup(enc);
++		if (_mpp_encoder_prepare(enc, src) < 0) {
++			_mpp_encoder_cleanup(enc);
++			enc->failed = true;
++			enc->p_width = src->width;
++			enc->p_height = src->height;
++			return -1;
++		}
++	}
++
++	force_key = (
++		force_key
++		|| enc->last_online != src->online
++		|| enc->last_encode_ts + 0.5 < us_get_now_monotonic()
++	);
++
++	us_frame_encoding_begin(src, dest, V4L2_PIX_FMT_H264);
++
++	if (force_key) {
++		enc->mpi->control(enc->ctx, MPP_ENC_SET_IDR_FRAME, NULL);
++	}
++
++	MppBuffer buf = NULL;
++	bool imported = false;
++	if (_mpp_frame_buffer(enc, src, &buf, &imported) < 0) {
++		goto error;
++	}
++
++	MppFrame frame = NULL;
++	mpp_frame_init(&frame);
++	mpp_frame_set_width(frame, src->width);
++	mpp_frame_set_height(frame, src->height);
++	mpp_frame_set_hor_stride(frame, src->stride);
++	mpp_frame_set_ver_stride(frame, src->height);
++	mpp_frame_set_fmt(frame, MPP_FMT_YUV420SP);
++	mpp_frame_set_buffer(frame, buf);
++	mpp_frame_set_eos(frame, 0);
++
++	MPP_RET ret = enc->mpi->encode_put_frame(enc->ctx, frame);
++	mpp_frame_deinit(&frame);
++	if (imported) {
++		mpp_buffer_put(buf);
++	}
++	if (ret != MPP_OK) {
++		_LOG_ERROR("encode_put_frame() failed: %d", ret);
++		goto error;
++	}
++
++	MppPacket packet = NULL;
++	if ((ret = enc->mpi->encode_get_packet(enc->ctx, &packet)) != MPP_OK || packet == NULL) {
++		_LOG_ERROR("encode_get_packet() failed: %d", ret);
++		goto error;
++	}
++	const u8 *data = mpp_packet_get_pos(packet);
++	const uz size = mpp_packet_get_length(packet);
++	us_frame_set_data(dest, data, size);
++	dest->key = _has_idr(data, size);
++	dest->gop = enc->gop;
++	mpp_packet_deinit(&packet);
++
++	us_frame_encoding_end(dest);
++
++	_LOG_DEBUG("Compressed new frame: size=%zu, time=%0.3Lf, force_key=%d, key=%d",
++		dest->used, dest->encode_end_ts - dest->encode_begin_ts, force_key, dest->key);
++
++	enc->last_online = src->online;
++	enc->last_encode_ts = dest->encode_end_ts;
++	return 0;
++
++error:
++	_mpp_encoder_cleanup(enc);
++	_LOG_ERROR("Encoder destroyed due an error (compress)");
++	return -1;
++}
++
++static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame) {
++	_LOG_INFO("Configuring encoder: %ux%u, stride=%u, bitrate=%u Kbps, gop=%u ...",
++		frame->width, frame->height, frame->stride, enc->bitrate / 1000, enc->gop);
++
++	// The input rate is not known here; the rate control just needs a sane
++	// value for its bit budget. HDMI capture tops at 4K30 and 1080p60.
++	const int fps = (frame->height > 1080 ? 30 : 60);
++
++#	define CHECK(x_call, x_what) { \
++			const MPP_RET m_ret = (x_call); \
++			if (m_ret != MPP_OK) { \
++				_LOG_ERROR("Can't %s: %d", x_what, m_ret); \
++				return -1; \
++			} \
++		}
++
++	CHECK(mpp_create(&enc->ctx, &enc->mpi), "create context");
++	CHECK(mpp_init(enc->ctx, MPP_CTX_ENC, MPP_VIDEO_CodingAVC), "init H.264 encoder");
++	CHECK(mpp_enc_cfg_init(&enc->cfg), "init config");
++	CHECK(enc->mpi->control(enc->ctx, MPP_ENC_GET_CFG, enc->cfg), "get config");
++
++	MppEncCfg cfg = enc->cfg;
++	mpp_enc_cfg_set_s32(cfg, "prep:width", frame->width);
++	mpp_enc_cfg_set_s32(cfg, "prep:height", frame->height);
++	mpp_enc_cfg_set_s32(cfg, "prep:hor_stride", frame->stride);
++	mpp_enc_cfg_set_s32(cfg, "prep:ver_stride", frame->height);
++	mpp_enc_cfg_set_s32(cfg, "prep:format", MPP_FMT_YUV420SP);
++
++	mpp_enc_cfg_set_s32(cfg, "rc:mode", MPP_ENC_RC_MODE_CBR);
++	mpp_enc_cfg_set_s32(cfg, "rc:bps_target", enc->bitrate);
++	mpp_enc_cfg_set_s32(cfg, "rc:bps_max", enc->bitrate / 16 * 17);
++	mpp_enc_cfg_set_s32(cfg, "rc:bps_min", enc->bitrate / 16 * 15);
++	mpp_enc_cfg_set_s32(cfg, "rc:fps_in_flex", 0);
++	mpp_enc_cfg_set_s32(cfg, "rc:fps_in_num", fps);
++	mpp_enc_cfg_set_s32(cfg, "rc:fps_in_denom", 1);
++	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_flex", 0);
++	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_num", fps);
++	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_denom", 1);
++	mpp_enc_cfg_set_s32(cfg, "rc:gop", enc->gop);
++
++	// Constrained Baseline, as the other ustreamer H.264 encoders and the
++	// WebRTC clients expect it. Level 5.1 covers 4K30.
++	mpp_enc_cfg_set_s32(cfg, "codec:type", MPP_VIDEO_CodingAVC);
++	mpp_enc_cfg_set_s32(cfg, "h264:profile", 66);
++	mpp_enc_cfg_set_s32(cfg, "h264:level", (frame->height > 1080 ? 51 : 41));
++	mpp_enc_cfg_set_s32(cfg, "h264:cabac_en", 0);
++	mpp_enc_cfg_set_s32(cfg, "h264:trans8x8", 0);
++
++	CHECK(enc->mpi->control(enc->ctx, MPP_ENC_SET_CFG, cfg), "set config");
++
++	MppEncHeaderMode header_mode = MPP_ENC_HEADER_MODE_EACH_IDR;
++	CHECK(enc->mpi->control(enc->ctx, MPP_ENC_SET_HEADER_MODE, &header_mode), "set header mode");
++
++#	undef CHECK
++
++	enc->p_width = frame->width;
++	enc->p_height = frame->height;
++	enc->p_stride = frame->stride;
++	enc->p_format = frame->format;
++	enc->ready = true;
++	enc->failed = false;
++	_LOG_INFO("Encoder is ready");
++	return 0;
++}
++
++static void _mpp_encoder_cleanup(us_mpp_encoder_s *enc) {
++	if (enc->ctx != NULL) {
++		enc->mpi->reset(enc->ctx);
++		mpp_destroy(enc->ctx);
++		enc->ctx = NULL;
++		enc->mpi = NULL;
++	}
++	if (enc->cfg != NULL) {
++		mpp_enc_cfg_deinit(enc->cfg);
++		enc->cfg = NULL;
++	}
++	if (enc->copy_buf != NULL) {
++		mpp_buffer_put(enc->copy_buf);
++		enc->copy_buf = NULL;
++	}
++	if (enc->copy_grp != NULL) {
++		mpp_buffer_group_put(enc->copy_grp);
++		enc->copy_grp = NULL;
++	}
++	enc->copy_size = 0;
++	enc->ready = false;
++	enc->last_online = -1;
++}
++
++static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBuffer *buf, bool *imported) {
++	const uz size = (uz)src->stride * src->height * 3 / 2;
++
++	if (src->dma_fd >= 0) {
++		// Zero-copy: hand the capture buffer to the encoder
++		MppBufferInfo info = {0};
++		info.type = MPP_BUFFER_TYPE_EXT_DMA;
++		info.fd = src->dma_fd;
++		info.size = size;
++		if (mpp_buffer_import(buf, &info) == MPP_OK) {
++			*imported = true;
++			return 0;
++		}
++		static bool reported = false;
++		if (!reported) {
++			_LOG_INFO("Can't import the capture DMA buffer, falling back to copy");
++			reported = true;
++		}
++	}
++
++	if (enc->copy_buf == NULL || enc->copy_size < size) {
++		if (enc->copy_buf != NULL) {
++			mpp_buffer_put(enc->copy_buf);
++			enc->copy_buf = NULL;
++		}
++		if (enc->copy_grp == NULL && mpp_buffer_group_get_internal(&enc->copy_grp, MPP_BUFFER_TYPE_DRM) != MPP_OK) {
++			_LOG_ERROR("Can't create a buffer group");
++			return -1;
++		}
++		if (mpp_buffer_get(enc->copy_grp, &enc->copy_buf, size) != MPP_OK) {
++			_LOG_ERROR("Can't allocate an input buffer");
++			return -1;
++		}
++		enc->copy_size = size;
++	}
++	memcpy(mpp_buffer_get_ptr(enc->copy_buf), src->data, US_MIN(size, src->used));
++	*buf = enc->copy_buf;
++	*imported = false;
++	return 0;
++}
++
++static bool _has_idr(const u8 *data, uz size) {
++	for (uz i = 0; i + 3 < size; ++i) {
++		if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
++			if ((data[i + 3] & 0x1F) == 5) {
++				return true;
++			}
++			i += 2;
++		}
++	}
++	return false;
++}
++
++#endif // WITH_MPP
+diff --git a/src/ustreamer/mpp.h b/src/ustreamer/mpp.h
+new file mode 100644
+index 0000000..f9977cd
+--- /dev/null
++++ b/src/ustreamer/mpp.h
+@@ -0,0 +1,28 @@
++/*****************************************************************************
++#                                                                            #
++#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
++#                                                                            #
++#    H.264 encoder over the Rockchip Media Process Platform (MPP).           #
++#                                                                            #
++#    This program is free software: you can redistribute it and/or modify    #
++#    it under the terms of the GNU General Public License as published by    #
++#    the Free Software Foundation, either version 3 of the License, or       #
++#    (at your option) any later version.                                     #
++#                                                                            #
++*****************************************************************************/
++
++
++#pragma once
++
++#include "../libs/types.h"
++#include "../libs/frame.h"
++
++
++typedef struct us_mpp_encoder_s us_mpp_encoder_s;
++
++// Encoder is selected with --h264-m2m-device=mpp.
++#define US_MPP_DEVICE_NAME "mpp"
++
++us_mpp_encoder_s *us_mpp_h264_encoder_init(uint bitrate, uint gop);
++void us_mpp_encoder_destroy(us_mpp_encoder_s *enc);
++int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key);
