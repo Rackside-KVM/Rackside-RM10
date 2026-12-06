@@ -39,6 +39,23 @@ precisa ser conferida no aparelho para cada uma delas.
 | `init` | 2 | Primeira configuração | extras | 3 |
 | `astrowarp` | 6 | Nuvem do fabricante | removida | não refaz |
 
+### Comparação com o kvmd original
+
+Das 219 rotas do kvmd do fabricante, 164 não existem no kvmd original do PiKVM (4.242). Tirando a nuvem
+(`astrowarp`) e o Redfish (o PiKVM tem o seu, mais completo), o resto é a API do serviço de extras:
+
+| Grupo | Módulos | Rotas |
+| :--- | :--- | ---: |
+| Rede | `repeater`, `ap`, `modem`, `rndis`, parte de `system` | cerca de 40 |
+| VPNs e túnel | `tailscale`, `zerotier`, `netbird`, `cloudflare` | 42 |
+| Sistema e atualização | `system`, `upgrade`, `init` | cerca de 35 |
+| Segurança | `auth` (bloqueio por tentativas, aprovação em duas etapas), `twofa` | 15 |
+| Telinha | `custom_screen` | 7 |
+| Dispositivos | `msd` (partições, armazenamento externo), `hid` (toque, horário do jiggler), `serial`, `recorder`, `wol` (lista de aparelhos e busca na rede), `fingerbot` | 29 |
+| Outros | `turn`, `switch/gui_set_active` | 2 |
+
+No sentido contrário, o PiKVM tem `/alerts` e `/hid/inactivity`, que o fork não tem.
+
 ## Interface web (`glweb`, fechada)
 
 Aplicação em `/usr/share/kvmd/glweb`, em React, sem fonte. Na fase 3 a web padrão passa a ser a do PiKVM,
