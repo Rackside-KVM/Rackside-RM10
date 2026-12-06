@@ -59,7 +59,40 @@ vários idiomas.
 | Terminal web | `webterm`, via `ttyd` |
 | Estatísticas WebRTC | Taxa, perdas, atraso |
 
-Ainda a detalhar: cada opção de cada tela, conferida no aparelho.
+### Opção por opção: o que o PiKVM já tem e o que vai para os extras
+
+Levantado dos 1.161 textos em inglês da `glweb` e comparado com a web do PiKVM original (`pikvm/kvmd`
+4.242, 2026-12-06).
+
+**Já está na web do PiKVM:**
+- Vídeo: qualidade, FPS, taxa e GOP do H.264, resolução, orientação, tela cheia.
+- Áudio do HDMI e microfone.
+- Teclado: teclado virtual, colar texto como teclas, mapas de teclado, trocar Cmd e Ctrl.
+- Mouse: absoluto ou relativo, juntar movimentos relativos, rolagem invertida e velocidade, cursor local,
+  jiggler.
+- OCR de um trecho da tela, gravação da tela.
+- Mídia virtual: envio de imagem, imagem por URL, CD-ROM ou pendrive.
+- ATX, Wake on LAN, comutador KVM, terminal web.
+
+**Vai para os extras (só a web do fabricante tem):**
+
+| Grupo | Funções |
+| :--- | :--- |
+| Rede | Wi-Fi cliente (busca, redes salvas, rede oculta; rede corporativa não suportada), ponto de acesso, cabo (DHCP ou IP fixo, DNS, MTU), nome do aparelho |
+| Modem 4G | SIM e PIN, APN, comandos AT, firewall da rede celular |
+| Segurança | Senha do admin, ativar 2FA, endereços confiáveis (com padrão de redes privadas), certificado TLS próprio |
+| Sistema | Data, hora, fuso e sincronização; reiniciar; restaurar padrão de fábrica; exportar logs; atualização de firmware (pela internet e por arquivo) |
+| USB | Identidade USB (fabricante, produto, VID, PID, série, nomes da câmera, do microfone, do pendrive e do CD-ROM), escolha dos dispositivos emulados dentro do limite de endpoints, EDID próprio sincronizado com a identidade |
+| Vídeo e áudio | Privacidade da tela (desliga a saída HDMI de passagem), microfone com tecla de falar |
+| Armazenamento | Pendrive de leitura e escrita para trocar arquivos com o computador controlado, armazenamento externo no lugar do interno |
+| Telinha | Papel de parede, relógio, relógio mundial, formato de data e hora, bloqueio |
+| Apps | Tailscale, ZeroTier, NetBird, Cloudflare Tunnel |
+| Acessórios | Fingerbot |
+| Interface | Primeira configuração, idiomas (a do PiKVM é só em inglês), estatísticas de conexão |
+
+**Não volta:** nuvem do fabricante (login por região, cadastro, vínculo), canal de versões de teste do
+fabricante, central de ajuda com links do fabricante, opções que só existem no `gl-pion` (FEC, modo de
+link ruim) e a webcam virtual até o fim do projeto.
 
 ## Telinha (`gl_kvm_gui`, fechada)
 
