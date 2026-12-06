@@ -122,7 +122,7 @@ Decisão: Janus. Se a qualidade no Wi-Fi ficar ruim, o caminho é um servidor no
 compatível com o mesmo protocolo, que está todo no JavaScript aberto (`pion_*.js`). A webcam virtual precisa
 de uma peça nossa de qualquer jeito: um serviço pequeno sobre a Pion que receba a câmera do navegador e a
 entregue ao `rkipc` no formato da memória compartilhada dele, ou direto a um gadget UVC aberto do Linux.
-Fica para a fase 4; até lá, a imagem de transição mantém o `gl-pion`.
+Fica para o final do projeto, junto do HDR; até lá, a imagem mantém o `gl-pion` para a webcam virtual.
 
 O `kvmd-janus` consulta um servidor STUN a cada 10 segundos para descobrir o IP externo (padrão do
 PiKVM, Google). No fork do fabricante, com o país configurado como China, ele troca para
