@@ -25,7 +25,9 @@ para a telinha mostrar a nuvem como desligada, e o build grava `/etc/firmware-bu
 **Limitação conhecida (testada no aparelho em 2026-12-06):** ao ligar a nuvem pelo menu da telinha, ela
 grava `"enable": true`, chama o stub e mostra "Checking cloud service status..." até dar timeout, porque
 pergunta o estado ao objeto `gl-cloud` do ubus, que era publicado pelo agente removido. Nada sai para a
-rede. Desligar pelo mesmo menu volta o arquivo a `false`. A telinha própria da fase 2 não terá esse menu;
+rede. Desligar pelo mesmo menu volta o arquivo a `false`. Na web (Settings → Cloud) acontece o mesmo: o
+interruptor grava `"enable": true`, o kvmd chama `S99gl-cloud restart` (o stub ignora) e a página mostra
+"Not Bound"; desligar em "More Settings" volta a `false`. A telinha própria da fase 2 não terá esse menu;
 quem quer a nuvem do fabricante usa o firmware oficial.
 
 ## Testes de fábrica
