@@ -69,4 +69,10 @@ atualização passa a ser assinada com chave do próprio projeto.
 - Vídeo, o maior risco da base PiKVM: o `ustreamer` do fabricante codifica pelo Rockit (`RK_MPI_*`:
   captura, VPSS e VENC; `librockit` é fechada e está na camada OEM). Para o `ustreamer` do PiKVM há dois
   caminhos: um codificador sobre o Rockit, ou sobre a MPP, que é aberta (`rockchip-linux/mpp`) e também
-  está na imagem (`librockchip_mpp`). Precisa de um teste no aparelho antes da fase 4.
+  está na imagem (`librockchip_mpp`, compilada do pacote `rockchip-mpp-develop` do SDK).
+  Primeiro teste (2026-12-06, `mpi_enc_test` da MPP rodando em `/tmp`): a MPP codifica H.264 no
+  hardware do RV1126B pelos mesmos dispositivos do kernel que o Rockit usa (`/dev/kmpp_objs`,
+  `/dev/rkvenc`), com CPU quase parada. Medido dividindo o codificador com o `ustreamer` do fabricante,
+  que transmitia 4K30 a 20 Mbps ao mesmo tempo: sobraram cerca de 15 quadros por segundo em 4K e 32 em
+  1080p, ou seja, o hardware aguenta mais que 4K30 sozinho. A captura HDMI entrega NV12, o formato que
+  a MPP recebe direto, sem conversão. Falta o teste com o `ustreamer` do PiKVM lendo o HDMI.
