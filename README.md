@@ -40,9 +40,10 @@ vídeo WebRTC e outros) que não temos direito de redistribuir. O script deixa c
 imagem do próprio fabricante e publica só o nosso código, que é curto e auditável.
 
 O limite disso precisa ficar claro: esta fase remove a nuvem, mas o código fechado do fabricante que
-não fala com a nuvem continua rodando no aparelho. As fases seguintes trocam a telinha e a interface
-web por versões abertas e, por fim, montam o firmware inteiro a partir do fonte (Buildroot, kernel e
-kvmd). Aí sim a imagem pronta passa a ser publicada, com o fonte correspondente.
+não fala com a nuvem continua rodando no aparelho. As fases seguintes montam o firmware inteiro a partir
+do fonte (Buildroot, kernel, e o kvmd e a web do PiKVM original) e depois acrescentam os extras e a
+telinha abertos, como pacotes desse sistema. A ordem está em [docs/roteiro.md](docs/roteiro.md). No fim, a
+imagem pronta passa a ser publicada, com o fonte correspondente.
 
 ## Espelhos do fonte do fabricante
 

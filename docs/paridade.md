@@ -113,7 +113,7 @@ link ruim) e a webcam virtual até o fim do projeto.
 
 ## Telinha (`gl_kvm_gui`, fechada)
 
-Aplicativo LVGL com 14 telas. Substituído na fase 2.
+Aplicativo LVGL com 14 telas. Substituído na fase 5.
 
 | Tela | Conteúdo |
 | :--- | :--- |

@@ -29,7 +29,7 @@ celular. Tudo o que não der para refazer do nosso lado entra nela. A lista, o q
 cópia fica guardada estão em [oem.md](oem.md).
 
 Cada fase termina com algo que roda no aparelho e não remove nenhuma função que a anterior entregava.
-Exceção conhecida: a webcam virtual sai na fase 3 com o `gl-pion` e volta no fim do projeto.
+Exceção conhecida: a webcam virtual sai com o `gl-pion` quando o sistema próprio entra e volta no fim do projeto.
 
 ## Fase 0: conhecer o aparelho (feita)
 
@@ -43,25 +43,44 @@ A imagem oficial sem os componentes de nuvem, gerada por script a partir do arqu
 para tirar a nuvem dos aparelhos já, e para validar no aparelho a gravação e a recuperação que as fases
 seguintes vão usar. O código fechado do fabricante que não fala com a nuvem continua presente.
 
-## Fase 2: telinha aberta
+## Ordem das fases seguintes
 
-Um aplicativo próprio para a tela sensível ao toque, em C com LVGL (que já faz parte do Buildroot),
-no lugar do `gl_kvm_gui`. Conversa com o kvmd pelo socket local e cobre as telas da original, menos as
-de nuvem.
+Revista em 2026-12-06. As fases 0 e 1 tiraram os riscos (gravação e recuperação, vídeo pela MPP aberta,
+kvmd original no Comet). A partir daqui o sistema próprio vem primeiro, e cada fase termina numa imagem
+gerada do fonte e gravada no Comet de desenvolvimento. Telinha e extras entram como pacotes desse sistema,
+não como mudanças na imagem do fabricante. A imagem de transição da fase 1 continua para quem quer só
+tirar a nuvem.
 
-## Fase 3: interface web aberta
+## Fase 2: base do sistema
 
-A web padrão passa a ser a do PiKVM, que já cobre vídeo, áudio, teclado e mouse, mídia virtual e ATX,
-mais a página de extras com o que hoje só a web do fabricante tem (Wi-Fi, ponto de acesso, modem, VPNs,
-WoL, atualização, tela personalizada, acessórios, primeira configuração). Saem a `glweb` e o `gl-pion`.
+Buildroot próprio (árvore `BR2_EXTERNAL` neste repositório) e kernel próprio a partir do fonte público da
+Rockchip (`rockchip-linux/kernel`), não do fork da GL.iNet. Do fork entra só o que for revisado e
+necessário: a descrição da placa RM10, o driver do chip HDMI (LT6911C) e o do Wi-Fi (AIC8800). Nenhum
+módulo sem fonte (`rockit`, `kmpp`, `gl_hw_info`); o firmware binário do Wi-Fi vem da camada OEM. A
+imagem liga com rede por cabo e Wi-Fi, SSH e o nome da marca vindo de `config/marca.env`. O carregador de
+boot e a recuperação pelo U-Boot continuam os do aparelho.
 
-## Fase 4: o sistema completo
+## Fase 3: o KVM do PiKVM
 
-Buildroot, kernel, kvmd e `ustreamer` do PiKVM montados do fonte, com os nossos patches e o serviço de extras, com a telinha e a web das fases 2 e 3, mais a camada OEM
-extraída da imagem oficial. As VPNs opcionais (Tailscale, NetBird, ZeroTier, Cloudflare Tunnel) passam a
-ser compiladas do fonte oficial de cada projeto. O fonte e o script de build são publicados; a imagem
-pronta só sem a camada OEM, que cada pessoa completa a partir do próprio arquivo do fabricante. A
-atualização passa a ser assinada com chave do próprio projeto.
+Pacotes do PiKVM original sobre a base: kvmd e `ustreamer` com os patches de `patches/`, Janus, o
+terminal (`kvmd-webterm`) e o nginx sem alteração, do fonte do nginx.org, rodando com usuário próprio. O
+gadget USB passa a ser montado pelo `kvmd-otg`, com a mídia virtual. Python 3.14, que o kvmd pede.
+
+## Fase 4: extras
+
+Serviço e página de extras com o que hoje só a web do fabricante tem, na ordem da matriz de paridade
+(`docs/paridade.md`): Wi-Fi e rede, atualização, identidade USB e EDID, VPNs compiladas do fonte oficial
+de cada projeto, e o resto.
+
+## Fase 5: telinha
+
+Aplicativo próprio para a tela sensível ao toque, em C com LVGL, no lugar do `gl_kvm_gui`. Conversa com o
+kvmd e com os extras e cobre as telas da original, menos as de nuvem.
+
+## Fase 6: lançamento
+
+Atualização assinada com chave do próprio projeto. O fonte e o build são publicados; a imagem pronta só
+sem a camada OEM, que cada pessoa completa a partir do próprio arquivo do fabricante.
 
 ## Pendências conhecidas
 

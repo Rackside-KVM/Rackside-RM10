@@ -3,7 +3,7 @@
 A camada OEM é o que não temos como refazer a partir de fonte publicado. A lista exata, com a categoria
 de cada item, fica em [config/oem.txt](../config/oem.txt):
 
-- `permanente`: hardware ou fornecedor do chip, que continua mesmo no sistema completo da fase 4;
+- `permanente`: hardware ou fornecedor do chip, que continua mesmo no sistema próprio (fase 2 em diante);
 - `transitorio`: aplicativo do fabricante que as fases 2 a 4 vão substituir;
 - `desenvolvimento`: ferramenta de teste sem fonte publicado. Não vai para a imagem do usuário, mas fica
   guardada para testar tela, toque, botão, vídeo e áudio no aparelho enquanto refazemos os aplicativos.
