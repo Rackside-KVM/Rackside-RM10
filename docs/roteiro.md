@@ -66,5 +66,7 @@ atualização passa a ser assinada com chave do próprio projeto.
 ## Pendências conhecidas
 
 - Fluxo para acompanhar as versões do PiKVM: onde os patches ficam, como são reaplicados e testados.
-- O vídeo usa módulos "rockit" da Rockchip; falta confirmar se dá para montá-los do fonte ou se entram
-  na camada OEM.
+- Vídeo, o maior risco da base PiKVM: o `ustreamer` do fabricante codifica pelo Rockit (`RK_MPI_*`:
+  captura, VPSS e VENC; `librockit` é fechada e está na camada OEM). Para o `ustreamer` do PiKVM há dois
+  caminhos: um codificador sobre o Rockit, ou sobre a MPP, que é aberta (`rockchip-linux/mpp`) e também
+  está na imagem (`librockchip_mpp`). Precisa de um teste no aparelho antes da fase 4.
