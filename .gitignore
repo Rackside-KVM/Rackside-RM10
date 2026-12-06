@@ -1,0 +1,8 @@
+# Nada de imagem, partição ou binário do fabricante entra no repositório.
+*.img
+*.bin
+*.sparseimage
+work/
+out/
+build/
+.DS_Store
