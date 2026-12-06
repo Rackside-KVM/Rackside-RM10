@@ -108,11 +108,21 @@ configuração do aparelho e no JavaScript da web.
 | Perda de pacote no vídeo | Reenvio (NACK) | Reenvio e correção de erro (FEC) |
 | Taxa do vídeo | Fixa, igual para todos | Ajustada por cliente conforme a rede |
 | Som do HDMI e microfone | Sim, Opus | Sim, Opus |
+| Webcam virtual (câmera do navegador vira webcam USB no computador controlado) | Não | Sim: recebe a câmera e entrega ao `rkipc` |
 | Teclado e mouse | Websocket do kvmd | Canal de dados do WebRTC, com o websocket de reserva |
 | Quem usa | Web do PiKVM e o app Rackside | Só a web do fabricante |
 
+A webcam virtual é a única função que só o `gl-pion` tem. Caminho medido: o navegador manda a câmera em
+H.264, o `gl-pion` (módulo `vplay`) grava os quadros numa memória compartilhada própria ("V3 SHM"), e o
+`rkipc` (programa da Rockchip modificado pelo fabricante, fechado, na camada OEM) lê dali e se apresenta
+como webcam USB (UVC). O `rkipc` só roda com a câmera ligada. O microfone virtual o Janus já faz: o plugin
+do `ustreamer` toca o áudio do navegador na placa de som USB (`aplay`, `multi_uac_output`).
+
 Decisão: Janus. Se a qualidade no Wi-Fi ficar ruim, o caminho é um servidor nosso sobre a Pion,
-compatível com o mesmo protocolo, que está todo no JavaScript aberto (`pion_*.js`).
+compatível com o mesmo protocolo, que está todo no JavaScript aberto (`pion_*.js`). A webcam virtual precisa
+de uma peça nossa de qualquer jeito: um serviço pequeno sobre a Pion que receba a câmera do navegador e a
+entregue ao `rkipc` no formato da memória compartilhada dele, ou direto a um gadget UVC aberto do Linux.
+Fica para a fase 4; até lá, a imagem de transição mantém o `gl-pion`.
 
 O `kvmd-janus` consulta um servidor STUN a cada 10 segundos para descobrir o IP externo (padrão do
 PiKVM, Google). No fork do fabricante, com o país configurado como China, ele troca para
