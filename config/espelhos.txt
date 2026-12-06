@@ -1,0 +1,5 @@
+# Espelhos privados do fonte publicado pelo fabricante. Formato: <origem> <repositório-espelho>
+# O espelho fica na mesma organização deste repositório. A sincronização só acrescenta: nada é apagado.
+https://github.com/gl-inet/glkvm.git          gl-inet-glkvm
+https://github.com/gl-inet/buildroot-2024.git gl-inet-buildroot-2024
+https://github.com/gl-inet/kernel-6.1.git     gl-inet-kernel-6.1

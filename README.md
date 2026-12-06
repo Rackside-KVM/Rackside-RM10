@@ -7,8 +7,10 @@ caminho até lá está em [docs/roteiro.md](docs/roteiro.md).
 
 ## Estado
 
-Fase 1, a imagem de transição: a imagem oficial sem os componentes de nuvem. Ainda não foi testada no
-aparelho. Não use em produção.
+Fase 1, a imagem de transição: a imagem oficial sem os componentes de nuvem. Gravada pela primeira vez
+num aparelho em 2026-12-06 (só o rootfs, pelo `updateEngine` via recovery, configuração mantida): sobe,
+a web responde e nenhum serviço de nuvem roda. Os testes de Wi-Fi, vídeo e telinha ainda estão em
+andamento. Não use em produção.
 
 ## Como gerar a imagem de transição
 
@@ -41,6 +43,13 @@ O limite disso precisa ficar claro: esta fase remove a nuvem, mas o código fech
 não fala com a nuvem continua rodando no aparelho. As fases seguintes trocam a telinha e a interface
 web por versões abertas e, por fim, montam o firmware inteiro a partir do fonte (Buildroot, kernel e
 kvmd). Aí sim a imagem pronta passa a ser publicada, com o fonte correspondente.
+
+## Espelhos do fonte do fabricante
+
+O fonte que o fabricante publica é espelhado em repositórios privados da organização
+([config/espelhos.txt](config/espelhos.txt)). Um workflow semanal sincroniza sem nunca apagar: se a
+origem reescrever ou apagar histórico, a versão antiga fica guardada em `preservado/<data>/`.
+`scripts/espelhos-teste.sh` testa esse comportamento com repositórios locais.
 
 ## Recuperação
 
