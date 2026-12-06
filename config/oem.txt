@@ -63,6 +63,8 @@ transitorio usr/bin/check_pion_status.sh
 transitorio etc/init.d/S99gl-pion
 transitorio usr/share/kvmd/extras/pion
 transitorio usr/bin/kvmd-media
+transitorio usr/bin/ustreamer
+transitorio usr/bin/ustreamer-dump
 transitorio etc/init.d/S98kvmd-media
 transitorio usr/sbin/lt86102sxe_setup
 transitorio usr/sbin/glmwan

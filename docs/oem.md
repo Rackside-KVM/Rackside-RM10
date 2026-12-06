@@ -56,8 +56,15 @@ bibliotecas de vídeo da Rockchip. Elas são usadas por:
 - os programas de teste e amostra, que o build tira da imagem do usuário (ver
   [removidos.md](removidos.md)) e a camada OEM guarda na categoria `desenvolvimento`.
 
-O vídeo do KVM provavelmente passa pelos módulos de kernel `rockit` e `kmpp`, acessados direto pelo
-`kvmd-media`. Falta confirmar com o vídeo transmitindo.
+Caminho do vídeo, medido com a transmissão ligada: o `ustreamer` lê `/dev/video0` (captura HDMI),
+codifica em H.264 pelo módulo de kernel `kmpp` com o RGA e grava em memória compartilhada
+(`/dev/shm/kvmd::ustreamer::h264`), de onde o `gl-pion` lê e envia ao navegador por WebRTC. O
+`kvmd-media` não participa do vídeo. O `ustreamer` é o do PiKVM (GPL-3), na versão 2.46.1 compilada pelo
+fabricante a partir de um commit interno não publicado; por isso entra como transitório.
+
+A carga média fica em torno de 9 com o aparelho parado porque nove threads de kernel do Rockit (`venc`,
+`vpss`, `vvi_thread`, `valloc` e outras) ficam sempre em estado D, que o Linux conta na carga. A CPU fica
+mais de 90% ociosa mesmo transmitindo 4K; não é consumo real.
 
 ### Firmware de chips
 
@@ -75,7 +82,6 @@ KVM e não entra na camada OEM.
 
 ## Pendências
 
-- Confirmar o caminho do vídeo com a transmissão ligada.
 - O manifesto cita componentes que não foram achados no rootfs com esses nomes (`clip_match`,
   `ocr-service`, `remote-uvc`, `uMTP-Responder`, `recovery-led-display`, `gl-kvm-bluetooth`). Podem
   estar na partição `recovery` ou com outro nome; a imagem inteira guardada cobre isso até serem localizados.

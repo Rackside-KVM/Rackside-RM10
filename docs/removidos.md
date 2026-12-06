@@ -22,6 +22,12 @@ liga por escolha, mesmo que use serviço externo, e tudo o que é padrão oficia
 Além disso, `/etc/glinet/gl-cloud.conf` passa a vir com `"enable": false` (o oficial vem com `true`),
 para a telinha mostrar a nuvem como desligada, e o build grava `/etc/firmware-build` com a origem da imagem.
 
+**Limitação conhecida (testada no aparelho em 2026-12-06):** ao ligar a nuvem pelo menu da telinha, ela
+grava `"enable": true`, chama o stub e mostra "Checking cloud service status..." até dar timeout, porque
+pergunta o estado ao objeto `gl-cloud` do ubus, que era publicado pelo agente removido. Nada sai para a
+rede. Desligar pelo mesmo menu volta o arquivo a `false`. A telinha própria da fase 2 não terá esse menu;
+quem quer a nuvem do fabricante usa o firmware oficial.
+
 ## Testes de fábrica
 
 Só sobem com o arquivo-gatilho `/etc/glinet/enable_testing`, mas não têm uso fora da fábrica.
