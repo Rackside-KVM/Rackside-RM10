@@ -47,13 +47,13 @@ protege é a instalação limpa e a visibilidade do que roda no boot, não apaga
 | `gl_kvm_gui` | Telinha; fechado, a ser substituído numa fase posterior |
 | `glweb` | Web; fechada, a ser substituída numa fase posterior |
 | `kvmd`, `janus`, `ustreamer`, `nginx` | Núcleo do KVM |
-| `repeater`, `glmwan`, `gl-route-monitor` | Rede local (repetidor Wi-Fi, múltiplas WANs, rotas) |
+| `repeater`, `glmwan` | Rede local (repetidor Wi-Fi, múltiplas WANs) |
+| `gl-route-monitor` | Escuta mudanças de rota (netlink) em `wlan0` e `wwan0` e atualiza gateway e DNS; não contacta nenhum endereço |
 | Tailscale, NetBird, ZeroTier, Cloudflare Tunnel | Só sobem se o usuário configurar pela web; os binários do fabricante serão trocados por builds do fonte oficial na fase de build completo |
 
-## Saídas para a internet ainda em aberto
+## Saídas para a internet que ficam no padrão
 
 | Origem | Destino | Proposta |
 | :--- | :--- | :--- |
 | connman | Checagem de conectividade em servidor externo | Mantém o padrão; documentar como desligar |
 | janus | STUN do Google, padrão do PiKVM, usado pelo WebRTC fora da rede local | Mantém o padrão; documentar como desligar no `override.yaml` |
-| `gl-route-monitor` | A verificar | Ler antes de decidir |
