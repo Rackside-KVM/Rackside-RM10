@@ -5,6 +5,10 @@ Base: `glkvm-RM10-1.10.3-1122-1795347044.img`, sha256
 
 Estado: inventário da fase 1, ainda não aplicado nem testado no aparelho.
 
+Critério: sai o que fala com a infraestrutura do fabricante sem o usuário escolher, ou o que não
+tem função para quem usa o KVM (testes de fábrica e de bancada). Fica tudo o que o próprio usuário
+liga por escolha, mesmo que use serviço externo.
+
 ## Acesso remoto pela nuvem
 
 | Componente | O que faz | Ação |
@@ -14,8 +18,6 @@ Estado: inventário da fase 1, ainda não aplicado nem testado no aparelho.
 | `gl-p2p-daemon` | Conexão P2P iniciada pelo agente da nuvem | Remover |
 | `S99rtty`, `rtty`, `check_rtty_status.sh`, `/etc/glinet/rtty` | Terminal remoto por servidores da GL.iNet | Remover; stub no script, porque a telinha o chama |
 | `S99gl_kvm_monitor`, `gl_kvm_monitor` | Acompanha o vínculo com a nuvem | Remover |
-| `S99cloudflare`, `cloudflared` | Túnel Cloudflare | Remover |
-| `S99netbird`, `S99tailscale`, `S99zerotier` e seus binários | VPNs de terceiros embutidas | Remover |
 
 ## Testes de fábrica
 
@@ -29,10 +31,13 @@ Só sobem com o arquivo-gatilho `/etc/glinet/enable_testing`, mas não têm uso 
 
 ## Execução de código a partir da área gravável
 
+A camada gravável cobre todo o `/etc`, então quem já tem root persiste em qualquer arquivo. O que
+protege é a instalação limpa e a visibilidade do que roda no boot, não apagar recurso.
+
 | Componente | O que faz | Ação |
 | :--- | :--- | :--- |
-| `S99custom` | Executa como root, a cada boot, qualquer `S??*` em `/etc/kvmd/user/scripts/` | Remover; essa pasta sobrevive à atualização que mantém a configuração |
-| `S99-auto-reboot` | Executa scripts de teste em `/userdata/rockchip-test/` se existirem | Remover |
+| `S99custom` | Executa como root, a cada boot, qualquer `S??*` em `/etc/kvmd/user/scripts/` | Fica (recurso do PiKVM); passa a registrar no log cada script executado |
+| `S99-auto-reboot` | Executa scripts de teste em `/userdata/rockchip-test/` se existirem | Remover; teste de bancada sem função para o usuário |
 
 ## O que fica
 
@@ -43,11 +48,12 @@ Só sobem com o arquivo-gatilho `/etc/glinet/enable_testing`, mas não têm uso 
 | `glweb` | Web; fechada, a ser substituída numa fase posterior |
 | `kvmd`, `janus`, `ustreamer`, `nginx` | Núcleo do KVM |
 | `repeater`, `glmwan`, `gl-route-monitor` | Rede local (repetidor Wi-Fi, múltiplas WANs, rotas) |
+| Tailscale, NetBird, ZeroTier, Cloudflare Tunnel | Só sobem se o usuário configurar pela web; os binários do fabricante serão trocados por builds do fonte oficial na fase de build completo |
 
 ## Saídas para a internet ainda em aberto
 
 | Origem | Destino | Proposta |
 | :--- | :--- | :--- |
-| connman | Checagem de conectividade em servidor externo | Desligar a checagem |
-| janus | STUN do Google | Tirar o STUN; uso em rede local não precisa |
+| connman | Checagem de conectividade em servidor externo | Mantém o padrão; documentar como desligar |
+| janus | STUN do Google, padrão do PiKVM, usado pelo WebRTC fora da rede local | Mantém o padrão; documentar como desligar no `override.yaml` |
 | `gl-route-monitor` | A verificar | Ler antes de decidir |
