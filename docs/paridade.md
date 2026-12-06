@@ -6,38 +6,44 @@ cada parte e em que fase isso acontece. É a referência para as fases 2 a 4: ca
 
 Levantamento de 2026-12-06, a partir da imagem oficial e do aparelho rodando a imagem de transição.
 
+A base do Rackside OS é o PiKVM original (ver [roteiro.md](roteiro.md)). Nas tabelas, "PiKVM" quer dizer
+que a função vem pronta dele; "extras" quer dizer que é do Comet e entra no nosso serviço de extras, com
+o fonte do fabricante como referência.
+
 ## Backend: API do kvmd
 
 O kvmd 1.10.3 expõe 219 rotas HTTP e websocket. Comparando o bytecode da 1.10.3 com o fonte publicado
-da 1.10.0, **só uma rota é nova** (`/switch/gui_set_active`); o resto existe no fonte. O backend, portanto,
-se refaz a partir do fonte publicado mais o kvmd original do PiKVM, e a diferença de comportamento entre
-1.10.0 e 1.10.3 precisa ser conferida rota a rota no aparelho.
+da 1.10.0, **só uma rota é nova** (`/switch/gui_set_active`); o resto existe no fonte. O fonte publicado serve de
+referência para as funções que entram nos extras; a diferença de comportamento entre 1.10.0 e 1.10.3
+precisa ser conferida no aparelho para cada uma delas.
 
 | Módulo | Rotas | O que faz | Base aberta | Fase |
 | :--- | ---: | :--- | :--- | :--- |
-| `hid` | 21 | Teclado, mouse, toque, atalhos, mapas de teclado, jiggler | PiKVM + fonte do fabricante | 4 |
-| `msd` | 14 | Mídia virtual (ISO, partições) | PiKVM + fonte do fabricante | 4 |
+| `hid` | 21 | Teclado, mouse, toque, atalhos, mapas de teclado, jiggler | PiKVM | 4 |
+| `msd` | 14 | Mídia virtual (ISO, partições) | PiKVM; partições do Comet nos extras | 4 |
 | `atx` | 3 | Liga, desliga e reinicia o computador | PiKVM | 4 |
-| `streamer` | 3 | Parâmetros de vídeo, EDID | PiKVM + fonte do fabricante | 4 |
-| `recorder` | 3 | Gravação da tela | fonte do fabricante | 4 |
-| `serial` | 3 | Console serial | fonte do fabricante | 4 |
-| `switch` | 14 | Comutador KVM de várias portas | PiKVM + fonte do fabricante | 4 |
+| `streamer` | 3 | Parâmetros de vídeo, EDID | PiKVM, com o patch do `kmpp` | 4 |
+| `recorder` | 3 | Gravação da tela | extras | 4 |
+| `serial` | 3 | Console serial | extras | 4 |
+| `switch` | 14 | Comutador KVM de várias portas | PiKVM | 4 |
 | `ugpio`, `redfish`, `export`, `log`, `info` | 10 | GPIO, Redfish, métricas Prometheus, log, informações | PiKVM | 4 |
-| `auth`, `twofa` | 18 | Login, bloqueio por tentativas, aprovação em duas etapas, 2FA | PiKVM + fonte do fabricante | 4 |
-| `system` | 23 | Nome, rede, firewall, hora, configurações gerais | fonte do fabricante | 4 |
-| `upgrade` | 16 | Atualização de firmware | fonte do fabricante; troca de chave e de servidor na fase 4 | 4 |
-| `repeater`, `ap`, `modem`, `rndis` | 22 | Wi-Fi cliente, ponto de acesso, modem 4G, rede pela USB | fonte do fabricante (API); o serviço `repeater` é fechado | 4 |
-| `wol` | 5 | Wake on LAN | fonte do fabricante | 4 |
-| `tailscale`, `zerotier`, `netbird`, `cloudflare` | 42 | VPNs e túnel que o usuário liga | fonte do fabricante + projetos oficiais | 4 |
-| `custom_screen` | 7 | Papel de parede e tela personalizada da telinha | fonte do fabricante | 2 e 4 |
-| `fingerbot` | 6 | Acessório que aperta botão físico | fonte do fabricante | 4 |
-| `turn` | 1 | Servidor TURN para o WebRTC | fonte do fabricante | 4 |
-| `init` | 2 | Primeira configuração | fonte do fabricante | 4 |
+| `auth`, `twofa` | 18 | Login, bloqueio por tentativas, aprovação em duas etapas, 2FA | PiKVM (login e 2FA); bloqueio e aprovação nos extras | 4 |
+| `system` | 23 | Nome, rede, firewall, hora, configurações gerais | extras | 3 e 4 |
+| `upgrade` | 16 | Atualização de firmware | extras, com chave e servidor do projeto | 4 |
+| `repeater`, `ap`, `modem`, `rndis` | 22 | Wi-Fi cliente, ponto de acesso, modem 4G, rede pela USB | extras; o serviço `repeater` é fechado e é refeito | 3 e 4 |
+| `wol` | 5 | Wake on LAN | extras | 3 e 4 |
+| `tailscale`, `zerotier`, `netbird`, `cloudflare` | 42 | VPNs e túnel que o usuário liga | extras, com os binários oficiais de cada projeto | 3 e 4 |
+| `custom_screen` | 7 | Papel de parede e tela personalizada da telinha | extras | 2 e 3 |
+| `fingerbot` | 6 | Acessório que aperta botão físico | extras | 3 e 4 |
+| `turn` | 1 | Servidor TURN para o WebRTC | PiKVM (configuração do Janus) | 4 |
+| `init` | 2 | Primeira configuração | extras | 3 |
 | `astrowarp` | 6 | Nuvem do fabricante | removida | não refaz |
 
 ## Interface web (`glweb`, fechada)
 
-Aplicação em `/usr/share/kvmd/glweb`. Substituída na fase 3 por uma web própria a partir da web do PiKVM.
+Aplicação em `/usr/share/kvmd/glweb`, em React, sem fonte. Na fase 3 a web padrão passa a ser a do PiKVM,
+e o que só esta tem vai para a página de extras. A web do PiKVM é só em inglês; a do fabricante tem
+vários idiomas.
 
 | Tela | Conteúdo |
 | :--- | :--- |
@@ -81,12 +87,33 @@ redes salvas) e lê `/etc/glinet/*.conf`.
 | Serviço | Função | Situação | Fase |
 | :--- | :--- | :--- | :--- |
 | `ustreamer` | Captura e codificação do vídeo | PiKVM (aberto) adaptado pelo fabricante para o `kmpp`, sem fonte | 4 |
-| `gl-pion` | Envio do vídeo, áudio e HID por WebRTC | fechado | 4 (Janus do PiKVM ou reescrita) |
-| `janus` | WebRTC do PiKVM | aberto | 4 |
-| `kvmd-media` | Mídia (a detalhar) | fechado | 4 |
+| `gl-pion` | Envio do vídeo, áudio e HID por WebRTC | fechado; sai com a `glweb` | 3 |
+| `janus` | WebRTC do PiKVM; é o que o app Rackside usa | aberto | já roda |
+| `kvmd-media` | Vídeo H.264 direto por websocket (`/api/media/ws`), usado pelo modo Direto do app | compilado pelo fabricante; o original é Python no kvmd do PiKVM | 4 |
 | `repeater` | Gerência do Wi-Fi sobre o connman | fechado (bytecode Lua) | 4 |
 | `glmwan`, `kmwan` | Várias WANs | módulo de kernel aberto, programa fechado | 4 |
 | `gl-route-monitor` | Acompanha rotas | fechado | 4 |
 | `lt86102sxe_setup` | Saída HDMI de passagem | fechado, driver aberto | 4 |
 | `rkipc` | Modo câmera USB | Rockchip, fechado | OEM |
 | `connman`, `dnsmasq`, `nginx`, `dropbear`, `ttyd`, `bluetoothd` | Rede, DNS, web, SSH, terminal, Bluetooth | abertos | 4 |
+
+## Janus ou gl-pion
+
+Os dois rodam no aparelho e leem o mesmo H.264 do `ustreamer`. Medido em 2026-12-06 no fonte, na
+configuração do aparelho e no JavaScript da web.
+
+| | Janus (PiKVM) | `gl-pion` (fabricante) |
+| :--- | :--- | :--- |
+| Código | Aberto | Fechado, sobre a biblioteca aberta Pion |
+| Perda de pacote no vídeo | Reenvio (NACK) | Reenvio e correção de erro (FEC) |
+| Taxa do vídeo | Fixa, igual para todos | Ajustada por cliente conforme a rede |
+| Som do HDMI e microfone | Sim, Opus | Sim, Opus |
+| Teclado e mouse | Websocket do kvmd | Canal de dados do WebRTC, com o websocket de reserva |
+| Quem usa | Web do PiKVM e o app Rackside | Só a web do fabricante |
+
+Decisão: Janus. Se a qualidade no Wi-Fi ficar ruim, o caminho é um servidor nosso sobre a Pion,
+compatível com o mesmo protocolo, que está todo no JavaScript aberto (`pion_*.js`).
+
+O `kvmd-janus` consulta um servidor STUN a cada 10 segundos para descobrir o IP externo (padrão do
+PiKVM, Google). No fork do fabricante, com o país configurado como China, ele troca para
+`stun.gl-inet.cn`. Os dois se ajustam no `override.yaml`.

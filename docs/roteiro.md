@@ -3,6 +3,20 @@
 O objetivo é um sistema operacional próprio e aberto para o Comet Pro (GL-RM10): montado a partir do
 fonte, sem nuvem, e com o mínimo possível de código fechado.
 
+## Base: o PiKVM original
+
+Decidido em 2026-12-06: o Rackside OS segue o PiKVM original (`pikvm/kvmd`, `pikvm/ustreamer` e Janus), e
+não o fork do fabricante. Assim o projeto acompanha as versões do PiKVM em vez de depender de um fonte
+que o fabricante publica com atraso.
+
+- O que o Comet precisa e o PiKVM não tem vira um conjunto pequeno de patches nossos sobre o PiKVM,
+  reaplicado a cada versão nova. O principal é o codificador de vídeo da Rockchip (`kmpp`) no `ustreamer`.
+- O que é só do Comet (rede, VPNs, atualização, telinha, acessórios) fica separado do código do PiKVM: um
+  serviço nosso com a sua API e uma página de extras na web, pelo mecanismo de extras que o PiKVM já tem
+  (`/usr/share/kvmd/extras`). O fonte publicado do fabricante serve de referência para essas funções.
+- O vídeo no navegador e no app vai pelo Janus, o caminho do PiKVM. O `gl-pion` sai junto com a web do
+  fabricante. A comparação com ele está em [paridade.md](paridade.md).
+
 ## Camada OEM
 
 Alguns binários do fabricante não têm como ser trocados: o que conversa direto com o hardware, como o
@@ -36,13 +50,13 @@ de nuvem.
 
 ## Fase 3: interface web aberta
 
-A partir da interface web do PiKVM, que é aberta e já cobre vídeo, teclado e mouse, mídia virtual e
-ATX, acrescentando as telas que hoje só a web do fabricante tem (Wi-Fi, repetidor, WoL, 2FA,
-atualização, tela personalizada, modem). O backend dessas telas já existe no kvmd aberto.
+A web padrão passa a ser a do PiKVM, que já cobre vídeo, áudio, teclado e mouse, mídia virtual e ATX,
+mais a página de extras com o que hoje só a web do fabricante tem (Wi-Fi, ponto de acesso, modem, VPNs,
+WoL, atualização, tela personalizada, acessórios, primeira configuração). Saem a `glweb` e o `gl-pion`.
 
 ## Fase 4: o sistema completo
 
-Buildroot, kernel e kvmd montados do fonte, com a telinha e a web das fases 2 e 3, mais a camada OEM
+Buildroot, kernel, kvmd e `ustreamer` do PiKVM montados do fonte, com os nossos patches e o serviço de extras, com a telinha e a web das fases 2 e 3, mais a camada OEM
 extraída da imagem oficial. As VPNs opcionais (Tailscale, NetBird, ZeroTier, Cloudflare Tunnel) passam a
 ser compiladas do fonte oficial de cada projeto. O fonte e o script de build são publicados; a imagem
 pronta só sem a camada OEM, que cada pessoa completa a partir do próprio arquivo do fabricante. A
@@ -50,7 +64,6 @@ atualização passa a ser assinada com chave do próprio projeto.
 
 ## Pendências conhecidas
 
-- O fonte público do kvmd do fabricante vai até a 1.10.0; o que mudou até a 1.10.3 precisa ser
-  levantado e refeito a partir do comportamento observado.
+- Fluxo para acompanhar as versões do PiKVM: onde os patches ficam, como são reaplicados e testados.
 - O vídeo usa módulos "rockit" da Rockchip; falta confirmar se dá para montá-los do fonte ou se entram
   na camada OEM.
