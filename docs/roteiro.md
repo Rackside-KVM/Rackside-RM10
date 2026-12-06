@@ -11,8 +11,8 @@ crédito à GL.iNet e à Rockchip.
 
 Quem tem o aparelho tem licença para esses binários, mas o projeto não os redistribui: o build extrai a
 camada OEM da imagem oficial que a própria pessoa baixou, como o LineageOS faz com os blobs de cada
-celular. A lista do que entra na camada, com origem e motivo de cada item, fica em
-`docs/oem.md` quando a fase 4 começar.
+celular. Tudo o que não der para refazer do nosso lado entra nela. A lista, o que foi medido e onde a
+cópia fica guardada estão em [oem.md](oem.md).
 
 Cada fase termina com algo que roda no aparelho e não remove nenhuma função que a anterior entregava.
 

@@ -31,6 +31,21 @@ Só sobem com o arquivo-gatilho `/etc/glinet/enable_testing`, mas não têm uso 
 | `S99test_cold_boot`, `test_cold_boot` | Envia MAC e IPs do aparelho a um webhook externo | Remover |
 | `S99test_mqtt`, `test_mqtt` | Fala com um servidor MQTT da rede interna do fabricante | Remover |
 | `S99test_plugin`, `test_plugin` | Teste de periféricos | Remover |
+| `gl_modetest`, `gl_btntest`, `gl_tptest` | Testes de tela, botão e toque | Remover |
+
+## Programas de teste e amostra da Rockchip
+
+O kit da Rockchip traz 87 arquivos de exemplo e teste (`sample_*`, `simple_*`, `rk_mpi_*_test`,
+`mpi_*_test`, `mpp_info_test`, `rknn_common_test`, `rkaiq_tool_server`, `simple_cmd.txt`,
+`simple_test.sh`), cerca de 10 MB, feitos para quem desenvolve câmeras. Nenhum script, serviço ou
+programa do sistema os chama: os que aparecem citados só são citados uns pelos outros. Ficam as
+bibliotecas e os serviços que o sistema usa (`rkipc`, `rkaiq_3A_server`, `rknn_server`). A lista exata
+está em `config/remover.txt`.
+
+Saem da imagem do usuário, mas não se perdem: os que não têm fonte publicado ficam guardados na camada
+OEM, categoria `desenvolvimento` (ver [oem.md](oem.md)), porque servem para testar tela, toque, vídeo e
+áudio direto no aparelho enquanto os aplicativos são refeitos. Os testes do MPP (`mpi_*_test` e
+`mpp_info_test`) têm fonte em `rockchip-linux/mpp` e são compilados quando precisarmos.
 
 ## Execução de código a partir da área gravável
 

@@ -1,0 +1,89 @@
+# Camada OEM: o que não temos como refazer a partir de fonte publicado.
+# Origem: a imagem oficial em config/base.env. O inventário com o motivo de cada item está em docs/oem.md.
+#
+# Formato: <categoria> <caminho>
+#   permanente   hardware ou fornecedor do chip; fica mesmo no sistema completo (fase 4)
+#   transitorio  aplicativo do fabricante que o projeto vai substituir (fases 2 a 4)
+#   desenvolvimento  ferramenta de teste sem fonte publicado; sai da imagem do usuário, mas serve para
+#                    testar tela, vídeo e áudio direto no aparelho enquanto refazemos os aplicativos
+# Caminho "parte:<nome>" é uma partição da imagem; o resto é caminho no rootfs, aceita curinga.
+
+# Boot (a recuperação pelo U-Boot depende destas)
+permanente  parte:bootloader
+permanente  parte:parameter
+permanente  parte:uboot
+transitorio parte:boot
+transitorio parte:recovery
+
+# Rockchip: vídeo, áudio, ISP e NPU
+permanente  usr/lib/module
+permanente  usr/sbin/kvmd-load-rockit-modules
+permanente  usr/lib/librockit*.so*
+permanente  usr/lib/librockiva*.so*
+permanente  usr/lib/librkaiq*.so*
+permanente  usr/lib/librga*.so*
+permanente  usr/lib/librknn*.so*
+permanente  usr/lib/librkaudio*.so*
+permanente  usr/lib/librkdemuxer*.so*
+permanente  usr/lib/librkmuxer*.so*
+permanente  usr/lib/librkrawstream*.so*
+permanente  usr/lib/librkyuvscaler*.so*
+permanente  usr/lib/librkfsmk*.so*
+permanente  usr/lib/libRkDis*.so*
+permanente  usr/lib/libRkEis*.so*
+permanente  usr/lib/libRkSwCac*.so*
+permanente  usr/lib/libIspFec*.so*
+permanente  usr/lib/libsmartIr*.so*
+permanente  usr/bin/rkipc
+permanente  usr/bin/rkipc_usb_config.sh
+permanente  usr/bin/check_rkipc_status.sh
+permanente  usr/share/rkipc-*.ini
+permanente  etc/iqfiles
+permanente  usr/bin/rkaiq_3A_server
+permanente  usr/bin/rknn_server
+permanente  usr/bin/start_rknn.sh
+permanente  usr/bin/restart_rknn.sh
+permanente  usr/bin/updateEngine
+
+# AICSemi: firmware que roda dentro do chip de Wi-Fi e Bluetooth
+permanente  vendor/etc/firmware
+
+# Lontium: chip de captura HDMI (manutenção: firmware, EDID e chave HDCP)
+permanente  usr/sbin/lt6911c_upgrade
+permanente  usr/sbin/readreg_lt6911c.sh
+
+# Fabricante: aplicativos que as próximas fases substituem
+transitorio usr/sbin/gl_kvm_gui
+transitorio etc/rm10-gui
+transitorio etc/glinet/kvm-gui.conf
+transitorio etc/init.d/S39gl-kvm-gui
+transitorio usr/share/kvmd/glweb
+transitorio usr/bin/gl-pion
+transitorio usr/bin/check_pion_status.sh
+transitorio etc/init.d/S99gl-pion
+transitorio usr/share/kvmd/extras/pion
+transitorio usr/bin/kvmd-media
+transitorio etc/init.d/S98kvmd-media
+transitorio usr/sbin/lt86102sxe_setup
+transitorio usr/sbin/glmwan
+transitorio usr/sbin/gl-route-monitor
+transitorio etc/init.d/S98multi-wan
+transitorio usr/bin/gl_kvm_repeater
+transitorio usr/bin/repeater
+transitorio etc/init.d/S80repeater
+transitorio usr/bin/webrtc_client
+transitorio usr/bin/fwtools
+transitorio usr/bin/gl-arp-scan
+transitorio usr/lib/lua/5.4/gl/hwinfo.so
+transitorio usr/lib/python3.12/site-packages/kvmd
+transitorio etc/manifest
+
+# Testes sem fonte publicado (os mpi_*_test e o mpp_info_test têm fonte em rockchip-linux/mpp)
+desenvolvimento usr/sbin/gl_tptest
+desenvolvimento usr/sbin/gl_btntest
+desenvolvimento usr/sbin/gl_modetest
+desenvolvimento usr/bin/rk_mpi_*_test
+desenvolvimento usr/bin/sample_*
+desenvolvimento usr/bin/simple_*
+desenvolvimento usr/bin/rknn_common_test
+desenvolvimento usr/bin/rkaiq_tool_server
