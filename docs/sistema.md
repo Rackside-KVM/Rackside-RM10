@@ -115,7 +115,10 @@ a USB (no teste, desligar e religar o gadget resolveu). Rastreio #32.
 
 **Wi-Fi e atraso.** O driver AIC8800 vem com o registro de depuração ligado (`aicwf_dbg_level` 1039), e
 cada linha ia para o console serial a 1,5 Mbps dentro da recepção do Wi-Fi: milhares por minuto com o vídeo
-passando (27 mil em 10 minutos no teste). `/usr/lib/modprobe.d/aic8800.conf` deixa só erros e avisos (3).
+passando (27 mil em 10 minutos no teste). `/usr/lib/modprobe.d/aic8800.conf` deixa só erros e avisos (3). O console serial também passa a receber só avisos e erros do
+kernel (`/etc/sysctl.d/40-printk.conf`); o journal continua com tudo. No aparelho, um quadro leva cerca
+de 62 ms da captura ao H.264 pronto: 35 ms para o quadro 4K chegar do chip (um quadro a 30 por segundo)
+e 26 ms de codificação (medido com `ustreamer-dump --verbose`).
 
 **Defeito intermitente:** uma vez, com o sinal HDMI chegando depois do boot, a captura não recebeu
 quadros até reiniciar. Em quatro tentativas de repetir (Mac acordando 19 s e 50 s depois do boot,
