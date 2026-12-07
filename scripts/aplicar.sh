@@ -56,7 +56,19 @@ if grep -q 'EnableOnlineCheck' "$mc"; then echo "main.conf já define EnableOnli
 sed -i 's/^\[General\]$/[General]\nEnableOnlineCheck = false/' "$mc"
 marcar etc/connman/main.conf
 
-# 5. Identificação do build no aparelho.
+# 5. Divisor HDMI: o programa aberto (src/lt86102d, compilado por compilar.sh em /obj) no lugar do
+#    lt86102sxe_setup fechado. O nome antigo fica como link, porque o init (S52lt86102_setup), o kvmd
+#    (main.yaml) e o webrtc_client chamam o programa e mandam sinais a ele por esse nome.
+bin=${OBJ:-/obj}/lt86102d
+[ -x "$bin" ] || { echo "não achei $bin (o build.sh compila antes)" >&2; exit 1; }
+[ -f "$ROOT/usr/sbin/lt86102sxe_setup" ] || { echo "não existe: usr/sbin/lt86102sxe_setup" >&2; exit 1; }
+install -o 0 -g 0 -m 0755 "$bin" "$ROOT/usr/sbin/lt86102d"
+rm "$ROOT/usr/sbin/lt86102sxe_setup"
+ln -s lt86102d "$ROOT/usr/sbin/lt86102sxe_setup"
+marcar usr/sbin/lt86102d
+marcar usr/sbin/lt86102sxe_setup
+
+# 6. Identificação do build no aparelho.
 cat > "$ROOT/etc/firmware-build" <<EOF
 NOME=$MARCA_NOME
 URL=$MARCA_URL
@@ -66,7 +78,7 @@ EOF
 chmod 0644 "$ROOT/etc/firmware-build"
 marcar etc/firmware-build
 
-# 6. Datas fixas em tudo o que foi criado ou mexido, para o resultado ser reproduzível.
+# 7. Datas fixas em tudo o que foi criado ou mexido, para o resultado ser reproduzível.
 for p in $tocados; do
     while [ -n "$p" ] && [ "$p" != "." ]; do
         [ -e "$ROOT/$p" ] && touch -h -d "@$SOURCE_DATE_EPOCH" "$ROOT/$p"

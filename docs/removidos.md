@@ -65,13 +65,18 @@ quer a nuvem do fabricante usa o firmware oficial.
 | `S99custom` | Executa como root, a cada boot, qualquer `S??*` em `/etc/kvmd/user/scripts/` | Remover; não é do PiKVM, nenhuma interface usa, e o único uso publicado é o instalador da nuvem auto-hospedada do fabricante, que sobe o `rtty` por ele |
 | `S99-auto-reboot` | Executa scripts de teste em `/userdata/rockchip-test/` se existirem | Remover; teste de bancada sem função para o usuário |
 
+## Trocado por código aberto
+
+| Componente | Substituto | Por quê |
+| :--- | :--- | :--- |
+| `lt86102sxe_setup` | `lt86102d` ([src/lt86102d](../src/lt86102d)), compilado no build | O programa fechado controlava o divisor HDMI e escolhia 1080p a cada início por um erro de estado (rastreio #28). O nome antigo fica como link para o novo, porque o init, o kvmd e o `webrtc_client` o chamam e mandam sinais a ele por esse nome |
+
 ## O que fica
 
 | Componente | Por quê |
 | :--- | :--- |
 | `gl-pion` | Motor local de vídeo WebRTC e HID usado pela web (`/pion/ws`); fechado, sob observação |
 | `gl_kvm_gui` | Telinha; fechado, a ser substituído numa fase posterior |
-| `lt86102sxe_setup` | Controla o divisor HDMI (EDID e ajuste do sinal para a captura e a saída HDMI); fechado, sem código aberto para o chip. Escolhe 1080p na primeira decisão depois de iniciar quando há monitor 4K na saída HDMI (rastreio #28) |
 | `glweb` | Web; fechada, a ser substituída numa fase posterior |
 | `kvmd`, `janus`, `ustreamer`, `nginx` | Núcleo do KVM |
 | `repeater`, `glmwan` | Rede local (repetidor Wi-Fi, múltiplas WANs) |

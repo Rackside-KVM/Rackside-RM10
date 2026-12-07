@@ -72,8 +72,8 @@ mais de 90% ociosa mesmo transmitindo 4K; não é consumo real.
   aberto, só o entrega ao chip quando liga. Como em qualquer distribuição Linux, ninguém reescreve isso.
 - **Captura HDMI (Lontium LT6911C)**: o firmware também fica dentro do chip, e nós não mexemos nele.
   `lt6911c_upgrade` é a ferramenta de manutenção (firmware, EDID e chave HDCP); não roda no uso normal.
-- **Saída HDMI de passagem (LT86102SXE)**: `lt86102sxe_setup` é pequeno e o driver do chip está no fonte
-  publicado; dá para reescrever, por isso é transitório.
+- **Saída HDMI de passagem (LT86102SXE)**: `lt86102sxe_setup` foi reescrito em código aberto
+  ([src/lt86102d](../src/lt86102d)) e saiu da camada OEM (rastreio #28).
 
 ### Partição `oem`
 

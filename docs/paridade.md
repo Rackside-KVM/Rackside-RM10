@@ -143,7 +143,7 @@ redes salvas) e lê `/etc/glinet/*.conf`.
 | `repeater` | Gerência do Wi-Fi sobre o connman | fechado (bytecode Lua) | 4 |
 | `glmwan`, `kmwan` | Várias WANs | módulo de kernel aberto, programa fechado | 4 |
 | `gl-route-monitor` | Acompanha rotas | fechado | 4 |
-| `lt86102sxe_setup` | Saída HDMI de passagem | fechado, driver aberto | 4 |
+| `lt86102sxe_setup` | Divisor HDMI (captura e saída de passagem) | trocado pelo `lt86102d`, aberto ([src/lt86102d](../src/lt86102d)) | 1 |
 | `rkipc` | Modo câmera USB | Rockchip, fechado | OEM |
 | `connman`, `dnsmasq`, `nginx`, `dropbear`, `ttyd`, `bluetoothd` | Rede, DNS, web, SSH, terminal, Bluetooth | abertos | 4 |
 

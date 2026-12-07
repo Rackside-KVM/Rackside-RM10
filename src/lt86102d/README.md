@@ -1,0 +1,38 @@
+# lt86102d
+
+Open controller for the Lontium LT86102SXE HDMI splitter of the Comet Pro (GL-RM10). It replaces the
+vendor's closed `lt86102sxe_setup`, which offered the computer 1080p at every start because of a state
+bug (rastreio #28).
+
+The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and to the HDMI loop-out.
+`lt86102d`:
+
+- initialises the chip and gives the computer the capture chip's EDID: 4K30 when there is no monitor on
+  the loop-out or the monitor accepts 4K30, 1080p otherwise;
+- rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
+- tunes the receiver equaliser when the input clock changes and switches the outputs on and off;
+- keeps the vendor program's interface: `SIGUSR1` and `SIGUSR2` close and open the loop-out in privacy
+  mode 3 (`/etc/kvmd/user/privacy`), and `hdmi_out` in sysfs reports the loop-out.
+
+Single C file, no dependencies. The register sequences come from I2C traces of the vendor program,
+documented in [teste/divisor-hdmi](../../teste/divisor-hdmi).
+
+## Build and test
+
+The image build compiles it (`scripts/compilar.sh`, arm64 container) and runs the EDID test first. By hand,
+on an arm64 Linux:
+
+```sh
+gcc -O2 -Wall -Wextra -Werror -o lt86102d lt86102d.c
+gcc -O2 -fsanitize=address,undefined -o edid_test test/edid_test.c
+./edid_test test/edid-captura.hex test/edid-monitor-4k.hex test/edid-4k-esperado.hex
+```
+
+Options: `-v` logs debug messages; `-l <ms>` sets how long the hot-plug line stays low after a new EDID
+(default 4000: shorter pulses make macOS re-read the EDID but keep its old mode).
+
+## Not covered yet
+
+- The vendor program could copy monitor-name descriptors from `/etc/kvmd/user/edid.txt` when both
+  outputs are connected. `lt86102d` uses the capture chip's EDID as is.
+- Tested with a 4K monitor on the loop-out. Monitor hot-plug and a 1080p-only monitor are still to test.
