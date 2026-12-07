@@ -21,6 +21,8 @@ BR2_INIT_SYSTEMD=y
 BR2_ROOTFS_MERGED_USR=y
 BR2_SYSTEM_BIN_SH_BASH=y
 BR2_TARGET_GENERIC_GETTY_PORT="ttyFIQ0"
+# Root ships locked: no password login (board UART, USB serial) until the admin sets one; SSH is key only.
+# BR2_TARGET_ENABLE_ROOT_LOGIN is not set
 BR2_ENABLE_LOCALE_WHITELIST="C en_US"
 BR2_GENERATE_LOCALE="en_US.UTF-8"
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_RM10_PATH)/board/rm10/rootfs-overlay $(BR2_EXTERNAL_RM10_PATH)/board/rm10/overlay-dev"

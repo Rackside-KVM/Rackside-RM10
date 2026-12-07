@@ -28,6 +28,10 @@ deles. O KVM (kvmd, vídeo, web) entra na fase 3.
   sistema da GL.iNet. As interfaces já nascem com o MAC certo, sem corrida com a rede.
 - **O que persiste fica em `/userdata/system`**: chaves do SSH (`ssh/`), redes Wi-Fi (`wifi/`),
   registros de boots de teste (`logs/`). O resto do sistema volta ao estado da imagem a cada boot.
+- **Senha do root travada na imagem.** Até 2026-12-07 o campo da senha do `root` vinha vazio e havia
+  terminal de login na serial interna da placa: quem abrisse a caixa entrava como root sem senha. Agora
+  vem `*`, e a senha que o administrador definir persiste em `/userdata`
+  ([console-serial.md](console-serial.md)).
 - **O `wpa_supplicant` usa o arquivo de `/userdata` direto.** Ele salva escrevendo um arquivo novo e
   renomeando por cima; pelo link antigo em `/etc`, salvar trocava o link por um arquivo comum na memória,
   que sumia no reinício e ficava legível para todos (achado em 2026-12-07). O `network-state` cria o

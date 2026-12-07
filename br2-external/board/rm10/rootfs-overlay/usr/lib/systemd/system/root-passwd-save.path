@@ -1,0 +1,9 @@
+[Unit]
+Description=Keep root's password when passwd changes it
+After=root-passwd.service
+
+[Path]
+PathChanged=/etc/shadow
+
+[Install]
+WantedBy=multi-user.target

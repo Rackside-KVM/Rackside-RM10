@@ -39,4 +39,6 @@ network.
 - **HDMI output**: the loop-out mode (always on, off while someone watches, always off) in
   `/userdata/system/kvmd/privacy`, through `helpers/port-apply`; `lt86102d` applies it within 500 ms. The page
   shows whether the local monitor has the picture now. Tested on the device (2026-12-07).
-- **Serial console**: on the canvas; waits for the choice of which account logs in over serial.
+- **Serial console**: kvmd-otg's serial port with a root login prompt, through `helpers/port-apply`. It turns
+  on only once root has a password (set over SSH with `passwd`, kept in `/userdata/system/root-passwd`);
+  `kvmd-state` repeats it at boot. In the development image it is always on. Tested on the device.

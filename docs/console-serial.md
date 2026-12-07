@@ -49,8 +49,25 @@ senha. Isso só existe nessa imagem; a imagem do produto não leva o `overlay-de
 O teste do kernel próprio (`teste/kernel-proprio/deadman.sh`) fazia o mesmo com um gadget só de porta
 serial, só no kernel de teste.
 
+## A chave (fase 4)
+
+A página de extras Privacy liga e desliga os dois passos juntos, com o aviso acima (`src/rm10-extras`,
+ajudante `port-apply serial`). Quem entra é o `root`, com a senha dele (decisão de 2026-12-07): a chave
+só liga depois que o administrador define uma senha pelo SSH (`passwd`), e o `kvmd-state` só refaz a
+porta no boot enquanto essa senha existir. A escolha fica em `/userdata/system/kvmd/serial-console`.
+Ligar ou desligar reconstrói o gadget USB: teclado, mouse e mídia virtual reconectam no computador
+controlado.
+
+A imagem sai com a senha do `root` travada (`*`): nenhuma entrada por senha, nem na serial interna da
+placa (`ttyFIQ0`, que antes aceitava `root` sem senha) nem na USB, até o administrador definir uma. A
+senha definida com `passwd` fica em `/userdata/system/root-passwd` (só o hash, só do root): o
+`root-passwd-save.path` guarda a cada mudança em `/etc/shadow`, e o `root-passwd` devolve no boot.
+`passwd -l root` trava de novo e apaga o hash guardado. O SSH continua só com chave.
+
+Testado no aparelho (2026-12-07): ligar cria `/dev/ttyGS0` e o terminal de login, desligar tira os dois, o
+kvmd segue de pé; com a chave ligada, o boot refaz a porta e devolve o hash; a função ACM coube no gadget
+com teclado, mouse e mídia virtual.
+
 ## A fazer
 
-- Uma chave na página de extras e na telinha, com o aviso acima, que liga e desliga os dois passos.
-- Confirmar, no Comet, que a função ACM cabe no gadget junto com teclado, mouse e mídia virtual: o PiKVM
-  avisa que os endpoints USB são poucos.
+- A chave na telinha.

@@ -1,0 +1,43 @@
+#!/bin/sh
+# Root's password survives a reboot in /userdata/system/root-passwd (only the hash, root's only).
+# The image ships root locked: no password login anywhere until the admin runs passwd over SSH.
+#   root-passwd load   at boot, before any login prompt: put the saved hash back in /etc/shadow
+#   root-passwd save   after /etc/shadow changes (root-passwd-save.path): keep root's hash, or forget it
+set -eu
+F=/userdata/system/root-passwd
+field() { awk -F: '$1 == "root" { print $2 }' /etc/shadow; }
+
+case "${1:-}" in
+load)
+	[ -s "$F" ] || exit 0
+	h=$(head -n 1 "$F")
+	case "$h" in
+		'$'*) ;;
+		*) echo "root-passwd: ignoring a saved value that is not a hash" >&2; exit 0 ;;
+	esac
+	case "$h" in *:*|*' '*) echo "root-passwd: bad saved hash" >&2; exit 0 ;; esac
+	[ "$(field)" = "$h" ] && exit 0
+	t=$(mktemp /etc/shadow.XXXXXX)
+	awk -F: -v OFS=: -v h="$h" '$1 == "root" { $2 = h } { print }' /etc/shadow > "$t"
+	chmod 0600 "$t"
+	mv "$t" /etc/shadow
+	;;
+save)
+	h=$(field)
+	case "$h" in
+		'$'*)
+			[ -s "$F" ] && [ "$(head -n 1 "$F")" = "$h" ] && exit 0
+			t=$(mktemp "$F.XXXXXX")
+			echo "$h" > "$t"
+			chmod 0600 "$t"
+			sync "$t"
+			mv "$t" "$F"
+			;;
+		*) rm -f "$F" ;;  # Locked again (passwd -l or the image's default)
+	esac
+	;;
+*)
+	echo "usage: root-passwd load|save" >&2
+	exit 2
+	;;
+esac

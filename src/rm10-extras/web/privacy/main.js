@@ -43,6 +43,21 @@ function render(state) {
 		now += hdmi.watched ? " Someone is watching." : " Nobody is watching.";
 	}
 	$("hdmi-now").textContent = now;
+
+	const serial = state.serial;
+	const sw = $("serial");
+	sw.setAttribute("aria-checked", String(serial.on));
+	sw.disabled = serial.forced || (!serial.on && !serial.root_password);
+	$("serial-title").textContent = serial.on ? "On" : "Off";
+	if (serial.forced) {
+		$("serial-detail").textContent = "Always on in the development image";
+	} else if (!serial.on && !serial.root_password) {
+		$("serial-detail").textContent = "Set a root password first: log in over SSH and run passwd";
+	} else if (serial.on) {
+		$("serial-detail").textContent = "Shows on the controlled computer as /dev/ttyACM0 (Linux) or /dev/cu.usbmodem\u2026 (macOS)";
+	} else {
+		$("serial-detail").textContent = "No serial port on the USB cable";
+	}
 }
 
 async function refresh() {
@@ -76,6 +91,23 @@ document.addEventListener("DOMContentLoaded", () => {
 		} finally {
 			inputs.forEach((i) => i.disabled = false);
 			busy = false;
+		}
+	});
+	$("serial").addEventListener("click", async (ev) => {
+		const sw = ev.currentTarget;
+		const on = (sw.getAttribute("aria-checked") !== "true");
+		busy = true;
+		sw.disabled = true;
+		$("serial-title").textContent = on ? "Turning on\u2026" : "Turning off\u2026";
+		$("serial-detail").textContent = "The USB devices reconnect on the controlled computer";
+		try {
+			showError(null);
+			await call("POST", "serial", {on: on});
+		} catch (ex) {
+			showError(ex.message);
+		} finally {
+			busy = false;
+			await refresh().catch(() => null);
 		}
 	});
 	tick();

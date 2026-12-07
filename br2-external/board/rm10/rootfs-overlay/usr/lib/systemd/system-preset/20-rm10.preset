@@ -1,5 +1,7 @@
 enable factory-mac.service
 enable ssh-keys.service
+enable root-passwd.service
+enable root-passwd-save.path
 enable sshd.service
 enable lt86102d.service
 enable network-state.service

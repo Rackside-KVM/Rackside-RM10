@@ -1,0 +1,15 @@
+[Unit]
+Description=Root password from userdata
+DefaultDependencies=no
+After=local-fs.target
+Before=getty-pre.target sshd.service systemd-user-sessions.service
+Wants=getty-pre.target
+ConditionPathIsMountPoint=/userdata
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/rm10/root-passwd load
+
+[Install]
+WantedBy=sysinit.target

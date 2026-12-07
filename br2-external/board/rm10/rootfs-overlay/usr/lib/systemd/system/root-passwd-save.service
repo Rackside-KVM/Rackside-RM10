@@ -1,0 +1,7 @@
+[Unit]
+Description=Save root's password to userdata
+RequiresMountsFor=/userdata
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rm10/root-passwd save
