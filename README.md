@@ -68,6 +68,11 @@ the device runs, so we compared the two symbol by symbol; see [docs/kernel.md](d
 | `0005` | Ours | Rockchip's open LT6911C driver on the RM10: up to 3840x2160, power supplies, reads the HDMI receiver (the stock driver measured the wrong block), picks up a signal already present at boot |
 
 The vendor's rewrite of the capture chip driver and an unused HDMI chip driver are no longer included.
+Also removed: the cloud identity tokens in the device tree, and `/dev/crypto`, which the vendor kernel
+leaves writable by every user and nothing uses.
+
+A serial console over the KVM's USB cable is supported but **off by default and opt-in**, because it
+gives the controlled computer a way into the KVM: see [docs/console-serial.md](docs/console-serial.md).
 
 ### HDMI splitter controller
 
