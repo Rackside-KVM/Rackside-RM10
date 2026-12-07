@@ -104,3 +104,20 @@ Sobre `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), aplicad
 do fork da GL.iNet (placa, divisor HDMI, USB) e dois são nossos (`0004`, `gpio-regulator`; `0005`, chip
 HDMI pelo driver aberto da Rockchip). O que cada um faz
 e o teste no aparelho estão em [docs/kernel.md](../docs/kernel.md).
+
+## aic8800
+
+Driver do Wi-Fi (AIC8800D80 por SDIO), do fonte público da AICSemi: `radxa-pkg/aic8800`, commit
+`5562c25`, pasta `src/SDIO/driver_fw/driver/aic8800`, versão 6.4.3.0 (a mesma que a GL.iNet usa, numa
+revisão mais nova). Compilado fora da árvore do kernel com:
+
+```sh
+make -C <saída do kernel> M=<pasta do driver> CONFIG_PLATFORM_ROCKCHIP2=y CONFIG_PLATFORM_UBUNTU=n \
+    CONFIG_AIC_WLAN_SUPPORT=m CONFIG_AIC8800_WLAN_SUPPORT=m CONFIG_AIC8800_BTLPM_SUPPORT=m modules
+```
+
+`0001-linux-sem-android.patch` tira o `ANDROID_PLATFORM`, que escolhe a API do cfg80211 do Android e
+não compila num kernel Linux comum (a GL.iNet fez o mesmo). A única outra mudança da cópia da GL.iNet,
+ler o MAC de um arquivo criado pelo `gl-hw-info`, não entra: o MAC vem de
+[scripts/aparelho/wifi-mac.sh](../scripts/aparelho/wifi-mac.sh), que lê a partição de fábrica. O
+firmware do chip vem da camada OEM. Testado no aparelho em 2026-12-06 e 07 (conecta sozinho, MAC certo).
