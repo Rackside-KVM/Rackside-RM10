@@ -64,14 +64,23 @@ guarda o log em `/userdata` e reinicia em 10 minutos se ninguém confirmar o tes
 exige assinatura: não tem chave pública no device tree dele.
 
 **Resultado.** Com o sistema da GL.iNet inteiro por cima, subiram Wi-Fi (MAC certo), SSH, kvmd, Janus,
-nginx, `gl-pion` e o chip HDMI; nenhum dispositivo ficou esperando dependência. O `kmpp.ko`
-fechado não carrega (versão de kernel diferente) e não faz falta:
+nginx, `gl-pion` e o chip HDMI; nenhum dispositivo ficou esperando dependência. O `kmpp.ko` fechado não
+carrega (versão de kernel diferente) e não faz falta.
 
-| Medida | Kernel da GL.iNet | Nosso kernel |
+**Vídeo, medido igual nos dois kernels** (2026-12-06, [`ab.sh`](../teste/kernel-proprio/ab.sh)): cinco
+sessões seguidas de `ustreamer` com H.264 pela MPP, cada uma como o kvmd abre (acorda o divisor HDMI,
+abre, fecha), 8 s de intervalo, Mac em 3840x2160 a 30 quadros:
+
+| Medida | Kernel da GL.iNet (6.1.141) | Nosso kernel (6.1.172) |
 | :--- | :--- | :--- |
-| Captura HDMI 3840x2160 | 30 quadros por segundo | 28 a 30 quadros por segundo |
-| H.264 4K, 20 Mbps | `kmpp.ko` fechado | driver aberto; Constrained Baseline, nível 5.1, válido no `ffprobe` |
-| Tempos esgotados de 1 s até o primeiro quadro | 1 | 3 |
+| Sessões que recebem vídeo | 1 de 5 (as outras ficam sem quadro, com o formato certo detectado) | 5 de 5 |
+| Primeiro quadro | 0,2 a 0,3 s | 0,3 a 0,45 s |
+| Quadros por segundo | 30 | 30 |
+| CPU do `ustreamer` | 37 a 38% de um núcleo | 8 a 10% de um núcleo |
+
+No nosso, 10 s gravados dão 300 quadros H.264 4K válidos (Constrained Baseline, nível 5.1, um quadro I a
+cada 60). A falha de reabrir a captura é do kernel da GL.iNet; no nosso, o driver de captura atual da
+Rockchip não tem o problema.
 
 Ainda não é o kernel final:
 
@@ -80,8 +89,6 @@ Ainda não é o kernel final:
   `*_token` do device tree. O kernel final usa o Wi-Fi do fonte público (que precisa receber o MAC do
   aparelho: o `connman` guarda a rede pelo MAC) e tira os nós de token.
 - `kmwan` não compila sem os patches de roteamento (fica para a fase 4).
-- O chip HDMI é desligado pelo gerenciamento de energia quando ninguém captura, e leva cerca de 1 s para
-  voltar: o `ustreamer` perde 1 a 3 tempos esgotados na partida.
 
 **Achado no caminho.** No kernel da GL.iNet, abrir `/dev/video0` com o `v4l2-ctl` sem passar pelo
 `ustreamer` derruba o aparelho (ponteiro nulo em `rkcif_queue_setup`). O driver da Rockchip atual já tem a
