@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>USB identity</title>
+	<link rel="icon" type="image/png" sizes="32x32" href="../share/favicon-32x32.png">
+	<link rel="stylesheet" href="../share/css/vars.css">
+	<link rel="stylesheet" href="../share/css/main.css">
+	<link rel="stylesheet" href="../share/css/start.css">
+	<link rel="stylesheet" href="../network/network.css">
+	<link rel="stylesheet" href="../privacy/privacy.css">
+	<link rel="stylesheet" href="../share/css/user.css">
+	<script type="module" src="main.js"></script>
+</head>
+<body>
+	<div class="start-box">
+		<div class="start net">
+			<a class="net-index" href="../">&nbsp;&nbsp;&larr;&nbsp;&nbsp; [ PiKVM Index ]</a>
+			<hr>
+			<h1>USB identity</h1>
+			<p class="net-text" style="margin-top: 8px">What the controlled computer sees when the keyboard, mouse and virtual drive connect. Some computers and programs treat a device called &ldquo;PiKVM&rdquo; differently; here you can give it another name.</p>
+			<div class="net-error" id="error" role="alert" hidden></div>
+			<form id="usb-form">
+				<h2>Device</h2>
+				<div class="net-grid">
+					<label>Manufacturer<input type="text" name="manufacturer" maxlength="64" autocomplete="off"></label>
+					<label>Product<input type="text" name="product" maxlength="64" autocomplete="off"></label>
+					<label>Vendor ID (hex)<input type="text" name="vendor_id" maxlength="4" autocomplete="off" spellcheck="false"></label>
+					<label>Product ID (hex)<input type="text" name="product_id" maxlength="4" autocomplete="off" spellcheck="false"></label>
+					<label>Serial number<input type="text" name="serial" maxlength="32" autocomplete="off" spellcheck="false"></label>
+				</div>
+				<h2>Virtual drive names</h2>
+				<div class="net-grid">
+					<label>CD-ROM vendor (up to 8)<input type="text" name="cdrom_vendor" maxlength="8" placeholder="Same as manufacturer" autocomplete="off"></label>
+					<label>CD-ROM product (up to 16)<input type="text" name="cdrom_product" maxlength="16" autocomplete="off"></label>
+					<label>Flash drive vendor (up to 8)<input type="text" name="flash_vendor" maxlength="8" placeholder="Same as manufacturer" autocomplete="off"></label>
+					<label>Flash drive product (up to 16)<input type="text" name="flash_product" maxlength="16" autocomplete="off"></label>
+				</div>
+				<div class="net-warn">
+					<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
+					<span>Applying reconnects the keyboard, mouse and virtual drive on the controlled computer. A Vendor ID you do not own can clash with drivers for that vendor's products.</span>
+				</div>
+				<div class="net-job" id="note" role="status" hidden></div>
+				<hr>
+				<div class="us-actions">
+					<button type="button" id="reset">Back to PiKVM defaults</button>
+					<div>
+						<button type="button" id="revert">Revert</button>
+						<button type="submit" class="primary" id="apply">Apply</button>
+					</div>
+				</div>
+			</form>
+		</div>
+	</div>
+</body>
+</html>

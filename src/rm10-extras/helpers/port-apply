@@ -4,9 +4,13 @@ every value itself.
 
   port-apply privacy 0|2|3     HDMI loop-out: 0 always on, 2 always off, 3 off while someone watches
   port-apply serial on|off     USB serial console with a root login prompt (kvmd-state repeats it at boot)
+  port-apply usb key=value...  USB identity (keys in USB_KEYS); kvmd-state puts it back at boot
+  port-apply usb reset         back to PiKVM's identity
 """
 
+import json
 import os
+import re
 import subprocess
 import sys
 
@@ -16,6 +20,23 @@ SERIAL_YAML = "/etc/kvmd/override.d/50-serial-console.yaml"
 DEV_YAML = "/etc/kvmd/override.d/90-dev-serial.yaml"  # Development image: always on
 ROOT_PASSWD = "/userdata/system/root-passwd"  # root-passwd keeps root's hash here once one is set
 GETTY = "kvmd-otg-getty@ttyGS0.service"
+USB_SAVED = "/userdata/system/kvmd/usb-identity.yaml"
+USB_VALUES = "/userdata/system/kvmd/usb-identity.json"  # The same values, for the page
+USB_YAML = "/etc/kvmd/override.d/40-usb-identity.yaml"
+
+_TEXT = re.compile(r"[ -~]+")  # Printable ASCII: what USB string and SCSI inquiry fields take everywhere
+USB_KEYS = {
+    # key: (pattern, max length, may be empty)
+    "manufacturer": (_TEXT, 64, False),
+    "product": (_TEXT, 64, False),
+    "vendor_id": (re.compile(r"[0-9a-fA-F]{4}"), 4, False),
+    "product_id": (re.compile(r"[0-9a-fA-F]{4}"), 4, False),
+    "serial": (re.compile(r"[A-Za-z0-9._-]+"), 32, False),
+    "cdrom_vendor": (_TEXT, 8, True),
+    "cdrom_product": (_TEXT, 16, False),
+    "flash_vendor": (_TEXT, 8, True),
+    "flash_product": (_TEXT, 16, False),
+}
 
 
 class Refused(Exception):
@@ -54,10 +75,96 @@ def serial(args: list[str]) -> None:
         except FileNotFoundError:
             pass
     # The USB gadget is rebuilt with or without the port: the controlled computer sees it reconnect.
-    subprocess.run(["systemctl", "restart", "kvmd-otg.service"], check=True)
-    subprocess.run(["systemctl", "restart", "kvmd.service"], check=True)
+    _restart_usb()
     if on:
         subprocess.run(["systemctl", "--no-block", "start", GETTY], check=True)
+
+
+def usb_values(args: list[str]) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for arg in args:
+        (key, sep, value) = arg.partition("=")
+        if not sep or key not in USB_KEYS or key in values:
+            raise Refused(f"Unknown or repeated setting: {key[:20]}")
+        (pattern, size, may_be_empty) = USB_KEYS[key]
+        if value != value.strip():
+            raise Refused(f"{key}: no spaces at the ends")
+        if value == "" and may_be_empty:
+            values[key] = value
+            continue
+        if not pattern.fullmatch(value) or len(value) > size:
+            raise Refused(f"{key}: up to {size} plain characters" if size > 4 else f"{key}: four hex digits")
+        values[key] = value
+    if set(values) != set(USB_KEYS):
+        raise Refused("Every setting must be given")
+    return values
+
+
+def usb_yaml(values: dict[str, str]) -> str:
+    q = json.dumps  # A JSON string of printable ASCII is a valid YAML scalar
+
+    def inquiry(kind: str) -> str:
+        vendor = values[f"{kind}_vendor"]
+        return (
+            f"                    {kind}:\n"
+            f"                        vendor: {q(vendor) if vendor else 'null'}\n"
+            f"                        product: {q(values[kind + '_product'])}\n"
+        )
+
+    return (
+        "# Written by the Privacy and ports page (port-apply usb): what the controlled computer sees.\n"
+        "otg:\n"
+        f"    manufacturer: {q(values['manufacturer'])}\n"
+        f"    product: {q(values['product'])}\n"
+        f"    vendor_id: 0x{values['vendor_id'].upper()}\n"
+        f"    product_id: 0x{values['product_id'].upper()}\n"
+        f"    serial: {q(values['serial'])}\n"
+        "    devices:\n"
+        "        msd:\n"
+        "            default:\n"
+        "                inquiry_string:\n"
+        + inquiry("cdrom") + inquiry("flash")
+    )
+
+
+def usb(args: list[str]) -> None:
+    previous = None
+    if os.path.exists(USB_VALUES):
+        with open(USB_VALUES) as file:
+            previous = json.load(file)
+    if args == ["reset"]:
+        _usb_save(None)
+    else:
+        _usb_save(usb_values(args))
+    if not _restart_usb():
+        # kvmd refused it: the keyboard and mouse must keep working, so the old identity comes back.
+        _usb_save(previous)
+        _restart_usb()
+        raise Refused("kvmd did not accept this identity; the previous one is back")
+
+
+def _usb_save(values: (dict[str, str] | None)) -> None:
+    if values is None:
+        for path in (USB_SAVED, USB_VALUES, USB_YAML):
+            _remove(path)
+        return
+    text = usb_yaml(values)
+    _write(USB_SAVED, text, 0o644)
+    _write(USB_VALUES, json.dumps(values, indent=1) + "\n", 0o644)
+    _write(USB_YAML, text, 0o644)
+
+
+def _restart_usb() -> bool:
+    ok = subprocess.run(["systemctl", "restart", "kvmd-otg.service"], check=False).returncode == 0
+    ok = subprocess.run(["systemctl", "restart", "kvmd.service"], check=False).returncode == 0 and ok
+    return ok
+
+
+def _remove(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
 
 
 def _write(path: str, text: str, mode: int) -> None:
@@ -77,8 +184,10 @@ def main() -> None:
             privacy(args)
         elif cmd == "serial":
             serial(args)
+        elif cmd == "usb":
+            usb(args)
         else:
-            raise Refused("usage: port-apply privacy 0|2|3 | serial on|off")
+            raise Refused("usage: port-apply privacy 0|2|3 | serial on|off | usb key=value... | usb reset")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

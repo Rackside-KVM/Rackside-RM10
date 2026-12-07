@@ -42,3 +42,12 @@ network.
 - **Serial console**: kvmd-otg's serial port with a root login prompt, through `helpers/port-apply`. It turns
   on only once root has a password (set over SSH with `passwd`, kept in `/userdata/system/root-passwd`);
   `kvmd-state` repeats it at boot. In the development image it is always on. Tested on the device.
+
+## USB identity
+
+Manufacturer, product, Vendor and Product ID, serial, and the virtual CD-ROM and flash drive names the
+controlled computer sees (kvmd's `otg` settings), through `helpers/port-apply usb`. The helper checks every
+field, writes `/etc/kvmd/override.d/40-usb-identity.yaml` (kept in `/userdata/system/kvmd`, put back by
+`kvmd-state` at boot) and rebuilds the USB gadget; if kvmd does not start with it, the previous identity
+comes back by itself. Tested on the device with new names on the same IDs (2026-12-07): live gadget, after
+a reboot, and back to PiKVM's defaults. A custom EDID for the capture chip is separate work.

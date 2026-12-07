@@ -1,0 +1,6 @@
+name: USB identity
+description: Name and IDs the controlled computer sees
+icon: usb/icon.svg
+path: usb
+daemon: rm10-extras
+place: 17

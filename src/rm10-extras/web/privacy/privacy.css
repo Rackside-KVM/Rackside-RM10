@@ -13,3 +13,6 @@
 .net button.pv-switch[aria-checked=true] span { left: 27px; }
 .net button.pv-switch:disabled { opacity: 0.45; cursor: default; }
 .pv-serial + .net-warn { margin-top: 10px; }
+.us-actions { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.us-actions > div { display: flex; gap: 8px; }
+#usb-form .net-warn { margin-top: 16px; }

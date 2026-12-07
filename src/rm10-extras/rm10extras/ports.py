@@ -1,5 +1,6 @@
 """Privacy and ports page: the HDMI loop-out mode (lt86102d reads it every 500 ms) and the USB serial console."""
 
+import json
 import os
 
 from aiohttp import web
@@ -13,6 +14,18 @@ STREAMER = "/run/kvmd/ustreamer.sock"
 SERIAL_FLAG = "/userdata/system/kvmd/serial-console"
 DEV_YAML = "/etc/kvmd/override.d/90-dev-serial.yaml"
 ROOT_PASSWD = "/userdata/system/root-passwd"
+USB_VALUES = "/userdata/system/kvmd/usb-identity.json"  # Written by port-apply with the override
+USB_DEFAULT = {  # PiKVM's own (kvmd/apps/_scheme.py), what the computer sees until the page changes it
+    "manufacturer": "PiKVM",
+    "product": "PiKVM Composite Device",
+    "vendor_id": "1D6B",
+    "product_id": "0104",
+    "serial": "CAFEBABE",
+    "cdrom_vendor": "",
+    "cdrom_product": "Optical Drive",
+    "flash_vendor": "",
+    "flash_product": "Flash Drive",
+}
 
 
 def _serial() -> dict:
@@ -24,6 +37,15 @@ def _serial() -> dict:
     forced = os.path.exists(DEV_YAML)
     root = os.path.exists(ROOT_PASSWD)
     return {"on": forced or (flag and root), "forced": forced, "root_password": root}
+
+
+def _usb() -> dict:
+    try:
+        with open(USB_VALUES) as file:
+            saved = json.load(file)
+    except (OSError, ValueError):
+        return {**USB_DEFAULT, "custom": False}
+    return {**USB_DEFAULT, **{k: v for (k, v) in saved.items() if k in USB_DEFAULT}, "custom": True}
 
 
 def _privacy() -> int:
@@ -56,6 +78,7 @@ def setup(app: web.Application) -> None:
         return web.json_response({
             "hdmi": {"mode": mode, "open": hdmi_open, "watched": watched},
             "serial": _serial(),
+            "usb": _usb(),
         })
 
     @routes.post(f"{base}/hdmi")
@@ -72,6 +95,21 @@ def setup(app: web.Application) -> None:
         if not isinstance(on, bool):
             raise BadRequest("on must be true or false")
         await run_helper(HELPER, "serial", ("on" if on else "off"))
+        return web.json_response({})
+
+    @routes.post(f"{base}/usb")
+    async def post_usb(request: web.Request) -> web.Response:
+        body = await body_of(request)
+        if body.get("reset") is True:
+            await run_helper(HELPER, "usb", "reset")
+        else:
+            values = []
+            for key in USB_DEFAULT:
+                value = body.get(key)
+                if not isinstance(value, str):
+                    raise BadRequest(f"{key} must be text")
+                values.append(f"{key}={value.strip()}")
+            await run_helper(HELPER, "usb", *values)
         return web.json_response({})
 
     app.add_routes(routes)

@@ -29,6 +29,9 @@ chmod 0644 "$D/privacy"
 # Self-signed certificate for the web, made once per device.
 [ -s "$D/ssl/server.crt" ] || /usr/bin/kvmd-gencert --do-the-thing
 
+# USB identity from the Privacy and ports page (port-apply usb).
+[ -s "$D/usb-identity.yaml" ] && cp "$D/usb-identity.yaml" /etc/kvmd/override.d/40-usb-identity.yaml
+
 # USB serial console (docs/console-serial.md): off unless turned on in the Privacy page, and only while
 # root has a password. The port is kvmd-otg's serial function; the login prompt is kvmd-otg-getty.
 if [ "$(cat "$D/serial-console" 2>/dev/null)" = 1 ] && [ -s /userdata/system/root-passwd ]; then
