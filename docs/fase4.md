@@ -28,7 +28,7 @@ nginx. A web do PiKVM lista os extras no menu, e o nginx protege tudo com o logi
 | 2 | Atualização | Depende da gravação definitiva (partições `boot` e `rootfs`) e da chave do projeto (fase 6) |
 | 3 | Identidade USB e EDID | O kvmd já aceita fabricante, produto, VID, PID e série em `override.yaml`; falta a página |
 | 4 | Chaves de privacidade da saída HDMI e do console serial | Arquivos que o `lt86102d` e o `kvmd-otg` já leem |
-| 5 | VPNs: Tailscale, ZeroTier, NetBird, Cloudflare Tunnel | Do fonte oficial de cada projeto; o Buildroot já tem pacote de alguns |
+| 5 | VPNs: Tailscale, ZeroTier, NetBird, Cloudflare Tunnel | Fica para depois (decisão do usuário, 2026-12-07) |
 | 6 | ATX pela placa da GL.iNet | Plugin do kvmd ([teste/atx](../teste/atx/README.md)); precisa da placa |
 
 ## Andamento
@@ -45,3 +45,5 @@ nginx. A web do PiKVM lista os extras no menu, e o nginx protege tudo com o logi
 - Serviço em Python, como o kvmd.
 - Páginas no visual do PiKVM, dentro do menu dele; o quadro vem antes do código.
 - O STUN do Google no Janus fica, como no PiKVM.
+- nginx: a versão estável do nginx.org (hoje 1.30.8), não a mainline.
+- VPNs ficam para depois.

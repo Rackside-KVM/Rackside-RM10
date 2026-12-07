@@ -156,3 +156,7 @@ scripts/sistema.sh oem/
 ```
 
 O Buildroot, os downloads e a saída ficam no volume `rs-br` do podman; as imagens em `/b/out/images`.
+
+**Reprodutível.** Duas montagens do zero do mesmo commit (`d4d976c`, 2026-12-07), na mesma pasta de saída,
+deram `rootfs.squashfs` e `boot-dev.img` idênticos byte a byte. A primeira prova (`360765a`) só diferiu
+no `python-yarl` e no `python-propcache`, corrigidos em `patches/` ([README](../patches/README.md)).
