@@ -1,0 +1,7 @@
+config BR2_PACKAGE_AIC8800
+	bool "aic8800"
+	depends on BR2_LINUX_KERNEL
+	help
+	  AICSemi AIC8800 SDIO Wi-Fi and Bluetooth driver, public source
+	  (radxa-pkg/aic8800). The chip firmware is not part of it: it comes
+	  from the OEM layer into /lib/firmware/aic8800D80.

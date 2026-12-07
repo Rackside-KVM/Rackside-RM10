@@ -116,6 +116,10 @@ make -C <saída do kernel> M=<pasta do driver> CONFIG_PLATFORM_ROCKCHIP2=y CONFI
     CONFIG_AIC_WLAN_SUPPORT=m CONFIG_AIC8800_WLAN_SUPPORT=m CONFIG_AIC8800_BTLPM_SUPPORT=m modules
 ```
 
+Os caminhos do patch partem da raiz do repositório de origem, como o Buildroot aplica
+(`BR2_GLOBAL_PATCH_DIR` aponta para `patches/`). O pacote (`br2-external/package/aic8800`) compila com
+`CONFIG_AIC_FW_PATH="/lib/firmware/aic8800D80"`.
+
 `0001-linux-sem-android.patch` tira o `ANDROID_PLATFORM`, que escolhe a API do cfg80211 do Android e
 não compila num kernel Linux comum (a GL.iNet fez o mesmo). A única outra mudança da cópia da GL.iNet,
 ler o MAC de um arquivo criado pelo `gl-hw-info`, não entra: o MAC vem de

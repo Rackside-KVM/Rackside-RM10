@@ -1,0 +1,11 @@
+[Unit]
+Description=SSH host keys on the userdata partition
+Before=sshd.service
+RequiresMountsFor=/userdata
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rm10/ssh-keys
+
+[Install]
+WantedBy=sshd.service

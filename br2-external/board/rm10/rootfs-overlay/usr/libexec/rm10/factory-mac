@@ -1,0 +1,19 @@
+#!/bin/sh
+# Writes systemd .link files that give eth0 the factory base MAC and wlan0 base + 1, as the vendor
+# system did. The base MAC is at offset 0x0a of the factory partition. Runs before udev.
+set -eu
+hex=$(dd if=/dev/mmcblk0p9 bs=1 skip=10 count=6 2>/dev/null | od -An -tx1 | tr -d ' \n')
+[ ${#hex} -eq 12 ] || { echo "factory MAC not found" >&2; exit 1; }
+mac() { printf '%012x' $((0x$hex + $1)) | sed 's/../&:/g; s/:$//'; }
+mkdir -p /run/systemd/network
+for pair in "eth0 0" "wlan0 1"; do
+	set -- $pair
+	cat > /run/systemd/network/10-$1.link <<LINK
+[Match]
+OriginalName=$1
+
+[Link]
+Name=$1
+MACAddress=$(mac $2)
+LINK
+done

@@ -1,0 +1,9 @@
+enable factory-mac.service
+enable ssh-keys.service
+enable sshd.service
+enable lt86102d.service
+enable wpa_supplicant@.service wlan0
+disable wpa_supplicant.service
+enable systemd-networkd.service
+enable systemd-resolved.service
+enable systemd-timesyncd.service

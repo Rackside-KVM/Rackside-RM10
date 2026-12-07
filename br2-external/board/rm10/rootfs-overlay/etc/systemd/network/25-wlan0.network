@@ -1,0 +1,10 @@
+[Match]
+Name=wlan0
+
+[Network]
+DHCP=yes
+
+[DHCPv4]
+# Identify by MAC, like the vendor system, so the router keeps giving the same address.
+ClientIdentifier=mac
+RouteMetric=600

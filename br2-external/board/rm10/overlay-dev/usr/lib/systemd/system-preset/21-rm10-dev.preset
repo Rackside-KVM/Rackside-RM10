@@ -1,0 +1,2 @@
+enable dev-deadman.service
+enable dev-usb-console.service

@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LT86102D
+	bool "lt86102d"
+	help
+	  Controller for the Lontium LT86102SXE HDMI splitter of the RM10
+	  (src/lt86102d in this repository).

@@ -1,0 +1,50 @@
+/dts-v1/;
+/ {
+	description = "RM10 development boot";
+	#address-cells = <1>;
+	images {
+		fdt {
+			data = /incbin/("rv1126bp-gl-rm10.dtb");
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			load = <0xffffff00>;
+			hash { algo = "sha256"; };
+		};
+		kernel {
+			data = /incbin/("Image");
+			type = "kernel";
+			arch = "arm64";
+			os = "linux";
+			compression = "none";
+			entry = <0xffffff01>;
+			load = <0xffffff01>;
+			hash { algo = "sha256"; };
+		};
+		ramdisk {
+			data = /incbin/("initramfs.cpio");
+			type = "ramdisk";
+			arch = "arm64";
+			os = "linux";
+			compression = "none";
+			load = <0xffffff02>;
+			hash { algo = "sha256"; };
+		};
+		resource {
+			data = /incbin/("resource.img");
+			type = "multi";
+			arch = "arm64";
+			compression = "none";
+			hash { algo = "sha256"; };
+		};
+	};
+	configurations {
+		default = "conf";
+		conf {
+			fdt = "fdt";
+			kernel = "kernel";
+			ramdisk = "ramdisk";
+			multi = "resource";
+		};
+	};
+};

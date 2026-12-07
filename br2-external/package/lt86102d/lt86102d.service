@@ -1,0 +1,10 @@
+[Unit]
+Description=HDMI splitter controller (LT86102SXE)
+
+[Service]
+ExecStart=/usr/sbin/lt86102d
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

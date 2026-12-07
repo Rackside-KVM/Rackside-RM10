@@ -1,0 +1,3 @@
+source "$BR2_EXTERNAL_RM10_PATH/package/aic8800/Config.in"
+source "$BR2_EXTERNAL_RM10_PATH/package/initramfs-init/Config.in"
+source "$BR2_EXTERNAL_RM10_PATH/package/lt86102d/Config.in"

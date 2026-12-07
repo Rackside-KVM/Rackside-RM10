@@ -1,0 +1,11 @@
+[Unit]
+Description=Network MAC addresses from the factory partition
+DefaultDependencies=no
+Before=systemd-udevd.service systemd-udev-trigger.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rm10/factory-mac
+
+[Install]
+WantedBy=sysinit.target

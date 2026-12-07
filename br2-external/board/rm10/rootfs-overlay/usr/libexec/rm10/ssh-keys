@@ -1,0 +1,8 @@
+#!/bin/sh
+# Creates the SSH host keys on the userdata partition on first boot.
+set -eu
+d=/userdata/system/ssh
+mkdir -p "$d"
+chmod 700 "$d"
+[ -f "$d/ssh_host_ed25519_key" ] || ssh-keygen -q -t ed25519 -N '' -f "$d/ssh_host_ed25519_key"
+[ -f "$d/ssh_host_rsa_key" ] || ssh-keygen -q -t rsa -b 3072 -N '' -f "$d/ssh_host_rsa_key"
