@@ -42,7 +42,7 @@ não ligou `CONFIG_ROCKCHIP_MPP_SERVICE`. O nosso kernel liga, e funciona no apa
 ## Primeiro kernel próprio no aparelho (2026-12-06)
 
 Kernel `develop-6.1` da Rockchip em `77168c8d5` (Linux 6.1.172) com os patches de
-[`patches/kernel`](../patches/kernel) e o fragmento [`rackside.config`](../patches/kernel/rackside.config).
+[`patches/kernel`](../patches/kernel) e o fragmento [`rm10.config`](../patches/kernel/rm10.config).
 Os arquivos do teste estão em [`teste/kernel-proprio`](../teste/kernel-proprio).
 
 | Patch | Origem | O que faz |
@@ -110,7 +110,7 @@ comparação usa os nomes de função: `/proc/kallsyms` do aparelho contra o `Sy
 função mapeada para a opção de configuração que a compila.
 
 - **Configuração.** O kernel do aparelho liga bem mais que o `defconfig` publicado: zram, firewall IPv6,
-  `ipset`, filas de rede (`tc`), adaptadores serial USB, modem USB, áudio USB. O `rackside.config` liga
+  `ipset`, filas de rede (`tc`), adaptadores serial USB, modem USB, áudio USB. O `rm10.config` liga
   esses grupos, porque o sistema usa (zram no boot, `ip6tables`, VPNs) ou porque servem ao KVM (console
   serial de servidores, modem). Ficam de fora os drivers de placas de som de estúdio, o caminho de vídeo
   das câmeras (`DVBM`, ISP), LEDs (o RM10 não tem LED; o serviço de LED da GL.iNet só roda no RM1) e o

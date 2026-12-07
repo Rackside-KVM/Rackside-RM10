@@ -32,7 +32,7 @@ independentes, os dois desligados por padrão:
 2. **O terminal de login.** O serviço `kvmd-otg-getty@ttyGS0` põe um `getty` na porta, pedindo usuário e
    senha. O `root` só entra por ali se `ttyGS0` estiver em `/etc/securetty`.
 
-O kernel tem suporte à função (`CONFIG_USB_CONFIGFS_ACM=y` em `patches/kernel/rackside.config`), mas
+O kernel tem suporte à função (`CONFIG_USB_CONFIGFS_ACM=y` em `patches/kernel/rm10.config`), mas
 nada a cria sem o passo 1. A imagem não traz nenhum dos dois passos ligados, e a atualização não os liga.
 
 ## Fase 1

@@ -7,7 +7,7 @@ A base do sistema montada do fonte com o Buildroot, sem a imagem da GL.iNet por 
 | Parte | Origem |
 | :--- | :--- |
 | Buildroot | 2026.02.3 (LTS), compilador e glibc montados do fonte |
-| Kernel | `rockchip-linux/kernel` `develop-6.1` com `patches/kernel` e `rackside.config` |
+| Kernel | `rockchip-linux/kernel` `develop-6.1` com `patches/kernel` e `rm10.config` |
 | Inicialização | systemd |
 | Rede | `systemd-networkd` (cabo e Wi-Fi por DHCP), `systemd-resolved`, `wpa_supplicant` |
 | Wi-Fi | driver público (`patches/aic8800`), firmware da camada OEM em `/lib/firmware/aic8800D80` |

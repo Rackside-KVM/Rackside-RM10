@@ -1,11 +1,11 @@
 #!/bin/bash
 # Kernel test build. Runs in debian:trixie-slim arm64 with: /k/src = rockchip-linux/kernel develop-6.1 77168c8d5
 # with patches/kernel/0*.patch applied, /k/pub/aic8800 = the public AIC8800 SDIO driver with patches/aic8800/0001-linux-sem-android.patch, /k/glm/gl-hw-info = the vendor gl-hw-info source (see README),
-# /t = this folder plus rackside.config and resource-gl.img (the resource image of the vendor boot partition).
+# /t = this folder plus rm10.config and resource-gl.img (the resource image of the vendor boot partition).
 set -e
 cd /k/src
 make -s O=/k/out ARCH=arm64 rv1126bp_gl_rm10_defconfig
-scripts/kconfig/merge_config.sh -m -O /k/out /k/out/.config /t/rackside.config >/dev/null
+scripts/kconfig/merge_config.sh -m -O /k/out /k/out/.config /t/rm10.config >/dev/null
 make -s O=/k/out ARCH=arm64 olddefconfig
 grep -E "^CONFIG_(ROCKCHIP_MPP_SERVICE|ROCKCHIP_MPP_RKVENC2|HWSPINLOCK|HWSPINLOCK_ROCKCHIP)=" /k/out/.config
 make O=/k/out ARCH=arm64 -j$(nproc) Image modules rockchip/rv1126bp-gl-rm10.dtb > /k/out/build.log 2>&1 || { grep -E "error" /k/out/build.log | head; exit 1; }
