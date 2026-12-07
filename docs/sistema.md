@@ -123,9 +123,17 @@ do kvmd (o preset desliga os que não usamos).
 com a mesma regra única do PiKVM (`/etc/sudoers.d/kvmd`). O exFAT não tem dono de arquivo: `uid=kvmd` no
 `fstab` entrega a partição ao kvmd. O `kvmd-otg` precisa de dois patches do kernel do PiKVM (`0006` e
 `0007`, [kernel.md](kernel.md)). Teste no aparelho: imagem enviada pela API, ligada como CD, e o Mac
-montou e leu o arquivo. **Limite no macOS:** o Mac lê o tipo da unidade (CD ou pendrive) e a troca de
-imagem só quando a USB conecta; trocar a imagem com o KVM já ligado não aparece no Mac até reconectar
-a USB (no teste, desligar e religar o gadget resolveu). Rastreio #32.
+montou e leu o arquivo.
+
+**macOS e troca de imagem** (rastreio #32, medido em 2026-12-07 com um kernel de teste que registrava cada
+comando SCSI). O gadget está certo: o Mac pergunta pela mídia a cada segundo (`TEST UNIT READY`) e vê na
+hora cada imagem posta e tirada (`UNIT ATTENTION`, mídia trocada). Ele trava a mídia, lê o disco, e quem
+recusa é o próprio Mac: o `diskarbitrationd` sonda o sistema de arquivos com sucesso, um cliente de
+aprovação nega a montagem (`0xF8DA0008`, não permitido) e pede a ejeção, que chega ao gadget como
+`START STOP UNIT` com ejetar. Aconteceu com CD e com pendrive, com a tela do Mac bloqueada; falta repetir
+com a tela desbloqueada. O tipo da unidade (CD ou pendrive) o Mac só lê quando a USB conecta: trocar de
+CD para pendrive exige reconectar o gadget inteiro (teclado e mouse somem por uns segundos). Recusar a
+trava da mídia no gadget foi testado e piora: o Mac passa a ignorar o CD.
 
 **Privacidade da saída HDMI.** Os modos da GL.iNet, no arquivo `/userdata/system/kvmd/privacy` (criado
 com `0` pelo `kvmd-state`, dono `kvmd`): `0` saída de passagem sempre ligada, `2` sempre desligada, `3`
