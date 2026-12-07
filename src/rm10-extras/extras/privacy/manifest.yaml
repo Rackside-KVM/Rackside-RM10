@@ -1,0 +1,6 @@
+name: Privacy
+description: HDMI output and serial console
+icon: privacy/icon.svg
+path: privacy
+daemon: rm10-extras
+place: 16

@@ -128,7 +128,7 @@ com `0` pelo `kvmd-state`, dono `kvmd`): `0` saída de passagem sempre ligada, `
 desligada enquanto alguém assiste. Na GL.iNet o modo 3 dependia de um programa dela mandar `SIGUSR1` e
 `SIGUSR2` ao controlador do divisor; aqui o `lt86102d -w` olha o socket do `ustreamer`, que o kvmd só
 roda com alguém na web, e o kvmd não precisa sinalizar um processo de root. Testado no aparelho: a saída
-desliga com o vídeo rodando e volta quando ele para. A chave na web entra com a página de extras (fase 4).
+desliga com o vídeo rodando e volta quando ele para. A chave na web está na página de extras Privacy (fase 4, `src/rm10-extras`).
 
 **Wi-Fi e atraso.** O driver AIC8800 vem com o registro de depuração ligado (`aicwf_dbg_level` 1039), e
 cada linha ia para o console serial a 1,5 Mbps dentro da recepção do Wi-Fi: milhares por minuto com o vídeo

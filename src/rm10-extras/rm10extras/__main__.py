@@ -7,7 +7,8 @@ import socket
 
 from aiohttp import web
 
-from . import network
+from . import network, ports
+from .errors import BadRequest, HelperError
 from .wpa import WpaError
 
 SOCKET = "/run/rm10-extras/extras.sock"
@@ -25,11 +26,11 @@ async def guard(request: web.Request, handler):  # type: ignore[no-untyped-def]
             return _error(403, "Cross-site request refused")
     try:
         return await handler(request)
-    except network.BadRequest as ex:
+    except BadRequest as ex:
         return _error(400, str(ex))
     except WpaError as ex:
         return _error(502, str(ex))
-    except network.HelperError as ex:
+    except HelperError as ex:
         return _error(500, str(ex))
 
 
@@ -40,6 +41,7 @@ def _error(status: int, text: str) -> web.Response:
 async def _serve() -> None:
     app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
     network.setup(app)
+    ports.setup(app)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     if os.environ.get("LISTEN_FDS") == "1":

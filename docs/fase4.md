@@ -36,6 +36,8 @@ nginx. A web do PiKVM lista os extras no menu, e o nginx protege tudo com o logi
 - **Wi-Fi e rede**: o serviço, a página e o Wi-Fi (buscar, entrar, esquecer, ordem, volta sozinho se a rede
   nova não conectar) estão em [src/rm10-extras](../src/rm10-extras/README.md); quadro no artefato
   "Extras: Wi-Fi e rede". Cabo com IP fixo e nome do aparelho pelo ajudante de root `net-apply`.
+- **Privacidade e portas**: a chave da saída HDMI está pronta e testada. A do console serial espera a
+  decisão de qual conta entra pela serial.
 
 ## Decisões
 

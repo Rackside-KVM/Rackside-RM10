@@ -1,0 +1,8 @@
+.net-text { margin: 0 0 10px; font-size: 13px; line-height: 1.45; color: #bfc4cb; }
+.pv-modes { border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pv-hide { position: absolute; left: -9999px; }
+.pv-mode { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 6px; background: var(--cs-page-default-bg); cursor: pointer; }
+.pv-mode.on { background: #3d5268; }
+.pv-mode input { margin: 2px 0 0; }
+.pv-mode > span > span { display: block; }
+.pv-now { margin-top: 8px; }

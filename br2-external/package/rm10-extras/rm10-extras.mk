@@ -24,9 +24,9 @@ define RM10_EXTRAS_INSTALL_TARGET_CMDS
 	cp -r $(@D)/rm10extras $(TARGET_DIR)/usr/lib/rm10-extras/
 	find $(TARGET_DIR)/usr/lib/rm10-extras -name __pycache__ -prune -exec rm -rf {} +
 	mkdir -p $(TARGET_DIR)/usr/share/kvmd/extras $(TARGET_DIR)/usr/share/kvmd/web
-	cp -r $(@D)/extras/network $(TARGET_DIR)/usr/share/kvmd/extras/
-	cp -r $(@D)/web/network $(TARGET_DIR)/usr/share/kvmd/web/
-	$(INSTALL) -D -m 0755 $(@D)/helpers/net-apply $(TARGET_DIR)/usr/libexec/rm10-extras/net-apply
+	cp -r $(@D)/extras/. $(TARGET_DIR)/usr/share/kvmd/extras/
+	cp -r $(@D)/web/. $(TARGET_DIR)/usr/share/kvmd/web/
+	$(INSTALL) -D -m 0755 -t $(TARGET_DIR)/usr/libexec/rm10-extras $(@D)/helpers/net-apply $(@D)/helpers/port-apply
 	$(INSTALL) -D -m 0440 $(RM10_EXTRAS_PKGDIR)/sudoers $(TARGET_DIR)/etc/sudoers.d/rm10-extras
 endef
 

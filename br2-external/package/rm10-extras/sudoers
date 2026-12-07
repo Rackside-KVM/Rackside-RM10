@@ -1,2 +1,3 @@
-# The network page's root helper; it checks every argument itself.
+# The extras pages' root helpers; each checks every argument itself.
 rm10-extras ALL=(root) NOPASSWD: /usr/libexec/rm10-extras/net-apply
+rm10-extras ALL=(root) NOPASSWD: /usr/libexec/rm10-extras/port-apply

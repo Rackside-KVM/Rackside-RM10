@@ -1,0 +1,45 @@
+#!/usr/bin/python3 -I
+"""Root helper of the privacy and ports page, run through sudo (/etc/sudoers.d/rm10-extras). Checks
+every value itself.
+
+  port-apply privacy 0|2|3     HDMI loop-out: 0 always on, 2 always off, 3 off while someone watches
+"""
+
+import os
+import sys
+
+PRIVACY = "/userdata/system/kvmd/privacy"  # Read by lt86102d every 500 ms; kvmd-state makes it
+
+
+class Refused(Exception):
+    pass
+
+
+def privacy(args: list[str]) -> None:
+    if args not in (["0"], ["2"], ["3"]):
+        raise Refused("The mode must be 0, 2 or 3")
+    tmp = PRIVACY + ".new"
+    with open(tmp, "w") as file:
+        file.write(args[0] + "\n")
+        file.flush()
+        os.fsync(file.fileno())
+    st = os.stat(PRIVACY)
+    os.chown(tmp, st.st_uid, st.st_gid)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, PRIVACY)
+
+
+def main() -> None:
+    (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
+    try:
+        if cmd == "privacy":
+            privacy(args)
+        else:
+            raise Refused("usage: port-apply privacy 0|2|3")
+    except Refused as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

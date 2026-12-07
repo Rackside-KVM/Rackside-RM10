@@ -11,15 +11,12 @@ import socket
 
 from aiohttp import web
 
+from .errors import BadRequest, run_helper
 from .wpa import Wpa, WpaError, wpa_psk
 
 CONNECT_TIMEOUT = 30.0
 HELPER = "/usr/libexec/rm10-extras/net-apply"
 SETTINGS = "/userdata/system/network"
-
-
-class BadRequest(Exception):
-    pass
 
 
 class Network:
@@ -187,20 +184,7 @@ def _public(net: dict) -> dict:
 
 
 async def _helper(*args: str) -> None:
-    proc = await asyncio.create_subprocess_exec(
-        "sudo", "-n", HELPER, *args,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-    )
-    (_, err) = await proc.communicate()
-    text = err.decode("utf-8", "replace").strip().splitlines()
-    if proc.returncode == 2:
-        raise BadRequest(text[-1] if text else "Refused")
-    if proc.returncode != 0:
-        raise HelperError(text[-1] if text else f"The helper failed ({proc.returncode})")
-
-
-class HelperError(Exception):
-    pass
+    await run_helper(HELPER, *args)
 
 
 def _cable_settings() -> dict:
@@ -269,23 +253,23 @@ def setup(app: web.Application) -> None:
 
     @routes.post(f"{base}/wifi/connect")
     async def post_connect(request: web.Request) -> web.Response:
-        body = await _body(request)
+        body = await body_of(request)
         net.start_connect(
-            ssid=_str(body, "ssid"),
-            password=_str(body, "password", ""),
+            ssid=str_of(body, "ssid"),
+            password=str_of(body, "password", ""),
             hidden=bool(body.get("hidden", False)),
         )
         return web.json_response({"job": net.job}, status=202)
 
     @routes.post(f"{base}/wifi/forget")
     async def post_forget(request: web.Request) -> web.Response:
-        body = await _body(request)
+        body = await body_of(request)
         await net.forget(_int(body.get("id")))
         return web.json_response({})
 
     @routes.post(f"{base}/wifi/order")
     async def post_order(request: web.Request) -> web.Response:
-        body = await _body(request)
+        body = await body_of(request)
         ids = body.get("ids")
         if not isinstance(ids, list):
             raise BadRequest("ids must be a list")
@@ -294,12 +278,12 @@ def setup(app: web.Application) -> None:
 
     @routes.post(f"{base}/cable")
     async def post_cable(request: web.Request) -> web.Response:
-        body = await _body(request)
+        body = await body_of(request)
         await net.cable(
-            mode=_str(body, "mode"),
-            address=_str(body, "address", ""),
-            gateway=_str(body, "gateway", ""),
-            dns=_str(body, "dns", ""),
+            mode=str_of(body, "mode"),
+            address=str_of(body, "address", ""),
+            gateway=str_of(body, "gateway", ""),
+            dns=str_of(body, "dns", ""),
         )
         return web.json_response({})
 
@@ -310,14 +294,14 @@ def setup(app: web.Application) -> None:
 
     @routes.post(f"{base}/hostname")
     async def post_hostname(request: web.Request) -> web.Response:
-        body = await _body(request)
-        await net.hostname(_str(body, "name"))
+        body = await body_of(request)
+        await net.hostname(str_of(body, "name"))
         return web.json_response({})
 
     app.add_routes(routes)
 
 
-async def _body(request: web.Request) -> dict:
+async def body_of(request: web.Request) -> dict:
     try:
         body = await request.json()
     except ValueError as ex:
@@ -327,7 +311,7 @@ async def _body(request: web.Request) -> dict:
     return body
 
 
-def _str(body: dict, key: str, default: (str | None) = None) -> str:
+def str_of(body: dict, key: str, default: (str | None) = None) -> str:
     value = body.get(key, default)
     if not isinstance(value, str):
         raise BadRequest(f"{key} must be text")
@@ -338,6 +322,3 @@ def _int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise BadRequest("Expected a number")
     return value
-
-
-__all__ = ["BadRequest", "HelperError", "WpaError", "setup"]

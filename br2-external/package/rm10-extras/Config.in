@@ -6,4 +6,4 @@ config BR2_PACKAGE_RM10_EXTRAS
 	select BR2_PACKAGE_IPROUTE2
 	help
 	  Pages the PiKVM web does not have, for the RM10 (src/rm10-extras
-	  in this repository): network for now.
+	  in this repository): network, privacy and ports.

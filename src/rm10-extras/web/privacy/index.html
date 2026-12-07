@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Privacy and ports</title>
+	<link rel="icon" type="image/png" sizes="32x32" href="../share/favicon-32x32.png">
+	<link rel="stylesheet" href="../share/css/vars.css">
+	<link rel="stylesheet" href="../share/css/main.css">
+	<link rel="stylesheet" href="../share/css/start.css">
+	<link rel="stylesheet" href="../network/network.css">
+	<link rel="stylesheet" href="privacy.css">
+	<link rel="stylesheet" href="../share/css/user.css">
+	<script type="module" src="main.js"></script>
+</head>
+<body>
+	<div class="start-box">
+		<div class="start net">
+			<a class="net-index" href="../">&nbsp;&nbsp;&larr;&nbsp;&nbsp; [ PiKVM Index ]</a>
+			<hr>
+			<h1>Privacy and ports</h1>
+			<div class="net-error" id="error" role="alert" hidden></div>
+
+			<h2>HDMI output</h2>
+			<p class="net-text">The HDMI OUT port repeats the controlled computer's screen to a local monitor. Close it so people near the rack do not see what you do remotely.</p>
+			<fieldset class="pv-modes" id="modes">
+				<legend class="pv-hide">HDMI output</legend>
+				<label class="pv-mode"><input type="radio" name="privacy" value="0"><span><span class="net-strong">Always on</span><span class="net-small">The local monitor always shows the screen.</span></span></label>
+				<label class="pv-mode"><input type="radio" name="privacy" value="3"><span><span class="net-strong">Off while someone is watching</span><span class="net-small">Closes while the web shows the video, opens again when nobody watches.</span></span></label>
+				<label class="pv-mode"><input type="radio" name="privacy" value="2"><span><span class="net-strong">Always off</span><span class="net-small">The local monitor never shows the screen.</span></span></label>
+			</fieldset>
+			<div class="net-small pv-now" id="hdmi-now" role="status"></div>
+		</div>
+	</div>
+</body>
+</html>

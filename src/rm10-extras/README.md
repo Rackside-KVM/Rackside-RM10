@@ -9,6 +9,7 @@ order in [docs/fase4.md](../../docs/fase4.md).
 | `rm10extras/` | `/usr/lib/rm10-extras` |
 | `extras/<page>/` | `/usr/share/kvmd/extras/<page>`: the menu entry (`manifest.yaml`) and the nginx locations |
 | `web/<page>/` | `/usr/share/kvmd/web/<page>`: the page, on PiKVM's own stylesheets |
+| `helpers/` | `/usr/libexec/rm10-extras`: root helpers, one sudo rule each |
 | `test/` | run on the build machine by the Buildroot package |
 
 The service runs as `rm10-extras`. systemd makes its socket (`rm10-extras.socket`,
@@ -32,3 +33,10 @@ each.
 Tested on the device (2026-12-07): state, scan, a hidden network that does not exist and a wrong password
 (both went back to the saved network with the saved file unchanged). Not yet tested: joining a second real
 network.
+
+## Privacy and ports
+
+- **HDMI output**: the loop-out mode (always on, off while someone watches, always off) in
+  `/userdata/system/kvmd/privacy`, through `helpers/port-apply`; `lt86102d` applies it within 500 ms. The page
+  shows whether the local monitor has the picture now. Tested on the device (2026-12-07).
+- **Serial console**: on the canvas; waits for the choice of which account logs in over serial.
