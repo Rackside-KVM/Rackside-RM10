@@ -110,14 +110,31 @@ função mapeada para a opção de configuração que a compila.
   serial de servidores, modem). Ficam de fora os drivers de placas de som de estúdio, o caminho de vídeo
   das câmeras (`DVBM`, ISP), LEDs (o RM10 não tem LED; o serviço de LED da GL.iNet só roda no RM1) e o
   motor de criptografia (sem nó no device tree do RM10).
-- **Driver do chip HDMI.** O do aparelho é mais novo que o publicado: tem `lt6911c_set_nocable`,
-  `lt6911c_rcv_supported_res` e `lt6911c_set_ctrl`, que o fonte da GL.iNet não tem. A Rockchip mantém um
-  driver próprio e aberto para o mesmo chip (`drivers/media/i2c/lt6911c.c`, compatível
-  `lontium,lt6911c`); o nosso kernel ainda usa a reescrita da GL.iNet (`lontium, lt6911`). Nenhum dos
-  dois mexe no chip ao iniciar ou parar o vídeo.
+- **Driver do chip HDMI.** O do aparelho é o publicado pela GL.iNet com duas funções a mais
+  (`lt6911c_set_nocable` e `plugin_detect_irq_handler`, tratamento de cabo desligado). A reescrita da
+  GL.iNet (`lt6911uxc.c`) deriva do driver aberto da Rockchip para o mesmo chip
+  (`drivers/media/i2c/lt6911c.c`, compatível `lontium,lt6911c`). Nenhum dos dois mexe no chip ao iniciar
+  ou parar o vídeo.
 - **`/dev/crypto`.** O `defconfig` da GL.iNet liga o `cryptodev`, que cria `/dev/crypto` com permissão
   para qualquer usuário, no kernel original e no nosso. Fica para revisão de segurança.
 
 Com a configuração completa, no aparelho: zram ativo, `ip6tables` e `tc` funcionando, nenhum dispositivo
 esperando dependência, e vídeo 1080p a 60 quadros em três sessões seguidas, primeiro quadro em até 0,3 s
 e `ustreamer` com 8% de um núcleo (36% no kernel da GL.iNet, na mesma resolução).
+
+## Driver do chip HDMI: o da Rockchip não substitui o da GL.iNet (2026-12-06)
+
+| | Rockchip (`lt6911c.c`) | GL.iNet (`lt6911uxc.c`) |
+| :--- | :--- | :--- |
+| Resolução máxima | 1920x1080 (lista fixa de modos) | 3840x2160 |
+| Alimentações do chip (`avdd`, `dvdd`) | não liga | liga |
+| Consulta de resolução (`query_dv_timings`) e aviso de troca | tem | não tem |
+| `name`, `version` e `reset` no sysfs (usados pelos scripts de HDMI) | não tem | tem |
+
+Os dois leem os mesmos registradores do chip. O da Rockchip não serve ao RM10 sem trazer 4K e as
+alimentações, que é o que a reescrita da GL.iNet já faz; ela fica.
+
+A consulta de resolução no driver do chip ajudaria pouco: o driver de captura (`rkcif`) não a repassa
+pelo `/dev/video0`, então o `ustreamer` continua falando com o subdispositivo do chip (`--subdev`). O que
+ela traria é o "sem sinal": hoje o chip mantém o último modo quando o cabo sai. Fica como melhoria
+possível, um patch pequeno sobre o da GL.iNet (`query_dv_timings` respondendo `-ENOLINK` sem sinal).
