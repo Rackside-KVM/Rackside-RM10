@@ -71,6 +71,7 @@ quer a nuvem do fabricante usa o firmware oficial.
 | :--- | :--- |
 | `gl-pion` | Motor local de vídeo WebRTC e HID usado pela web (`/pion/ws`); fechado, sob observação |
 | `gl_kvm_gui` | Telinha; fechado, a ser substituído numa fase posterior |
+| `lt86102sxe_setup` | Controla o divisor HDMI (EDID e ajuste do sinal para a captura e a saída HDMI); fechado, sem código aberto para o chip. Escolhe 1080p na primeira decisão depois de iniciar quando há monitor 4K na saída HDMI (rastreio #28) |
 | `glweb` | Web; fechada, a ser substituída numa fase posterior |
 | `kvmd`, `janus`, `ustreamer`, `nginx` | Núcleo do KVM |
 | `repeater`, `glmwan` | Rede local (repetidor Wi-Fi, múltiplas WANs) |
