@@ -6,19 +6,19 @@ The goal is a system built entirely from source, on top of the original PiKVM, w
 program left in it. The path there is in [docs/roteiro.md](docs/roteiro.md). Detailed engineering notes
 in `docs/` are written in Portuguese; this file is the English overview.
 
-> **Status: work in progress, not for production.** Phase 1 (the official firmware without the cloud)
-> is flashed and running on a development unit. Our own kernel, Wi-Fi driver, HDMI splitter controller
-> and video encoder work on that unit but are not yet part of an image.
+> **Status: work in progress, not for production.** Phase 1 (the official firmware without the cloud,
+> plus our open HDMI splitter controller) is flashed and running on a development unit. Our own kernel,
+> Wi-Fi driver and video encoder work on that unit but are not yet part of an image.
 
 ## What works today
 
 | Area | What we have | State |
 | :--- | :--- | :--- |
-| Cloud removal | Transition image: the official firmware with every cloud agent, remote terminal and factory test removed | Flashed on a device, web and KVM working |
+| Cloud removal | Transition image: the official firmware with every cloud agent, remote terminal and factory test removed | Flashed on a device, web, Wi-Fi and 4K capture working |
 | Reproducible build | `build.sh` turns the vendor's image into ours; same input, same sha256 | Done |
 | Kernel | Our own kernel from Rockchip's public source, not the vendor fork | Boots and runs the device (test boot) |
 | HDMI capture chip | Rockchip's open LT6911C driver with our fixes, up to 4K30 | Tested on the device |
-| HDMI splitter | `lt86102d`, our open controller for the LT86102SXE, replacing the vendor's closed one | Tested on the device; fixes the 1080p bug |
+| HDMI splitter | `lt86102d`, our open controller for the LT86102SXE, replacing the vendor's closed one | In the phase 1 image; fixes the 1080p bug |
 | Wi-Fi | The chip maker's public AIC8800 driver, MAC read from the factory partition | Tested on the device |
 | Video encoding | PiKVM's `ustreamer` with an H.264 encoder on Rockchip's open MPP library | 4K30 at 20 Mbps with 11% CPU |
 | Browser video | PiKVM's Janus plugin with the patched `ustreamer` | Tested in the browser |
@@ -46,6 +46,8 @@ reason in [docs/removidos.md](docs/removidos.md) and exact paths in [config/remo
 - **Code execution from the writable area:** `S99custom`, which ran any script in
   `/etc/kvmd/user/scripts/` as root at every boot, and a bench-test autorun.
 - **Connectivity checks:** connman no longer contacts an external server to test the connection.
+
+Replaced: the closed HDMI splitter program `lt86102sxe_setup` by our open `lt86102d` (below).
 
 Kept, because the user turns them on by choice or they are part of PiKVM: Tailscale, NetBird, ZeroTier,
 Cloudflare Tunnel, the KVM core (`kvmd`, `janus`, `ustreamer`, `nginx`) and local networking. The
@@ -82,8 +84,8 @@ documented the protocol ([teste/divisor-hdmi](teste/divisor-hdmi)) and wrote
 - Keeps the interface the KVM services use: privacy signals (`SIGUSR1`, `SIGUSR2`) and the `hdmi_out`
   status.
 
-It starts in 4K30 with no replugging. It still runs by hand on the development unit; wiring it into the
-boot is next.
+It starts in 4K30 with no replugging. The phase 1 image ships it as `/usr/sbin/lt86102d`, with the old
+name as a link so the init script, `kvmd` and `webrtc_client` keep finding it.
 
 ### Wi-Fi
 
@@ -122,7 +124,9 @@ downloads, and the project does not redistribute them.
 
 ## Building the transition image
 
-Needs `podman` or `docker`. The build runs in a Linux container pinned by digest.
+Needs `podman` or `docker`. The build runs in a Linux container pinned by digest. Our own programs are
+compiled in the arm64 variant of that container, so on an x86 machine the container runtime needs arm64
+emulation (`qemu-user-static`); on an ARM Mac it runs natively. The output is the same either way.
 
 ```sh
 curl -LO https://fw.gl-inet.com/kvm/rm10/release/glkvm-RM10-1.10.3-1122-1795347044.img
