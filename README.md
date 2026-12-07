@@ -7,8 +7,9 @@ program left in it. The path there is in [docs/roteiro.md](docs/roteiro.md). Det
 in `docs/` are written in Portuguese; this file is the English overview.
 
 > **Status: work in progress, not for production.** Phase 1 (the official firmware without the cloud,
-> plus our open HDMI splitter controller) is flashed and running on a development unit. Our own kernel,
-> Wi-Fi driver and video encoder work on that unit but are not yet part of an image.
+> plus our open HDMI splitter controller) is flashed and running on a development unit. Phases 2 and 3
+> (our own system built from source with Buildroot, running the original PiKVM) boot on that unit from a
+> test slot, with the vendor system kept intact; they are not yet installed permanently.
 
 ## What works today
 
@@ -23,6 +24,8 @@ in `docs/` are written in Portuguese; this file is the English overview.
 | Video encoding | PiKVM's `ustreamer` with an H.264 encoder on Rockchip's open MPP library | 4K30 at 20 Mbps with 11% CPU |
 | Browser video | PiKVM's Janus plugin with the patched `ustreamer` | Tested in the browser |
 | Original PiKVM | `pikvm/kvmd` running on the Comet with three small patches | Tested on the device |
+| Own system (phase 2) | Buildroot 2026.02 LTS with systemd, our kernel, Wi-Fi and splitter controller; no vendor program | Boots on the device (test slot), 65 MB of RAM in use |
+| PiKVM inside it (phase 3) | `kvmd`, `ustreamer` with MPP, Janus and nginx built from source; web, keyboard, mouse, virtual media and HDMI privacy | Tested on the device; ATX needs the vendor's add-on board |
 
 ### Hardware limits
 
@@ -118,8 +121,8 @@ library lookup fallback, no Raspberry Pi `vcgencmd`, and the extras page without
 | :--- | :--- |
 | 0 | Understand the device: image format, flashing and recovery (done) |
 | 1 | Transition image: official firmware without the cloud (done, on a device) |
-| 2 | Our own base system: Buildroot and our kernel, Wi-Fi, splitter controller |
-| 3 | The original PiKVM: `kvmd`, `ustreamer` with our encoder, Janus, nginx |
+| 2 | Our own base system: Buildroot and our kernel, Wi-Fi, splitter controller (boots on a device) |
+| 3 | The original PiKVM: `kvmd`, `ustreamer` with our encoder, Janus, nginx (runs on a device) |
 | 4 | Extras: Wi-Fi and network settings, updates, VPNs built from source |
 | 5 | Our own touchscreen app (C and LVGL) |
 | 6 | Release: signed updates, published source and build |
@@ -127,6 +130,17 @@ library lookup fallback, no Raspberry Pi `vcgencmd`, and the extras page without
 Some parts cannot be rewritten, such as the Wi-Fi chip firmware and Rockchip's video blobs. They form the
 OEM layer ([docs/oem.md](docs/oem.md)): the build extracts them from the vendor image each person
 downloads, and the project does not redistribute them.
+
+## Building our own system (phases 2 and 3)
+
+Needs `podman`. The OEM layer (Wi-Fi firmware) comes from the official image each person downloads:
+
+```sh
+./build.sh oem glkvm-RM10-1.10.3-1122-1795347044.img oem/
+scripts/sistema.sh oem/
+```
+
+Details, the test boot and what was measured on the device are in [docs/sistema.md](docs/sistema.md).
 
 ## Building the transition image
 
