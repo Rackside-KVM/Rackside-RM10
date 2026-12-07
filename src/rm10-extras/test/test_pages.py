@@ -43,6 +43,7 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(paths, {
             ("GET", "/api/extras/privacy/state"), ("POST", "/api/extras/privacy/hdmi"),
             ("POST", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/usb"),
+            ("POST", "/api/extras/privacy/edid"),
         })
         get = [f for (m, _, f) in app.routes if m == "GET"][0]
         answer = asyncio.run(get(None))
@@ -52,6 +53,8 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(data["serial"], {"on": False, "forced": False, "root_password": False})
         self.assertEqual(data["usb"]["manufacturer"], "PiKVM")
         self.assertFalse(data["usb"]["custom"])
+        self.assertEqual(data["edid"]["name"], "Lontium semi")
+        self.assertFalse(data["edid"]["custom"])
 
     def test_network_routes(self) -> None:
         app = _App()

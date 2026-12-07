@@ -46,6 +46,37 @@ int main(int argc, char **argv)
 		if (dtd_khz(out + 0x36) > 165000) { puts("preferred timing above 165 MHz"); fails++; }
 		if (sink_takes_4k30(out, 2)) { puts("1080p EDID still offers 4K30"); fails++; }
 	}
+	/* Identity: what the Identity page writes, and files lt86102d must refuse whole. */
+	struct edid_identity id;
+	if (parse_identity("vendor=ACM\nproduct=1a2b\nserial=4294967295\nname=Acme Display\n", &id)) {
+		puts("good identity refused"); fails++;
+	} else if (build_rx_edid(cap, true, out) || apply_identity(out, &id)) {
+		puts("identity not applied"); fails++;
+	} else {
+		static const uint8_t want[] = { 0x04, 0x6d, 0x2b, 0x1a, 0xff, 0xff, 0xff, 0xff };
+		int at = -1;
+		for (int i = 0x36; i <= 0x6c; i += 18)
+			if (!out[i] && !out[i + 1] && out[i + 3] == 0xfc) at = i;
+		if (memcmp(out + 8, want, 8)) { puts("identity codes wrong"); fails++; }
+		if (at < 0 || memcmp(out + at + 5, "Acme Display\n", 13)) { puts("monitor name wrong"); fails++; }
+		if (!block_sum_ok(out) || memcmp(out + 128, ref + 128, 128)) { puts("identity broke a block"); fails++; }
+	}
+	if (parse_identity("vendor=ABC\nproduct=0\nserial=0\nname=Thirteen char\n", &id) || strcmp(id.name, "Thirteen char")) {
+		puts("13-character name refused"); fails++;
+	} else if (build_rx_edid(cap, false, out) || apply_identity(out, &id) || !block_sum_ok(out)) {
+		puts("identity on the 1080p EDID failed"); fails++;
+	}
+	static const char *bad[] = {
+		"", "vendor=ACM\nproduct=1\nserial=1\n", "vendor=acm\nproduct=1\nserial=1\nname=x\n",
+		"vendor=AC\nproduct=1\nserial=1\nname=x\n", "vendor=ACM\nproduct=12345\nserial=1\nname=x\n",
+		"vendor=ACM\nproduct=zz\nserial=1\nname=x\n", "vendor=ACM\nproduct=-1\nserial=1\nname=x\n",
+		"vendor=ACM\nproduct=1\nserial=4294967296\nname=x\n", "vendor=ACM\nproduct=1\nserial=-1\nname=x\n",
+		"vendor=ACM\nproduct=1\nserial=1\nname=Fourteen chars\n", "vendor=ACM\nproduct=1\nserial=1\nname= x\n",
+		"vendor=ACM\nproduct=1\nserial=1\nname=a\tb\n", "vendor=ACM\nproduct=1\nserial=1\nname=x\nname=y\n",
+		"vendor=ACM\nproduct=1\nserial=1\nname=x\nother=1\n", "vendor=ACM\nproduct=1\nserial=1\nname\n",
+	};
+	for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++)
+		if (!parse_identity(bad[i], &id)) { printf("bad identity %zu accepted\n", i); fails++; }
 	printf("%s\n", fails ? "FAIL" : "PASS");
 	return fails != 0;
 }

@@ -50,4 +50,12 @@ controlled computer sees (kvmd's `otg` settings), through `helpers/port-apply us
 field, writes `/etc/kvmd/override.d/40-usb-identity.yaml` (kept in `/userdata/system/kvmd`, put back by
 `kvmd-state` at boot) and rebuilds the USB gadget; if kvmd does not start with it, the previous identity
 comes back by itself. Tested on the device with new names on the same IDs (2026-12-07): live gadget, after
-a reboot, and back to PiKVM's defaults. A custom EDID for the capture chip is separate work.
+a reboot, and back to PiKVM's defaults.
+
+## Screen identity (EDID)
+
+On the same page: the monitor name, maker code, product code and serial the controlled computer reads
+from the HDMI port, in place of the capture chip's ("Lontium semi", `LTM`). `port-apply edid` writes
+`/userdata/system/kvmd/edid-identity`; `lt86102d` (`-i`) checks it again, notices the change within a
+second and rewrites the EDID with a hot-plug pulse. Resolutions are not touched. Tested with a Mac as the
+controlled computer (2026-12-07): the new name live, after restarting `lt86102d`, and back to the chip's.

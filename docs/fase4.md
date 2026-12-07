@@ -38,7 +38,9 @@ nginx. A web do PiKVM lista os extras no menu, e o nginx protege tudo com o logi
   "Extras: Wi-Fi e rede". Cabo com IP fixo e nome do aparelho pelo ajudante de root `net-apply`.
 - **Privacidade e portas**: chaves da saída HDMI e do console serial (entra o root, com a senha dele),
   prontas e testadas no aparelho.
-- **Identidade USB**: página pronta e testada. O EDID próprio fica para um estudo do chip de captura.
+- **Identidade**: página pronta e testada, com a parte USB e a da tela (nome, fabricante, código e série
+  do EDID, escritos pelo `lt86102d`; as resoluções não mudam).
+- **Telinha**: apagada até a fase 5.
 
 ## Decisões
 

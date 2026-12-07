@@ -35,6 +35,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <syslog.h>
 #include <time.h>
 #include <unistd.h>
@@ -57,6 +58,7 @@ static int i2c_fd = -1;
 static volatile sig_atomic_t stop_requested;
 static const char *privacy_file = PRIVACY_FILE;
 static const char *watch_path;               /* -w: mode 3 closes the loop-out while a process holds it */
+static const char *identity_file;            /* -i: name and codes the computer reads in the EDID */
 static volatile sig_atomic_t usr_event;      /* 1 = SIGUSR1, 2 = SIGUSR2 */
 static volatile sig_atomic_t usr_count;
 
@@ -683,6 +685,148 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, uint8_t out[256]
 	return 0;
 }
 
+/*
+ * EDID identity (Identity page, port-apply edid): the maker code, product code, serial and monitor
+ * name the computer reads, in place of the capture chip's ("LTM", "Lontium semi"). The file has one
+ * key=value per line: vendor (3 letters A-Z), product (1-4 hex digits), serial (decimal, 32 bits) and
+ * name (1-13 printable ASCII). A file with anything else is ignored whole and the chip's identity stays.
+ */
+struct edid_identity {
+	bool set;
+	char vendor[4];
+	uint16_t product;
+	uint32_t serial;
+	char name[14];
+};
+
+static struct edid_identity identity;
+
+static int parse_identity(const char *text, struct edid_identity *id)
+{
+	memset(id, 0, sizeof(*id));
+	unsigned seen = 0;
+	while (*text) {
+		const char *end = strchr(text, '\n');
+		size_t len = end ? (size_t)(end - text) : strlen(text);
+		const char *eq = memchr(text, '=', len);
+		if (len == 0) {
+			text += end ? 1 : 0;
+			if (!end)
+				break;
+			continue;
+		}
+		if (!eq)
+			return -1;
+		size_t klen = (size_t)(eq - text), vlen = len - klen - 1;
+		const char *v = eq + 1;
+		char buf[16];
+		if (vlen == 0 || vlen >= sizeof(buf))
+			return -1;
+		memcpy(buf, v, vlen);
+		buf[vlen] = 0;
+		if (klen == 6 && !memcmp(text, "vendor", 6) && !(seen & 1)) {
+			if (vlen != 3)
+				return -1;
+			for (int i = 0; i < 3; i++)
+				if (buf[i] < 'A' || buf[i] > 'Z')
+					return -1;
+			memcpy(id->vendor, buf, 4);
+			seen |= 1;
+		} else if (klen == 7 && !memcmp(text, "product", 7) && !(seen & 2)) {
+			char *e;
+			if (vlen > 4 || buf[0] == '-' || buf[0] == '+')
+				return -1;
+			unsigned long n = strtoul(buf, &e, 16);
+			if (*e)
+				return -1;
+			id->product = (uint16_t)n;
+			seen |= 2;
+		} else if (klen == 6 && !memcmp(text, "serial", 6) && !(seen & 4)) {
+			char *e;
+			if (vlen > 10 || buf[0] < '0' || buf[0] > '9')
+				return -1;
+			unsigned long long n = strtoull(buf, &e, 10);
+			if (*e || n > 0xffffffffull)
+				return -1;
+			id->serial = (uint32_t)n;
+			seen |= 4;
+		} else if (klen == 4 && !memcmp(text, "name", 4) && !(seen & 8)) {
+			if (vlen > 13 || buf[0] == ' ' || buf[vlen - 1] == ' ')
+				return -1;
+			for (size_t i = 0; i < vlen; i++)
+				if (buf[i] < 0x20 || buf[i] > 0x7e)
+					return -1;
+			memcpy(id->name, buf, vlen + 1);
+			seen |= 8;
+		} else {
+			return -1;
+		}
+		if (!end)
+			break;
+		text = end + 1;
+	}
+	if (seen != 15)
+		return -1;
+	id->set = true;
+	return 0;
+}
+
+/* Puts the identity in block 0. Returns -1 if the EDID has no monitor name descriptor to rename. */
+static int apply_identity(uint8_t e[256], const struct edid_identity *id)
+{
+	if (!id->set)
+		return 0;
+	uint8_t *name = NULL;
+	for (int i = 0x36; i <= 0x6c; i += 18)
+		if (!e[i] && !e[i + 1] && e[i + 3] == 0xfc)
+			name = e + i;
+	if (!name)
+		return -1;
+	uint16_t m = (uint16_t)((id->vendor[0] - '@') << 10 | (id->vendor[1] - '@') << 5 | (id->vendor[2] - '@'));
+	e[8] = (uint8_t)(m >> 8);
+	e[9] = (uint8_t)m;
+	e[10] = (uint8_t)id->product;
+	e[11] = (uint8_t)(id->product >> 8);
+	for (int i = 0; i < 4; i++)
+		e[12 + i] = (uint8_t)(id->serial >> (8 * i));
+	size_t n = strlen(id->name);
+	memset(name + 5, ' ', 13);
+	memcpy(name + 5, id->name, n);
+	if (n < 13)
+		name[5 + n] = '\n';
+	edid_checksum(e);
+	return 0;
+}
+
+/* Rereads the identity file when it changed (or appeared, or went away). Returns true on a change. */
+static bool reload_identity(void)
+{
+	static struct stat last;
+	static bool had;
+	struct stat st;
+	bool has = identity_file && !stat(identity_file, &st);
+	if (has == had && (!has || (st.st_mtim.tv_sec == last.st_mtim.tv_sec &&
+	                            st.st_mtim.tv_nsec == last.st_mtim.tv_nsec &&
+	                            st.st_size == last.st_size && st.st_ino == last.st_ino)))
+		return false;
+	had = has;
+	if (has)
+		last = st;
+	struct edid_identity id = { 0 };
+	char b[256];
+	if (has && st.st_size >= (off_t)sizeof(b))
+		logmsg(LOG_ERR, "%s is too long, the computer reads the chip's own identity", identity_file);
+	else if (has && !read_file(identity_file, b, sizeof(b))) {
+		if (parse_identity(b, &id))
+			logmsg(LOG_ERR, "%s is not valid, the computer reads the chip's own identity", identity_file);
+		else
+			logmsg(LOG_INFO, "EDID identity: %s %04x \"%s\"", id.vendor, id.product, id.name);
+	}
+	bool changed = memcmp(&id, &identity, sizeof(id)) != 0;
+	identity = id;
+	return changed;
+}
+
 /* Writes the EDID the computer reads and pulses hot-plug so the computer picks it up. */
 static void write_rx_edid(const uint8_t e[256])
 {
@@ -851,6 +995,8 @@ static void refresh_edid(struct state *s, bool force)
 			logmsg(LOG_ERR, "cannot build EDID from the capture chip's EDID");
 			return;
 		}
+		if (apply_identity(rx, &identity))
+			logmsg(LOG_ERR, "the capture chip's EDID has no monitor name, identity not applied");
 	}
 	if (!force && s->have_rx_edid && !memcmp(rx, s->rx_edid, 256)) {
 		logmsg(LOG_DEBUG, "EDID unchanged");
@@ -901,6 +1047,7 @@ static int run(void)
 		}
 		s.mask = tx_mask();
 		notify_hdmi_out(s.mask & (1u << PORT_MONITOR));
+		reload_identity();
 		refresh_edid(&s, true);
 		int src = source_connected();
 		uint64_t next = 0;
@@ -923,6 +1070,8 @@ static int run(void)
 			if (now_ms() < next)
 				continue;
 			next = now_ms() + CYCLE_MS;
+			if (reload_identity() && s.mask)
+				refresh_edid(&s, false);
 
 			int now_src = source_connected();
 			if (now_src != src) {
@@ -959,7 +1108,7 @@ static int run(void)
 int main(int argc, char **argv)
 {
 	int opt;
-	while ((opt = getopt(argc, argv, "vl:p:w:")) != -1) {
+	while ((opt = getopt(argc, argv, "vi:l:p:w:")) != -1) {
 		if (opt == 'v')
 			verbose = 1;
 		else if (opt == 'l')
@@ -968,8 +1117,10 @@ int main(int argc, char **argv)
 			privacy_file = optarg;
 		else if (opt == 'w')
 			watch_path = optarg;
+		else if (opt == 'i')
+			identity_file = optarg;
 		else {
-			fprintf(stderr, "usage: %s [-v] [-l hpd_low_ms] [-p privacy_file] [-w watch_path]\n", argv[0]);
+			fprintf(stderr, "usage: %s [-v] [-i identity_file] [-l hpd_low_ms] [-p privacy_file] [-w watch_path]\n", argv[0]);
 			return 2;
 		}
 	}

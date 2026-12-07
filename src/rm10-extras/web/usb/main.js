@@ -1,10 +1,7 @@
-// USB identity page.
+// Identity page: the USB device and the screen (EDID) the controlled computer sees.
 
 const API = "../api/extras/privacy";
 const $ = (id) => document.getElementById(id);
-const KEYS = ["manufacturer", "product", "vendor_id", "product_id", "serial",
-	"cdrom_vendor", "cdrom_product", "flash_vendor", "flash_product"];
-let saved = null;
 
 async function call(method, path, body) {
 	const opts = {method: method, headers: {}};
@@ -34,56 +31,68 @@ function showError(text) {
 	$("error").textContent = text || "";
 }
 
-function fill() {
-	const form = $("usb-form");
-	for (const key of KEYS) {
-		form.elements[key].value = saved[key];
-	}
-	$("reset").disabled = !saved.custom;
-}
-
-async function load() {
-	saved = (await call("GET", "state")).usb;
-	fill();
-}
-
-async function apply(body, button) {
-	const buttons = document.querySelectorAll("#usb-form button");
-	buttons.forEach((b) => b.disabled = true);
-	$("note").hidden = false;
-	$("note").textContent = "Applying: the USB devices reconnect on the controlled computer…";
-	try {
-		showError(null);
-		await call("POST", "usb", body);
-		await load();
-		$("note").textContent = "Applied.";
-	} catch (ex) {
-		$("note").hidden = true;
-		showError(ex.message);
-	} finally {
-		buttons.forEach((b) => b.disabled = false);
-		if (saved) {
-			$("reset").disabled = !saved.custom;
+// One form per part of the state: usb or edid.
+function section(part, keys, form, note, resetButton, busyText) {
+	let saved = null;
+	const fill = () => {
+		for (const key of keys) {
+			form.elements[key].value = saved[key];
 		}
-	}
-}
-
-document.addEventListener("DOMContentLoaded", async () => {
-	$("usb-form").addEventListener("submit", (ev) => {
+		resetButton.disabled = !saved.custom;
+	};
+	const apply = async (body) => {
+		const buttons = form.querySelectorAll("button");
+		buttons.forEach((b) => b.disabled = true);
+		note.hidden = false;
+		note.textContent = busyText;
+		try {
+			showError(null);
+			await call("POST", part, body);
+			saved = (await call("GET", "state"))[part];
+			fill();
+			note.textContent = "Applied.";
+		} catch (ex) {
+			note.hidden = true;
+			showError(ex.message);
+		} finally {
+			buttons.forEach((b) => b.disabled = false);
+			if (saved) {
+				resetButton.disabled = !saved.custom;
+			}
+		}
+	};
+	form.addEventListener("submit", (ev) => {
 		ev.preventDefault();
 		const body = {};
-		for (const key of KEYS) {
-			body[key] = ev.currentTarget.elements[key].value.trim();
+		for (const key of keys) {
+			body[key] = form.elements[key].value.trim();
+		}
+		if (body.vendor !== undefined) {
+			body.vendor = body.vendor.toUpperCase();
 		}
 		apply(body);
 	});
-	$("revert").addEventListener("click", () => {
+	form.querySelector("button[id$=revert]").addEventListener("click", () => {
 		showError(null);
 		fill();
 	});
-	$("reset").addEventListener("click", () => apply({reset: true}));
+	resetButton.addEventListener("click", () => apply({reset: true}));
+	return (state) => {
+		saved = state[part];
+		fill();
+	};
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+	const usb = section("usb", ["manufacturer", "product", "vendor_id", "product_id", "serial",
+		"cdrom_vendor", "cdrom_product", "flash_vendor", "flash_product"],
+		$("usb-form"), $("note"), $("reset"), "Applying: the USB devices reconnect on the controlled computer\u2026");
+	const edid = section("edid", ["name", "vendor", "product", "serial"],
+		$("edid-form"), $("edid-note"), $("edid-reset"), "Applying: the controlled computer rereads its screen\u2026");
 	try {
-		await load();
+		const state = await call("GET", "state");
+		usb(state);
+		edid(state);
 	} catch (ex) {
 		showError(ex.message);
 	}

@@ -6,6 +6,8 @@ every value itself.
   port-apply serial on|off     USB serial console with a root login prompt (kvmd-state repeats it at boot)
   port-apply usb key=value...  USB identity (keys in USB_KEYS); kvmd-state puts it back at boot
   port-apply usb reset         back to PiKVM's identity
+  port-apply edid key=value... screen identity in the EDID (keys in EDID_KEYS); lt86102d rereads the file
+  port-apply edid reset        back to the capture chip's identity
 """
 
 import json
@@ -78,6 +80,46 @@ def serial(args: list[str]) -> None:
     _restart_usb()
     if on:
         subprocess.run(["systemctl", "--no-block", "start", GETTY], check=True)
+
+
+EDID_FILE = "/userdata/system/kvmd/edid-identity"
+EDID_KEYS = {
+    # key: pattern; lt86102d checks the file again and ignores it whole if anything is off
+    "vendor": re.compile(r"[A-Z]{3}"),
+    "product": re.compile(r"[0-9A-Fa-f]{1,4}"),
+    "serial": re.compile(r"[0-9]{1,10}"),
+    "name": re.compile(r"[!-~]([ -~]{0,11}[!-~])?"),
+}
+
+
+def edid_text(args: list[str]) -> str:
+    values: dict[str, str] = {}
+    for arg in args:
+        (key, sep, value) = arg.partition("=")
+        if not sep or key not in EDID_KEYS or key in values:
+            raise Refused(f"Unknown or repeated setting: {key[:20]}")
+        if not EDID_KEYS[key].fullmatch(value):
+            raise Refused({
+                "vendor": "Manufacturer code: three capital letters",
+                "product": "Product code: one to four hex digits",
+                "serial": "Serial number: digits only",
+                "name": "Monitor name: 1 to 13 plain characters, no spaces at the ends",
+            }[key])
+        values[key] = value
+    if set(values) != set(EDID_KEYS):
+        raise Refused("Every setting must be given")
+    if int(values["serial"]) > 0xFFFFFFFF:
+        raise Refused("Serial number: up to 4294967295")
+    values["product"] = f"{int(values['product'], 16):04X}"
+    values["serial"] = str(int(values["serial"]))
+    return "".join(f"{k}={values[k]}\n" for k in EDID_KEYS)
+
+
+def edid(args: list[str]) -> None:
+    if args == ["reset"]:
+        _remove(EDID_FILE)
+    else:
+        _write(EDID_FILE, edid_text(args), 0o644)
 
 
 def usb_values(args: list[str]) -> dict[str, str]:
@@ -186,8 +228,10 @@ def main() -> None:
             serial(args)
         elif cmd == "usb":
             usb(args)
+        elif cmd == "edid":
+            edid(args)
         else:
-            raise Refused("usage: port-apply privacy 0|2|3 | serial on|off | usb key=value... | usb reset")
+            raise Refused("usage: port-apply privacy 0|2|3 | serial on|off | usb ... | edid ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

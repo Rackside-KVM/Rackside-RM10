@@ -11,6 +11,8 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
   the loop-out or the monitor accepts 4K30, 1080p otherwise;
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - tunes the receiver equaliser when the input clock changes and switches the outputs on and off;
+- writes the name, maker code, product code and serial from the Identity page into the EDID (`-i`
+  file, reread when it changes), so the computer does not see a "Lontium semi" screen;
 - keeps the vendor program's interface: `SIGUSR1` and `SIGUSR2` close and open the loop-out in privacy
   mode 3 (`/etc/kvmd/user/privacy`), and `hdmi_out` in sysfs reports the loop-out.
 

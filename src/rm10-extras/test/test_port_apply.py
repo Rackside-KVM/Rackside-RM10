@@ -60,6 +60,22 @@ class PortApplyTest(unittest.TestCase):
             with self.assertRaises(port_apply.Refused, msg=repr(case)):
                 port_apply.usb_values(case)
 
+    def test_edid(self) -> None:
+        text = port_apply.edid_text(["vendor=ACM", "product=1a2b", "serial=0042", "name=Acme Display"])
+        self.assertEqual(text, "vendor=ACM\nproduct=1A2B\nserial=42\nname=Acme Display\n")
+        self.assertIn("name=Thirteen char\n", port_apply.edid_text(
+            ["vendor=ABC", "product=0", "serial=4294967295", "name=Thirteen char"]))
+        good = {"vendor": "ACM", "product": "1", "serial": "1", "name": "x"}
+        for (key, value) in [
+            ("vendor", "acm"), ("vendor", "AC"), ("product", "12345"), ("product", "zz"), ("product", "-1"),
+            ("serial", "4294967296"), ("serial", "-1"), ("serial", "1 "), ("name", "Fourteen chars"),
+            ("name", " x"), ("name", "x "), ("name", "a\tb"), ("name", "a\nvendor=XYZ"), ("name", ""),
+        ]:
+            with self.assertRaises(port_apply.Refused, msg=f"{key}={value!r}"):
+                port_apply.edid_text([f"{k}={value if k == key else v}" for (k, v) in good.items()])
+        with self.assertRaises(port_apply.Refused):
+            port_apply.edid_text(["vendor=ACM", "product=1", "serial=1"])
+
 
 if __name__ == "__main__":
     unittest.main()

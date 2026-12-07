@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>USB identity</title>
+	<title>Identity</title>
 	<link rel="icon" type="image/png" sizes="32x32" href="../share/favicon-32x32.png">
 	<link rel="stylesheet" href="../share/css/vars.css">
 	<link rel="stylesheet" href="../share/css/main.css">
@@ -18,11 +18,11 @@
 		<div class="start net">
 			<a class="net-index" href="../">&nbsp;&nbsp;&larr;&nbsp;&nbsp; [ PiKVM Index ]</a>
 			<hr>
-			<h1>USB identity</h1>
-			<p class="net-text" style="margin-top: 8px">What the controlled computer sees when the keyboard, mouse and virtual drive connect. Some computers and programs treat a device called &ldquo;PiKVM&rdquo; differently; here you can give it another name.</p>
+			<h1>Identity</h1>
+			<p class="net-text" style="margin-top: 8px">What the controlled computer sees of this device: a USB keyboard, mouse and drive, and a screen on its HDMI port. Some computers and programs treat a device called &ldquo;PiKVM&rdquo; or a &ldquo;Lontium&rdquo; screen differently; here you can give them other names.</p>
 			<div class="net-error" id="error" role="alert" hidden></div>
 			<form id="usb-form">
-				<h2>Device</h2>
+				<h2>USB device</h2>
 				<div class="net-grid">
 					<label>Manufacturer<input type="text" name="manufacturer" maxlength="64" autocomplete="off"></label>
 					<label>Product<input type="text" name="product" maxlength="64" autocomplete="off"></label>
@@ -48,6 +48,30 @@
 					<div>
 						<button type="button" id="revert">Revert</button>
 						<button type="submit" class="primary" id="apply">Apply</button>
+					</div>
+				</div>
+			</form>
+			<hr>
+			<form id="edid-form">
+				<h2>Screen (EDID)</h2>
+				<p class="net-text">The display the controlled computer finds on its HDMI port. Only the names and numbers change; the resolutions stay the ones this device can capture.</p>
+				<div class="net-grid">
+					<label>Monitor name (up to 13)<input type="text" name="name" maxlength="13" autocomplete="off"></label>
+					<label>Manufacturer code (3 letters)<input type="text" name="vendor" maxlength="3" autocomplete="off" spellcheck="false" style="text-transform: uppercase"></label>
+					<label>Product code (hex)<input type="text" name="product" maxlength="4" autocomplete="off" spellcheck="false"></label>
+					<label>Serial number<input type="text" name="serial" maxlength="10" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+				</div>
+				<div class="net-warn">
+					<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
+					<span>Applying makes the controlled computer&rsquo;s screen go dark for a moment while it reads the new display.</span>
+				</div>
+				<div class="net-job" id="edid-note" role="status" hidden></div>
+				<hr>
+				<div class="us-actions">
+					<button type="button" id="edid-reset">Back to chip defaults</button>
+					<div>
+						<button type="button" id="edid-revert">Revert</button>
+						<button type="submit" class="primary">Apply</button>
 					</div>
 				</div>
 			</form>
