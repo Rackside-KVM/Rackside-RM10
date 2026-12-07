@@ -97,3 +97,27 @@ correção (`afd39d5`, "rkcif fix crash due to illegal pointer").
 O RM10 não tem ventoinha: o nó `gl-fan` está comentado no device tree da GL.iNet, e o driver que eles
 ligam no `defconfig` carrega sem dispositivo. O resfriamento é passivo; sob calor, o kernel só baixa a
 frequência da memória (`devfreq-dmc`) e do codificador (`rkvenc`). O driver não entra no nosso kernel.
+
+## O kernel do aparelho comparado ao nosso (2026-12-06)
+
+O fonte do 6.1.141 não foi publicado e a imagem não traz a configuração embutida (`IKCONFIG`). A
+comparação usa os nomes de função: `/proc/kallsyms` do aparelho contra o `System.map` do nosso, com cada
+função mapeada para a opção de configuração que a compila.
+
+- **Configuração.** O kernel do aparelho liga bem mais que o `defconfig` publicado: zram, firewall IPv6,
+  `ipset`, filas de rede (`tc`), adaptadores serial USB, modem USB, áudio USB. O `rackside.config` liga
+  esses grupos, porque o sistema usa (zram no boot, `ip6tables`, VPNs) ou porque servem ao KVM (console
+  serial de servidores, modem). Ficam de fora os drivers de placas de som de estúdio, o caminho de vídeo
+  das câmeras (`DVBM`, ISP), LEDs (o RM10 não tem LED; o serviço de LED da GL.iNet só roda no RM1) e o
+  motor de criptografia (sem nó no device tree do RM10).
+- **Driver do chip HDMI.** O do aparelho é mais novo que o publicado: tem `lt6911c_set_nocable`,
+  `lt6911c_rcv_supported_res` e `lt6911c_set_ctrl`, que o fonte da GL.iNet não tem. A Rockchip mantém um
+  driver próprio e aberto para o mesmo chip (`drivers/media/i2c/lt6911c.c`, compatível
+  `lontium,lt6911c`); o nosso kernel ainda usa a reescrita da GL.iNet (`lontium, lt6911`). Nenhum dos
+  dois mexe no chip ao iniciar ou parar o vídeo.
+- **`/dev/crypto`.** O `defconfig` da GL.iNet liga o `cryptodev`, que cria `/dev/crypto` com permissão
+  para qualquer usuário, no kernel original e no nosso. Fica para revisão de segurança.
+
+Com a configuração completa, no aparelho: zram ativo, `ip6tables` e `tc` funcionando, nenhum dispositivo
+esperando dependência, e vídeo 1080p a 60 quadros em três sessões seguidas, primeiro quadro em até 0,3 s
+e `ustreamer` com 8% de um núcleo (36% no kernel da GL.iNet, na mesma resolução).
