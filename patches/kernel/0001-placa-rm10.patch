@@ -390,7 +390,7 @@ new file mode 100644
 index 000000000..c7e02ad20
 --- /dev/null
 +++ b/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dts
-@@ -0,0 +1,635 @@
+@@ -0,0 +1,630 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2025 Rockchip Electronics Co., Ltd.
@@ -420,11 +420,6 @@ index 000000000..c7e02ad20
 +			device_sn_bak = "/dev/mmcblk0p9", "0x20";
 +			device_sn = "/dev/mmcblk0p9", "0x30";
 +			country_code = "/dev/mmcblk0p9", "0x88";
-+			device_token = "/dev/mmcblk0p9", "0x100";
-+			dev_token = "/dev/mmcblk0p9", "0x120";
-+			test_token = "/dev/mmcblk0p9", "0x140";
-+			device_token2 = "/dev/mmcblk0p9", "0x160";
-+			custom_token = "/dev/mmcblk0p9", "0x180";
 +			device_cert = "/dev/mmcblk0p9", "0x1000";
 +		};
 +	};

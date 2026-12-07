@@ -87,8 +87,10 @@ Ainda não é o kernel final:
 
 - Telinha apagada: os drivers dela (painel DSI, toque) entram na fase 5.
 - Para este teste, ficaram como no aparelho: o Wi-Fi da cópia da GL.iNet, o `gl-hw-info` e os nós
-  `*_token` do device tree. O kernel final usa o Wi-Fi do fonte público (que precisa receber o MAC do
-  aparelho: o `connman` guarda a rede pelo MAC) e tira os nós de token.
+  `*_token` do device tree. Depois (2026-12-06 e 07) o Wi-Fi passou para o fonte público, com o MAC lido
+  da partição de fábrica, e os cinco nós de token saíram do device tree: nenhum programa da imagem lê
+  `/proc/gl-hw-info/*_token` (eram a identidade da nuvem). O `gl-hw-info` fica até a fase 2 (rastreio
+  #30), com `device_cert`, que o `S40aic8800` da GL.iNet só confere se existe.
 - `kmwan` não compila sem os patches de roteamento (fica para a fase 4).
 
 **Achado no caminho.** No kernel da GL.iNet, abrir `/dev/video0` com o `v4l2-ctl` sem passar pelo
@@ -117,7 +119,9 @@ função mapeada para a opção de configuração que a compila.
   (`drivers/media/i2c/lt6911c.c`, compatível `lontium,lt6911c`). Nenhum dos dois mexe no chip ao iniciar
   ou parar o vídeo.
 - **`/dev/crypto`.** O `defconfig` da GL.iNet liga o `cryptodev`, que cria `/dev/crypto` com permissão
-  para qualquer usuário, no kernel original e no nosso. Fica para revisão de segurança.
+  para qualquer usuário (`crw-rw-rw-`). Nenhum programa nem biblioteca da imagem abre o dispositivo. O
+  nosso kernel desliga `CONFIG_CRYPTO_DEV_ROCKCHIP_DEV` e mantém o motor de criptografia só para o
+  próprio kernel (2026-12-07).
 
 Com a configuração completa, no aparelho: zram ativo, `ip6tables` e `tc` funcionando, nenhum dispositivo
 esperando dependência, e vídeo 1080p a 60 quadros em três sessões seguidas, primeiro quadro em até 0,3 s
