@@ -16,6 +16,8 @@ HOME_URL="$MARCA_URL"
 OS
 ln -sf ../usr/lib/os-release "$TARGET/etc/os-release"
 printf '%s, %s\n' "$MARCA_NOME" "$MARCA_URL" > "$TARGET/etc/motd"
+# Login prompt of the consoles (agetty): name, hostname (\n) and the console's own name (\l).
+printf '%s \\n (\\l)\n\n' "$MARCA_NOME" > "$TARGET/etc/issue"
 
 # OpenSSH from Buildroot does not read sshd_config.d: our settings (keys only, keys on userdata) live there.
 grep -q '^Include /etc/ssh/sshd_config.d/\*.conf' "$TARGET/etc/ssh/sshd_config" ||
