@@ -1,63 +1,160 @@
-# Rackside OS para o Comet Pro
+# Rackside OS for the Comet Pro
 
-Sistema operacional aberto e sem nuvem para o GL.iNet Comet Pro (GL-RM10).
+An open, cloud-free operating system for the GL.iNet Comet Pro (GL-RM10) KVM over IP.
 
-O destino é um sistema montado inteiro a partir do fonte, sem nenhum programa fechado do fabricante. O
-caminho até lá está em [docs/roteiro.md](docs/roteiro.md).
+The goal is a system built entirely from source, on top of the original PiKVM, with no closed vendor
+program left in it. The path there is in [docs/roteiro.md](docs/roteiro.md). Detailed engineering notes
+in `docs/` are written in Portuguese; this file is the English overview.
 
-## Estado
+> **Status: work in progress, not for production.** Phase 1 (the official firmware without the cloud)
+> is flashed and running on a development unit. Our own kernel, Wi-Fi driver, HDMI splitter controller
+> and video encoder work on that unit but are not yet part of an image.
 
-Fase 1, a imagem de transição: a imagem oficial sem os componentes de nuvem. Gravada pela primeira vez
-num aparelho em 2026-12-06 (só o rootfs, pelo `updateEngine` via recovery, configuração mantida): sobe,
-a web responde e nenhum serviço de nuvem roda. Os testes de Wi-Fi, vídeo e telinha ainda estão em
-andamento. Não use em produção.
+## What works today
 
-## Como gerar a imagem de transição
+| Area | What we have | State |
+| :--- | :--- | :--- |
+| Cloud removal | Transition image: the official firmware with every cloud agent, remote terminal and factory test removed | Flashed on a device, web and KVM working |
+| Reproducible build | `build.sh` turns the vendor's image into ours; same input, same sha256 | Done |
+| Kernel | Our own kernel from Rockchip's public source, not the vendor fork | Boots and runs the device (test boot) |
+| HDMI capture chip | Rockchip's open LT6911C driver with our fixes, up to 4K30 | Tested on the device |
+| HDMI splitter | `lt86102d`, our open controller for the LT86102SXE, replacing the vendor's closed one | Tested on the device; fixes the 1080p bug |
+| Wi-Fi | The chip maker's public AIC8800 driver, MAC read from the factory partition | Tested on the device |
+| Video encoding | PiKVM's `ustreamer` with an H.264 encoder on Rockchip's open MPP library | 4K30 at 20 Mbps with 11% CPU |
+| Browser video | PiKVM's Janus plugin with the patched `ustreamer` | Tested in the browser |
+| Original PiKVM | `pikvm/kvmd` running on the Comet with three small patches | Tested on the device |
 
-Precisa de `podman` ou `docker`. O build roda num container Linux fixado pelo digest.
+### Hardware limits
+
+The capture chip (LT6911C) and the splitter (LT86102SXE) are HDMI 1.4 parts: the maximum is 4K at
+30 frames per second. 4K60 needs different hardware. The splitter feeds the capture chip and the HDMI
+loop-out from the same signal, so a monitor on the loop-out also runs at 4K30 at most.
+
+## What changes compared with the official firmware
+
+### Phase 1 image (available now)
+
+Only the root filesystem changes; bootloader, kernel and recovery stay identical. Removed, each with its
+reason in [docs/removidos.md](docs/removidos.md) and exact paths in [config/remover.txt](config/remover.txt):
+
+- **Cloud remote access:** the GoodCloud agent (`gl-cloud`), the AstroWarp tunnel (`gl_aw`), the P2P
+  daemon, the remote terminal through vendor servers (`rtty`) and the cloud link monitor.
+  `/etc/glinet/gl-cloud.conf` ships with the cloud disabled.
+- **Factory tests:** including one that posts the device's MAC and IP addresses to an external webhook,
+  and one that talks to an MQTT server on the vendor's network.
+- **Rockchip sample and test programs:** 87 files, about 10 MB, that nothing on the system calls.
+- **Code execution from the writable area:** `S99custom`, which ran any script in
+  `/etc/kvmd/user/scripts/` as root at every boot, and a bench-test autorun.
+- **Connectivity checks:** connman no longer contacts an external server to test the connection.
+
+Kept, because the user turns them on by choice or they are part of PiKVM: Tailscale, NetBird, ZeroTier,
+Cloudflare Tunnel, the KVM core (`kvmd`, `janus`, `ustreamer`, `nginx`) and local networking. The
+vendor's closed web UI, touchscreen app and WebRTC engine still run in this phase.
+
+### Kernel (in testing)
+
+Built from `rockchip-linux/kernel`, branch `develop-6.1` (6.1.172), with the patches in
+[patches/kernel](patches/kernel). The vendor's published kernel source turned out not to be the kernel
+the device runs, so we compared the two symbol by symbol; see [docs/kernel.md](docs/kernel.md).
+
+| Patch | Origin | What it does |
+| :--- | :--- | :--- |
+| `0001` | Vendor fork, reviewed | RM10 board: device trees, defconfig, voltage limits and pins |
+| `0002` | Vendor fork, reviewed | Kernel side of the HDMI splitter (power, cable detect) |
+| `0003` | Vendor fork, reviewed | USB gadget: keyboard and mouse wake the computer, virtual CD-ROM above 700 MB |
+| `0004` | Ours | `gpio-regulator`: a regulator with only an enable GPIO failed and took the HDMI chip down |
+| `0005` | Ours | Rockchip's open LT6911C driver on the RM10: up to 3840x2160, power supplies, reads the HDMI receiver (the stock driver measured the wrong block), picks up a signal already present at boot |
+
+The vendor's rewrite of the capture chip driver and an unused HDMI chip driver are no longer included.
+
+### HDMI splitter controller
+
+The vendor's closed `lt86102sxe_setup` decided "not 4K" at every start because of a state bug, so the
+computer was offered 1080p until someone unplugged and replugged the cable. We recorded its I2C traffic,
+documented the protocol ([teste/divisor-hdmi](teste/divisor-hdmi)) and wrote
+[`lt86102d`](src/lt86102d/lt86102d.c), a small open replacement:
+
+- The computer gets the capture chip's own EDID. 4K30 stays when there is no monitor on the loop-out or
+  the monitor accepts 4K30; otherwise the EDID is limited to 1080p so the monitor always gets a picture.
+- The EDID is rewritten only when it changes, so the computer's screen does not blink for nothing.
+- Same receiver equaliser tuning and output switching as the vendor program, without its race between
+  threads.
+- Keeps the interface the KVM services use: privacy signals (`SIGUSR1`, `SIGUSR2`) and the `hdmi_out`
+  status.
+
+It starts in 4K30 with no replugging. It still runs by hand on the development unit; wiring it into the
+boot is next.
+
+### Wi-Fi
+
+The vendor's AIC8800 driver is an older copy of the chip maker's public driver plus one change: reading
+the MAC address from a file created by its `gl-hw-info` module. We use the public driver (same version
+6.4.3.0, newer revision) with a one-line build fix, and a boot script that reads the MAC from the
+factory partition. `gl-hw-info` stays until phase 2, because the vendor's network manager (`repeater`,
+which stores Wi-Fi passwords) depends on it; it leaves together with that program.
+
+### Video
+
+[patches/ustreamer](patches/ustreamer) adds to PiKVM's `ustreamer`: H.264 encoding through Rockchip's
+open MPP library (the vendor uses the closed Rockit library), NV12 capture, and reading the resolution
+from the capture chip's subdevice. Measured on the device: 4K30 at 20 Mbps, valid H.264, 11% of the CPU.
+
+### PiKVM
+
+[patches/kvmd](patches/kvmd) holds three small patches to run the original `pikvm/kvmd` on the Comet:
+library lookup fallback, no Raspberry Pi `vcgencmd`, and the extras page without systemd.
+
+## Roadmap
+
+| Phase | Content |
+| :--- | :--- |
+| 0 | Understand the device: image format, flashing and recovery (done) |
+| 1 | Transition image: official firmware without the cloud (done, on a device) |
+| 2 | Our own base system: Buildroot and our kernel, Wi-Fi, splitter controller |
+| 3 | The original PiKVM: `kvmd`, `ustreamer` with our encoder, Janus, nginx |
+| 4 | Extras: Wi-Fi and network settings, updates, VPNs built from source |
+| 5 | Our own touchscreen app (C and LVGL) |
+| 6 | Release: signed updates, published source and build |
+
+Some parts cannot be rewritten, such as the Wi-Fi chip firmware and Rockchip's video blobs. They form the
+OEM layer ([docs/oem.md](docs/oem.md)): the build extracts them from the vendor image each person
+downloads, and the project does not redistribute them.
+
+## Building the transition image
+
+Needs `podman` or `docker`. The build runs in a Linux container pinned by digest.
 
 ```sh
 curl -LO https://fw.gl-inet.com/kvm/rm10/release/glkvm-RM10-1.10.3-1122-1795347044.img
 ./build.sh glkvm-RM10-1.10.3-1122-1795347044.img out/
 ```
 
-O script confere o sha256 da imagem oficial (está em `config/base.env`) e recusa qualquer outro
-arquivo. Na pasta de saída ficam a imagem nova, o sha256 dela e um diff da listagem de arquivos para
-revisão. O build é reproduzível: a mesma imagem de entrada gera sempre o mesmo sha256.
+The script checks the official image's sha256 (in `config/base.env`) and refuses any other file. The
+output folder holds the new image, its sha256 and a diff of the file listing for review.
 
-## O que muda em relação à imagem oficial
+### Why a script and not a ready image
 
-Só o rootfs muda; bootloader, kernel e recovery ficam idênticos. A lista do que sai, com o motivo de
-cada item, está em [docs/removidos.md](docs/removidos.md), e os caminhos exatos em
-[config/remover.txt](config/remover.txt). O critério: sai o que fala com a infraestrutura do
-fabricante sem o usuário escolher e o que não tem função para quem usa o KVM; fica o que o usuário liga
-por escolha e tudo o que é padrão do PiKVM.
+The official image contains closed vendor programs (web UI, touchscreen app, WebRTC engine and others)
+that we have no right to redistribute. The script lets each person download the vendor's own image and
+publishes only our code, which is short and auditable. Once the system is built from source, the
+finished image will be published with its source.
 
-## Por que um script e não a imagem pronta
+## Vendor source mirrors
 
-A imagem oficial contém programas fechados do fabricante (a interface web, a telinha, o motor de
-vídeo WebRTC e outros) que não temos direito de redistribuir. O script deixa cada pessoa baixar a
-imagem do próprio fabricante e publica só o nosso código, que é curto e auditável.
+The source the vendor publishes is mirrored in private repositories of the organisation
+([config/espelhos.txt](config/espelhos.txt)). A weekly workflow syncs them without ever deleting: if
+the origin rewrites or deletes history, the old version is kept under `preservado/<date>/`.
+`scripts/espelhos-teste.sh` tests that behaviour with local repositories.
 
-O limite disso precisa ficar claro: esta fase remove a nuvem, mas o código fechado do fabricante que
-não fala com a nuvem continua rodando no aparelho. As fases seguintes montam o firmware inteiro a partir
-do fonte (Buildroot, kernel, e o kvmd e a web do PiKVM original) e depois acrescentam os extras e a
-telinha abertos, como pacotes desse sistema. A ordem está em [docs/roteiro.md](docs/roteiro.md). No fim, a
-imagem pronta passa a ser publicada, com o fonte correspondente.
+## Recovery
 
-## Espelhos do fonte do fabricante
+If something goes wrong, the device returns to the official image through the vendor's U-Boot recovery
+mode: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/).
+This project never touches the bootloader or that recovery path.
 
-O fonte que o fabricante publica é espelhado em repositórios privados da organização
-([config/espelhos.txt](config/espelhos.txt)). Um workflow semanal sincroniza sem nunca apagar: se a
-origem reescrever ou apagar histórico, a versão antiga fica guardada em `preservado/<data>/`.
-`scripts/espelhos-teste.sh` testa esse comportamento com repositórios locais.
+## Licences and credits
 
-## Recuperação
-
-Se algo der errado, o aparelho volta à imagem oficial pelo modo de recuperação do U-Boot descrito pelo
-fabricante: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/).
-
-## Licenças e créditos
-
-O kvmd é um fork do PiKVM distribuído sob GPL-3.0; o kernel e o Buildroot são GPL-2.0. As alterações
-feitas aqui em código dessas bases seguem a licença original de cada uma.
+`kvmd` and `ustreamer` come from PiKVM under GPL-3.0; the kernel and Buildroot are GPL-2.0. Changes to
+code from those projects keep the original licence. The kernel uses drivers from Rockchip, the Wi-Fi
+driver comes from AICSemi (as packaged by Radxa), and the board support and OEM layer are credited to
+GL.iNet and Rockchip.
