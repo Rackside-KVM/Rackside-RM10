@@ -71,6 +71,7 @@ Sobre `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), um patch por assunto, gerados
 | `0001` | Usa o nome padrão da biblioteca (`libc.so.6`, `libxkbcommon.so.0`) quando `find_library()` falha: o Comet não tem `ldconfig`, `gcc` nem `ld` |
 | `0002` | Aceita `kvmd/info/hw/vcgencmd_cmd: []`, porque o `vcgencmd` só existe no Raspberry Pi |
 | `0003` | Lista os extras sem systemd; sem ele, um extra instalado é considerado ligado |
+| `0004` | Reconecta a USB quando a imagem ligada é de outro tipo (CD ou pendrive): o computador só lê o tipo ao conectar |
 
 O kvmd original pede Python 3.14 e usa recursos do 3.13 em diante: não roda no Python 3.12 da imagem do
 fabricante. A montagem do sistema (fase 4) precisa de Python 3.14.

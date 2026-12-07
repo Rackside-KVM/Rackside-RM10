@@ -130,10 +130,15 @@ comando SCSI). O gadget está certo: o Mac pergunta pela mídia a cada segundo (
 hora cada imagem posta e tirada (`UNIT ATTENTION`, mídia trocada). Ele trava a mídia, lê o disco, e quem
 recusa é o próprio Mac: o `diskarbitrationd` sonda o sistema de arquivos com sucesso, um cliente de
 aprovação nega a montagem (`0xF8DA0008`, não permitido) e pede a ejeção, que chega ao gadget como
-`START STOP UNIT` com ejetar. Aconteceu com CD e com pendrive, com a tela do Mac bloqueada; falta repetir
-com a tela desbloqueada. O tipo da unidade (CD ou pendrive) o Mac só lê quando a USB conecta: trocar de
-CD para pendrive exige reconectar o gadget inteiro (teclado e mouse somem por uns segundos). Recusar a
+`START STOP UNIT` com ejetar. Aconteceu com CD e com pendrive, com a tela do Mac bloqueada. Com a tela
+desbloqueada o Mac monta os dois: a recusa era do bloqueio da tela. O tipo da unidade (CD ou pendrive) o
+Mac só lê quando a USB conecta: por isso o patch `0004` do kvmd reconecta o gadget inteiro quando a imagem
+ligada é de outro tipo que a anterior (teclado e mouse somem por uns segundos). Uma reconexão simples
+(`UDC` vazio e de volta) basta neste controlador: a imagem continua ligada e o teclado volta. Recusar a
 trava da mídia no gadget foi testado e piora: o Mac passa a ignorar o CD.
+
+Com uma imagem montada, desligar pela web não tira o disco do Mac. Ele trava a mídia e deve parar de perguntar
+por ela (causa provável, não medida), então o disco fica montado até ser ejetado no próprio Mac.
 
 **Privacidade da saída HDMI.** Os modos da GL.iNet, no arquivo `/userdata/system/kvmd/privacy` (criado
 com `0` pelo `kvmd-state`, dono `kvmd`): `0` saída de passagem sempre ligada, `2` sempre desligada, `3`

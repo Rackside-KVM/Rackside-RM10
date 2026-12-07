@@ -1,0 +1,88 @@
+From 89eb7b3d785d283e5d2227a572ec69c63fa2e994 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 20:10:03 -0300
+Subject: [PATCH] Reattach the USB device when the drive type changes
+
+The host reads whether the drive is a CD-ROM or a flash drive only when
+the device attaches. Switching the type between two images left macOS
+with the old type, and the new image did not show up. Now connecting an
+image of the other type detaches and attaches the gadget again, which
+also drops the keyboard and mouse for a moment.
+---
+ kvmd/plugins/msd/otg/__init__.py | 28 ++++++++++++++++++++++++++++
+ kvmd/plugins/msd/otg/drive.py    |  9 +++++++++
+ 2 files changed, 37 insertions(+)
+
+diff --git a/kvmd/plugins/msd/otg/__init__.py b/kvmd/plugins/msd/otg/__init__.py
+index ef1e87f..bbe7969 100644
+--- a/kvmd/plugins/msd/otg/__init__.py
++++ b/kvmd/plugins/msd/otg/__init__.py
+@@ -322,10 +322,38 @@ class Plugin(BaseMsd):  # pylint: disable=too-many-instance-attributes
+                 case _:  # None
+                     raise MsdImageNotSelected()
+ 
++            retype = (self.__drive.get_cdrom_flag() != vd.cdrom)
+             self.__drive.set_rw_flag(vd.rw)
+             self.__drive.set_cdrom_flag(vd.cdrom)
+             self.__drive.set_image_path(path)
+             vd.connected = True
++            cdrom = vd.cdrom
++
++        if retype:
++            await self.__reattach(cdrom)
++
++    async def __reattach(self, cdrom: bool) -> None:
++        # The host learns whether the drive is a CD-ROM or a flash drive only when the device attaches,
++        # so a new type needs a new attach. The keyboard and mouse go away for a moment with it.
++        logger = get_logger(0)
++        try:
++            udc = self.__drive.get_udc()
++        except Exception:
++            logger.exception("Can't read the UDC to reattach the drive")
++            return
++        if not udc:
++            return
++        logger.info("Reattaching the USB device so the host sees a %s ...", ("CD-ROM" if cdrom else "flash drive"))
++        try:
++            self.__drive.set_udc("")
++            await asyncio.sleep(1)
++        except Exception:
++            logger.exception("Can't detach the USB device")
++        finally:
++            try:
++                self.__drive.set_udc(udc)
++            except Exception:
++                logger.exception("Can't attach the USB device again")
+ 
+     @aiotools.atomic_fg
+     async def __unsafe_disconnect(self) -> None:
+diff --git a/kvmd/plugins/msd/otg/drive.py b/kvmd/plugins/msd/otg/drive.py
+index 7fc5876..dc0bf50 100644
+--- a/kvmd/plugins/msd/otg/drive.py
++++ b/kvmd/plugins/msd/otg/drive.py
+@@ -56,6 +56,7 @@ class Drive:
+         self.__profile_func_path = usb.get_gadget_path(usb.G_PROFILE, func)
+         self.__profile_path = usb.get_gadget_path(usb.G_PROFILE)
+         self.__lun_path = usb.get_gadget_path(usb.G_FUNCTIONS, func, f"lun.{lun}")
++        self.__udc_path = usb.get_gadget_path(usb.G_UDC)
+         self.__name = os.path.join(func, f"lun.{lun}")
+ 
+     def get_name(self) -> str:
+@@ -105,6 +106,14 @@ class Drive:
+     def get_rw_flag(self) -> bool:
+         return (not int(self.__get_param("ro")))
+ 
++    def get_udc(self) -> str:
++        with open(self.__udc_path) as file:
++            return file.read().strip()
++
++    def set_udc(self, udc: str) -> None:
++        with open(self.__udc_path, "w") as file:
++            file.write(udc + "\n")
++
+     # =====
+ 
+     def __get_param(self, param: str) -> str:
+-- 
+2.54.0 (Apple Git-157)
+
