@@ -1,0 +1,10 @@
+# Stable names and access for kvmd (the place of PiKVM's 99-kvmd.rules for the board).
+# HDMI capture: the rkcif video node fed by the LT6911C, and the LT6911C subdevice (ustreamer --subdev).
+KERNEL=="video[0-9]*", SUBSYSTEM=="video4linux", ATTR{name}=="stream_cif_mipi_id0", GROUP="kvmd", SYMLINK+="kvmd-video", TAG+="systemd"
+KERNEL=="v4l-subdev[0-9]*", SUBSYSTEM=="video4linux", ATTR{name}=="m00_*_LT6911C *", GROUP="kvmd", SYMLINK+="kvmd-video-subdev"
+# Hardware video encoder (Rockchip MPP) and the buffers it shares with the capture.
+KERNEL=="mpp_service", GROUP="video", MODE="0660"
+SUBSYSTEM=="dma_heap", GROUP="video", MODE="0660"
+KERNEL=="hidg0", GROUP="kvmd", SYMLINK+="kvmd-hid-keyboard"
+KERNEL=="hidg1", GROUP="kvmd", SYMLINK+="kvmd-hid-mouse"
+KERNEL=="hidg2", GROUP="kvmd", SYMLINK+="kvmd-hid-mouse-alt"

@@ -18,7 +18,7 @@ alvos=${*:-all}
 saida=${SAIDA:-/b/out}
 
 exec podman run --rm --arch arm64 \
-    -v rs-br:/b \
+    -v rs-br:/b:z \
     -v "$repo:/repo:ro" \
     -v "$oem:/oem:ro" \
     -e OEM_DIR=/oem \

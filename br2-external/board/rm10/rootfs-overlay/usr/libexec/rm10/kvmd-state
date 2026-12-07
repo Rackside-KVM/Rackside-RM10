@@ -1,0 +1,25 @@
+#!/bin/sh
+# kvmd state that must survive a reboot lives in /userdata/system/kvmd: passwords, the TOTP secret,
+# override.yaml and the HTTPS certificate. The system image only points there.
+set -eu
+D=/userdata/system/kvmd
+mkdir -p "$D/ssl"
+chmod 0755 "$D" "$D/ssl"
+# kvmd runs as its own users: they may cross /userdata/system (not list it) to reach their files.
+chmod 0711 /userdata/system
+
+# No default password: until one is set (kvmd-htpasswd set <user>), nobody logs in on the web.
+# Owners are set on every boot: systemd-sysusers picks the user IDs, and a new image may pick others.
+own() {
+	[ -e "$D/$1" ] || : > "$D/$1"
+	chown "$2:$2" "$D/$1"
+	chmod 0600 "$D/$1"
+}
+own htpasswd kvmd
+own totp.secret kvmd
+own ipmipasswd kvmd-ipmi
+own vncpasswd kvmd-vnc
+[ -e "$D/override.yaml" ] || printf '# Local kvmd settings (kept across updates).\n{}\n' > "$D/override.yaml"
+
+# Self-signed certificate for the web, made once per device.
+[ -s "$D/ssl/server.crt" ] || /usr/bin/kvmd-gencert --do-the-thing

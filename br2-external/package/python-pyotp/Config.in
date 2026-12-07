@@ -1,0 +1,7 @@
+config BR2_PACKAGE_PYTHON_PYOTP
+	bool "python-pyotp"
+	help
+	  One-time passwords (TOTP and HOTP), used by kvmd for
+	  two-factor login.
+
+	  https://github.com/pyauth/pyotp

@@ -41,9 +41,13 @@ A imagem de transição usa o kernel e o gadget USB da GL.iNet e não oferece a 
 
 ## No aparelho de desenvolvimento
 
-O teste do kernel próprio (`teste/kernel-proprio/deadman.sh`) liga a porta e um terminal de root sem
-senha, para o Comet de desenvolvimento ficar acessível sem rede. Isso só existe nesse teste, só age no
-kernel de teste, e não vai para nenhuma imagem.
+A imagem de desenvolvimento do sistema próprio (`br2-external/board/rm10/overlay-dev`) liga os dois passos
+do jeito do PiKVM, para o Comet de desenvolvimento ficar acessível sem rede: a porta por
+`/etc/kvmd/override.d/90-dev-serial.yaml` e o `kvmd-otg-getty@ttyGS0` com entrada automática de root, sem
+senha. Isso só existe nessa imagem; a imagem do produto não leva o `overlay-dev`.
+
+O teste do kernel próprio (`teste/kernel-proprio/deadman.sh`) fazia o mesmo com um gadget só de porta
+serial, só no kernel de teste.
 
 ## A fazer
 

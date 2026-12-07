@@ -46,7 +46,7 @@ Enquanto a base é testada, nada do sistema da GL.iNet é sobrescrito:
    criando `/run/boot-ok`) voltam ao sistema da GL.iNet.
 
 Só neste boot, para o aparelho de desenvolvimento ficar acessível sem rede, há um terminal de root na porta
-serial pela USB do KVM (`overlay-dev`). No produto essa porta é opcional e vem desligada
+serial pela USB do KVM (`overlay-dev`, pela função serial do `kvmd-otg`). No produto essa porta é opcional e vem desligada
 ([console-serial.md](console-serial.md)).
 
 O `resource` da GL.iNet também traz as telas do U-Boot (`uboot_*.bmp`, guia do botão de recuperação).
@@ -71,6 +71,41 @@ Primeiro boot do sistema próprio no Comet de desenvolvimento, pela `recovery`:
 Ajustes que o teste mostrou: o OpenSSH do Buildroot não lê `sshd_config.d` (o post-build acrescenta o
 `Include`); o `systemd-networkd` se identifica ao DHCP por DUID e recebia outro IP (`ClientIdentifier=mac`);
 o padrão do systemd para `kernel.pid_max` não é aceito por este kernel (arquivo vazio no lugar).
+
+## KVM do PiKVM (fase 3, em andamento)
+
+Pacotes no `br2-external/package`, todos do fonte e com hash:
+
+| Pacote | O que é |
+| :--- | :--- |
+| `rockchip-mpp` | Biblioteca aberta do codificador de vídeo da Rockchip (`rockchip-linux/mpp`, `develop` de 2026-11-03) |
+| `pikvm-ustreamer` | `pikvm/ustreamer` com `patches/ustreamer` (H.264 pela MPP, NV12, `--subdev`), o módulo Python e o plugin do Janus |
+| `pikvm-janus` | Janus no commit e com as opções do pacote do PiKVM, com o patch dele em `patches/janus-gateway` |
+| `kvmd` | `pikvm/kvmd` 4.242 com `patches/kvmd`; usuários do `sysusers.conf` criados na montagem |
+| `python-libpass`, `python-pyotp`, `python-zstandard` | Bibliotecas que o kvmd usa e o Buildroot não tem |
+
+A plataforma do Comet (o lugar do pacote `kvmd-platform-*` do PiKVM) fica em `board/rm10/rootfs-overlay`:
+`/usr/lib/kvmd/main.yaml` (vídeo NV12 pelo `ustreamer` com MPP a 20 Mbps, HID pelo `kvmd-otg`, sem ATX e
+sem mídia virtual por enquanto) e `99-kvmd.rules` (nomes fixos `/dev/kvmd-*` e acesso do grupo `video` ao
+codificador). Só sobem `kvmd`, `kvmd-otg`, `kvmd-nginx`, `kvmd-media` e `kvmd-janus`; os outros serviços
+do PiKVM são do hardware dele ou opcionais.
+
+**O que persiste.** Senhas da web, segredo do TOTP, `override.yaml` e o certificado HTTPS ficam em
+`/userdata/system/kvmd`, preparados pelo `kvmd-state` a cada boot. Não há senha padrão: até alguém rodar
+`kvmd-htpasswd set <usuário>`, ninguém entra na web. No Comet de desenvolvimento foi copiado o
+`htpasswd` da web da GL.iNet.
+
+**Saída para a internet.** O `kvmd-janus` pergunta o IP público ao STUN do Google
+(`stun.l.google.com:19302`), padrão do PiKVM, para o WebRTC passar por NAT. Fica assim até decidirmos.
+
+**No aparelho (2026-12-07):** os serviços sobem sem falha (181 MB de memória em uso); `ustreamer` como
+usuário `kvmd` captura 4K30 e codifica H.264 pela MPP a 20 Mbps com 9% da CPU; o Mac vê o teclado e o mouse
+(`PiKVM Composite Device`); o Janus carrega o plugin. Ajustes que o teste pediu: o Python montado de forma
+cruzada achava o `sem_getvalue` quebrado (`external.mk` corrige), e o Buildroot ligava todos os serviços
+do kvmd (o preset desliga os que não usamos).
+
+**Defeito aberto:** se o sinal HDMI só chega depois do boot (o Mac acordando), a captura não recebe
+quadros até reiniciar. Com o sinal presente no boot, funciona.
 
 ## Como montar
 

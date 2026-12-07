@@ -1,0 +1,7 @@
+config BR2_PACKAGE_PYTHON_ZSTANDARD
+	bool "python-zstandard"
+	help
+	  Python bindings to Zstandard (bundled zstd, C backend), used
+	  by kvmd to upload compressed disk images.
+
+	  https://github.com/indygreg/python-zstandard

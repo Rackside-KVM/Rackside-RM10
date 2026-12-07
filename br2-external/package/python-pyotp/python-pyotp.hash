@@ -1,0 +1,4 @@
+# sha256 from https://pypi.org/pypi/pyotp/json
+sha256  3ec3b8eca50dbd6d62318f12449ea27fb289c6f38dc4b9f69e2eaaee17b7e215  pyotp-2.12.4.tar.gz
+# Locally computed
+sha256  be5964e73ece3de8302aba92ab0a6a258fc0f2e2c03c23ee481fdf6685f7de8c  LICENSE

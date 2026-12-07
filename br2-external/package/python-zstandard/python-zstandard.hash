@@ -1,0 +1,4 @@
+# sha256 from https://pypi.org/pypi/zstandard/json
+sha256  f8512a3ab00919f3a0352a02478b342bf33f6e71909a07e68a30a87b16c96471  zstandard-0.26.0.tar.gz
+# Locally computed
+sha256  788fe85e53724a40b299051c4abc9cf74d42b27e7968325b80891c25f79adb4b  LICENSE

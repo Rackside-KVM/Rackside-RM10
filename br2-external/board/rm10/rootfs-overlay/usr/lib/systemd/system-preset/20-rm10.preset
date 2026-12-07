@@ -7,3 +7,14 @@ disable wpa_supplicant.service
 enable systemd-networkd.service
 enable systemd-resolved.service
 enable systemd-timesyncd.service
+enable kvmd-state.service
+enable kvmd-otg.service
+enable kvmd.service
+enable kvmd-nginx.service
+enable kvmd-media.service
+enable kvmd-janus.service
+# kvmd-nginx runs nginx with kvmd's config; the plain nginx service stays off.
+disable nginx.service
+# The other PiKVM services are for its own hardware (Raspberry Pi boot config, OLED, fan, watchdog, OTG
+# network) or opt-in (VNC, IPMI, local HID, certbot); Buildroot's preset would enable them all.
+disable kvmd-*

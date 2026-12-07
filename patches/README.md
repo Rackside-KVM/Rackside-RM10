@@ -125,3 +125,11 @@ não compila num kernel Linux comum (a GL.iNet fez o mesmo). A única outra muda
 ler o MAC de um arquivo criado pelo `gl-hw-info`, não entra: o MAC vem de
 [scripts/aparelho/wifi-mac.sh](../scripts/aparelho/wifi-mac.sh), que lê a partição de fábrica. O
 firmware do chip vem da camada OEM. Testado no aparelho em 2026-12-06 e 07 (conecta sozinho, MAC certo).
+
+## janus-gateway
+
+`0001-js-module-and-ice-servers.patch` é o `0001-js.patch` do pacote `janus-gateway-pikvm` do PiKVM
+(`pikvm/packages`, commit `307448b`), sem mudança: o `janus.js` vira módulo ES (a web do kvmd o importa) e
+aceita os servidores ICE como função. O pacote `br2-external/package/pikvm-janus` monta o Janus no mesmo
+commit (`53b4173`, 1.4.2) e com as mesmas opções do PiKVM, e põe ao lado o `adapter.js` da versão 9.0.6
+do `webrtcHacks/adapter` (o PiKVM baixa o `adapter-latest.js` sem versão fixa).

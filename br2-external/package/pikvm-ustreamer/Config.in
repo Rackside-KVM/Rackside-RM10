@@ -1,0 +1,21 @@
+config BR2_PACKAGE_PIKVM_USTREAMER
+	bool "pikvm-ustreamer"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on !BR2_STATIC_LIBS
+	depends on BR2_USE_WCHAR
+	depends on BR2_PACKAGE_LIBBSD_ARCH_SUPPORTS
+	depends on !BR2_PACKAGE_USTREAMER
+	select BR2_PACKAGE_JPEG
+	select BR2_PACKAGE_LIBBSD
+	select BR2_PACKAGE_LIBEVENT
+	select BR2_PACKAGE_JANSSON if BR2_PACKAGE_PIKVM_JANUS # janus plugin
+	select BR2_PACKAGE_OPUS if BR2_PACKAGE_PIKVM_JANUS
+	select BR2_PACKAGE_ALSA_LIB if BR2_PACKAGE_PIKVM_JANUS
+	select BR2_PACKAGE_SPEEXDSP if BR2_PACKAGE_PIKVM_JANUS
+	help
+	  PiKVM's video streamer (pikvm/ustreamer), newer than the
+	  Buildroot package, with patches/ustreamer applied: H.264 on
+	  the Rockchip MPP encoder, NV12 capture and the --subdev
+	  option for HDMI chips without DV timings.
+
+	  https://github.com/pikvm/ustreamer

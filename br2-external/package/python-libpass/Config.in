@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PYTHON_LIBPASS
+	bool "python-libpass"
+	depends on !BR2_PACKAGE_PYTHON_PASSLIB
+	help
+	  Maintained fork of passlib (imported as "passlib"); kvmd
+	  needs 1.9.5 or newer, which works with bcrypt 5.
+
+	  https://github.com/notypecheck/passlib

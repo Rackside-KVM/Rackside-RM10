@@ -1,0 +1,13 @@
+[Unit]
+Description=kvmd state on userdata (passwords, override, HTTPS certificate)
+After=systemd-sysusers.service
+Before=kvmd.service kvmd-nginx.service kvmd-otg.service
+ConditionPathIsMountPoint=/userdata
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/rm10/kvmd-state
+
+[Install]
+WantedBy=multi-user.target

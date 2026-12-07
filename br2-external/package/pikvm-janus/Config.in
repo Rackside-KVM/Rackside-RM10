@@ -1,0 +1,21 @@
+config BR2_PACKAGE_PIKVM_JANUS
+	bool "pikvm-janus"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_USE_WCHAR
+	depends on BR2_USE_MMU
+	depends on !BR2_STATIC_LIBS
+	depends on !BR2_PACKAGE_JANUS_GATEWAY
+	select BR2_PACKAGE_JANSSON
+	select BR2_PACKAGE_LIBCONFIG
+	select BR2_PACKAGE_LIBGLIB2
+	select BR2_PACKAGE_LIBNICE
+	select BR2_PACKAGE_LIBSRTP
+	select BR2_PACKAGE_LIBWEBSOCKETS
+	select BR2_PACKAGE_OPENSSL
+	help
+	  Janus WebRTC server built as PiKVM builds it
+	  (pikvm/packages, janus-gateway-pikvm): only the WebSockets
+	  transport, no plugins of its own (ustreamer brings one), and
+	  janus.js as an ES module with adapter.js.
+
+	  https://github.com/meetecho/janus-gateway
