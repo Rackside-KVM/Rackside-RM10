@@ -4,6 +4,16 @@
 # vendor kernel, because the test kernel lives in the recovery partition and boots only once.
 [ "$(uname -r)" = "6.1.172" ] || exit 0
 D=/userdata/rackside-test/kernel/logs; mkdir -p "$D"
+# Root shell on a USB serial port (ACM) next to the KVM keyboard and mouse, so the test kernel
+# stays reachable without network. Waits for S50usbdevice to bind the gadget, then adds the port.
+(
+	G=/sys/kernel/config/usb_gadget/rockchip; i=0
+	while [ -z "$(cat $G/UDC 2>/dev/null)" ] && [ $i -lt 120 ]; do sleep 1; i=$((i + 1)); done
+	U=$(cat $G/UDC); C=$(ls -d $G/configs/*/ | head -1)
+	mkdir $G/functions/acm.rs0 || exit 0
+	echo "" > $G/UDC; ln -s $G/functions/acm.rs0 "$C"; echo "$U" > $G/UDC
+	while :; do /sbin/getty -n -l /bin/sh -L ttyGS0 115200 vt100; sleep 1; done
+) </dev/null >/dev/null 2>&1 &
 N=$(( $(cat "$D/boot-count" 2>/dev/null || echo 0) + 1 )); echo $N > "$D/boot-count"
 i=0
 while [ $i -lt 85 ]; do
