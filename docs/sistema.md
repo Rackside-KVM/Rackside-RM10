@@ -113,6 +113,13 @@ montou e leu o arquivo. **Limite no macOS:** o Mac lê o tipo da unidade (CD ou 
 imagem só quando a USB conecta; trocar a imagem com o KVM já ligado não aparece no Mac até reconectar
 a USB (no teste, desligar e religar o gadget resolveu). Rastreio #32.
 
+**Privacidade da saída HDMI.** Os modos da GL.iNet, no arquivo `/userdata/system/kvmd/privacy` (criado
+com `0` pelo `kvmd-state`, dono `kvmd`): `0` saída de passagem sempre ligada, `2` sempre desligada, `3`
+desligada enquanto alguém assiste. Na GL.iNet o modo 3 dependia de um programa dela mandar `SIGUSR1` e
+`SIGUSR2` ao controlador do divisor; aqui o `lt86102d -w` olha o socket do `ustreamer`, que o kvmd só
+roda com alguém na web, e o kvmd não precisa sinalizar um processo de root. Testado no aparelho: a saída
+desliga com o vídeo rodando e volta quando ele para. A chave na web entra com a página de extras (fase 4).
+
 **Wi-Fi e atraso.** O driver AIC8800 vem com o registro de depuração ligado (`aicwf_dbg_level` 1039), e
 cada linha ia para o console serial a 1,5 Mbps dentro da recepção do Wi-Fi: milhares por minuto com o vídeo
 passando (27 mil em 10 minutos no teste). `/usr/lib/modprobe.d/aic8800.conf` deixa só erros e avisos (3). O console serial também passa a receber só avisos e erros do

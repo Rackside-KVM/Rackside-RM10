@@ -28,7 +28,10 @@ gcc -O2 -fsanitize=address,undefined -o edid_test test/edid_test.c
 ./edid_test test/edid-captura.hex test/edid-monitor-4k.hex test/edid-4k-esperado.hex
 ```
 
-Options: `-v` logs debug messages; `-l <ms>` sets how long the hot-plug line stays low after a new EDID
+Options: `-p <file>` reads the privacy mode from another file; `-w <socket>` makes privacy mode 3 close the
+loop-out while a process holds that Unix socket (seen in `/proc/net/unix`), instead of following the
+signals. The Rackside OS points it at the `ustreamer` socket: kvmd runs the streamer only while someone
+is watching. `-v` logs debug messages; `-l <ms>` sets how long the hot-plug line stays low after a new EDID
 (default 4000: shorter pulses make macOS re-read the EDID but keep its old mode).
 
 ## Not covered yet

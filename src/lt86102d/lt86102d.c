@@ -13,6 +13,9 @@
  *
  * Interface kept from the vendor program, for the KVM services that use it:
  *   - SIGUSR1 closes and SIGUSR2 opens the loop-out, in privacy mode 3 (/etc/kvmd/user/privacy).
+ *     With -w <socket>, mode 3 follows that Unix socket instead: the loop-out is closed while a process
+ *     holds it (the KVM points it at the video streamer's socket; the streamer runs only while someone
+ *     is watching). The socket file itself stays after the streamer exits, so /proc/net/unix decides.
  *   - /sys/bus/i2c/devices/3-0038/hdmi_out gets "connected" or "disconnected" for the loop-out,
  *     with an "add" or "remove" uevent on that path.
  */
@@ -41,7 +44,7 @@
 #define GPIO_IRQ      135          /* chip interrupt, falling edge */
 #define GPIO_RESET    136          /* chip reset, active low */
 #define SYSFS_NODE    "/sys/bus/i2c/devices/3-0038"
-#define PRIVACY_FILE  "/etc/kvmd/user/privacy"
+#define PRIVACY_FILE  "/etc/kvmd/user/privacy"   /* default; -p changes it */
 
 #define PORT_CAPTURE  1            /* TX1: LT6911C */
 #define PORT_MONITOR  3            /* TX3: HDMI loop-out */
@@ -52,6 +55,8 @@ static int verbose;
 static unsigned hpd_low_ms = 4000;  /* shorter pulses make macOS re-read the EDID but keep its mode */
 static int i2c_fd = -1;
 static volatile sig_atomic_t stop_requested;
+static const char *privacy_file = PRIVACY_FILE;
+static const char *watch_path;               /* -w: mode 3 closes the loop-out while a process holds it */
 static volatile sig_atomic_t usr_event;      /* 1 = SIGUSR1, 2 = SIGUSR2 */
 static volatile sig_atomic_t usr_count;
 
@@ -723,10 +728,27 @@ static void notify_hdmi_out(bool connected)
 	logmsg(LOG_INFO, "HDMI out %s", connected ? "connected" : "disconnected");
 }
 
+/* Whether a process holds the Unix socket bound to path: its line in /proc/net/unix ends with the path. */
+static bool socket_in_use(const char *path)
+{
+	FILE *f = fopen("/proc/net/unix", "re");
+	if (!f)
+		return false;
+	char line[512];
+	size_t n = strlen(path);
+	bool found = false;
+	while (!found && fgets(line, sizeof(line), f)) {
+		size_t l = strcspn(line, "\n");
+		found = l > n && line[l - n - 1] == ' ' && memcmp(line + l - n, path, n) == 0;
+	}
+	fclose(f);
+	return found;
+}
+
 static int privacy_mode(void)
 {
 	char b[16];
-	if (read_file(PRIVACY_FILE, b, sizeof(b)))
+	if (read_file(privacy_file, b, sizeof(b)))
 		return 0;
 	int m = atoi(b);
 	return (m >= 0 && m <= 3) ? m : 0;
@@ -737,19 +759,27 @@ static bool loopout_allowed(void)
 {
 	static bool open_ = true;
 	static int prev_mode = -1, seen = 0;
+	static bool was_open = true;
 	int mode = privacy_mode();
 	if (mode == 2) {
 		open_ = false;
 	} else if (mode == 3) {
-		if (prev_mode == 1)
-			open_ = false;
-		if (usr_count != seen)
-			open_ = usr_event == 2;
+		if (watch_path) {
+			open_ = !socket_in_use(watch_path);
+		} else {
+			if (prev_mode == 1)
+				open_ = false;
+			if (usr_count != seen)
+				open_ = usr_event == 2;
+		}
 	} else {
 		open_ = true;
 	}
 	if (mode != prev_mode)
 		logmsg(LOG_INFO, "privacy mode %d", mode);
+	if (open_ != was_open)
+		logmsg(LOG_INFO, "loop-out %s", open_ ? "open" : "closed (privacy)");
+	was_open = open_;
 	prev_mode = mode;
 	seen = usr_count;
 	return open_;
@@ -929,13 +959,17 @@ static int run(void)
 int main(int argc, char **argv)
 {
 	int opt;
-	while ((opt = getopt(argc, argv, "vl:")) != -1) {
+	while ((opt = getopt(argc, argv, "vl:p:w:")) != -1) {
 		if (opt == 'v')
 			verbose = 1;
 		else if (opt == 'l')
 			hpd_low_ms = (unsigned)atoi(optarg);
+		else if (opt == 'p')
+			privacy_file = optarg;
+		else if (opt == 'w')
+			watch_path = optarg;
 		else {
-			fprintf(stderr, "usage: %s [-v] [-l hpd_low_ms]\n", argv[0]);
+			fprintf(stderr, "usage: %s [-v] [-l hpd_low_ms] [-p privacy_file] [-w watch_path]\n", argv[0]);
 			return 2;
 		}
 	}

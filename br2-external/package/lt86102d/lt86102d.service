@@ -2,7 +2,9 @@
 Description=HDMI splitter controller (LT86102SXE)
 
 [Service]
-ExecStart=/usr/sbin/lt86102d
+# Privacy mode from userdata (kvmd-state); mode 3 follows kvmd's streamer socket, which exists only
+# while someone is watching.
+ExecStart=/usr/sbin/lt86102d -p /userdata/system/kvmd/privacy -w /run/kvmd/ustreamer.sock
 Restart=on-failure
 RestartSec=2
 

@@ -19,6 +19,11 @@ own htpasswd kvmd
 own totp.secret kvmd
 own ipmipasswd kvmd-ipmi
 own vncpasswd kvmd-vnc
+# Privacy of the HDMI loop-out, read by lt86102d: 0 off, 2 always closed, 3 closed while someone watches
+# (lt86102d -w on the streamer socket). kvmd owns it so its pages can change it.
+[ -s "$D/privacy" ] || echo 0 > "$D/privacy"
+chown kvmd:kvmd "$D/privacy"
+chmod 0644 "$D/privacy"
 [ -e "$D/override.yaml" ] || printf '# Local kvmd settings (kept across updates).\n{}\n' > "$D/override.yaml"
 
 # Self-signed certificate for the web, made once per device.
