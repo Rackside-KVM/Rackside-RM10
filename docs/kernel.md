@@ -37,5 +37,53 @@ Os nós `device_token`, `dev_token` e `custom_token` do device tree apontam para
 No kernel da GL.iNet, o driver do codificador (`mpp_service` e `mpp_rkvenc2`) fica dentro do `kmpp.ko`,
 fora da árvore e sem fonte. Sem ele, a MPP não inicia (testado em 2026-12-06). O kernel público tem o
 mesmo driver aberto, em `drivers/video/rockchip/mpp`, com `rockchip,rkv-encoder-rv1126b`; a GL.iNet só
-não ligou `CONFIG_ROCKCHIP_MPP_SERVICE`. O nosso kernel liga. Falta confirmar no aparelho que a MPP e o
-`ustreamer` funcionam com o driver aberto (primeiro marco da fase 2).
+não ligou `CONFIG_ROCKCHIP_MPP_SERVICE`. O nosso kernel liga, e funciona no aparelho (abaixo).
+
+## Primeiro kernel próprio no aparelho (2026-12-06)
+
+Kernel `develop-6.1` da Rockchip em `77168c8d5` (Linux 6.1.172) com os patches de
+[`patches/kernel`](../patches/kernel) e o fragmento [`rackside.config`](../patches/kernel/rackside.config).
+Os arquivos do teste estão em [`teste/kernel-proprio`](../teste/kernel-proprio).
+
+| Patch | Origem | O que faz |
+| :--- | :--- | :--- |
+| `0001` | GL.iNet | Placa RM10: device trees, `defconfig` e os limites de tensão e pinos da GL.iNet no `rv1126b.dtsi` (nos 3 conflitos com a Rockchip atual, fica a tabela da Rockchip) |
+| `0002` | GL.iNet | Chip HDMI: `lt6911uxc` reescrito, `lt86102sxe` (divisor HDMI) e `gsv1127x` |
+| `0003` | GL.iNet | USB gadget: HID acorda o computador, CD-ROM virtual acima de 700 MB |
+| `0004` | nosso | `gpio-regulator`: regulador só com GPIO de habilitação falhava com `-ENOMEM` (a contagem de GPIOs negativa virava um pedido de memória gigante), e isso derrubava o chip HDMI |
+| `0005` | GL.iNet | Driver da ventoinha (`gl-fan`) |
+
+O fragmento liga o driver aberto do codificador (`ROCKCHIP_MPP_SERVICE`, `RKVENC2`, `JPGENC`) e a trava de
+hardware (`HWSPINLOCK_ROCKCHIP`). Sem a trava, o leitor do OTP espera até o prazo de 10 s do kernel, o
+relógio `pvtpll` liga com o bloco de energia já desligado e o chip trava (`SError`): foi a pane dos dois
+primeiros boots. O kernel do aparelho tem a trava; o fonte publicado pela GL.iNet não liga.
+
+**Como o teste roda sem risco.** O kernel de teste vai na partição `recovery` (a original está guardada
+fora do aparelho) e o Comet reinicia nela uma vez só, pelo modo de reinício `recovery`. Qualquer
+reinício seguinte volta ao kernel da GL.iNet. `panic=10` reinicia em caso de pane; um temporizador no boot
+guarda o log em `/userdata` e reinicia em 10 minutos se ninguém confirmar o teste. O U-Boot do aparelho não
+exige assinatura: não tem chave pública no device tree dele.
+
+**Resultado.** Com o sistema da GL.iNet inteiro por cima, subiram Wi-Fi (MAC certo), SSH, kvmd, Janus,
+nginx, `gl-pion`, a ventoinha e o chip HDMI; nenhum dispositivo ficou esperando dependência. O `kmpp.ko`
+fechado não carrega (versão de kernel diferente) e não faz falta:
+
+| Medida | Kernel da GL.iNet | Nosso kernel |
+| :--- | :--- | :--- |
+| Captura HDMI 3840x2160 | 30 quadros por segundo | 28 a 30 quadros por segundo |
+| H.264 4K, 20 Mbps | `kmpp.ko` fechado | driver aberto; Constrained Baseline, nível 5.1, válido no `ffprobe` |
+| Tempos esgotados de 1 s até o primeiro quadro | 1 | 3 |
+
+Ainda não é o kernel final:
+
+- Telinha apagada: os drivers dela (painel DSI, toque) entram na fase 5.
+- Para este teste, ficaram como no aparelho: o Wi-Fi da cópia da GL.iNet, o `gl-hw-info` e os nós
+  `*_token` do device tree. O kernel final usa o Wi-Fi do fonte público (que precisa receber o MAC do
+  aparelho: o `connman` guarda a rede pelo MAC) e tira os nós de token.
+- `kmwan` não compila sem os patches de roteamento (fica para a fase 4).
+- O chip HDMI é desligado pelo gerenciamento de energia quando ninguém captura, e leva cerca de 1 s para
+  voltar: o `ustreamer` perde 1 a 3 tempos esgotados na partida.
+
+**Achado no caminho.** No kernel da GL.iNet, abrir `/dev/video0` com o `v4l2-ctl` sem passar pelo
+`ustreamer` derruba o aparelho (ponteiro nulo em `rkcif_queue_setup`). O driver da Rockchip atual já tem a
+correção (`afd39d5`, "rkcif fix crash due to illegal pointer").

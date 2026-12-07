@@ -1,7 +1,8 @@
-# Patches sobre o PiKVM
+# Patches
 
-O Rackside OS usa o PiKVM original e guarda aqui só o que o Comet precisa e o PiKVM não tem. Cada pasta
-tem o nome do projeto do PiKVM; cada patch diz em cima de qual commit foi feito.
+O Rackside OS usa o PiKVM original e o kernel público da Rockchip, e guarda aqui só o que o Comet
+precisa e eles não têm. Cada pasta tem o nome do projeto de origem; cada seção diz em cima de qual
+commit os patches foram feitos.
 
 ## ustreamer
 
@@ -95,3 +96,10 @@ página de log (o PiKVM lê o journal do systemd; o teste usa um substituto que 
 da web entra sem login. No teste isso aconteceu por alguns minutos na rede local, até ser visto e
 desligado com `kvmd_users: []`. No sistema montado, o nginx precisa rodar com usuário próprio, como no
 PiKVM, ou essa opção precisa ficar vazia.
+
+## kernel
+
+Sobre `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), aplicados em ordem com
+`git apply`, mais o fragmento `rackside.config` sobre o `rv1126bp_gl_rm10_defconfig`. Quatro patches vêm
+do fork da GL.iNet (placa, HDMI, USB, ventoinha) e um é nosso (`0004`, `gpio-regulator`). O que cada um faz
+e o teste no aparelho estão em [docs/kernel.md](../docs/kernel.md).
