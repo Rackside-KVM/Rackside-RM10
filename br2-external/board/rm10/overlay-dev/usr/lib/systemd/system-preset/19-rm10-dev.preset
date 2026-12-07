@@ -1,3 +1,4 @@
 # Read before 20-rm10.preset, which disables every other kvmd-* unit.
 enable dev-deadman.service
+enable dev-journal-save.service
 enable kvmd-otg-getty@.service ttyGS0

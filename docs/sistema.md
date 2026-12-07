@@ -45,6 +45,11 @@ Enquanto a base é testada, nada do sistema da GL.iNet é sobrescrito:
    pane do kernel (`CONFIG_PANIC_TIMEOUT=10`) ou o temporizador de 10 minutos (`dev-deadman`, desligado
    criando `/run/boot-ok`) voltam ao sistema da GL.iNet.
 
+Também só no boot de desenvolvimento, o `dev-journal-save` grava o journal de cada boot em
+`/userdata/system/logs/shutdown-NNNNNN.log` ao desligar (os 10 últimos), para uma falha rara sobreviver ao
+reinício que a limpa. O nome é numerado porque a placa não tem bateria de relógio e um boot curto termina
+antes do NTP acertar a hora.
+
 Só neste boot, para o aparelho de desenvolvimento ficar acessível sem rede, há um terminal de root na porta
 serial pela USB do KVM (`overlay-dev`, pela função serial do `kvmd-otg`). No produto essa porta é opcional e vem desligada
 ([console-serial.md](console-serial.md)).

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Development only: at shutdown, saves this boot's journal to userdata (the journal lives in RAM), so a
+# rare fault is still there after the reboot that clears it. Keeps the last 10 boots. Files are numbered,
+# not dated: the board has no clock battery, and a short boot ends before NTP sets the time.
+d=/userdata/system/logs
+mkdir -p "$d"
+n=$(( $(cat "$d/.shutdown-seq" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$d/.shutdown-seq"
+journalctl -b --no-pager > "$d/shutdown-$(printf %06d "$n").log" 2>&1
+ls -1 "$d"/shutdown-*.log | sort -r | tail -n +11 | while read -r f; do rm -f "$f"; done
+sync
