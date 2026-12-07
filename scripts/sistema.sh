@@ -3,6 +3,7 @@
 # Uso: scripts/sistema.sh <pasta-oem> [alvos do make]
 #   <pasta-oem>  saída de ./build.sh oem (traz o firmware do Wi-Fi)
 # Buildroot, downloads e saída ficam no volume rs-br do podman (/b/buildroot, /b/dl, /b/out).
+# O Buildroot recebe os patches de patches/buildroot antes de montar.
 # SAIDA=/b/<pasta> monta em outra pasta do volume (para comparar duas montagens do zero).
 set -eu
 
@@ -30,6 +31,9 @@ exec podman run --rm --arch arm64 \
         [ -d /b/buildroot ] || git clone -q --depth 1 -b $BUILDROOT_VERSAO https://gitlab.com/buildroot.org/buildroot.git /b/buildroot
         cd /b/buildroot
         [ \"\$(git describe --tags)\" = $BUILDROOT_VERSAO ] || { echo 'Buildroot fora da versão $BUILDROOT_VERSAO' >&2; exit 1; }
+        # Correções nossas no próprio Buildroot (patches/buildroot), aplicadas sobre a versão limpa a cada montagem.
+        git checkout -q -- .
+        for p in /repo/patches/buildroot/*.patch; do git apply \"\$p\"; done
         # Sempre a partir do defconfig do repositório: uma mudança nele vale na próxima montagem.
         make -s O=$saida BR2_EXTERNAL=/repo/br2-external rm10_defconfig
         make O=$saida $alvos"

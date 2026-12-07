@@ -1,0 +1,38 @@
+# Fase 4: extras
+
+O que só a web da GL.iNet tem, refeito em cima do PiKVM original. Rastreio #25. A lista do que entra está
+em [paridade.md](paridade.md); aqui fica como montar.
+
+## Como o PiKVM já faz
+
+O kvmd tem um mecanismo de extras: cada um é uma pasta em `/usr/share/kvmd/extras/<nome>` com um
+`manifest.yaml` (nome, ícone, caminho, serviço, ordem no menu) e, se precisar, um trecho de configuração do
+nginx. A web do PiKVM lista os extras no menu, e o nginx protege tudo com o login do kvmd
+(`auth_request /auth_check`): um extra não precisa de login próprio. VNC e IPMI entram assim.
+
+## Como fica (decidido em 2026-12-07)
+
+- **Um serviço só para os extras**, em Python com `aiohttp`, como o kvmd: o Python e as bibliotecas já estão
+  na imagem, e o código segue o estilo do PiKVM. Roda com usuário próprio; o que precisa de root (rede,
+  atualização) passa por ajudantes pequenos chamados pelo `sudo`, cada um com uma regra, como o
+  `kvmd-helper-otgmsd-remount`.
+- **Páginas como extras do kvmd**, no menu da web do PiKVM, atrás do mesmo login. O visual das páginas
+  nasce no quadro antes do código.
+- **Configuração em `/userdata/system`**, como o resto do que persiste.
+
+## Ordem
+
+| # | Extra | Base |
+| :--- | :--- | :--- |
+| 1 | Wi-Fi e rede: buscar e salvar redes, cabo com DHCP ou IP fixo, nome do aparelho | `wpa_supplicant` e `systemd-networkd`, que já estão na imagem |
+| 2 | Atualização | Depende da gravação definitiva (partições `boot` e `rootfs`) e da chave do projeto (fase 6) |
+| 3 | Identidade USB e EDID | O kvmd já aceita fabricante, produto, VID, PID e série em `override.yaml`; falta a página |
+| 4 | Chaves de privacidade da saída HDMI e do console serial | Arquivos que o `lt86102d` e o `kvmd-otg` já leem |
+| 5 | VPNs: Tailscale, ZeroTier, NetBird, Cloudflare Tunnel | Do fonte oficial de cada projeto; o Buildroot já tem pacote de alguns |
+| 6 | ATX pela placa da GL.iNet | Plugin do kvmd ([teste/atx](../teste/atx/README.md)); precisa da placa |
+
+## Decisões
+
+- Serviço em Python, como o kvmd.
+- Páginas no visual do PiKVM, dentro do menu dele; o quadro vem antes do código.
+- O STUN do Google no Janus fica, como no PiKVM.

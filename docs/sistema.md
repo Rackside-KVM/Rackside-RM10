@@ -101,7 +101,8 @@ do PiKVM são do hardware dele ou opcionais.
 `htpasswd` da web da GL.iNet.
 
 **Saída para a internet.** O `kvmd-janus` pergunta o IP público ao STUN do Google
-(`stun.l.google.com:19302`), padrão do PiKVM, para o WebRTC passar por NAT. Fica assim até decidirmos.
+(`stun.l.google.com:19302`), padrão do PiKVM, para o WebRTC passar por NAT. Decidido em 2026-12-07: fica
+assim, como no PiKVM.
 
 **No aparelho (2026-12-07):** os serviços sobem sem falha (181 MB de memória em uso); `ustreamer` como
 usuário `kvmd` captura 4K30 e codifica H.264 pela MPP a 20 Mbps com 9% da CPU; o Mac vê o teclado e o mouse

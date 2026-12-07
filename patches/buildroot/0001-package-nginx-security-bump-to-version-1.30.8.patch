@@ -1,0 +1,29 @@
+Subject: [PATCH] package/nginx: security bump to version 1.30.8
+
+Fixes the nginx.org advisories that affect 1.30.2:
+CVE-2026-118899, CVE-2026-121810, CVE-2026-123007, CVE-2026-123633,
+CVE-2026-123634 (fixed in 1.30.7) and CVE-2026-132779 (fixed in 1.30.8).
+https://nginx.org/en/security_advisories.html
+
+Tarball signature checked with the key D6786CE303D9A9022998DC6CC8464D549AF75C0A
+(Sergey Kandaurov) from https://nginx.org/en/pgp_keys.html.
+
+--- a/package/nginx/nginx.hash
++++ b/package/nginx/nginx.hash
+@@ -1,4 +1,4 @@
+ # Locally calculated after checking pgp signature
+-sha256  7df3090907fca3cc0e456d6dc00ceb230da74ea88026ceff0affc29dbbd9ac4c  nginx-1.30.2.tar.gz
++sha256  f867314ada32e717b949930859656c48a72dc6657aec598db58af2f98a40e1c1  nginx-1.30.8.tar.gz
+ # License files, locally calculated
+ sha256  08845fe39e06b51dad7685c28140ab49577a86e947523e16b536a46caf89ad5c  LICENSE
+--- a/package/nginx/nginx.mk
++++ b/package/nginx/nginx.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-NGINX_VERSION = 1.30.2
++NGINX_VERSION = 1.30.8
+ NGINX_SITE = https://nginx.org/download
+ NGINX_LICENSE = BSD-2-Clause
+ NGINX_LICENSE_FILES = LICENSE

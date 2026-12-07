@@ -100,7 +100,7 @@ PiKVM, ou essa opção precisa ficar vazia.
 ## kernel
 
 Sobre `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), aplicados em ordem com
-`git apply`, mais o fragmento `rackside.config` sobre o `rv1126bp_gl_rm10_defconfig`. Três patches vêm
+`git apply`, mais o fragmento `rm10.config` sobre o `rv1126bp_gl_rm10_defconfig`. Três patches vêm
 do fork da GL.iNet (placa, divisor HDMI, USB), dois são nossos (`0004`, `gpio-regulator`; `0005`, chip
 HDMI pelo driver aberto da Rockchip) e dois são do kernel do PiKVM (`0006` e `0007`, mídia virtual;
 `pikvm/packages` `f8291808`, `packages/linux-rpi-pikvm`, sem mudança). O que cada um faz
@@ -134,3 +134,19 @@ firmware do chip vem da camada OEM. Testado no aparelho em 2026-12-06 e 07 (cone
 aceita os servidores ICE como função. O pacote `br2-external/package/pikvm-janus` monta o Janus no mesmo
 commit (`53b4173`, 1.4.2) e com as mesmas opções do PiKVM, e põe ao lado o `adapter.js` da versão 9.0.6
 do `webrtcHacks/adapter` (o PiKVM baixa o `adapter-latest.js` sem versão fixa).
+
+## buildroot
+
+Correções no próprio Buildroot 2026.02.3, aplicadas pelo `scripts/sistema.sh` sobre a versão limpa antes de
+cada montagem. Cada uma é a mudança que o Buildroot faria; sai daqui quando uma versão nova do 2026.02 a trouxer.
+
+| Patch | O que faz |
+| :--- | :--- |
+| `0001` | nginx 1.30.2 para 1.30.8: a 1.30.2 tem seis avisos de segurança abertos no nginx.org (corrigidos na 1.30.7 e na 1.30.8). Assinatura do arquivo conferida com a chave de Sergey Kandaurov publicada no nginx.org |
+
+## python-yarl e python-propcache
+
+O backend de build das duas (aio-libs) copia o fonte para `/tmp/.tmp-<nome>-pep517-<aleatório>` e compila
+lá, e o C gerado pelo Cython guarda esse caminho: duas montagens do mesmo commit davam binários diferentes
+(a prova de reprodutibilidade achou só esses dois arquivos). O `0001` de cada uma compila no próprio
+fonte, que o Buildroot sempre extrai limpo.

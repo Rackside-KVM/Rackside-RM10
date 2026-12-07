@@ -1,0 +1,17 @@
+Build the wheel's C extensions in the source tree, not in a random temporary directory.
+
+The backend copies the sources to /tmp/.tmp-<name>-pep517-<random> and compiles there, and Cython's
+generated C embeds that path, so two builds of the same source give different binaries. Buildroot
+always builds from a fresh source tree, so compiling in place is safe and makes the build reproducible.
+
+--- a/packaging/pep517_backend/_backend.py
++++ b/packaging/pep517_backend/_backend.py
+@@ -317,7 +317,7 @@
+     """
+     with maybe_prebuild_c_extensions(
+             line_trace_cython_when_unset=False,
+-            build_inplace=False,
++            build_inplace=True,
+             config_settings=config_settings,
+     ):
+         return _setuptools_build_wheel(
