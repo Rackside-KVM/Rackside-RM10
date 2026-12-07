@@ -1,0 +1,9 @@
+config BR2_PACKAGE_RM10_EXTRAS
+	bool "rm10-extras"
+	depends on BR2_PACKAGE_KVMD
+	select BR2_PACKAGE_PYTHON_AIOHTTP
+	select BR2_PACKAGE_WPA_SUPPLICANT
+	select BR2_PACKAGE_IPROUTE2
+	help
+	  Pages the PiKVM web does not have, for the RM10 (src/rm10-extras
+	  in this repository): network for now.

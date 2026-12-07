@@ -1,0 +1,64 @@
+/* The network page: PiKVM's start window (start.css) with the parts the canvas adds. */
+
+div.start.net { width: 800px; max-width: 100%; }
+a.net-index { display: inline-block; margin-top: 4px; color: #9cc0de; text-decoration: none; }
+.net h1 { margin: 0; font-size: 22px; color: white; }
+.net h2 { margin: 24px 0 8px; font-size: 16px; color: white; }
+.net-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.net-muted { font-size: 13px; color: #bfc4cb; }
+.net-muted b { color: var(--cs-page-default-fg); }
+.net-small { font-size: 12px; color: #bfc4cb; margin-top: 2px; }
+.net-strong { color: white; font-size: 15px; }
+.net-warn {
+	margin-top: 14px; padding: 10px 12px; border-radius: 6px; background: #3b3e43; color: #e2c08d;
+	font-size: 13px; line-height: 1.45; display: flex; gap: 10px; align-items: flex-start;
+}
+.net-warn svg { flex: none; margin-top: 1px; }
+.net-error { margin-top: 10px; padding: 8px 12px; border-radius: 6px; background: #5a2a2a; color: #ffd7d7; font-size: 13px; }
+.net-card {
+	display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 6px;
+	background: var(--cs-page-default-bg);
+}
+.net-dot { width: 10px; height: 10px; border-radius: 5px; flex: none; background: var(--cs-page-obscure-fg); }
+.net-dot.on { background: var(--cs-window-button-special-fg); }
+.net-dot.busy { background: #e2c08d; }
+.net-job { margin-top: 8px; font-size: 13px; color: #e2c08d; }
+.net-job.ok { color: #8fd6a8; }
+.net-bar { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 6px; min-height: 26px; }
+.net-list { border: var(--border-default-thin); border-radius: 6px; overflow: hidden; }
+.net-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; min-height: 44px; box-sizing: border-box; }
+.net-list > div + div { border-top: thin solid #3f4248; }
+.net-row .net-name { flex: 1; min-width: 0; }
+.net-row .net-name .net-strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.net-row .net-num { font-size: 12px; color: #bfc4cb; width: 16px; }
+.net-tag { font-size: 12px; color: #a9c8e2; }
+.net-empty { padding: 12px; font-size: 13px; color: #bfc4cb; }
+.net-join { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 12px 12px 44px; }
+.net-join label { font-size: 13px; }
+.net input[type=text], .net input[type=password] {
+	height: 30px; box-sizing: border-box; border: var(--border-control-thin); border-radius: 4px;
+	background: var(--cs-control-hovered-bg); color: white; font: 14px arial, sans-serif; padding: 0 8px;
+	flex: 1; min-width: 160px;
+}
+.net input:focus-visible, .net button:focus-visible { outline: 2px solid #5b90bb; outline-offset: 1px; }
+.net button:hover:not(:disabled) { background-color: var(--cs-control-hovered-bg); color: white; }
+.net button.primary { background-color: #436a8a; color: white; }
+.net button.primary:hover:not(:disabled) { background-color: #4f7ea3; }
+.net-hidden {
+	display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px;
+	border: var(--border-default-thin); border-top: none; border-radius: 0 0 6px 6px; margin-top: -6px;
+}
+.net-hidden label { font-size: 13px; color: #bfc4cb; }
+.net-sig { flex: none; }
+.net-mode { border: none; margin: 12px 0 0; padding: 0; display: flex; gap: 18px; font-size: 14px; flex-wrap: wrap; }
+.net-mode legend { font-size: 13px; color: #bfc4cb; margin-bottom: 6px; padding: 0; }
+.net-mode label { display: flex; align-items: center; gap: 6px; cursor: pointer; min-height: 30px; }
+.net-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 12px; }
+.net-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.net-grid[hidden] { display: none; }
+.net-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.net-name-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.net-name-form label { font-size: 13px; color: #bfc4cb; }
+.net .net-name-form input[type=text] { flex: 0 1 220px; }
+@media (max-width: 600px) { .net-grid { grid-template-columns: minmax(0, 1fr); } }
+.net .net-grid input[type=text] { flex: none; min-width: 0; width: 100%; }

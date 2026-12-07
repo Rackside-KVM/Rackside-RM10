@@ -31,6 +31,12 @@ nginx. A web do PiKVM lista os extras no menu, e o nginx protege tudo com o logi
 | 5 | VPNs: Tailscale, ZeroTier, NetBird, Cloudflare Tunnel | Do fonte oficial de cada projeto; o Buildroot já tem pacote de alguns |
 | 6 | ATX pela placa da GL.iNet | Plugin do kvmd ([teste/atx](../teste/atx/README.md)); precisa da placa |
 
+## Andamento
+
+- **Wi-Fi e rede**: o serviço, a página e o Wi-Fi (buscar, entrar, esquecer, ordem, volta sozinho se a rede
+  nova não conectar) estão em [src/rm10-extras](../src/rm10-extras/README.md); quadro no artefato
+  "Extras: Wi-Fi e rede". Cabo com IP fixo e nome do aparelho pelo ajudante de root `net-apply`.
+
 ## Decisões
 
 - Serviço em Python, como o kvmd.

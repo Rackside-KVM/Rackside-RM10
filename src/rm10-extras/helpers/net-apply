@@ -1,0 +1,178 @@
+#!/usr/bin/python3 -I
+"""Root helper of the network page, run through sudo (/etc/sudoers.d/rm10-extras). Checks every value
+itself: the caller is the extras service, not someone trusted.
+
+  net-apply cable dhcp
+  net-apply cable static <address/prefix> <gateway or -> <dns,dns or ->
+  net-apply confirm        keep the cable change (the page could still reach the device)
+  net-apply rollback       put back the previous cable settings (the timer runs it after 2 minutes)
+  net-apply hostname <name>
+
+Settings live in /userdata/system/network; network-state copies them to /run/systemd/network at boot,
+where they override the image's defaults in /usr/lib/systemd/network.
+"""
+
+import ipaddress
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+DIR = "/userdata/system/network"
+RUN = "/run/systemd/network"
+CABLE = "20-eth0.network"
+PREV = os.path.join(DIR, CABLE + ".prev")
+NONE = os.path.join(DIR, CABLE + ".prev-none")  # The previous state was the image's default (DHCP)
+TIMER = "net-rollback"
+ROLLBACK_SECONDS = 120
+
+DHCP_TEXT = """# Written by the network page: automatic address (DHCP).
+[Match]
+Name=eth0
+
+[Network]
+DHCP=yes
+
+[DHCPv4]
+ClientIdentifier=mac
+RouteMetric=100
+"""
+
+
+class Refused(Exception):
+    pass
+
+
+def static_text(address: str, gateway: str, dns: str) -> str:
+    try:
+        iface = ipaddress.IPv4Interface(address)
+    except ValueError as ex:
+        raise Refused("The address must look like 192.168.1.50/24") from ex
+    if not 8 <= iface.network.prefixlen <= 30 or iface.ip in (iface.network.network_address,
+                                                             iface.network.broadcast_address):
+        raise Refused("The address does not fit its network")
+    lines = [
+        "# Written by the network page: fixed address.",
+        "[Match]", "Name=eth0", "", "[Network]", f"Address={iface.with_prefixlen}",
+    ]
+    if gateway != "-":
+        try:
+            gw = ipaddress.IPv4Address(gateway)
+        except ValueError as ex:
+            raise Refused("The gateway must be an IPv4 address") from ex
+        if gw not in iface.network or gw == iface.ip:
+            raise Refused("The gateway must be another address in the same network")
+        lines.append(f"Gateway={gw}")
+    if dns != "-":
+        servers = [s.strip() for s in dns.split(",") if s.strip()]
+        if not 1 <= len(servers) <= 3:
+            raise Refused("Give one to three DNS servers")
+        for server in servers:
+            try:
+                lines.append(f"DNS={ipaddress.ip_address(server)}")
+            except ValueError as ex:
+                raise Refused(f"Not an IP address: {server[:40]}") from ex
+    lines += ["", "[Route]", "Metric=100", ""]
+    return "\n".join(lines)
+
+
+def write(path: str, text: str) -> None:
+    tmp = path + ".new"
+    with open(tmp, "w") as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def reload_cable() -> None:
+    os.makedirs(RUN, exist_ok=True)
+    src = os.path.join(DIR, CABLE)
+    if os.path.exists(src):
+        shutil.copyfile(src, os.path.join(RUN, CABLE))
+    else:
+        _remove(os.path.join(RUN, CABLE))
+    subprocess.run(["networkctl", "reload"], check=True)
+    subprocess.run(["networkctl", "reconfigure", "eth0"], check=False)
+
+
+def cable(args: list[str]) -> None:
+    if args == ["dhcp"]:
+        text = DHCP_TEXT
+    elif len(args) == 4 and args[0] == "static":
+        text = static_text(args[1], args[2], args[3])
+    else:
+        raise Refused("usage: cable dhcp | cable static <address/prefix> <gateway|-> <dns,..|->")
+    os.makedirs(DIR, exist_ok=True)
+    cur = os.path.join(DIR, CABLE)
+    # Keep what was there before the first unconfirmed change, so a second try still rolls back to it.
+    if not os.path.exists(PREV) and not os.path.exists(NONE):
+        if os.path.exists(cur):
+            shutil.copyfile(cur, PREV)
+        else:
+            write(NONE, "")
+    write(cur, text)
+    reload_cable()
+    subprocess.run(["systemctl", "stop", f"{TIMER}.timer"], check=False, stderr=subprocess.DEVNULL)
+    subprocess.run([
+        "systemd-run", "--quiet", f"--unit={TIMER}", f"--on-active={ROLLBACK_SECONDS}",
+        "--timer-property=AccuracySec=1s", os.path.realpath(sys.argv[0]), "rollback",
+    ], check=True)
+
+
+def confirm() -> None:
+    subprocess.run(["systemctl", "stop", f"{TIMER}.timer"], check=False, stderr=subprocess.DEVNULL)
+    _remove(PREV)
+    _remove(NONE)
+
+
+def rollback() -> None:
+    cur = os.path.join(DIR, CABLE)
+    if os.path.exists(PREV):
+        os.replace(PREV, cur)
+    elif os.path.exists(NONE):
+        _remove(cur)
+        _remove(NONE)
+    else:
+        return  # Nothing pending
+    reload_cable()
+
+
+def hostname(args: list[str]) -> None:
+    if len(args) != 1 or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", args[0]):
+        raise Refused("The name takes 1 to 63 lowercase letters, digits and hyphens, not at the ends")
+    os.makedirs(DIR, exist_ok=True)
+    write(os.path.join(DIR, "hostname"), args[0] + "\n")
+    write("/etc/hostname", args[0] + "\n")
+    subprocess.run(["hostname", args[0]], check=True)
+
+
+def _remove(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+def main() -> None:
+    (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
+    try:
+        if cmd == "cable":
+            cable(args)
+        elif cmd == "confirm" and not args:
+            confirm()
+        elif cmd == "rollback" and not args:
+            rollback()
+        elif cmd == "hostname":
+            hostname(args)
+        else:
+            raise Refused("usage: net-apply cable|confirm|rollback|hostname ...")
+    except Refused as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

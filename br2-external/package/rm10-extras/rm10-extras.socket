@@ -1,0 +1,12 @@
+[Unit]
+Description=Extras pages API socket (network)
+
+[Socket]
+ListenStream=/run/rm10-extras/extras.sock
+# Only nginx's user reaches it; nginx has already checked the web login.
+SocketUser=rm10-extras
+SocketGroup=kvmd-nginx
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

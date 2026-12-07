@@ -2,6 +2,7 @@ enable factory-mac.service
 enable ssh-keys.service
 enable sshd.service
 enable lt86102d.service
+enable network-state.service
 enable wpa_supplicant@.service wlan0
 disable wpa_supplicant.service
 enable systemd-networkd.service
@@ -13,6 +14,8 @@ enable kvmd.service
 enable kvmd-nginx.service
 enable kvmd-media.service
 enable kvmd-janus.service
+enable rm10-extras.socket
+enable rm10-extras.service
 # kvmd-nginx runs nginx with kvmd's config; the plain nginx service stays off.
 disable nginx.service
 # The other PiKVM services are for its own hardware (Raspberry Pi boot config, OLED, fan, watchdog, OTG

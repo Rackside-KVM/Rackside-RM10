@@ -1,0 +1,12 @@
+[Unit]
+Description=Network settings on userdata (Wi-Fi networks, cable, device name)
+Before=systemd-networkd.service wpa_supplicant@wlan0.service rm10-extras.service
+ConditionPathIsMountPoint=/userdata
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/rm10/network-state
+
+[Install]
+WantedBy=multi-user.target

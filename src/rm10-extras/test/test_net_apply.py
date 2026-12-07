@@ -1,0 +1,43 @@
+"""Checks of the root helper's validation; runs on the build machine."""
+
+import importlib.machinery
+import importlib.util
+import os
+import unittest
+
+_PATH = os.path.join(os.path.dirname(__file__), "..", "helpers", "net-apply")
+_LOADER = importlib.machinery.SourceFileLoader("net_apply", _PATH)
+_SPEC = importlib.util.spec_from_loader("net_apply", _LOADER)
+assert _SPEC is not None
+net_apply = importlib.util.module_from_spec(_SPEC)
+_LOADER.exec_module(net_apply)
+
+
+class NetApplyTest(unittest.TestCase):
+    def test_static(self) -> None:
+        text = net_apply.static_text("192.168.1.50/24", "192.168.1.1", "192.168.1.1, 9.9.9.9")
+        self.assertIn("Address=192.168.1.50/24\n", text)
+        self.assertIn("Gateway=192.168.1.1\n", text)
+        self.assertIn("DNS=9.9.9.9\n", text)
+        text = net_apply.static_text("10.0.0.2/8", "-", "-")
+        self.assertNotIn("Gateway", text)
+        self.assertNotIn("DNS", text)
+
+    def test_refused(self) -> None:
+        for args in [
+            ("192.168.1.50", "-", "-"),               # No prefix: /32
+            ("192.168.1.0/24", "-", "-"),             # Network address
+            ("192.168.1.255/24", "-", "-"),           # Broadcast
+            ("192.168.1.50/24", "10.0.0.1", "-"),     # Gateway elsewhere
+            ("192.168.1.50/24", "192.168.1.50", "-"),  # Gateway is us
+            ("192.168.1.50/24", "-", "1.1.1.1,2.2.2.2,3.3.3.3,4.4.4.4"),
+            ("192.168.1.50/24\nDNS=6.6.6.6", "-", "-"),
+            ("192.168.1.50/24", "-", "1.1.1.1\n[Network]"),
+            ("fe80::1/64", "-", "-"),
+        ]:
+            with self.assertRaises(net_apply.Refused, msg=repr(args)):
+                net_apply.static_text(*args)
+
+
+if __name__ == "__main__":
+    unittest.main()

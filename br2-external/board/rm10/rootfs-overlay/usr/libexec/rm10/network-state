@@ -1,0 +1,31 @@
+#!/bin/sh
+# Network settings that survive a reboot. Wi-Fi networks are in /userdata/system/wifi, written by
+# wpa_supplicant itself (the network page asks it to save). This makes sure the file exists, is root's only, and lets the netdev
+# group (the extras service) use wpa_supplicant's control socket.
+set -eu
+W=/userdata/system/wifi
+C="$W/wpa_supplicant-wlan0.conf"
+mkdir -p "$W"
+chmod 0700 "$W"
+[ -s "$C" ] || printf 'ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev\nupdate_config=1\n' > "$C"
+grep -qx 'ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev' "$C" ||
+	sed -i 's|^ctrl_interface=.*|ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev|' "$C"
+grep -qx 'update_config=1' "$C" || sed -i '1a update_config=1' "$C"
+chown root:root "$C"
+chmod 0600 "$C"
+
+# Cable settings and the device name from the network page (net-apply) override the image's defaults:
+# /run/systemd/network comes before /usr/lib/systemd/network.
+N=/userdata/system/network
+mkdir -p "$N" /run/systemd/network
+chmod 0755 "$N"
+for f in "$N"/*.network; do
+	[ -e "$f" ] && cp "$f" /run/systemd/network/
+done
+if [ -s "$N/hostname" ]; then
+	h=$(head -n 1 "$N/hostname")
+	if echo "$h" | grep -Eqx '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'; then
+		echo "$h" > /etc/hostname
+		hostname "$h"
+	fi
+fi

@@ -28,6 +28,10 @@ deles. O KVM (kvmd, vídeo, web) entra na fase 3.
   sistema da GL.iNet. As interfaces já nascem com o MAC certo, sem corrida com a rede.
 - **O que persiste fica em `/userdata/system`**: chaves do SSH (`ssh/`), redes Wi-Fi (`wifi/`),
   registros de boots de teste (`logs/`). O resto do sistema volta ao estado da imagem a cada boot.
+- **O `wpa_supplicant` usa o arquivo de `/userdata` direto.** Ele salva escrevendo um arquivo novo e
+  renomeando por cima; pelo link antigo em `/etc`, salvar trocava o link por um arquivo comum na memória,
+  que sumia no reinício e ficava legível para todos (achado em 2026-12-07). O `network-state` cria o
+  arquivo se faltar, deixa só para o root e libera o socket de controle para o grupo `netdev`.
 - **Saídas para a internet**: NTP em `pool.ntp.org` quando o DHCP não informa servidor (a placa não tem
   bateria de relógio). DNS só o que a rede entrega: o `systemd-resolved` vem sem os servidores públicos
   de reserva que ele traz por padrão.

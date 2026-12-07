@@ -1,0 +1,34 @@
+# rm10-extras
+
+Pages the PiKVM web does not have, as kvmd extras: each one shows in the PiKVM menu and sits behind the
+same login. One Python service (`rm10extras`, aiohttp, like kvmd) serves all of their APIs. Plan and
+order in [docs/fase4.md](../../docs/fase4.md).
+
+| Folder | Installed at |
+| :--- | :--- |
+| `rm10extras/` | `/usr/lib/rm10-extras` |
+| `extras/<page>/` | `/usr/share/kvmd/extras/<page>`: the menu entry (`manifest.yaml`) and the nginx locations |
+| `web/<page>/` | `/usr/share/kvmd/web/<page>`: the page, on PiKVM's own stylesheets |
+| `test/` | run on the build machine by the Buildroot package |
+
+The service runs as `rm10-extras`. systemd makes its socket (`rm10-extras.socket`,
+`/run/rm10-extras/extras.sock`) readable only by nginx's user, and nginx checks the web login before
+proxying `/api/extras/...` to it. Changes must be JSON (a form on another site cannot send one) and come
+from the same origin. Anything that needs root goes through a small helper called with `sudo`, one rule
+each.
+
+## Network
+
+- **Wi-Fi**: talks to `wpa_supplicant` through its control socket (the `netdev` group). Scan, join, forget
+  and order the saved networks. Joining runs as a job the page follows: if the new network does not connect
+  in 30 seconds, or the password is wrong, the device removes it and goes back to its saved networks. WPA2
+  passwords are saved as the derived key (PBKDF2), not as typed; WPA3-only networks need the password itself.
+  Enterprise, WEP and OWE networks are not offered.
+- **Cable and device name**: through the root helper `helpers/net-apply` (sudo). Settings go to
+  `/userdata/system/network` and `network-state` loads them at boot, over the image's defaults in
+  `/usr/lib/systemd/network`. A cable change undoes itself after 2 minutes unless the page, still able to
+  reach the device, confirms it. Left out of the canvas for now: turning Wi-Fi off and the MTU.
+
+Tested on the device (2026-12-07): state, scan, a hidden network that does not exist and a wrong password
+(both went back to the saved network with the saved file unchanged). Not yet tested: joining a second real
+network.

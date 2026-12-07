@@ -1,0 +1,6 @@
+name: Network
+description: Wi-Fi, cable and device name
+icon: network/icon.svg
+path: network
+daemon: rm10-extras
+place: 15

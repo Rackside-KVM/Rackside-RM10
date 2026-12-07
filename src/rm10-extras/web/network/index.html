@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Network</title>
+	<link rel="icon" type="image/png" sizes="32x32" href="../share/favicon-32x32.png">
+	<link rel="stylesheet" href="../share/css/vars.css">
+	<link rel="stylesheet" href="../share/css/main.css">
+	<link rel="stylesheet" href="../share/css/start.css">
+	<link rel="stylesheet" href="network.css">
+	<link rel="stylesheet" href="../share/css/user.css">
+	<script type="module" src="main.js"></script>
+</head>
+<body>
+	<div class="start-box">
+		<div class="start net">
+			<a class="net-index" href="../">&nbsp;&nbsp;&larr;&nbsp;&nbsp; [ PiKVM Index ]</a>
+			<hr>
+			<div class="net-head">
+				<h1>Network</h1>
+				<div class="net-muted">Device name <b id="head-name">&hellip;</b> <span id="head-ip"></span></div>
+			</div>
+			<div class="net-warn">
+				<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
+				<span>Changing the network you are connected through can drop this page. A new Wi-Fi that does not connect within 30 seconds, or cable settings this page cannot confirm within 2 minutes, are undone by the device itself.</span>
+			</div>
+			<div class="net-error" id="error" role="alert" hidden></div>
+
+			<h2>Wi-Fi</h2>
+			<div class="net-card">
+				<span class="net-dot" id="wifi-dot"></span>
+				<div>
+					<div class="net-strong" id="wifi-title">&hellip;</div>
+					<div class="net-small" id="wifi-detail"></div>
+				</div>
+			</div>
+			<div class="net-job" id="job" role="status" hidden></div>
+
+			<div class="net-bar">
+				<div class="net-muted">Networks in range</div>
+				<button class="small" type="button" id="scan">Scan</button>
+			</div>
+			<div class="net-list" id="nets"></div>
+			<form class="net-hidden" id="hidden-form">
+				<label for="hidden-ssid">Hidden network</label>
+				<input id="hidden-ssid" type="text" placeholder="Network name (SSID)" maxlength="32" autocomplete="off">
+				<input id="hidden-pass" type="password" placeholder="Password, if any" maxlength="63" autocomplete="new-password">
+				<button class="small" type="submit">Join</button>
+			</form>
+
+			<div class="net-bar"><div class="net-muted">Saved networks (tried in this order)</div></div>
+			<div class="net-list" id="saved"></div>
+
+			<h2>Cable</h2>
+			<div class="net-card">
+				<span class="net-dot" id="cable-dot"></span>
+				<div>
+					<div class="net-strong" id="cable-title">&hellip;</div>
+					<div class="net-small">When both are up, the cable is preferred</div>
+				</div>
+			</div>
+			<form id="cable-form">
+				<fieldset class="net-mode">
+					<legend>Address</legend>
+					<label><input type="radio" name="mode" value="dhcp" id="mode-dhcp"> Automatic (DHCP)</label>
+					<label><input type="radio" name="mode" value="static" id="mode-static"> Fixed</label>
+				</fieldset>
+				<div class="net-grid" id="static-fields" hidden>
+					<label>IP address / prefix<input type="text" id="c-address" placeholder="192.168.1.50/24" autocomplete="off"></label>
+					<label>Gateway<input type="text" id="c-gateway" placeholder="192.168.1.1" autocomplete="off"></label>
+					<label>DNS servers<input type="text" id="c-dns" placeholder="192.168.1.1, 9.9.9.9" autocomplete="off"></label>
+				</div>
+				<div class="net-job" id="cable-note" role="status" hidden></div>
+				<div class="net-actions">
+					<button type="button" id="cable-revert">Revert</button>
+					<button type="submit" class="primary" id="cable-apply">Apply</button>
+				</div>
+			</form>
+
+			<h2>Device name</h2>
+			<form class="net-name-form" id="name-form">
+				<label for="hostname">Name on the network</label>
+				<input type="text" id="hostname" maxlength="63" autocomplete="off" spellcheck="false">
+				<button type="submit" class="small">Save</button>
+				<span class="net-small">lowercase letters, digits and hyphens</span>
+			</form>
+		</div>
+	</div>
+</body>
+</html>

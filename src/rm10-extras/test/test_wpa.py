@@ -1,0 +1,51 @@
+"""Runs on the build machine before the package is installed (rm10-extras.mk)."""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from rm10extras.wpa import _pbkdf2_sha1, band_of, channel_of, percent, security_of, unescape, wpa_psk  # noqa: E402
+
+
+class WpaTest(unittest.TestCase):
+    def test_unescape(self) -> None:
+        self.assertEqual(unescape("Couto"), b"Couto")
+        self.assertEqual(unescape("Caf\\xc3\\xa9"), "Café".encode())
+        self.assertEqual(unescape('a\\"b\\\\c\\n'), b'a"b\\c\n')
+        self.assertEqual(unescape("bad\\xZZ"), b"bad\\xZZ")
+        self.assertEqual(unescape("end\\"), b"end\\")
+
+    def test_security(self) -> None:
+        self.assertEqual(security_of("[WPA2-PSK-CCMP][ESS]"), "psk")
+        self.assertEqual(security_of("[WPA2-PSK+SAE-CCMP][ESS]"), "psk")
+        self.assertEqual(security_of("[WPA2-SAE-CCMP][ESS]"), "sae")
+        self.assertEqual(security_of("[ESS]"), "open")
+        self.assertEqual(security_of(""), "open")
+        self.assertEqual(security_of("[WPA2-EAP-CCMP][ESS]"), "unsupported")
+        self.assertEqual(security_of("[WEP][ESS]"), "unsupported")
+        self.assertEqual(security_of("[OWE-TRANS][ESS]"), "unsupported")
+
+    def test_radio(self) -> None:
+        self.assertEqual((band_of(2412), channel_of(2412)), ("2.4 GHz", 1))
+        self.assertEqual((band_of(2484), channel_of(2484)), ("2.4 GHz", 14))
+        self.assertEqual((band_of(5320), channel_of(5320)), ("5 GHz", 64))
+        self.assertEqual((band_of(5955), channel_of(5955)), ("6 GHz", 1))
+        self.assertEqual((percent(-40), percent(-70), percent(-120)), (100, 60, 0))
+
+    def test_psk(self) -> None:
+        # IEEE 802.11i-2004, annex H.4.1, test vector 1
+        self.assertEqual(
+            wpa_psk("password", b"IEEE"),
+            "f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e",
+        )
+        # The fallback alone, also where hashlib has its own
+        self.assertEqual(
+            _pbkdf2_sha1(b"ThisIsAPassword", b"ThisIsASSID", 4096, 32).hex(),
+            "0dc0d6eb90555ed6419756b9a15ec3e3209b63df707dd508d14581f8982721af",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
