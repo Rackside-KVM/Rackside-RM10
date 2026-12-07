@@ -12,7 +12,8 @@ Em container `debian:trixie-slim` arm64:
    pasta `src/SDIO/driver_fw/driver/aic8800`, versão 6.4.3.0, a mesma que a GL.iNet usa, só que mais
    nova), com `aic8800-linux.patch` (tira o `ANDROID_PLATFORM`, que escolhe a API errada do cfg80211
    num kernel Linux comum; a GL.iNet fez o mesmo). O firmware continua o de `/vendor/etc/firmware`.
-   O `gl-hw-info` da GL.iNet saiu; o MAC vem do `wifi-mac.sh` (abaixo).
+   O MAC vem do `wifi-mac.sh` (abaixo). O `gl-hw-info` da GL.iNet continua até a fase 2 (rastreio #30),
+   porque o `repeater` da GL.iNet precisa dele para conectar (seção no fim).
 3. `build.sh` compila kernel, módulos e device tree, acrescenta `panic=10` aos `bootargs`, troca o
    `rk-kernel.dtb` dentro da imagem `resource` da GL.iNet (`repack-resource.py`) e gera a imagem FIT
    (`rackside-test.its`, `mkimage -E -p 0x800`, sem assinatura).
@@ -50,3 +51,6 @@ O driver público funciona: carrega o firmware, busca redes e fica com o MAC cer
 O `repeater` lê `/proc/gl-hw-info/model` e, sem o `gl-hw-info`, não fica rodando (não aparece no
 `ps` do boot de teste). Enquanto o sistema for o da GL.iNet (fase 1), tirar o `gl-hw-info` deixa o
 aparelho sem Wi-Fi.
+
+Com o `gl-hw-info` de volta (opção 1, decidida em 2026-12-06), o kernel de teste com o driver público
+conectou sozinho na rede depois do boot, com o MAC `94:83:c4:00:3c:5a`.
