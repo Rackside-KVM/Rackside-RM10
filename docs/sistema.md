@@ -138,7 +138,11 @@ ligada é de outro tipo que a anterior (teclado e mouse somem por uns segundos).
 trava da mídia no gadget foi testado e piora: o Mac passa a ignorar o CD.
 
 Com uma imagem montada, desligar pela web não tira o disco do Mac. Ele trava a mídia e deve parar de perguntar
-por ela (causa provável, não medida), então o disco fica montado até ser ejetado no próprio Mac.
+por ela (causa provável, não medida), então o disco fica montado até ser ejetado no próprio Mac. O kvmd do firmware
+original da GL.iNet (1.10.3, lido do bytecode) liga e desliga a imagem como o do PiKVM, sem reconectar
+a USB em caso nenhum: lá a troca CD/pendrive também falha no Mac. Decisão (2026-12-07): ficar com a
+reconexão só na troca de tipo, que já é melhor que o original, sem derrubar teclado e mouse a cada
+troca de imagem do mesmo tipo.
 
 **Privacidade da saída HDMI.** Os modos da GL.iNet, no arquivo `/userdata/system/kvmd/privacy` (criado
 com `0` pelo `kvmd-state`, dono `kvmd`): `0` saída de passagem sempre ligada, `2` sempre desligada, `3`
