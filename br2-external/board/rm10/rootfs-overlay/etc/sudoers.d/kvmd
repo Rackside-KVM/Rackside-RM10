@@ -1,0 +1,2 @@
+# PiKVM (configs/os/sudoers): the only root command kvmd may run, remounting the virtual media read-write
+kvmd ALL=(ALL) NOPASSWD: /usr/bin/kvmd-helper-otgmsd-remount

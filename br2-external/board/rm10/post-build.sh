@@ -21,6 +21,14 @@ printf '%s, %s\n' "$MARCA_NOME" "$MARCA_URL" > "$TARGET/etc/motd"
 grep -q '^Include /etc/ssh/sshd_config.d/\*.conf' "$TARGET/etc/ssh/sshd_config" ||
 	sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' "$TARGET/etc/ssh/sshd_config"
 
+# Virtual media (kvmd msd): the eMMC media partition, read-only until kvmd's helper remounts it. exFAT has
+# no owners, so uid/gid give it to kvmd. nofail: a missing or damaged partition must not stop the boot.
+mkdir -p "$TARGET/var/lib/kvmd/msd"
+grep -q ' /var/lib/kvmd/msd ' "$TARGET/etc/fstab" ||
+	echo '/dev/disk/by-partlabel/media /var/lib/kvmd/msd exfat ro,nodev,nosuid,noexec,uid=kvmd,gid=kvmd,fmask=0002,dmask=0002,nofail,X-kvmd.otgmsd-user=kvmd 0 0' >> "$TARGET/etc/fstab"
+# sudoers.d files must not be writable by group or others; git keeps only the exec bit.
+chmod 0440 "$TARGET/etc/sudoers.d/kvmd"
+
 : "${OEM_DIR:?set OEM_DIR to the output of ./build.sh oem (it holds the Wi-Fi firmware)}"
 fw=$OEM_DIR/rootfs/vendor/etc/firmware
 [ -f "$fw/fmacfw_8800d80_u02.bin" ] || { echo "Wi-Fi firmware not found in $fw" >&2; exit 1; }

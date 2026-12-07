@@ -17,7 +17,8 @@ kvmd:
     atx:
         type: disabled
     msd:
-        type: disabled
+        # Images on the media partition (/etc/fstab, X-kvmd.otgmsd-*), read-only except while kvmd writes
+        type: otg
     streamer:
         h264_bitrate:
             # 20 Mbps: what the vendor uses in 4K; at kvmd's default the picture is visibly worse (patches/README.md)

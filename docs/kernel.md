@@ -49,9 +49,11 @@ Os arquivos do teste estão em [`teste/kernel-proprio`](../teste/kernel-proprio)
 | :--- | :--- | :--- |
 | `0001` | GL.iNet | Placa RM10: device trees, `defconfig` e os limites de tensão e pinos da GL.iNet no `rv1126b.dtsi` (nos 3 conflitos com a Rockchip atual, fica a tabela da Rockchip) |
 | `0002` | GL.iNet | Divisor HDMI `lt86102sxe` (alimentação e detecção do cabo; o serviço fechado que controla o divisor depende dele, rastreio #28) |
-| `0003` | GL.iNet | USB gadget: HID acorda o computador, CD-ROM virtual acima de 700 MB |
+| `0003` | GL.iNet | USB gadget: HID acorda o computador. A mudança do CD-ROM acima de 700 MB saiu: só mudava o teste do tamanho e ainda cortava a imagem em 700 MB; o `0007` do PiKVM resolve |
 | `0004` | nosso | `gpio-regulator`: regulador só com GPIO de habilitação falhava com `-ENOMEM` (a contagem de GPIOs negativa virava um pedido de memória gigante), e isso derrubava o chip HDMI |
 | `0005` | nosso | Chip HDMI pelo driver aberto da Rockchip (`lt6911c.c`), com o que o RM10 precisa (abaixo) |
+| `0006` | PiKVM | Mídia virtual: identificação separada para pendrive e CD-ROM (`inquiry_string_cdrom`), que o `kvmd-otg` grava; sem ela o gadget USB não sobe (`pikvm/packages`, `linux-rpi-pikvm/1101`) |
+| `0007` | PiKVM | Mídia virtual: imagem maior que um CD vira DVD (`linux-rpi-pikvm/1102`) |
 
 O fragmento liga o driver aberto do codificador (`ROCKCHIP_MPP_SERVICE`, `RKVENC2`, `JPGENC`) e a trava de
 hardware (`HWSPINLOCK_ROCKCHIP`). Sem a trava, o leitor do OTP espera até o prazo de 10 s do kernel, o

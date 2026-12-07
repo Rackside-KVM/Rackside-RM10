@@ -63,9 +63,10 @@ the device runs, so we compared the two symbol by symbol; see [docs/kernel.md](d
 | :--- | :--- | :--- |
 | `0001` | Vendor fork, reviewed | RM10 board: device trees, defconfig, voltage limits and pins |
 | `0002` | Vendor fork, reviewed | Kernel side of the HDMI splitter (power, cable detect) |
-| `0003` | Vendor fork, reviewed | USB gadget: keyboard and mouse wake the computer, virtual CD-ROM above 700 MB |
+| `0003` | Vendor fork, reviewed | USB gadget: keyboard and mouse wake the computer |
 | `0004` | Ours | `gpio-regulator`: a regulator with only an enable GPIO failed and took the HDMI chip down |
 | `0005` | Ours | Rockchip's open LT6911C driver on the RM10: up to 3840x2160, power supplies, reads the HDMI receiver (the stock driver measured the wrong block), picks up a signal already present at boot |
+| `0006`, `0007` | PiKVM's kernel, unchanged | Virtual media: separate flash and CD-ROM identification (needed by `kvmd-otg`), DVD for images larger than a CD |
 
 The vendor's rewrite of the capture chip driver and an unused HDMI chip driver are no longer included.
 Also removed: the cloud identity tokens in the device tree, and `/dev/crypto`, which the vendor kernel

@@ -101,8 +101,9 @@ PiKVM, ou essa opção precisa ficar vazia.
 
 Sobre `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), aplicados em ordem com
 `git apply`, mais o fragmento `rackside.config` sobre o `rv1126bp_gl_rm10_defconfig`. Três patches vêm
-do fork da GL.iNet (placa, divisor HDMI, USB) e dois são nossos (`0004`, `gpio-regulator`; `0005`, chip
-HDMI pelo driver aberto da Rockchip). O que cada um faz
+do fork da GL.iNet (placa, divisor HDMI, USB), dois são nossos (`0004`, `gpio-regulator`; `0005`, chip
+HDMI pelo driver aberto da Rockchip) e dois são do kernel do PiKVM (`0006` e `0007`, mídia virtual;
+`pikvm/packages` `f8291808`, `packages/linux-rpi-pikvm`, sem mudança). O que cada um faz
 e o teste no aparelho estão em [docs/kernel.md](../docs/kernel.md).
 
 ## aic8800

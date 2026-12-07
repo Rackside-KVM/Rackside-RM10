@@ -85,8 +85,8 @@ Pacotes no `br2-external/package`, todos do fonte e com hash:
 | `python-libpass`, `python-pyotp`, `python-zstandard` | Bibliotecas que o kvmd usa e o Buildroot não tem |
 
 A plataforma do Comet (o lugar do pacote `kvmd-platform-*` do PiKVM) fica em `board/rm10/rootfs-overlay`:
-`/usr/lib/kvmd/main.yaml` (vídeo NV12 pelo `ustreamer` com MPP a 20 Mbps, HID pelo `kvmd-otg`, sem ATX e
-sem mídia virtual por enquanto) e `99-kvmd.rules` (nomes fixos `/dev/kvmd-*` e acesso do grupo `video` ao
+`/usr/lib/kvmd/main.yaml` (vídeo NV12 pelo `ustreamer` com MPP a 20 Mbps, HID e mídia virtual pelo `kvmd-otg`,
+sem ATX por enquanto) e `99-kvmd.rules` (nomes fixos `/dev/kvmd-*` e acesso do grupo `video` ao
 codificador). Só sobem `kvmd`, `kvmd-otg`, `kvmd-nginx`, `kvmd-media` e `kvmd-janus`; os outros serviços
 do PiKVM são do hardware dele ou opcionais.
 
@@ -103,6 +103,15 @@ usuário `kvmd` captura 4K30 e codifica H.264 pela MPP a 20 Mbps com 9% da CPU; 
 (`PiKVM Composite Device`); o Janus carrega o plugin. Ajustes que o teste pediu: o Python montado de forma
 cruzada achava o `sem_getvalue` quebrado (`external.mk` corrige), e o Buildroot ligava todos os serviços
 do kvmd (o preset desliga os que não usamos).
+
+**Mídia virtual.** As imagens ficam na partição `media` do eMMC (exFAT, 27 GB), montada em
+`/var/lib/kvmd/msd` só para leitura. Para gravar, o kvmd chama `kvmd-helper-otgmsd-remount` pelo `sudo`,
+com a mesma regra única do PiKVM (`/etc/sudoers.d/kvmd`). O exFAT não tem dono de arquivo: `uid=kvmd` no
+`fstab` entrega a partição ao kvmd. O `kvmd-otg` precisa de dois patches do kernel do PiKVM (`0006` e
+`0007`, [kernel.md](kernel.md)). Teste no aparelho: imagem enviada pela API, ligada como CD, e o Mac
+montou e leu o arquivo. **Limite no macOS:** o Mac lê o tipo da unidade (CD ou pendrive) e a troca de
+imagem só quando a USB conecta; trocar a imagem com o KVM já ligado não aparece no Mac até reconectar
+a USB (no teste, desligar e religar o gadget resolveu). Rastreio #32.
 
 **Wi-Fi e atraso.** O driver AIC8800 vem com o registro de depuração ligado (`aicwf_dbg_level` 1039), e
 cada linha ia para o console serial a 1,5 Mbps dentro da recepção do Wi-Fi: milhares por minuto com o vídeo

@@ -77,6 +77,8 @@ BR2_PACKAGE_NGINX_HTTP_SSL_MODULE=y
 BR2_PACKAGE_NGINX_HTTP_V2_MODULE=y
 BR2_PACKAGE_NGINX_HTTP_AUTH_REQUEST_MODULE=y
 BR2_PACKAGE_NGINX_HTTP_PROXY_MODULE=y
+# Virtual media: kvmd remounts the media partition read-write through sudo, as on PiKVM
+BR2_PACKAGE_SUDO=y
 
 # Images: squashfs root, FIT boot image built by post-image.sh
 BR2_TARGET_ROOTFS_SQUASHFS=y
