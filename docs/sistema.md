@@ -104,8 +104,14 @@ usuário `kvmd` captura 4K30 e codifica H.264 pela MPP a 20 Mbps com 9% da CPU; 
 cruzada achava o `sem_getvalue` quebrado (`external.mk` corrige), e o Buildroot ligava todos os serviços
 do kvmd (o preset desliga os que não usamos).
 
-**Defeito aberto:** se o sinal HDMI só chega depois do boot (o Mac acordando), a captura não recebe
-quadros até reiniciar. Com o sinal presente no boot, funciona.
+**Wi-Fi e atraso.** O driver AIC8800 vem com o registro de depuração ligado (`aicwf_dbg_level` 1039), e
+cada linha ia para o console serial a 1,5 Mbps dentro da recepção do Wi-Fi: milhares por minuto com o vídeo
+passando (27 mil em 10 minutos no teste). `/usr/lib/modprobe.d/aic8800.conf` deixa só erros e avisos (3).
+
+**Defeito intermitente:** uma vez, com o sinal HDMI chegando depois do boot, a captura não recebeu
+quadros até reiniciar. Em quatro tentativas de repetir (Mac acordando 19 s e 50 s depois do boot,
+`ustreamer` ou `v4l2-ctl` abrindo a captura primeiro, sinal cortado e devolvido pelo divisor com o
+`ustreamer` rodando) a captura voltou sozinha. Rastreio #31.
 
 ## Como montar
 
