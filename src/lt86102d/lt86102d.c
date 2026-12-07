@@ -1,0 +1,967 @@
+/*
+ * lt86102d: controller for the Lontium LT86102SXE HDMI 1:2 splitter of the GL.iNet RM10.
+ *
+ * The splitter takes the HDMI input from the computer and copies it to TX1 (the LT6911C capture
+ * chip) and TX3 (the HDMI loop-out for a local monitor). This program initialises the chip, gives
+ * the computer an EDID, tunes the receiver equaliser when the input clock changes, and switches the
+ * outputs on and off. It replaces the vendor's closed lt86102sxe_setup; the register sequences were
+ * taken from traces of that program and are documented in teste/divisor-hdmi/README.md.
+ *
+ * EDID policy: the computer gets the capture chip's own EDID. 4K30 stays in it when no monitor is
+ * on the loop-out or when the monitor accepts 4K30; otherwise the EDID is limited to 1080p, so the
+ * monitor never receives a signal it cannot show. The EDID is rewritten only when it changes.
+ *
+ * Interface kept from the vendor program, for the KVM services that use it:
+ *   - SIGUSR1 closes and SIGUSR2 opens the loop-out, in privacy mode 3 (/etc/kvmd/user/privacy).
+ *   - /sys/bus/i2c/devices/3-0038/hdmi_out gets "connected" or "disconnected" for the loop-out,
+ *     with an "add" or "remove" uevent on that path.
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/i2c.h>
+#include <linux/i2c-dev.h>
+#include <linux/netlink.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+
+#define I2C_DEV       "/dev/i2c-3"
+#define CHIP_ADDR     0x38
+#define GPIO_IRQ      135          /* chip interrupt, falling edge */
+#define GPIO_RESET    136          /* chip reset, active low */
+#define SYSFS_NODE    "/sys/bus/i2c/devices/3-0038"
+#define PRIVACY_FILE  "/etc/kvmd/user/privacy"
+
+#define PORT_CAPTURE  1            /* TX1: LT6911C */
+#define PORT_MONITOR  3            /* TX3: HDMI loop-out */
+
+#define CYCLE_MS      500          /* status poll period */
+
+static int verbose;
+static unsigned hpd_low_ms = 4000;  /* shorter pulses make macOS re-read the EDID but keep its mode */
+static int i2c_fd = -1;
+static volatile sig_atomic_t stop_requested;
+static volatile sig_atomic_t usr_event;      /* 1 = SIGUSR1, 2 = SIGUSR2 */
+static volatile sig_atomic_t usr_count;
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Logging and time */
+
+static void logmsg(int prio, const char *fmt, ...)
+{
+	va_list ap;
+	if (prio == LOG_DEBUG && !verbose)
+		return;
+	va_start(ap, fmt);
+	if (isatty(STDERR_FILENO)) {
+		vfprintf(stderr, fmt, ap);
+		fputc('\n', stderr);
+	} else {
+		vsyslog(prio, fmt, ap);
+	}
+	va_end(ap);
+}
+
+static void msleep(unsigned ms)
+{
+	struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L };
+	while (nanosleep(&t, &t) && errno == EINTR && !stop_requested)
+		;
+}
+
+static uint64_t now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Files and GPIO */
+
+static int write_file(const char *path, const char *s)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	ssize_t n = write(fd, s, strlen(s));
+	close(fd);
+	return n == (ssize_t)strlen(s) ? 0 : -1;
+}
+
+static int read_file(const char *path, char *buf, size_t len)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	ssize_t n = read(fd, buf, len - 1);
+	close(fd);
+	if (n < 0)
+		return -1;
+	buf[n] = 0;
+	return 0;
+}
+
+static void gpio_setup(int gpio, const char *dir, const char *edge)
+{
+	char path[64], num[8];
+	snprintf(path, sizeof(path), "/sys/class/gpio/gpio%d", gpio);
+	if (access(path, F_OK)) {
+		snprintf(num, sizeof(num), "%d", gpio);
+		write_file("/sys/class/gpio/export", num);
+	}
+	snprintf(path, sizeof(path), "/sys/class/gpio/gpio%d/direction", gpio);
+	if (write_file(path, dir))
+		logmsg(LOG_WARNING, "gpio%d: cannot set direction %s", gpio, dir);
+	if (edge) {
+		snprintf(path, sizeof(path), "/sys/class/gpio/gpio%d/edge", gpio);
+		if (write_file(path, edge))
+			logmsg(LOG_WARNING, "gpio%d: cannot set edge %s", gpio, edge);
+	}
+}
+
+static void gpio_set(int gpio, int v)
+{
+	char path[64];
+	snprintf(path, sizeof(path), "/sys/class/gpio/gpio%d/value", gpio);
+	write_file(path, v ? "1" : "0");
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* I2C. Registers live in two banks (0x60 and 0x70) selected through register 0xff. */
+
+static int i2c_xfer(struct i2c_msg *m, unsigned n)
+{
+	struct i2c_rdwr_ioctl_data d = { m, n };
+	for (int tries = 0; tries < 3; tries++) {
+		if (ioctl(i2c_fd, I2C_RDWR, &d) == (int)n)
+			return 0;
+		msleep(2);
+	}
+	logmsg(LOG_DEBUG, "i2c transfer failed: %s", strerror(errno));
+	return -1;
+}
+
+static int wr(uint8_t reg, uint8_t val)
+{
+	uint8_t b[2] = { reg, val };
+	struct i2c_msg m = { CHIP_ADDR, 0, 2, b };
+	return i2c_xfer(&m, 1);
+}
+
+static uint8_t rd(uint8_t reg)
+{
+	uint8_t v = 0xff;
+	struct i2c_msg m[2] = { { CHIP_ADDR, 0, 1, &reg }, { CHIP_ADDR, I2C_M_RD, 1, &v } };
+	i2c_xfer(m, 2);
+	return v;
+}
+
+static int wr_burst(uint8_t reg, const uint8_t *data, unsigned len)
+{
+	uint8_t b[1 + 128];
+	if (len > 128)
+		return -1;
+	b[0] = reg;
+	memcpy(b + 1, data, len);
+	struct i2c_msg m = { CHIP_ADDR, 0, (uint16_t)(len + 1), b };
+	return i2c_xfer(&m, 1);
+}
+
+static int rd_burst(uint8_t reg, uint8_t *data, unsigned len)
+{
+	struct i2c_msg m[2] = { { CHIP_ADDR, 0, 1, &reg }, { CHIP_ADDR, I2C_M_RD, (uint16_t)len, data } };
+	return i2c_xfer(m, 2);
+}
+
+static void bank(uint8_t b) { wr(0xff, b); }
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Chip blocks */
+
+static void tx_all_off(void)
+{
+	bank(0x60);
+	wr(0x97, 0x1b); wr(0xa7, 0x1b); wr(0xb7, 0x1b); wr(0xc7, 0x1b);
+}
+
+static void rx_hpd(bool high)
+{
+	bank(0x60);
+	wr(0x47, high ? 0x70 : 0x30);
+	logmsg(LOG_DEBUG, "RX HPD %s", high ? "high" : "low");
+}
+
+static void eq_table_init(void)
+{
+	static const uint8_t t[][2] = {
+		{ 0x28, 0x11 },
+		{ 0x29, 0x42 }, { 0x2b, 0x01 }, { 0x29, 0x7c }, { 0x2b, 0x02 }, { 0x29, 0xd4 }, { 0x2b, 0x03 },
+		{ 0x29, 0x84 }, { 0x2b, 0x04 }, { 0x29, 0x18 }, { 0x2b, 0x05 }, { 0x29, 0x48 }, { 0x2b, 0x06 },
+		{ 0x29, 0xb0 }, { 0x2b, 0x07 }, { 0x29, 0xd0 }, { 0x2b, 0x08 }, { 0x29, 0x90 }, { 0x2b, 0x09 },
+		{ 0x29, 0xe0 }, { 0x2b, 0x0a }, { 0x29, 0x60 }, { 0x2b, 0x0b }, { 0x29, 0x20 }, { 0x2b, 0x0c },
+		{ 0x28, 0xf1 },
+		{ 0x29, 0xc0 }, { 0x2b, 0x0d }, { 0x29, 0x40 }, { 0x2b, 0x0e }, { 0x29, 0x80 }, { 0x2b, 0x0f },
+		{ 0x28, 0xf1 }, { 0x29, 0x3e }, { 0x2b, 0x00 },
+		{ 0x1e, 0x1f }, { 0x1f, 0x20 }, { 0x2a, 0x0b }, { 0x24, 0xd0 }, { 0x25, 0xb0 },
+	};
+	bank(0x70);
+	for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+		wr(t[i][0], t[i][1]);
+}
+
+/* Register setup after reset (vendor func_46bc). Leaves RX HPD low and all outputs off. */
+static void chip_setup(void)
+{
+	static const uint8_t a[][2] = {
+		{ 0x09, 0x00 }, { 0x09, 0xfc }, { 0x66, 0x02 },
+		{ 0x0b, 0xdf }, { 0x8b, 0x20 }, { 0x8d, 0x11 }, { 0x84, 0xe8 }, { 0x88, 0xff }, { 0x48, 0x00 },
+		{ 0x49, 0xff }, { 0x8f, 0x24 }, { 0x41, 0xf1 }, { 0x86, 0x61 }, { 0x87, 0x51 }, { 0x85, 0x92 },
+		{ 0x8c, 0x88 }, { 0x10, 0xff }, { 0x44, 0x00 }, { 0x47, 0x30 },
+	};
+	bank(0x60);
+	for (size_t i = 0; i < sizeof(a) / sizeof(a[0]); i++)
+		wr(a[i][0], a[i][1]);
+	bank(0x70);
+	wr(0x2c, 0x05);
+	tx_all_off();
+	eq_table_init();
+	bank(0x70);
+	wr(0x23, 0x11); wr(0x2d, 0x06); wr(0x2e, 0x06); wr(0x2f, 0x06);
+	bank(0x60);
+	for (uint8_t r = 0x04; r <= 0x08; r++)
+		wr(r, 0xff);
+	for (uint8_t p = 0; p < 4; p++)
+		wr(0x9d + 0x10 * p, 0x70);
+	for (uint8_t p = 0; p < 4; p++)
+		wr(0x9a + 0x10 * p, 0x02);
+	/* HDCP: the vendor program first tries an external key that never loads on this board, resets
+	 * and falls back to the internal key; go straight to the internal key. */
+	bank(0x70);
+	wr(0x95, 0xaa);
+	wr(0x90, 0x39);
+	wr(0x83, 0x02);
+}
+
+static int chip_reset_and_setup(void)
+{
+	gpio_set(GPIO_RESET, 0);
+	msleep(100);
+	gpio_set(GPIO_RESET, 1);
+	msleep(100);
+	bank(0x60);
+	uint8_t id0 = rd(0x00), id1 = rd(0x01);
+	if (id0 != 0x61 || id1 != 0x04) {
+		logmsg(LOG_ERR, "unexpected chip id %02x %02x", id0, id1);
+		return -1;
+	}
+	chip_setup();
+	logmsg(LOG_INFO, "chip ready");
+	return 0;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Input clock: classification, equaliser tables, PLL and equaliser search */
+
+enum res { RES_480, RES_720, RES_1080, RES_4K };
+static const char *res_name[] = { "480p", "720p", "1080p", "4K" };
+
+static bool clock_present(void)
+{
+	bank(0x70);
+	return rd(0x44) & 0x08;
+}
+
+static enum res classify(void)
+{
+	bank(0x70);
+	uint32_t v = ((uint32_t)(rd(0x44) & 0x07) << 16) | ((uint32_t)rd(0x45) << 8) | rd(0x46);
+	logmsg(LOG_DEBUG, "clock counter %u", v);
+	if (v > 0x2e63a) return RES_4K;
+	if (v > 0x186a0) return RES_1080;
+	if (v >= 0xc350) return RES_720;
+	return RES_480;
+}
+
+static void eq_table(enum res r)
+{
+	static const uint8_t t[4][4] = {        /* 29 values for index 1..3, then 28 before index 0 */
+		[RES_480]  = { 0xb0, 0xe0, 0x20, 0xf1 },
+		[RES_720]  = { 0x48, 0xc0, 0x40, 0x31 },
+		[RES_1080] = { 0x48, 0xc0, 0x40, 0xf1 },
+		[RES_4K]   = { 0xb0, 0x20, 0x40, 0xf1 },
+	};
+	bank(0x70);
+	wr(0x28, 0x11);
+	for (int i = 0; i < 3; i++) {
+		wr(0x29, t[r][i]);
+		wr(0x2b, (uint8_t)(i + 1));
+	}
+	wr(0x28, t[r][3]);
+	wr(0x29, 0x18);
+	wr(0x2b, 0x00);
+	wr(0x2a, 0x03);
+	if (r == RES_480) {
+		wr(0x2d, 0x01); wr(0x2e, 0x01); wr(0x2f, 0x01);
+	}
+}
+
+static void pll_reset_and_release(void)
+{
+	bank(0x60);
+	wr(0x10, 0xf0);
+	wr(0x0b, 0x98);
+	msleep(5);
+	wr(0x0b, 0xd8);
+	wr(0x10, 0xf8);
+	int locked = 0;
+	for (int i = 0; i < 6 && !locked; i++) {
+		locked = rd(0x57) & 1;
+		if (!locked)
+			msleep(5);
+	}
+	logmsg(LOG_DEBUG, "RX PLL %s", locked ? "locked" : "not locked, continuing");
+	wr(0x10, 0xff);
+	wr(0x0b, 0xdf);
+}
+
+static bool wait_ready(uint8_t reg)
+{
+	for (int i = 0; i < 6; i++) {
+		if ((rd(reg) & 7) == 7)
+			return true;
+		msleep(10);
+	}
+	return false;
+}
+
+static void eq_search(int bias)
+{
+	int best = 0, best_idx = 0;
+	for (int idx = 0; idx < 4; idx++) {
+		int score = 0;
+		bank(0x70);
+		wr(0x2d, (uint8_t)idx); wr(0x2e, (uint8_t)idx); wr(0x2f, (uint8_t)idx);
+		wr(0x26, 0x08);
+		bank(0x60);
+		wr(0x0b, 0xd8);
+		wr(0x0b, 0xdf);
+		if (wait_ready(0x42)) {
+			bank(0x70);
+			wr(0x1f, 0x40);
+			wr(0x26, 0x88);
+			if (wait_ready(0x43)) {
+				msleep(5);
+				score = (rd(0x32) & 0x3f) + (rd(0x38) & 0x3f) + (rd(0x3e) & 0x3f);
+			}
+		}
+		logmsg(LOG_DEBUG, "eq index %d score %d", idx, score);
+		if (score > best + bias) {
+			best = score;
+			best_idx = idx;
+		}
+	}
+	bank(0x70);
+	wr(0x2d, (uint8_t)best_idx); wr(0x2e, (uint8_t)best_idx); wr(0x2f, (uint8_t)best_idx);
+	wr(0x1f, 0x20);
+	logmsg(LOG_INFO, "equaliser index %d", best_idx);
+}
+
+static void tune_input(void)
+{
+	msleep(80);
+	enum res r = classify();
+	logmsg(LOG_INFO, "input %s", res_name[r]);
+	eq_table(r);
+	pll_reset_and_release();
+	if (r == RES_4K)
+		msleep(10);
+	if (r != RES_480)
+		eq_search(r == RES_1080 ? 3 : r == RES_720 ? 5 : 0);
+}
+
+/* Interrupt pin: bit 5 of 0x1a is "input clock rose". Returns true when the input must be tuned. */
+static bool handle_irq(void)
+{
+	bool tune = false;
+	bank(0x60);
+	uint8_t st = rd(0x1a);
+	if (st & 0x20) {
+		wr(0x2a, 0xff);
+		wr(0x2a, 0xdf);
+		tx_all_off();
+		bank(0x60);
+		wr(0x0a, 0xf0);
+		wr(0x0a, 0xff);
+		logmsg(LOG_DEBUG, "input clock change");
+		tune = true;
+	}
+	if (st & 0x80) {
+		wr(0x2a, 0xdf);
+		logmsg(LOG_DEBUG, "HDMI mode interrupt");
+	}
+	return tune;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* EDID */
+
+static const uint8_t dtd_1080p60[18] = {
+	0x02, 0x3a, 0x80, 0x18, 0x71, 0x38, 0x2d, 0x40, 0x58, 0x2c, 0x45, 0x00, 0xc4, 0x8e, 0x21, 0x00, 0x00, 0x1e,
+};
+
+static void edid_checksum(uint8_t *blk)
+{
+	uint8_t s = 0;
+	for (int i = 0; i < 127; i++)
+		s += blk[i];
+	blk[127] = (uint8_t)(0x100 - s);
+}
+
+static bool block_sum_ok(const uint8_t *blk)
+{
+	uint8_t s = 0;
+	for (int i = 0; i < 128; i++)
+		s += blk[i];
+	return s == 0;
+}
+
+static bool edid_block0_ok(const uint8_t *e)
+{
+	static const uint8_t hdr[8] = { 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0 };
+	return !memcmp(e, hdr, 8) && block_sum_ok(e);
+}
+
+static bool edid_has_cea(const uint8_t *e)
+{
+	return e[126] >= 1 && e[128] == 0x02 && e[129] >= 3 && block_sum_ok(e + 128);
+}
+
+/* Read one 128-byte block from the sink on a TX port through the chip's DDC master. */
+static int ddc_read_block(int blk, uint8_t *out)
+{
+	for (int seg = 0; seg < 4; seg++) {
+		bool ok = false;
+		bank(0x70);
+		wr(0xa6, (uint8_t)((blk * 4 + seg) * 32));
+		for (int attempt = 0; attempt < 5 && !ok; attempt++) {
+			uint8_t junk[32];
+			if (attempt) {
+				msleep(20);
+				rd(0xf7);
+				rd_burst(0xf0, junk, 32);
+			}
+			wr(0xa8, 0x01);
+			wr(0xa8, 0x07);
+			msleep(attempt ? 20 : 6);
+			ok = (rd(0xe7) & 7) == 1 && rd(0xf7) == 0xa0;
+		}
+		if (!ok || rd_burst(0xf0, out + seg * 32, 32))
+			return -1;
+	}
+	return 0;
+}
+
+static void ddc_reset(void)
+{
+	bank(0x60);
+	wr(0x0d, 0xf0);
+	wr(0x0d, 0xff);
+}
+
+/* Reads the EDID of the sink on a TX port. Returns the number of valid blocks (0, 1 or 2). */
+static int read_sink_edid(int port, uint8_t e[256])
+{
+	int blocks = 0;
+	memset(e, 0, 256);
+	ddc_reset();
+	bank(0x70);
+	wr(0xa4, 0xa0);
+	wr(0xa7, 0x20);
+	wr(0xa3, (uint8_t)(0x70 + 2 * port));
+	ddc_reset();
+	if (!ddc_read_block(0, e) && edid_block0_ok(e)) {
+		blocks = 1;
+		if (e[126] >= 1 && !ddc_read_block(1, e + 128) && edid_has_cea(e))
+			blocks = 2;
+	}
+	bank(0x70);
+	wr(0xa3, rd(0xa3) | 1);
+	logmsg(LOG_INFO, "TX%d EDID: %s", port, blocks == 2 ? "read" : blocks == 1 ? "read, no CEA block" : "unreadable");
+	return blocks;
+}
+
+struct cea_block {
+	uint8_t tag;               /* first byte without the length */
+	uint8_t len;
+	uint8_t data[31];
+};
+
+struct cea {
+	uint8_t flags;             /* byte 3 */
+	int nblocks;
+	struct cea_block b[32];
+	int ndtd;
+	uint8_t dtd[6][18];
+};
+
+static void cea_parse(const uint8_t *blk, struct cea *c)
+{
+	memset(c, 0, sizeof(*c));
+	c->flags = blk[3];
+	int d = blk[2];
+	if (d < 4 || d > 127)
+		d = 4;
+	for (int i = 4; i < d && c->nblocks < 32;) {
+		uint8_t len = blk[i] & 0x1f;
+		if (i + 1 + len > d)
+			break;
+		struct cea_block *b = &c->b[c->nblocks++];
+		b->tag = blk[i] & 0xe0;
+		b->len = len;
+		memcpy(b->data, blk + i + 1, len);
+		i += 1 + len;
+	}
+	if (blk[2] >= 4)
+		for (int i = blk[2]; i + 18 <= 127 && c->ndtd < 6; i += 18)
+			if (blk[i] || blk[i + 1])
+				memcpy(c->dtd[c->ndtd++], blk + i, 18);
+}
+
+static int cea_build(const struct cea *c, uint8_t *blk)
+{
+	int i = 4;
+	memset(blk, 0, 128);
+	blk[0] = 0x02;
+	blk[1] = 0x03;
+	blk[3] = c->flags;
+	for (int n = 0; n < c->nblocks; n++) {
+		if (i + 1 + c->b[n].len > 127)
+			return -1;
+		blk[i++] = c->b[n].tag | c->b[n].len;
+		memcpy(blk + i, c->b[n].data, c->b[n].len);
+		i += c->b[n].len;
+	}
+	blk[2] = (uint8_t)i;
+	for (int n = 0; n < c->ndtd && i + 18 <= 127; n++, i += 18)
+		memcpy(blk + i, c->dtd[n], 18);
+	edid_checksum(blk);
+	return 0;
+}
+
+static bool is_hdmi_vsdb(const struct cea_block *b)
+{
+	return b->tag == 0x60 && b->len >= 5 && b->data[0] == 0x03 && b->data[1] == 0x0c && b->data[2] == 0x00;
+}
+
+static bool is_hf_vsdb(const struct cea_block *b)
+{
+	return b->tag == 0x60 && b->len >= 4 && b->data[0] == 0xd8 && b->data[1] == 0x5d && b->data[2] == 0xc4;
+}
+
+static int svd_vic(uint8_t svd)
+{
+	return (svd >= 129 && svd <= 192) ? (svd & 0x7f) : svd;
+}
+
+/* Video formats above 165 MHz: 1080p100/120 and every 4K or larger format. */
+static bool vic_above_165mhz(int vic)
+{
+	return vic == 63 || vic == 64 || vic == 76 || vic == 77 || vic >= 93;
+}
+
+static bool vic_is_4k30(int vic)
+{
+	return (vic >= 93 && vic <= 95) || (vic >= 98 && vic <= 100) || (vic >= 103 && vic <= 105);
+}
+
+static unsigned dtd_khz(const uint8_t *d) { return (unsigned)(d[0] | d[1] << 8) * 10; }
+static unsigned dtd_hactive(const uint8_t *d) { return d[2] | (d[4] & 0xf0) << 4; }
+static unsigned dtd_vactive(const uint8_t *d) { return d[5] | (d[7] & 0xf0) << 4; }
+
+/* True when the sink advertises 3840x2160 at 30 Hz and a TMDS clock that carries it (297 MHz). */
+static bool sink_takes_4k30(const uint8_t *e, int blocks)
+{
+	bool mode = false, clock = false;
+	for (int i = 0x36; i <= 0x6c; i += 18)
+		if ((e[i] || e[i + 1]) && dtd_hactive(e + i) >= 3840 && dtd_vactive(e + i) >= 2160 && dtd_khz(e + i) <= 300000)
+			mode = true;
+	if (blocks == 2) {
+		struct cea c;
+		cea_parse(e + 128, &c);
+		for (int n = 0; n < c.nblocks; n++) {
+			const struct cea_block *b = &c.b[n];
+			if (b->tag == 0x40)
+				for (int k = 0; k < b->len; k++)
+					if (vic_is_4k30(svd_vic(b->data[k])))
+						mode = true;
+			if (is_hdmi_vsdb(b) && b->len >= 7 && b->data[6] >= 0x3c)
+				clock = true;
+			if (is_hf_vsdb(b))
+				clock = true;
+		}
+		for (int n = 0; n < c.ndtd; n++)
+			if (dtd_hactive(c.dtd[n]) >= 3840 && dtd_vactive(c.dtd[n]) >= 2160 && dtd_khz(c.dtd[n]) <= 300000)
+				mode = true;
+	}
+	return mode && clock;
+}
+
+/*
+ * Builds the EDID for the computer from the capture chip's EDID. allow_4k keeps 4K30 and declares
+ * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed.
+ */
+static int build_rx_edid(const uint8_t cap[256], bool allow_4k, uint8_t out[256])
+{
+	struct cea c;
+	memcpy(out, cap, 256);
+	cea_parse(cap + 128, &c);
+	int vsdb = -1;
+	for (int n = 0; n < c.nblocks; n++)
+		if (is_hdmi_vsdb(&c.b[n]))
+			vsdb = n;
+	if (vsdb < 0)
+		return -1;                       /* the capture chip always has one; refuse anything else */
+	struct cea_block *v = &c.b[vsdb];
+
+	if (allow_4k) {
+		while (v->len < 7)
+			v->data[v->len++] = 0;
+		if (v->data[6] < 0x3c)
+			v->data[6] = 0x3c;
+	} else {
+		if (v->len >= 7 && v->data[6] > 0x21)
+			v->data[6] = 0x21;
+		for (int n = 0; n < c.nblocks; n++) {
+			struct cea_block *b = &c.b[n];
+			if (b->tag != 0x40)
+				continue;
+			int k = 0;
+			for (int j = 0; j < b->len; j++)
+				if (!vic_above_165mhz(svd_vic(b->data[j])))
+					b->data[k++] = b->data[j];
+			b->len = (uint8_t)k;
+		}
+		int k = 0;
+		for (int n = 0; n < c.ndtd; n++)
+			if (dtd_khz(c.dtd[n]) <= 165000)
+				memcpy(c.dtd[k++], c.dtd[n], 18);
+		c.ndtd = k;
+		/* Block 0: the first detailed timing is the preferred mode; keep only timings up to 165 MHz. */
+		uint8_t *d1 = out + 0x36;
+		if (dtd_khz(d1) > 165000)
+			memcpy(d1, dtd_1080p60, 18);
+		for (int i = 0x48; i <= 0x6c; i += 18) {
+			uint8_t *d = out + i;
+			if ((d[0] || d[1]) && dtd_khz(d) > 165000) {
+				memset(d, 0, 18);
+				d[3] = 0x10;             /* dummy descriptor */
+			} else if (!d[0] && !d[1] && d[3] == 0xfd && d[9] > 17) {
+				d[9] = 17;               /* range limits: max pixel clock 170 MHz */
+			}
+		}
+		edid_checksum(out);
+	}
+	if (cea_build(&c, out + 128))
+		return -1;
+	return 0;
+}
+
+/* Writes the EDID the computer reads and pulses hot-plug so the computer picks it up. */
+static void write_rx_edid(const uint8_t e[256])
+{
+	bank(0x60);
+	wr(0x66, 0x02);
+	tx_all_off();
+	rx_hpd(false);
+	msleep(hpd_low_ms);
+	bank(0x60);
+	for (uint8_t r = 0x0a; r <= 0x11; r++)
+		wr(r, 0xff);
+	wr(0x66, 0x07);
+	wr(0x65, 0x00);
+	wr_burst(0x60, e, 128);
+	wr(0x65, 0x80);
+	wr_burst(0x60, e + 128, 128);
+	for (uint8_t r = 0x04; r <= 0x08; r++)
+		wr(r, 0xff);
+	wr(0x22, 0xdf);
+	wr(0x2a, 0xdf);
+	wr(0x66, 0x04);
+	rx_hpd(true);
+	bank(0x60);
+	wr(0x88, 0x5d);
+	logmsg(LOG_INFO, "EDID written");
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Loop-out notifications, privacy */
+
+static void notify_hdmi_out(bool connected)
+{
+	static const char *path = SYSFS_NODE "/hdmi_out";
+	write_file(path, connected ? "connected" : "disconnected");
+	int s = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+	if (s < 0)
+		return;
+	char msg[128];
+	int n = snprintf(msg, sizeof(msg), "%s@%s", connected ? "add" : "remove", path);
+	struct sockaddr_nl to = { .nl_family = AF_NETLINK, .nl_groups = 1 };
+	sendto(s, msg, (size_t)n + 1, 0, (struct sockaddr *)&to, sizeof(to));
+	close(s);
+	logmsg(LOG_INFO, "HDMI out %s", connected ? "connected" : "disconnected");
+}
+
+static int privacy_mode(void)
+{
+	char b[16];
+	if (read_file(PRIVACY_FILE, b, sizeof(b)))
+		return 0;
+	int m = atoi(b);
+	return (m >= 0 && m <= 3) ? m : 0;
+}
+
+/* Whether the loop-out may show the picture, following the vendor rules (see file header). */
+static bool loopout_allowed(void)
+{
+	static bool open_ = true;
+	static int prev_mode = -1, seen = 0;
+	int mode = privacy_mode();
+	if (mode == 2) {
+		open_ = false;
+	} else if (mode == 3) {
+		if (prev_mode == 1)
+			open_ = false;
+		if (usr_count != seen)
+			open_ = usr_event == 2;
+	} else {
+		open_ = true;
+	}
+	if (mode != prev_mode)
+		logmsg(LOG_INFO, "privacy mode %d", mode);
+	prev_mode = mode;
+	seen = usr_count;
+	return open_;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Main loop */
+
+static void on_signal(int sig)
+{
+	if (sig == SIGUSR1 || sig == SIGUSR2) {
+		usr_event = sig == SIGUSR1 ? 1 : 2;
+		usr_count++;
+	} else {
+		stop_requested = 1;
+	}
+}
+
+static int source_connected(void)
+{
+	char b[32];
+	if (read_file(SYSFS_NODE "/hdmi_state", b, sizeof(b)))
+		return -1;
+	return !strncmp(b, "connected", 9);
+}
+
+/* TX hot-plug: bit 6 of 0x4a is TX1, bit 4 is TX3. Returns a mask with bit n for port n. */
+static unsigned tx_mask(void)
+{
+	bank(0x60);
+	uint8_t v = rd(0x4a);
+	return (v & 0x40 ? 1u << PORT_CAPTURE : 0) | (v & 0x10 ? 1u << PORT_MONITOR : 0);
+}
+
+struct state {
+	unsigned mask;             /* connected TX ports */
+	bool have_rx_edid;
+	uint8_t rx_edid[256];
+	bool tune_pending;
+};
+
+/* Reads the sinks, decides the EDID, writes it when it changed (or when forced). */
+static void refresh_edid(struct state *s, bool force)
+{
+	uint8_t cap[256], mon[256], rx[256];
+	int cap_blocks = (s->mask & (1u << PORT_CAPTURE)) ? read_sink_edid(PORT_CAPTURE, cap) : 0;
+	bool monitor = s->mask & (1u << PORT_MONITOR);
+	int mon_blocks = monitor ? read_sink_edid(PORT_MONITOR, mon) : 0;
+
+	/* DVI mode on ports whose sink has no CEA block. */
+	bank(0x70);
+	uint8_t aa = rd(0xaa);
+	aa = (uint8_t)((cap_blocks == 2) ? (aa & ~(1u << PORT_CAPTURE)) : (aa | (1u << PORT_CAPTURE)));
+	aa = (uint8_t)((!monitor || mon_blocks == 2) ? (aa & ~(1u << PORT_MONITOR)) : (aa | (1u << PORT_MONITOR)));
+	wr(0xaa, aa);
+
+	if (cap_blocks != 2) {
+		if (s->have_rx_edid && !force)
+			return;                      /* keep the last good EDID */
+		logmsg(LOG_ERR, "capture chip EDID unreadable, computer keeps the chip's previous EDID");
+		if (!s->have_rx_edid)
+			return;
+		memcpy(rx, s->rx_edid, 256);
+	} else {
+		bool allow_4k = !monitor || (mon_blocks == 2 && sink_takes_4k30(mon, mon_blocks));
+		if (monitor)
+			logmsg(LOG_INFO, "monitor %s 4K30", allow_4k ? "accepts" : "does not accept");
+		if (build_rx_edid(cap, allow_4k, rx)) {
+			logmsg(LOG_ERR, "cannot build EDID from the capture chip's EDID");
+			return;
+		}
+	}
+	if (!force && s->have_rx_edid && !memcmp(rx, s->rx_edid, 256)) {
+		logmsg(LOG_DEBUG, "EDID unchanged");
+		return;
+	}
+	write_rx_edid(rx);
+	memcpy(s->rx_edid, rx, 256);
+	s->have_rx_edid = true;
+}
+
+/* Output enables (vendor func_59e0/func_3380): outputs on only while a real picture comes in. */
+static void update_outputs(const struct state *s)
+{
+	bank(0x60);
+	wr(0x0a, 0xbf);
+	wr(0x0a, 0xff);
+	msleep(100);
+	unsigned htotal = (unsigned)rd(0x35) << 8 | rd(0x36);
+	bool allowed = loopout_allowed();
+	if (htotal > 500) {
+		wr(0x97, 0x5b);
+		wr(0xa7, (s->mask & (1u << PORT_CAPTURE)) ? 0x3b : 0x1b);
+		wr(0xb7, 0x1b);
+		wr(0xc7, ((s->mask & (1u << PORT_MONITOR)) && allowed) ? 0x3b : 0x1b);
+	} else {
+		tx_all_off();
+	}
+}
+
+static int run(void)
+{
+	char path[64];
+	snprintf(path, sizeof(path), "/sys/class/gpio/gpio%d/value", GPIO_IRQ);
+	int irq_fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (irq_fd < 0) {
+		logmsg(LOG_ERR, "cannot open %s: %s", path, strerror(errno));
+		return -1;
+	}
+	char junk[8];
+	if (read(irq_fd, junk, sizeof(junk)) < 0)
+		logmsg(LOG_DEBUG, "irq pin read: %s", strerror(errno));
+
+	while (!stop_requested) {
+		struct state s = { 0 };
+		if (chip_reset_and_setup()) {
+			msleep(1000);
+			continue;
+		}
+		s.mask = tx_mask();
+		notify_hdmi_out(s.mask & (1u << PORT_MONITOR));
+		refresh_edid(&s, true);
+		int src = source_connected();
+		uint64_t next = 0;
+
+		while (!stop_requested) {
+			struct pollfd p = { irq_fd, POLLPRI, 0 };
+			int left = (int)(next > now_ms() ? next - now_ms() : 0);
+			if (poll(&p, 1, s.tune_pending ? 20 : left) > 0) {
+				lseek(irq_fd, 0, SEEK_SET);
+				if (read(irq_fd, junk, sizeof(junk)) < 0)
+					logmsg(LOG_DEBUG, "irq pin read: %s", strerror(errno));
+				if (handle_irq())
+					s.tune_pending = true;
+			}
+			if (s.tune_pending && clock_present()) {
+				s.tune_pending = false;
+				tune_input();
+				next = 0;
+			}
+			if (now_ms() < next)
+				continue;
+			next = now_ms() + CYCLE_MS;
+
+			int now_src = source_connected();
+			if (now_src != src) {
+				logmsg(LOG_INFO, "computer %s", now_src == 1 ? "connected" : "disconnected");
+				src = now_src;
+				if (now_src != 1) {
+					rx_hpd(false);
+				} else {
+					break;               /* reinitialise the chip, as after power-up */
+				}
+			}
+			unsigned m = tx_mask();
+			if (m != s.mask) {
+				logmsg(LOG_INFO, "outputs connected: TX1 %s, TX3 %s",
+				       m & (1u << PORT_CAPTURE) ? "yes" : "no", m & (1u << PORT_MONITOR) ? "yes" : "no");
+				if ((m ^ s.mask) & (1u << PORT_MONITOR))
+					notify_hdmi_out(m & (1u << PORT_MONITOR));
+				s.mask = m;
+				tx_all_off();
+				if (m)
+					refresh_edid(&s, false);
+				else
+					rx_hpd(false);
+			}
+			if (!s.tune_pending)
+				update_outputs(&s);
+		}
+	}
+	close(irq_fd);
+	return 0;
+}
+
+#ifndef LT86102D_TEST
+int main(int argc, char **argv)
+{
+	int opt;
+	while ((opt = getopt(argc, argv, "vl:")) != -1) {
+		if (opt == 'v')
+			verbose = 1;
+		else if (opt == 'l')
+			hpd_low_ms = (unsigned)atoi(optarg);
+		else {
+			fprintf(stderr, "usage: %s [-v] [-l hpd_low_ms]\n", argv[0]);
+			return 2;
+		}
+	}
+	openlog("lt86102d", LOG_PID, LOG_DAEMON);
+
+	struct sigaction sa = { 0 };
+	sa.sa_handler = on_signal;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR1, &sa, NULL);
+	sigaction(SIGUSR2, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+
+	gpio_setup(GPIO_RESET, "out", NULL);
+	gpio_set(GPIO_RESET, 1);
+	gpio_setup(GPIO_IRQ, "in", "falling");
+
+	i2c_fd = open(I2C_DEV, O_RDWR | O_CLOEXEC);
+	if (i2c_fd < 0) {
+		logmsg(LOG_ERR, "cannot open %s: %s", I2C_DEV, strerror(errno));
+		return 1;
+	}
+	logmsg(LOG_INFO, "started");
+	int r = run();
+	close(i2c_fd);
+	logmsg(LOG_INFO, "stopped");
+	return r ? 1 : 0;
+}
+#endif
