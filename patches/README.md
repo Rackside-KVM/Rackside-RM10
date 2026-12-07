@@ -100,6 +100,6 @@ PiKVM, ou essa opção precisa ficar vazia.
 ## kernel
 
 Sobre `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), aplicados em ordem com
-`git apply`, mais o fragmento `rackside.config` sobre o `rv1126bp_gl_rm10_defconfig`. Quatro patches vêm
-do fork da GL.iNet (placa, HDMI, USB, ventoinha) e um é nosso (`0004`, `gpio-regulator`). O que cada um faz
+`git apply`, mais o fragmento `rackside.config` sobre o `rv1126bp_gl_rm10_defconfig`. Três patches vêm
+do fork da GL.iNet (placa, HDMI, USB) e um é nosso (`0004`, `gpio-regulator`). O que cada um faz
 e o teste no aparelho estão em [docs/kernel.md](../docs/kernel.md).

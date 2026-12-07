@@ -51,7 +51,6 @@ Os arquivos do teste estão em [`teste/kernel-proprio`](../teste/kernel-proprio)
 | `0002` | GL.iNet | Chip HDMI: `lt6911uxc` reescrito, `lt86102sxe` (divisor HDMI) e `gsv1127x` |
 | `0003` | GL.iNet | USB gadget: HID acorda o computador, CD-ROM virtual acima de 700 MB |
 | `0004` | nosso | `gpio-regulator`: regulador só com GPIO de habilitação falhava com `-ENOMEM` (a contagem de GPIOs negativa virava um pedido de memória gigante), e isso derrubava o chip HDMI |
-| `0005` | GL.iNet | Driver da ventoinha (`gl-fan`) |
 
 O fragmento liga o driver aberto do codificador (`ROCKCHIP_MPP_SERVICE`, `RKVENC2`, `JPGENC`) e a trava de
 hardware (`HWSPINLOCK_ROCKCHIP`). Sem a trava, o leitor do OTP espera até o prazo de 10 s do kernel, o
@@ -65,7 +64,7 @@ guarda o log em `/userdata` e reinicia em 10 minutos se ninguém confirmar o tes
 exige assinatura: não tem chave pública no device tree dele.
 
 **Resultado.** Com o sistema da GL.iNet inteiro por cima, subiram Wi-Fi (MAC certo), SSH, kvmd, Janus,
-nginx, `gl-pion`, a ventoinha e o chip HDMI; nenhum dispositivo ficou esperando dependência. O `kmpp.ko`
+nginx, `gl-pion` e o chip HDMI; nenhum dispositivo ficou esperando dependência. O `kmpp.ko`
 fechado não carrega (versão de kernel diferente) e não faz falta:
 
 | Medida | Kernel da GL.iNet | Nosso kernel |
@@ -87,3 +86,7 @@ Ainda não é o kernel final:
 **Achado no caminho.** No kernel da GL.iNet, abrir `/dev/video0` com o `v4l2-ctl` sem passar pelo
 `ustreamer` derruba o aparelho (ponteiro nulo em `rkcif_queue_setup`). O driver da Rockchip atual já tem a
 correção (`afd39d5`, "rkcif fix crash due to illegal pointer").
+
+O RM10 não tem ventoinha: o nó `gl-fan` está comentado no device tree da GL.iNet, e o driver que eles
+ligam no `defconfig` carrega sem dispositivo. O resfriamento é passivo; sob calor, o kernel só baixa a
+frequência da memória (`devfreq-dmc`) e do codificador (`rkvenc`). O driver não entra no nosso kernel.

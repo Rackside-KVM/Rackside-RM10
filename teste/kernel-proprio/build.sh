@@ -7,7 +7,7 @@ cd /k/src
 make -s O=/k/out ARCH=arm64 rv1126bp_gl_rm10_defconfig
 scripts/kconfig/merge_config.sh -m -O /k/out /k/out/.config /t/rackside.config >/dev/null
 make -s O=/k/out ARCH=arm64 olddefconfig
-grep -E "^CONFIG_(ROCKCHIP_MPP_SERVICE|ROCKCHIP_MPP_RKVENC2|HWSPINLOCK|HWSPINLOCK_ROCKCHIP|GL_FAN_DRV)=" /k/out/.config
+grep -E "^CONFIG_(ROCKCHIP_MPP_SERVICE|ROCKCHIP_MPP_RKVENC2|HWSPINLOCK|HWSPINLOCK_ROCKCHIP)=" /k/out/.config
 make O=/k/out ARCH=arm64 -j$(nproc) Image modules rockchip/rv1126bp-gl-rm10.dtb > /k/out/build.log 2>&1 || { grep -E "error" /k/out/build.log | head; exit 1; }
 for d in gl-hw-info net/wireless/aic8800; do make -s -C /k/out M=/k/glm/$d CONFIG_GL_HW_INFO=m CONFIG_AIC_WLAN_SUPPORT=m CONFIG_AIC8800_WLAN_SUPPORT=m CONFIG_AIC8800_BTLPM_SUPPORT=m -j$(nproc) modules > /k/glm/build.log 2>&1 || { tail /k/glm/build.log; exit 1; }; done
 cd /t; cp /k/out/arch/arm64/boot/Image .; cp /k/out/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dtb .
