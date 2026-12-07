@@ -20,7 +20,7 @@ A árvore deles é o `develop-6.1` da Rockchip no commit `d2b4477a` (2025-06-20)
 | :--- | :--- | :--- | :--- |
 | Wi-Fi AIC8800 | 138 | Driver do fabricante do chip, inteiro | Vem do fonte público do fabricante do chip, não desta cópia |
 | Placa RM10 e configurações | 19 | Device tree (`rv1126bp-gl-rm10*`) e `defconfig` | Entra, revisado; sem os nós `*_token` (identidade de nuvem lida da partição 9) |
-| Chip HDMI | 9 | Driver `lt6911uxc` reescrito (cerca de 4 mil linhas) | Entra, revisado |
+| Chip HDMI | 9 | Driver `lt6911uxc` reescrito (cerca de 4 mil linhas), divisor `lt86102sxe`, `gsv1127x` | Só o `lt86102sxe` entra; o chip HDMI usa o driver aberto da Rockchip (abaixo) e o `gsv1127x` não existe no RM10 |
 | Telinha | 27 | Touchscreen, painel MIPI DSI, ajustes de DRM/VOP | Entra na fase 5 |
 | USB gadget | 5 | HID acorda o computador ao escrever (`wakeup_on_write`, dwc2), CD-ROM virtual acima de 700 MB | Entra: útil ao KVM |
 | Roteamento com vários gateways | 18 | Patches conhecidos de rotas e gateway morto (`RTNH_F_SUSPECT`, `ip_nat_route_input`) e o módulo `kmwan` | Fica de fora até a fase 4 (rede com cabo, Wi-Fi e modem) |
@@ -48,9 +48,10 @@ Os arquivos do teste estão em [`teste/kernel-proprio`](../teste/kernel-proprio)
 | Patch | Origem | O que faz |
 | :--- | :--- | :--- |
 | `0001` | GL.iNet | Placa RM10: device trees, `defconfig` e os limites de tensão e pinos da GL.iNet no `rv1126b.dtsi` (nos 3 conflitos com a Rockchip atual, fica a tabela da Rockchip) |
-| `0002` | GL.iNet | Chip HDMI: `lt6911uxc` reescrito, `lt86102sxe` (divisor HDMI) e `gsv1127x` |
+| `0002` | GL.iNet | Divisor HDMI `lt86102sxe` (alimentação e detecção do cabo; o serviço fechado que controla o divisor depende dele, rastreio #28) |
 | `0003` | GL.iNet | USB gadget: HID acorda o computador, CD-ROM virtual acima de 700 MB |
 | `0004` | nosso | `gpio-regulator`: regulador só com GPIO de habilitação falhava com `-ENOMEM` (a contagem de GPIOs negativa virava um pedido de memória gigante), e isso derrubava o chip HDMI |
+| `0005` | nosso | Chip HDMI pelo driver aberto da Rockchip (`lt6911c.c`), com o que o RM10 precisa (abaixo) |
 
 O fragmento liga o driver aberto do codificador (`ROCKCHIP_MPP_SERVICE`, `RKVENC2`, `JPGENC`) e a trava de
 hardware (`HWSPINLOCK_ROCKCHIP`). Sem a trava, o leitor do OTP espera até o prazo de 10 s do kernel, o
@@ -122,19 +123,33 @@ Com a configuração completa, no aparelho: zram ativo, `ip6tables` e `tc` funci
 esperando dependência, e vídeo 1080p a 60 quadros em três sessões seguidas, primeiro quadro em até 0,3 s
 e `ustreamer` com 8% de um núcleo (36% no kernel da GL.iNet, na mesma resolução).
 
-## Driver do chip HDMI: o da Rockchip não substitui o da GL.iNet (2026-12-06)
+## Driver do chip HDMI: o aberto da Rockchip, sem código da GL.iNet (2026-12-06)
 
-| | Rockchip (`lt6911c.c`) | GL.iNet (`lt6911uxc.c`) |
+O chip HDMI (LT6911C) usa o `drivers/media/i2c/lt6911c.c` da Rockchip, com o patch `0005`. A reescrita da
+GL.iNet (`lt6911uxc.c`, derivada dele) sai da imagem.
+
+| | Rockchip original | Com o `0005` |
 | :--- | :--- | :--- |
-| Resolução máxima | 1920x1080 (lista fixa de modos) | 3840x2160 |
-| Alimentações do chip (`avdd`, `dvdd`) | não liga | liga |
-| Consulta de resolução (`query_dv_timings`) e aviso de troca | tem | não tem |
-| `name`, `version` e `reset` no sysfs (usados pelos scripts de HDMI) | não tem | tem |
+| Resolução | lista fixa até 1920x1080 | qualquer tamanho de 640x480 a 3840x2160 (4K30 é o limite do chip, HDMI 1.4) |
+| Alimentações do chip (`avdd`, `dovdd`, `dvdd`) | não liga | liga no probe |
+| Entrada medida (`0xD283`) | `0x10`: no RM10 os totais vêm errados e a interrupção de troca de resolução não chega | `0x11`, a entrada HDMI |
+| Sinal já presente no boot | só lê depois de uma interrupção | lê uma vez no fim do probe |
+| Consulta de resolução sem sinal | devolve a última | `-ENOLINK` |
+| Intervalo de quadro | o do modo da lista | o do sinal medido |
 
-Os dois leem os mesmos registradores do chip. O da Rockchip não serve ao RM10 sem trazer 4K e as
-alimentações, que é o que a reescrita da GL.iNet já faz; ela fica.
+O device tree do chip também é nosso: interrupção em `gpio4 PA3`, reset em `gpio4 PA2`. O pino de detecção do
+cabo (`gpio4 PA6`) fica com o nó do divisor, então o driver considera o cabo sempre presente.
 
-A consulta de resolução no driver do chip ajudaria pouco: o driver de captura (`rkcif`) não a repassa
-pelo `/dev/video0`, então o `ustreamer` continua falando com o subdispositivo do chip (`--subdev`). O que
-ela traria é o "sem sinal": hoje o chip mantém o último modo quando o cabo sai. Fica como melhoria
-possível, um patch pequeno sobre o da GL.iNet (`query_dv_timings` respondendo `-ENOLINK` sem sinal).
+Testado no aparelho: no boot leu 1080p60; reconectando o cabo, respondeu "sem sinal" durante a troca e
+depois 3840x2160 a 30 quadros, com totais (4400x2250) e relógio de pixel (297 MHz) certos. Com o
+`ustreamer`, três sessões seguidas em 4K30, primeiro quadro em 0,3 s e nenhuma falha.
+
+A série de patches aplicada do zero sobre `77168c8d5` gera o mesmo driver e device tree; o kernel dela
+subiu no aparelho e capturou 1080p60 em três sessões seguidas.
+
+Com o driver da Rockchip, a consulta padrão de resolução (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS`) funciona no
+subdispositivo do chip. O `/dev/video0` (`rkcif`) não a repassa, então o `ustreamer` continua indo ao
+subdispositivo (`--subdev`); agora ele pode usar a consulta padrão em vez do formato.
+
+O script de HDMI da GL.iNet (`S23hdmi`) reconhece o chip pelo nome `lt6911`; com o driver da Rockchip o nome é
+`lt6911c`, o script cai em "aparelho desconhecido" e não tenta regravar o firmware do chip.
