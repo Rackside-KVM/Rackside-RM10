@@ -15,7 +15,7 @@ import socket
 
 from aiohttp import web
 
-from . import network, phone, ports, setup
+from . import network, phone, ports, setup, system
 from .errors import BadRequest, HelperError
 from .wpa import WpaError
 
@@ -75,6 +75,7 @@ async def _serve() -> None:
     web_app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
     net = network.setup(web_app)
     ports.setup(web_app)
+    system.setup(web_app)
     first = setup.setup_web(web_app, net)
     by_phone = phone.Phone(net)
     phone.setup_web(web_app, by_phone)

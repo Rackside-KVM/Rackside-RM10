@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>System</title>
+	<link rel="icon" type="image/png" sizes="32x32" href="../share/favicon-32x32.png">
+	<link rel="stylesheet" href="../share/css/vars.css">
+	<link rel="stylesheet" href="../share/css/main.css">
+	<link rel="stylesheet" href="../share/css/start.css">
+	<link rel="stylesheet" href="../network/network.css">
+	<link rel="stylesheet" href="../privacy/privacy.css">
+	<link rel="stylesheet" href="system.css">
+	<link rel="stylesheet" href="../share/css/user.css">
+	<script type="module" src="main.js"></script>
+</head>
+<body>
+	<div class="start-box">
+		<div class="start net">
+			<a class="net-index" href="../">&nbsp;&nbsp;&larr;&nbsp;&nbsp; [ PiKVM Index ]</a>
+			<hr>
+			<h1>System</h1>
+			<div class="net-error" id="error" role="alert" hidden></div>
+
+			<h2>Firmware</h2>
+			<p class="net-text">The device keeps two copies of the system. A new version boots once as a trial and stays only if it starts; otherwise the device goes back to the one before.</p>
+			<div class="net-warn sy-gap" id="failed" hidden>
+				<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
+				<span>The last new version did not start, so the device went back to this one. The boot log is in the downloaded logs.</span>
+			</div>
+			<div class="sy-list" id="images"></div>
+			<div class="sy-ask" id="rollback-ask" hidden>
+				<span>The device restarts into the older version, and keeps it if it starts. About a minute without video.</span>
+				<span class="sy-buttons"><button type="button" data-cancel>Cancel</button><button type="button" class="primary" id="rollback-go">Restart into it</button></span>
+			</div>
+
+			<h2>Time</h2>
+			<p class="net-text">The device has no clock battery: it sets the time from the network at each start. The time zone is on the front screen and the network page.</p>
+			<div class="net-card sy-time">
+				<div>
+					<div class="net-strong sy-mono" id="clock">&hellip;</div>
+					<div class="net-small" id="sync"></div>
+				</div>
+				<form id="ntp-form" class="sy-ntp">
+					<label for="ntp">Time servers</label>
+					<input type="text" id="ntp" placeholder="Empty: the pool.ntp.org servers" aria-describedby="ntp-help" autocomplete="off" spellcheck="false">
+					<span class="net-small" id="ntp-help">Names or addresses, separated by spaces, up to 4. Servers the network gives by DHCP are tried first.</span>
+					<div class="sy-buttons sy-end"><button type="submit" class="primary" id="ntp-save">Save</button></div>
+				</form>
+			</div>
+
+			<h2>Logs</h2>
+			<p class="net-text">This start's system log, the kernel log, the logs saved from earlier starts, and the version. No passwords or Wi-Fi keys go in it.</p>
+			<div class="net-card pv-serial">
+				<div class="net-small">A .tar.gz file, packed on the device when you ask</div>
+				<a class="sy-button" id="logs" href="../api/extras/system/logs" download>Download logs</a>
+			</div>
+
+			<h2>Restart and reset</h2>
+			<div class="sy-list">
+				<div class="net-card pv-serial">
+					<div>
+						<div class="net-strong">Restart</div>
+						<div class="net-small">About a minute without video, keyboard and mouse. Settings stay.</div>
+					</div>
+					<button type="button" id="restart">Restart</button>
+				</div>
+				<div class="sy-ask" id="restart-ask" hidden>
+					<span>Restart the device now?</span>
+					<span class="sy-buttons"><button type="button" data-cancel>Cancel</button><button type="button" class="primary" id="restart-go">Restart now</button></span>
+				</div>
+				<div class="net-card pv-serial">
+					<div>
+						<div class="net-strong">Factory reset</div>
+						<div class="net-small">Erases the settings; the firmware stays. Same as holding the reset button for 10 seconds.</div>
+					</div>
+					<button type="button" class="sy-danger" id="reset">Factory reset&hellip;</button>
+				</div>
+				<div class="sy-ask sy-reset" id="reset-ask" hidden>
+					<div class="net-strong">This erases:</div>
+					<ul>
+						<li>the web password and two-factor key, so the web asks for a new password with a code from the front screen</li>
+						<li>Wi-Fi networks, cable settings, device name, time zone and time servers: without a cable, set up Wi-Fi again on the front screen</li>
+						<li>the front screen PIN, USB and screen identity, HDMI output privacy and the serial console</li>
+					</ul>
+					<p>The HTTPS certificate, the logs and both firmware copies stay.</p>
+					<div class="sy-buttons sy-end"><button type="button" data-cancel>Cancel</button><button type="button" class="sy-erase" id="reset-go">Erase and restart</button></div>
+				</div>
+			</div>
+			<div class="sy-gone" id="gone" role="status" hidden></div>
+		</div>
+	</div>
+</body>
+</html>

@@ -1,5 +1,5 @@
 [Unit]
-Description=Network settings on userdata (Wi-Fi networks, cable, device name)
+Description=Network settings on userdata (Wi-Fi networks, cable, device name, time zone and servers)
 Before=systemd-networkd.service wpa_supplicant@wlan0.service rm10-extras.service
 ConditionPathIsMountPoint=/userdata
 

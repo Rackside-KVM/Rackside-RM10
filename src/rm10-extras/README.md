@@ -36,6 +36,16 @@ each.
   `/userdata/system/network/timezone` and links `/etc/localtime`; `network-state` links it again at boot.
   The page offers the browser's zone in one tap; the front screen picks it in Display > Time zone.
 
+## System
+
+`system.py` and the root helper `sys-apply`. Shows the two system images (`os-slot`: which one runs,
+each one's build, read once from an image that is not running and cached beside it), and goes back to the
+other one (`os-slot try`, then a restart: it stays only if it starts). Time servers go through
+`net-apply ntp` to `/userdata/system/network/ntp`; `network-state` writes them for `systemd-timesyncd` at
+boot. The logs are a .tar.gz packed by the helper (this boot's journal, the kernel log, the logs saved in
+`/userdata/system/logs`, the system's state). Restart and factory reset run the same scripts as the reset
+button.
+
 ## Setup by phone
 
 `phone.py`. The front screen starts the device's own Wi-Fi (`net-apply ap start`, which writes a new

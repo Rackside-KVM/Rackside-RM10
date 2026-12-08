@@ -2,3 +2,4 @@
 rm10-extras ALL=(root) NOPASSWD: /usr/libexec/rm10-extras/net-apply
 rm10-extras ALL=(root) NOPASSWD: /usr/libexec/rm10-extras/port-apply
 rm10-extras ALL=(root) NOPASSWD: /usr/libexec/rm10-extras/auth-apply
+rm10-extras ALL=(root) NOPASSWD: /usr/libexec/rm10-extras/sys-apply

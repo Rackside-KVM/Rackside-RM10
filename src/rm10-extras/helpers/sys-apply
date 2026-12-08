@@ -1,0 +1,169 @@
+#!/usr/bin/python3 -I
+"""Root helper of the System page, run through sudo (/etc/sudoers.d/rm10-extras). Takes no free text.
+
+  sys-apply firmware       JSON: the two system images (os-slot) with each one's build. No install date:
+                           an image installed right after a start gets the clock from before NTP
+  sys-apply rollback       the other image boots once at the next start (os-slot try), then restarts
+  sys-apply restart        restarts the device
+  sys-apply factory-reset  erases the settings and restarts (the reset button's 10 seconds)
+  sys-apply logs           a .tar.gz of this boot's journal, the kernel log, the logs saved from earlier
+                           boots and the system's state, on stdout
+"""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+OS_DIR = "/userdata/system/os"
+LOGS = "/userdata/system/logs"
+OS_SLOT = "/usr/libexec/rm10/os-slot"
+REBOOT = "/usr/libexec/rm10/reboot-self"
+RESET = "/usr/libexec/rm10/factory-reset"
+LOG_MAX = 8 * 1024 * 1024  # Per saved log file
+
+
+class Refused(Exception):
+    pass
+
+
+def os_release(text: str) -> dict:
+    out = {}
+    for line in text.splitlines():
+        (key, sep, value) = line.partition("=")
+        if sep:
+            out[key.strip()] = value.strip().strip('"')
+    return out
+
+
+def slot_state(text: str) -> dict:
+    """The words of `os-slot status`: booted=a active=a trial= tried=0 failed=."""
+    out = {}
+    for word in text.split():
+        (key, _, value) = word.partition("=")
+        out[key] = value
+    return out
+
+
+def _release_of(image: str) -> dict:
+    """Reads os-release from an image that is not running, once per image (cached beside it)."""
+    cache = image + ".release"
+    mtime = str(int(os.stat(image).st_mtime))
+    try:
+        with open(cache) as file:
+            (stamp, _, text) = file.read().partition("\n")
+        if stamp == mtime:
+            return os_release(text)
+    except OSError:
+        pass
+    with tempfile.TemporaryDirectory(dir="/run") as mnt:
+        subprocess.run(["mount", "-t", "squashfs", "-o", "ro,loop", image, mnt], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            with open(os.path.join(mnt, "usr/lib/os-release")) as file:
+                text = file.read()
+        finally:
+            subprocess.run(["umount", mnt], check=False)
+    with open(cache + ".new", "w") as file:
+        file.write(mtime + "\n" + text)
+    os.replace(cache + ".new", cache)
+    return os_release(text)
+
+
+def firmware() -> dict:
+    state = slot_state(subprocess.run([OS_SLOT, "status"], check=True, capture_output=True, text=True).stdout)
+    slots = []
+    for slot in ("a", "b"):
+        image = os.path.join(OS_DIR, slot + ".squashfs")
+        if not os.path.exists(image):
+            slots.append({"slot": slot, "present": False})
+            continue
+        if slot == state.get("booted"):
+            with open("/usr/lib/os-release") as file:
+                release = os_release(file.read())
+        else:
+            try:
+                release = _release_of(image)
+            except (OSError, subprocess.CalledProcessError):
+                release = {}
+        slots.append({
+            "slot": slot,
+            "present": True,
+            "name": release.get("NAME", ""),
+            "build": release.get("BUILD_ID", ""),
+        })
+    return {
+        "booted": state.get("booted", ""),
+        "active": state.get("active", ""),
+        "trial": state.get("trial", ""),
+        "failed": state.get("failed", ""),
+        "slots": slots,
+    }
+
+
+def _run(cmd: list[str]) -> bytes:
+    return subprocess.run(cmd, check=False, capture_output=True, timeout=60).stdout
+
+
+def logs() -> bytes:
+    stamp = time.strftime("%Y%m%d-%H%M")
+    top = f"logs-{stamp}"
+    members = [
+        ("journal.txt", _run(["journalctl", "-b", "--no-pager", "-o", "short-iso"])),
+        ("kernel.txt", _run(["dmesg"])),
+        ("system.txt", b"\n".join([
+            _run(["cat", "/usr/lib/os-release"]),
+            _run([OS_SLOT, "status"]),
+            _run(["uptime"]),
+            _run(["systemctl", "--failed", "--no-legend", "--no-pager"]),
+            _run(["df", "-h"]),
+        ])),
+    ]
+    if os.path.isdir(LOGS):
+        for name in sorted(os.listdir(LOGS)):
+            path = os.path.join(LOGS, name)
+            if os.path.isfile(path) and not os.path.islink(path):
+                with open(path, "rb") as file:
+                    members.append(("saved/" + name, file.read(LOG_MAX)))
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for (name, data) in members:
+            info = tarfile.TarInfo(f"{top}/{name}")
+            info.size = len(data)
+            info.mtime = int(time.time())
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    try:
+        if args == ["firmware"]:
+            print(json.dumps(firmware()))
+        elif args == ["rollback"]:
+            proc = subprocess.run([OS_SLOT, "try"], capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise Refused(proc.stderr.strip() or "Could not mark the other image")
+            subprocess.run(["sync"], check=False)
+            os.execv(REBOOT, [REBOOT])
+        elif args == ["restart"]:
+            subprocess.run(["sync"], check=False)
+            os.execv(REBOOT, [REBOOT])
+        elif args == ["factory-reset"]:
+            os.execv(RESET, [RESET])
+        elif args == ["logs"]:
+            sys.stdout.buffer.write(logs())
+        else:
+            raise Refused("usage: sys-apply firmware|rollback|restart|factory-reset|logs")
+    except Refused as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

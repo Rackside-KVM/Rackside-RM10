@@ -38,3 +38,14 @@ if [ -s "$N/timezone" ]; then
 		ln -sfn "../usr/share/zoneinfo/$z" /etc/localtime
 	fi
 fi
+
+# Time servers from the System page (net-apply ntp), checked there; read again here as plain words.
+# timesyncd starts before sysinit.target, so before this script: it is restarted to read them (without
+# waiting, and without an ordering between the two, which would be a cycle).
+if [ -s "$N/ntp" ]; then
+	s=$(head -n 1 "$N/ntp" | tr -cd 'A-Za-z0-9.:- ')
+	mkdir -p /run/systemd/timesyncd.conf.d
+	printf '# Time servers from the System page (net-apply ntp).\n[Time]\nNTP=%s\n' "$s" \
+		> /run/systemd/timesyncd.conf.d/50-servers.conf
+	systemctl try-restart --no-block systemd-timesyncd.service || true
+fi

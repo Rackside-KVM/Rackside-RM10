@@ -1,0 +1,6 @@
+name: System
+description: Firmware, time servers, logs, restart and reset
+icon: system/icon.svg
+path: system
+daemon: rm10-extras
+place: 18

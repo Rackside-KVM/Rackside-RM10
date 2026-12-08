@@ -49,6 +49,9 @@ que viu; o rastreio (frente `rackside-os`) fecha cada parte com o seu sim.
 - [ ] **Mídia virtual** (#32): trocar ISO e imagem de disco pela web com o Mac desbloqueado.
 - [ ] **Página /legal** logado (#34).
 - [ ] **Segunda rede Wi-Fi** salva pela página de rede (#25).
+- [ ] **Página System** no navegador: as duas versões, o relógio andando, salvar e limpar servidores de
+  hora, baixar os logs e abrir o .tar.gz, e Restaurar padrão de fábrica (mesmo efeito do botão de 10 s).
+  Voltar à versão anterior, Reiniciar, servidores de hora e logs eu já testei pela API.
 
 ## Rede
 

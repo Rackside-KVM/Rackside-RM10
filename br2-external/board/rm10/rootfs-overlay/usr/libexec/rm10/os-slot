@@ -4,6 +4,8 @@
 #   os-slot status          booted=<a|b|dev> active= trial= tried= failed=
 #   os-slot install <file>  moves a new image into the slot that is not running and marks it to be
 #                           tried once at the next boot; the running image stays active
+#   os-slot try             marks the other image to be tried once at the next boot (going back to
+#                           the version before); it stays only if it starts and is confirmed
 #   os-slot commit          the trial booted and the system is up: it becomes active (os-commit.service)
 #   os-slot guard           a trial boot that is not confirmed in 10 minutes reboots into the active
 #                           image (os-trial-guard.service)
@@ -67,6 +69,14 @@ install)
 	put "$now" "$to" 0 ""
 	echo "image $to installed; it is tried at the next boot, image $now stays active"
 	;;
+try)
+	now=$(booted)
+	case "$now" in a|b) ;; *) echo "os-slot: not booted from a slot" >&2; exit 1 ;; esac
+	[ "$now" = a ] && to=b || to=a
+	[ -s "$D/$to.squashfs" ] || { echo "os-slot: there is no image $to" >&2; exit 1; }
+	put "$now" "$to" 0 "$failed"
+	echo "image $to is tried at the next boot, image $now stays active"
+	;;
 commit)
 	now=$(booted)
 	if [ -n "$trial" ] && [ "$trial" = "$now" ]; then
@@ -89,7 +99,7 @@ guard)
 	systemctl reboot
 	;;
 *)
-	echo "usage: os-slot status|install <file>|commit|guard" >&2
+	echo "usage: os-slot status|install <file>|try|commit|guard" >&2
 	exit 2
 	;;
 esac

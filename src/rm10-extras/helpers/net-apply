@@ -8,6 +8,7 @@ itself: the caller is the extras service, not someone trusted.
   net-apply rollback       put back the previous cable settings (the timer runs it after 2 minutes)
   net-apply hostname <name>
   net-apply timezone <Region/City>   a zone of the system's zone table, or UTC
+  net-apply ntp [server...]          time servers (names or addresses, up to 4); none: the defaults
   net-apply ap start       the own Wi-Fi for the setup by phone, with a new password; prints
                            {"ssid", "password", "frequency"} as JSON
   net-apply ap stop
@@ -196,6 +197,39 @@ def timezone(args: list[str]) -> None:
     subprocess.run(["systemctl", "try-restart", "systemd-timedated.service"], check=False)
 
 
+NTP_RUN = "/run/systemd/timesyncd.conf.d"
+NTP_MAX = 4
+_HOST = re.compile(r"(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
+_IPV6 = re.compile(r"[0-9A-Fa-f:]{2,39}")
+
+
+def ntp_servers(args: list[str]) -> list[str]:
+    if len(args) > NTP_MAX:
+        raise Refused(f"At most {NTP_MAX} time servers")
+    for name in args:
+        if not (_HOST.fullmatch(name) or (":" in name and _IPV6.fullmatch(name))):
+            raise Refused(f"Not a server name or address: {name[:64]}")
+    return args
+
+
+def ntp_conf(servers: list[str]) -> str:
+    return "# Time servers from the System page (net-apply ntp).\n[Time]\nNTP=" + " ".join(servers) + "\n"
+
+
+def ntp(args: list[str]) -> None:
+    servers = ntp_servers(args)
+    os.makedirs(DIR, exist_ok=True)
+    os.makedirs(NTP_RUN, exist_ok=True)
+    conf = os.path.join(NTP_RUN, "50-servers.conf")
+    if servers:
+        write(os.path.join(DIR, "ntp"), " ".join(servers) + "\n")
+        write(conf, ntp_conf(servers))
+    else:
+        _remove(os.path.join(DIR, "ntp"))
+        _remove(conf)
+    subprocess.run(["systemctl", "try-restart", "systemd-timesyncd.service"], check=False)
+
+
 def _remove(path: str) -> None:
     try:
         os.unlink(path)
@@ -283,10 +317,12 @@ def main() -> None:
             hostname(args)
         elif cmd == "timezone":
             timezone(args)
+        elif cmd == "ntp":
+            ntp(args)
         elif cmd == "ap":
             ap(args)
         else:
-            raise Refused("usage: net-apply cable|confirm|rollback|hostname|timezone|ap ...")
+            raise Refused("usage: net-apply cable|confirm|rollback|hostname|timezone|ntp|ap ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

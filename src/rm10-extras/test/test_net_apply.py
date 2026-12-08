@@ -53,6 +53,15 @@ class NetApplyTest(unittest.TestCase):
         with self.assertRaises(net_apply.Refused):
             net_apply.ap(["on"])
 
+    def test_ntp(self) -> None:
+        good = ["a.st1.ntp.br", "200.160.7.186", "2001:12ff::8", "ntp"]
+        self.assertEqual(net_apply.ntp_servers(good), good)
+        self.assertEqual(net_apply.ntp_servers([]), [])
+        self.assertEqual(net_apply.ntp_conf(["a", "b"]).splitlines()[-1], "NTP=a b")
+        for bad in (["-x"], ["a b"], ["a\nNTP=evil"], ["x" * 300], ["a_b.com"], good + ["one.more"], [""]):
+            with self.assertRaises(net_apply.Refused, msg=repr(bad)):
+                net_apply.ntp_servers(bad)
+
     def test_timezone(self) -> None:
         import tempfile
         with tempfile.TemporaryDirectory() as zi:

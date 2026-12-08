@@ -32,7 +32,7 @@ web = types.SimpleNamespace(
 )
 sys.modules["aiohttp"] = types.SimpleNamespace(web=web)  # type: ignore[assignment]
 
-from rm10extras import network, phone, ports, setup  # noqa: E402
+from rm10extras import network, phone, ports, setup, system  # noqa: E402
 from rm10extras.errors import BadRequest  # noqa: E402
 
 
@@ -105,6 +105,27 @@ class PagesTest(unittest.TestCase):
         for (m, r, f) in web_app.routes:
             if m == "GET":  # Off: every page route refuses
                 self.assertEqual(asyncio.run(f(None))["status"], 409, r)
+
+    def test_system_routes(self) -> None:
+        app = _App()
+        system.setup(app)
+        paths = {(m, p) for (m, p, _) in app.routes}
+        self.assertEqual(paths, {
+            ("GET", "/api/extras/system/state"), ("POST", "/api/extras/system/ntp"),
+            ("GET", "/api/extras/system/logs"), ("POST", "/api/extras/system/restart"),
+            ("POST", "/api/extras/system/rollback"), ("POST", "/api/extras/system/factory-reset"),
+        })
+        # Each POST route calls its own command, not the loop's last one.
+        handlers = {p: f for (m, p, f) in app.routes if m == "POST" and not p.endswith("/ntp")}
+        self.assertEqual({f.__defaults__[0] for f in handlers.values()}, {"restart", "rollback", "factory-reset"})
+        self.assertEqual(system.servers_of({"servers": [" a.ntp.br ", "", "1.2.3.4"]}), ["a.ntp.br", "1.2.3.4"])
+        for bad in ({}, {"servers": "a"}, {"servers": [1]}):
+            with self.assertRaises(BadRequest):
+                system.servers_of(bad)
+        self.assertEqual(system.properties("Timezone=UTC\nNTPSynchronized=yes\nx"),
+                         {"Timezone": "UTC", "NTPSynchronized": "yes"})
+        for name in ("index.html", "main.js", "system.css", "icon.svg"):
+            self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(__file__), "..", "web", "system", name)))
 
     def test_setup_code(self) -> None:
         s = setup.Setup(None)

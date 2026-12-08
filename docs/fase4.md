@@ -40,6 +40,8 @@ nginx. A web do PiKVM lista os extras no menu, e o nginx protege tudo com o logi
   prontas e testadas no aparelho.
 - **Identidade**: página pronta e testada, com a parte USB e a da tela (nome, fabricante, código e série
   do EDID, escritos pelo `lt86102d`; as resoluções não mudam).
+- **Sistema**: página System com as duas cópias do firmware (voltar à anterior), servidores de hora,
+  logs para baixar, reiniciar e restaurar padrão de fábrica.
 - **Telinha**: apagada até a fase 5.
 
 ## Decisões
