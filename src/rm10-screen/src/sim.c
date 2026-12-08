@@ -361,6 +361,11 @@ int main(int argc, char **argv)
 		settle();
 		snprintf(path, sizeof(path), "%s/DisplayEnd-%s.bmp", argv[2], lang_code((enum lang)lang));
 		write_bmp(path);
+		/* Display at the language row, with its flags. */
+		lv_obj_scroll_to_y(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 1), 1), 95, LV_ANIM_OFF);
+		settle();
+		snprintf(path, sizeof(path), "%s/DisplayLang-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
 		/* Time zone, a region open: tap America. */
 		ui_show(SCR_TIMEZONE);
 		settle();

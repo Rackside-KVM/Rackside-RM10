@@ -214,3 +214,95 @@ void icon_set_color(lv_obj_t *obj, uint32_t color)
 		lv_obj_invalidate(obj);
 	}
 }
+
+/* ---- Flags: the app's drawings, in its 28 x 20 coordinates ---- */
+
+static lv_obj_t *flag_part(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color)
+{
+	lv_obj_t *o = lv_obj_create(parent);
+
+	lv_obj_remove_style_all(o);
+	lv_obj_set_pos(o, x, y);
+	lv_obj_set_size(o, w, h);
+	lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+	lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+	return o;
+}
+
+/* Brazil: the yellow lozenge (two triangles), the blue disc and the white band, a quadratic curve
+ * from (9.6, 9.2) through (14, 7.6) to (18.4, 10.6) drawn as short lines. */
+static void draw_brazil(lv_event_t *e)
+{
+	lv_obj_t *obj = lv_event_get_target_obj(e);
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_area_t c;
+	lv_draw_triangle_dsc_t tri;
+	lv_draw_rect_dsc_t disc;
+	lv_draw_line_dsc_t line;
+	float x0, y0, px = 9.6f, py = 9.2f;
+	int i;
+
+	lv_obj_get_coords(obj, &c);
+	x0 = (float)c.x1;
+	y0 = (float)c.y1;
+	lv_draw_triangle_dsc_init(&tri);
+	tri.color = lv_color_hex(0xFFDF00);
+	tri.p[0].x = x0 + 2.5f; tri.p[0].y = y0 + 10;
+	tri.p[1].x = x0 + 14; tri.p[1].y = y0 + 2.5f;
+	tri.p[2].x = x0 + 25.5f; tri.p[2].y = y0 + 10;
+	lv_draw_triangle(layer, &tri);
+	tri.p[1].y = y0 + 17.5f;
+	lv_draw_triangle(layer, &tri);
+
+	lv_draw_rect_dsc_init(&disc);
+	disc.bg_color = lv_color_hex(0x002776);
+	disc.radius = LV_RADIUS_CIRCLE;
+	c.x1 = (int32_t)(x0 + 9);
+	c.y1 = (int32_t)(y0 + 5);
+	c.x2 = c.x1 + 9;
+	c.y2 = c.y1 + 9;
+	lv_draw_rect(layer, &disc, &c);
+
+	lv_draw_line_dsc_init(&line);
+	line.color = lv_color_white();
+	line.width = 1;
+	for (i = 1; i <= 6; i++) {
+		float t = (float)i / 6, u = 1 - t;
+		float x = u * u * 9.6f + 2 * u * t * 14 + t * t * 18.4f;
+		float y = u * u * 9.2f + 2 * u * t * 7.6f + t * t * 10.6f;
+
+		line.p1.x = x0 + px; line.p1.y = y0 + py;
+		line.p2.x = x0 + x; line.p2.y = y0 + y;
+		lv_draw_line(layer, &line);
+		px = x;
+		py = y;
+	}
+}
+
+lv_obj_t *flag_create(lv_obj_t *parent, enum flag flag)
+{
+	lv_obj_t *f = lv_obj_create(parent);
+	int i;
+
+	lv_obj_remove_style_all(f);
+	lv_obj_set_scrollable(f, false);
+	lv_obj_set_clickable(f, false);
+	lv_obj_set_size(f, 28, 20);
+	lv_obj_set_style_radius(f, 3, 0);
+	lv_obj_set_style_clip_corner(f, true, 0);
+	lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
+	if (flag == FLAG_BR) {
+		lv_obj_set_style_bg_color(f, lv_color_hex(0x009C3B), 0);
+		lv_obj_add_event_cb(f, draw_brazil, LV_EVENT_DRAW_MAIN_END, NULL);
+		return f;
+	}
+	/* United States: white, seven red stripes of 20/13 px, the blue canton 12 x 10.77. */
+	lv_obj_set_style_bg_color(f, lv_color_white(), 0);
+	for (i = 0; i < 7; i++) {
+		int32_t y1 = (2 * i * 20 + 6) / 13, y2 = ((2 * i + 1) * 20 + 6) / 13;
+
+		flag_part(f, 0, y1, 28, y2 - y1, 0xB22234);
+	}
+	flag_part(f, 0, 0, 12, 11, 0x3C3B6E);
+	return f;
+}

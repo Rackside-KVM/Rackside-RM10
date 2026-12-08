@@ -27,3 +27,7 @@ enum icon {
 lv_obj_t *icon_create(lv_obj_t *parent, enum icon icon, int size, uint32_t color, float stroke);
 /* Changes the color of an icon made by icon_create. */
 void icon_set_color(lv_obj_t *obj, uint32_t color);
+
+/* The language flags of the app (kvm-remote Preferences.swift), 28 x 20 with 3 px corners. */
+enum flag { FLAG_US, FLAG_BR };
+lv_obj_t *flag_create(lv_obj_t *parent, enum flag flag);

@@ -152,6 +152,11 @@ static lv_obj_t *choice(lv_obj_t *row, const char *text, lv_event_cb_t cb, intpt
 {
 	lv_obj_t *b = ui_box(row), *l;
 
+	lv_obj_set_layout(b, LV_LAYOUT_FLEX);
+	lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(b, 10, 0);
+
 	lv_obj_set_height(b, 48);
 	lv_obj_set_flex_grow(b, 1);
 	lv_obj_set_style_radius(b, 10, 0);
@@ -160,7 +165,7 @@ static lv_obj_t *choice(lv_obj_t *row, const char *text, lv_event_cb_t cb, intpt
 	lv_obj_set_clickable(b, true);
 	lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void *)value);
 	l = ui_label(b, fonts.body16, C_INK, 0, text);
-	lv_obj_center(l);
+	(void)l;
 	return b;
 }
 
@@ -235,8 +240,11 @@ void display_build(void)
 	ui_column(group, 6);
 	caption(group, T_LANGUAGE);
 	row = choices(group);
-	for (i = 0; i < LANG_COUNT; i++)
+	for (i = 0; i < LANG_COUNT; i++) {
 		dp.lang[i] = choice(row, lang_names[i], picked_lang, i);
+		/* The app's flag before the name (canvas board Display). */
+		lv_obj_move_to_index(flag_create(dp.lang[i], i == LANG_PT ? FLAG_BR : FLAG_US), 0);
+	}
 
 	/* TIME ZONE: the zone in use, opens the list. */
 	group = ui_box(list);
