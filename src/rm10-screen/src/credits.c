@@ -70,6 +70,8 @@ void credits_build(const char *path)
 	lv_obj_set_flex_grow(list, 1);
 	lv_obj_set_style_pad_right(list, 14, 0);
 	lv_obj_set_scrollable(list, true);
+	/* Its rows are not buttons: without this a finger on the list finds nothing to drag. */
+	lv_obj_set_clickable(list, true);
 	lv_obj_set_scroll_dir(list, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
 	ui_column(list, 0);
