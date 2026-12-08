@@ -88,9 +88,9 @@ licence only forbids selling it or making a competing product from it (see [Lice
 
 ### Building it
 
-The parts that cannot be rebuilt (the Wi-Fi chip firmware, Rockchip's media libraries, the U-Boot
-screens) are not in this repository: a build takes them from the vendor image you download yourself.
-Release images are complete systems, so they include those files, credited to GL.iNet and Rockchip.
+The two parts that cannot be rebuilt (the firmware that runs inside the Wi-Fi chip, and the pictures
+U-Boot shows while installing) are not in this repository: a build takes them from the vendor image you
+download yourself. Release images are complete systems, so they include them.
 
 ```sh
 scripts/extract-oem.sh glkvm-RM10-1.10.3-1122-1795347044.img oem/   # the vendor files we cannot rebuild
@@ -113,7 +113,7 @@ engineering notes are in [docs/dev](docs/dev/README.md).
 
 ## Licence
 
-Our own code is source-available under [PolyForm Shield 1.0.0](LICENSES/PolyForm-Shield-1.0.0.md): use
+Our own code is source-available under [PolyForm Shield 1.0.0](LICENSES/LicenseRef-PolyForm-Shield-1.0.0.md): use
 it for anything, at home or in your company, change it and share it, but do not sell it or build a
 competing product or service with it. Our changes to PiKVM, the Linux kernel, Janus and Buildroot keep
 their GPL licences. [LICENSE.md](LICENSE.md) has the full map, file by file in [REUSE.toml](REUSE.toml).

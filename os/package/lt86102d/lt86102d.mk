@@ -7,7 +7,7 @@
 LT86102D_VERSION = local
 LT86102D_SITE = $(BR2_EXTERNAL_RM10_PATH)/../src/lt86102d
 LT86102D_SITE_METHOD = local
-LT86102D_LICENSE = PolyForm-Shield-1.0.0
+LT86102D_LICENSE = LicenseRef-PolyForm-Shield-1.0.0
 LT86102D_LICENSE_FILES = LICENSE.md
 
 # The EDID test runs on the build machine before the program is built for the target.

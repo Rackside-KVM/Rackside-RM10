@@ -7,7 +7,7 @@
 RM10_SCREEN_VERSION = local
 RM10_SCREEN_SITE = $(BR2_EXTERNAL_RM10_PATH)/../src/rm10-screen
 RM10_SCREEN_SITE_METHOD = local
-RM10_SCREEN_LICENSE = PolyForm-Shield-1.0.0
+RM10_SCREEN_LICENSE = LicenseRef-PolyForm-Shield-1.0.0
 RM10_SCREEN_LICENSE_FILES = LICENSE.md
 RM10_SCREEN_DEPENDENCIES = lvgl jansson jpeg font-space-grotesk font-jetbrains-mono font-inter
 
