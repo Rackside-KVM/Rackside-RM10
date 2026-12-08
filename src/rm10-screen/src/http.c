@@ -1,0 +1,92 @@
+#include "http.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static int write_all(int fd, const char *buf, size_t len)
+{
+	while (len) {
+		ssize_t n = write(fd, buf, len);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return -1;
+		buf += n;
+		len -= (size_t)n;
+	}
+	return 0;
+}
+
+int http_unix(const char *sock, const char *method, const char *path, const char *body, char *out, size_t out_len)
+{
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	struct timeval tv = { .tv_sec = 2 };
+	char head[512], *resp = NULL, *p;
+	size_t len = 0, cap = 0, body_len = body ? strlen(body) : 0;
+	int fd, status = -1;
+
+	if (strlen(sock) >= sizeof(addr.sun_path))
+		return -1;
+	strcpy(addr.sun_path, sock);
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return -1;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0)
+		goto out;
+
+	snprintf(head, sizeof(head),
+		 "%s %s HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n"
+		 "Content-Type: application/json\r\nContent-Length: %zu\r\n\r\n",
+		 method, path, body_len);
+	if (write_all(fd, head, strlen(head)) || (body_len && write_all(fd, body, body_len)))
+		goto out;
+
+	for (;;) {
+		ssize_t n;
+
+		if (cap - len < 4096) {
+			char *grown;
+
+			if (cap >= 1 << 20)	/* the APIs answer in a few kB */
+				goto out;
+			cap = cap ? cap * 2 : 8192;
+			grown = realloc(resp, cap);
+			if (!grown)
+				goto out;
+			resp = grown;
+		}
+		n = read(fd, resp + len, cap - len - 1);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
+			goto out;
+		if (n == 0)
+			break;
+		len += (size_t)n;
+	}
+	if (!resp)
+		goto out;
+	resp[len] = '\0';
+	if (sscanf(resp, "HTTP/%*d.%*d %d", &status) != 1) {
+		status = -1;
+		goto out;
+	}
+	if (out && out_len) {
+		p = strstr(resp, "\r\n\r\n");
+		p = p ? p + 4 : resp + len;
+		snprintf(out, out_len, "%s", p);
+	}
+out:
+	free(resp);
+	close(fd);
+	return status;
+}

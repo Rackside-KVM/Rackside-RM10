@@ -1,0 +1,6 @@
+config BR2_PACKAGE_FONT_SPACE_GROTESK
+	bool "font-space-grotesk"
+	help
+	  Space Grotesk, bold (SIL Open Font License).
+
+	  https://github.com/floriankarsten/space-grotesk

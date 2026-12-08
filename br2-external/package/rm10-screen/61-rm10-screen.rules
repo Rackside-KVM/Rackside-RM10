@@ -1,0 +1,3 @@
+# The front screen app (group video) sets the backlight. It never blanks the panel itself: the touch
+# controller is the same chip and would stop answering.
+ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="backlight", RUN+="/bin/chgrp video /sys%p/brightness /sys%p/bl_power", RUN+="/bin/chmod g+w /sys%p/brightness /sys%p/bl_power"

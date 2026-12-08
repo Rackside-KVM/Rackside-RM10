@@ -13,6 +13,7 @@ PRETTY_NAME="$MARCA_NOME (base)"
 ID=$MARCA_HOST
 ID_LIKE=buildroot
 HOME_URL="$MARCA_URL"
+BUILD_ID=${SISTEMA_BUILD:-unknown}
 OS
 ln -sf ../usr/lib/os-release "$TARGET/etc/os-release"
 printf '%s, %s\n' "$MARCA_NOME" "$MARCA_URL" > "$TARGET/etc/motd"

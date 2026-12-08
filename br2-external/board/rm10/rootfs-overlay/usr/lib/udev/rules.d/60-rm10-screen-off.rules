@@ -1,4 +1,0 @@
-# The little touchscreen stays dark until the system has its own screen app (phase 5, rastreio #26).
-# U-Boot and the kernel still light it for the first seconds of boot.
-ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="backlight", ATTR{brightness}="0", ATTR{bl_power}="4"
-ACTION=="add", SUBSYSTEM=="graphics", KERNEL=="fb0", ATTR{blank}="1"

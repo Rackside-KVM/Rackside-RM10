@@ -1,0 +1,82 @@
+/* Screens of the front screen app, in the look of the app's design system ("rack panel"). */
+#pragma once
+
+#include "lvgl.h"
+#include "logic.h"
+
+/* Design tokens */
+#define C_GROUND 0x121110
+#define C_CARD 0x1B1A18
+#define C_EDGE 0x2A2824
+#define C_SELECTED 0x25231F
+#define C_RACK 0x201E1B
+#define C_RACK_EDGE 0x34312C
+#define C_SCREW 0x45413B
+#define C_INK 0xEDE9E3
+#define C_SOFT 0xCFCAC2
+#define C_MUTED 0xA8A39A
+#define C_DIM 0x8F8A82
+#define C_AMBER 0xF5A524
+#define C_ON_AMBER 0x1A1305
+#define C_GREEN 0x5BD68A
+#define C_RED 0xFF8A7D
+#define C_OFF 0x3A3631
+
+enum screen_id {
+	SCR_BOOTING,
+	SCR_MAIN,
+	SCR_PANEL,
+	SCR_DEVICE,
+	SCR_ERROR,
+	SCR_COUNT
+};
+
+enum led { LED_OFF, LED_GREEN, LED_AMBER, LED_RED };
+
+struct fonts {
+	lv_font_t *clock;      /* Space Grotesk 96 */
+	lv_font_t *title;      /* Space Grotesk 22 */
+	lv_font_t *label;      /* JetBrains Mono 13 semibold, capital labels and tapes */
+	lv_font_t *small;      /* JetBrains Mono 12 semibold */
+	lv_font_t *mono13;
+	lv_font_t *mono14;
+	lv_font_t *mono16;
+	lv_font_t *body14;     /* Inter 14 */
+	lv_font_t *body15;
+	lv_font_t *body16;     /* Inter 16 medium, tiles */
+	lv_font_t *body17;     /* Inter 17 medium, values */
+	lv_font_t *button;     /* Inter 16 semibold */
+};
+
+extern struct fonts fonts;
+
+/* Loads the fonts from dir; false if one is missing. */
+bool ui_load_fonts(const char *dir);
+/* Builds every screen and shows first. */
+void ui_init(enum screen_id first);
+void ui_show(enum screen_id id);
+enum screen_id ui_current(void);
+/* Puts st on the screens. */
+void ui_update(const struct state *st);
+/* Error screen text, for the hardware fault the system reports. */
+void ui_set_error(const char *part, const char *title, const char *text);
+
+/* Asks the system to restart (device: set by main). */
+extern void (*ui_restart_cb)(void);
+
+/* Building blocks, shared by the screens */
+lv_obj_t *ui_screen(void);
+/* Plain container: no style, not clickable, sized to its content. */
+lv_obj_t *ui_box(lv_obj_t *parent);
+void ui_register(enum screen_id id, lv_obj_t *scr);
+void ui_pressable(lv_obj_t *obj);
+lv_obj_t *ui_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int letter_space, const char *text);
+lv_obj_t *ui_tape(lv_obj_t *parent, const lv_font_t *font, const char *text);
+lv_obj_t *ui_led(lv_obj_t *parent, enum led led);
+void ui_led_set(lv_obj_t *led, enum led state);
+lv_obj_t *ui_card(lv_obj_t *parent);
+/* Screen with the Back strip on the left; returns the content column. */
+lv_obj_t *ui_back_screen(lv_obj_t **screen, enum screen_id back_to);
+void ui_go_on_click(lv_obj_t *obj, enum screen_id to);
+void ui_row(lv_obj_t *obj, int gap);
+void ui_column(lv_obj_t *obj, int gap);

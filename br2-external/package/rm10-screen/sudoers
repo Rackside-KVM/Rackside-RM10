@@ -1,0 +1,2 @@
+# Hold to restart, on the hardware error screen.
+rm10-screen ALL=(root) NOPASSWD: /usr/bin/systemctl reboot

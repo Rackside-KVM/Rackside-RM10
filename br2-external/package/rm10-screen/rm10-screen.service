@@ -1,0 +1,14 @@
+[Unit]
+Description=Front screen app
+
+[Service]
+User=rm10-screen
+Group=rm10-screen
+ExecStart=/usr/bin/rm10-screen
+Restart=always
+RestartSec=2
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

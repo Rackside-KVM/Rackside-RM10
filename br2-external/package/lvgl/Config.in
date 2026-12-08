@@ -1,0 +1,7 @@
+config BR2_PACKAGE_LVGL
+	bool "lvgl"
+	help
+	  LVGL graphics library, source only: each app builds it with
+	  its own lv_conf.h.
+
+	  https://lvgl.io

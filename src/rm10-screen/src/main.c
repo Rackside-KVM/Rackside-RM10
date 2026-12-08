@@ -1,0 +1,98 @@
+/* Front screen app: shows the device's state on the panel and takes touches. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "panel.h"
+#include "sources.h"
+#include "ui.h"
+
+#ifndef FONT_DIR
+#define FONT_DIR "/usr/share/fonts"
+#endif
+
+#define BRIGHTNESS 80          /* percent */
+#define SLEEP_AFTER_MS 60000   /* backlight off after a minute without touches */
+#define HOME_AFTER_MS 30000    /* back to the clock after half a minute */
+
+static struct state st;
+static bool booted, asleep;
+
+static uint32_t now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+static void restart(void)
+{
+	/* Only this command is allowed to the app's user (sudoers). */
+	if (system("sudo -n /usr/bin/systemctl reboot") != 0)
+		fprintf(stderr, "restart failed\n");
+}
+
+static void fast(lv_timer_t *timer)
+{
+	sources_poll_fast(&st);
+	ui_update(&st);
+}
+
+static void slow(lv_timer_t *timer)
+{
+	sources_poll_slow(&st);
+	ui_update(&st);
+	if (!booted && st.address[0] && st.video_ready && st.web_ready) {
+		booted = true;
+		if (ui_current() == SCR_BOOTING)
+			ui_show(SCR_MAIN);
+	}
+}
+
+static void idle(lv_timer_t *timer)
+{
+	uint32_t idle_ms = panel_idle_ms();
+
+	if (panel_woke()) {
+		asleep = false;
+		panel_backlight(BRIGHTNESS);
+	}
+	if (!booted)
+		return;
+	if (idle_ms > HOME_AFTER_MS && ui_current() != SCR_MAIN && ui_current() != SCR_ERROR)
+		ui_show(SCR_MAIN);
+	if (!asleep && idle_ms > SLEEP_AFTER_MS) {
+		asleep = true;
+		panel_set_asleep(true);
+		panel_backlight(0);
+	}
+}
+
+int main(void)
+{
+	lv_init();
+	lv_tick_set_cb(now_ms);
+	if (!panel_display("/dev/fb0"))
+		return 1;
+	panel_touch();
+	if (!ui_load_fonts(FONT_DIR))
+		return 1;
+	ui_restart_cb = restart;
+
+	sources_init(&st);
+	sources_poll_fast(&st);
+	ui_init(SCR_BOOTING);
+	slow(NULL);
+	panel_backlight(BRIGHTNESS);
+
+	lv_timer_create(fast, 1000, NULL);
+	lv_timer_create(slow, 3000, NULL);
+	lv_timer_create(idle, 200, NULL);
+	for (;;) {
+		uint32_t wait = lv_timer_handler();
+
+		usleep((wait > 20 ? 20 : wait) * 1000);
+	}
+}

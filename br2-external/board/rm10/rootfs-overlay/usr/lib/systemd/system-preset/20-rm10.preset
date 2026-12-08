@@ -18,6 +18,7 @@ enable kvmd-media.service
 enable kvmd-janus.service
 enable rm10-extras.socket
 enable rm10-extras.service
+enable rm10-screen.service
 # kvmd-nginx runs nginx with kvmd's config; the plain nginx service stays off.
 disable nginx.service
 # The other PiKVM services are for its own hardware (Raspberry Pi boot config, OLED, fan, watchdog, OTG

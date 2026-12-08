@@ -1,0 +1,6 @@
+config BR2_PACKAGE_FONT_INTER
+	bool "font-inter"
+	help
+	  Inter, regular, medium and semibold (SIL Open Font License).
+
+	  https://rsms.me/inter

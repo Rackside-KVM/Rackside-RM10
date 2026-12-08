@@ -17,6 +17,9 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 oem=$(cd "$1" && pwd); shift
 alvos=${*:-all}
 saida=${SAIDA:-/b/out}
+# Build do sistema no os-release: o commit do repositório, com "+" se havia mudança não commitada.
+build=$(git -C "$repo" rev-parse --short HEAD)
+[ -z "$(git -C "$repo" status --porcelain)" ] || build="$build+"
 
 exec podman run --rm --arch arm64 \
     -v rs-br:/b:z \
@@ -25,6 +28,7 @@ exec podman run --rm --arch arm64 \
     -e OEM_DIR=/oem \
     -e BR2_DL_DIR=/b/dl \
     -e FORCE_UNSAFE_CONFIGURE=1 \
+    -e SISTEMA_BUILD="$build" \
     "$CONTAINER" \
     bash -c "set -e
         apt-get -qq update && apt-get -qq install -y --no-install-recommends $PACOTES >/dev/null

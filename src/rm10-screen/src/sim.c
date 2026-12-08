@@ -1,0 +1,114 @@
+/* Desktop tool: draws every screen with sample data into BMP files, to check against the design. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ui.h"
+
+static uint8_t frame[SCREEN_W * SCREEN_H * 4];
+static uint8_t draw_buf[SCREEN_W * SCREEN_H * 4];
+
+static void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
+{
+	int32_t w = lv_area_get_width(area), y;
+
+	for (y = area->y1; y <= area->y2; y++)
+		memcpy(frame + ((size_t)y * SCREEN_W + area->x1) * 4, px + (size_t)(y - area->y1) * w * 4, (size_t)w * 4);
+	lv_display_flush_ready(disp);
+}
+
+static void put32(FILE *f, uint32_t v)
+{
+	fputc(v & 0xff, f);
+	fputc(v >> 8 & 0xff, f);
+	fputc(v >> 16 & 0xff, f);
+	fputc(v >> 24, f);
+}
+
+static void write_bmp(const char *path)
+{
+	FILE *f = fopen(path, "wb");
+	uint32_t size = SCREEN_W * SCREEN_H * 4;
+	int y;
+
+	if (!f) {
+		perror(path);
+		exit(1);
+	}
+	fputs("BM", f);
+	put32(f, 54 + size);
+	put32(f, 0);
+	put32(f, 54);
+	put32(f, 40);
+	put32(f, SCREEN_W);
+	put32(f, (uint32_t)-SCREEN_H); /* top-down */
+	fputc(1, f); fputc(0, f);
+	fputc(32, f); fputc(0, f);
+	put32(f, 0);
+	put32(f, size);
+	put32(f, 2835);
+	put32(f, 2835);
+	put32(f, 0);
+	put32(f, 0);
+	for (y = 0; y < SCREEN_H; y++)
+		fwrite(frame + (size_t)y * SCREEN_W * 4, 4, SCREEN_W, f);
+	fclose(f);
+}
+
+static void settle(void)
+{
+	int i;
+
+	for (i = 0; i < 20; i++) {
+		lv_tick_inc(30);
+		lv_timer_handler();
+	}
+	lv_refr_now(NULL);
+}
+
+int main(int argc, char **argv)
+{
+	static const char *const names[SCR_COUNT] = {
+		[SCR_BOOTING] = "Booting", [SCR_MAIN] = "Main", [SCR_PANEL] = "Panel",
+		[SCR_DEVICE] = "Device", [SCR_ERROR] = "Error",
+	};
+	struct state st = {
+		.address = "192.168.1.187", .hdmi_signal = true,
+		.hdmi_width = 1920, .hdmi_height = 1080, .watching = 1,
+		.os_version = "0.1", .build = "e17328d", .serial = "RM10-0042",
+		.model = "GL-RM10", .video_ready = false, .web_ready = false, .uptime_s = 3 * 86400 + 4 * 3600,
+	};
+	struct tm tm = { .tm_year = 126, .tm_mon = 11, .tm_mday = 7, .tm_hour = 17, .tm_min = 39, .tm_isdst = -1 };
+	lv_display_t *disp;
+	char path[512];
+	int i;
+
+	if (argc != 3) {
+		fprintf(stderr, "usage: %s FONT_DIR OUT_DIR\n", argv[0]);
+		return 2;
+	}
+	/* Name and host from config/marca.env (SIM_NAME, SIM_HOST): the name stays out of the code. */
+	snprintf(st.os_name, sizeof(st.os_name), "%s", getenv("SIM_NAME") ? getenv("SIM_NAME") : "OS");
+	snprintf(st.host, sizeof(st.host), "%s", getenv("SIM_HOST") ? getenv("SIM_HOST") : "host");
+	setenv("TZ", "UTC", 1);
+	st.now = mktime(&tm);
+
+	lv_init();
+	disp = lv_display_create(SCREEN_W, SCREEN_H);
+	lv_display_set_color_format(disp, LV_COLOR_FORMAT_XRGB8888);
+	lv_display_set_buffers(disp, draw_buf, NULL, sizeof(draw_buf), LV_DISPLAY_RENDER_MODE_FULL);
+	lv_display_set_flush_cb(disp, flush);
+	if (!ui_load_fonts(argv[1]))
+		return 1;
+	ui_init(SCR_MAIN);
+	ui_update(&st);
+
+	for (i = 0; i < SCR_COUNT; i++) {
+		ui_show((enum screen_id)i);
+		settle();
+		snprintf(path, sizeof(path), "%s/%s.bmp", argv[2], names[i]);
+		write_bmp(path);
+	}
+	return 0;
+}

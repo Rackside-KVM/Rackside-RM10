@@ -1,0 +1,12 @@
+config BR2_PACKAGE_RM10_SCREEN
+	bool "rm10-screen"
+	depends on BR2_PACKAGE_KVMD
+	select BR2_PACKAGE_LVGL
+	select BR2_PACKAGE_JANSSON
+	select BR2_PACKAGE_SUDO
+	select BR2_PACKAGE_FONT_SPACE_GROTESK
+	select BR2_PACKAGE_FONT_JETBRAINS_MONO
+	select BR2_PACKAGE_FONT_INTER
+	help
+	  The app of the RM10's front touch screen (src/rm10-screen in
+	  this repository): clock, state and settings, drawn with LVGL.
