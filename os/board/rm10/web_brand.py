@@ -48,7 +48,9 @@ def main() -> None:
         with open(path, encoding="utf-8") as f:
             text = f.read()
         if old not in text:
-            missing.append(f"{name}: {old}")
+            # An incremental build keeps the pages of the last one: already renamed is fine.
+            if new.format(b=brand) not in text:
+                missing.append(f"{name}: {old}")
             continue
         with open(path, "w", encoding="utf-8") as f:
             f.write(text.replace(old, new.format(b=brand)))
