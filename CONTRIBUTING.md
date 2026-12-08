@@ -56,7 +56,8 @@ the site's guides.
   `llms.txt` shows). The menu is the lists of links in `README.md`, by group.
 - Portuguese lives in `docs/user/pt`, with the same file names. Change both languages in the same commit.
 - Plain words for people who are not technical. Buttons in bold, spelled as the screen or page shows
-  them; on the front screen, the Portuguese label from `src/rm10-screen/src/i18n.c`.
+  them: in Portuguese, the front screen's label from `src/rm10-screen/src/i18n.c` and the web pages' from
+  each page's `text.js`. kvmd's own pages (the KVM and its menus) are English only.
 - Pictures of the front screen come from the simulator (`make sim`), in both languages, in
   `docs/user/images`.
 

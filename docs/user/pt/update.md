@@ -12,20 +12,19 @@ sozinho para a versão de antes e avisa você.
 
 ## Pela web
 
-Abra **System** (sistema) na interface web (o índice do PiKVM, depois System), na seção **Updates**
-(atualizações).
+Abra **Sistema** na interface web (o índice do PiKVM, depois Sistema), na seção **Atualizações**.
 
-1. **Check now** (verificar agora) pergunta ao GitHub qual é a versão mais nova que tem uma imagem do
-   sistema. Com **Check for updates once a day** (verificar atualizações uma vez por dia) ligado, o
+1. **Verificar agora** pergunta ao GitHub qual é a versão mais nova que tem uma imagem do
+   sistema. Com **Verificar atualizações uma vez por dia e mostrar nas notificações** ligado, o
    aparelho faz isso sozinho e o sino na barra de cima do KVM mostra uma versão nova.
-2. **Download and install** (baixar e instalar) baixa a imagem, confere a assinatura e instala na outra
+2. **Baixar e instalar** baixa a imagem, confere a assinatura e instala na outra
    cópia.
-3. **Restart now** (reiniciar agora) inicia a versão nova. Fica cerca de um minuto sem vídeo, teclado e
+3. **Reiniciar agora** inicia a versão nova. Fica cerca de um minuto sem vídeo, teclado e
    mouse.
 
 Se o seu aparelho acompanha versões de um repositório privado (um fork privado, por exemplo), a
-verificação precisa de um token do GitHub com acesso de leitura ao conteúdo: abra **GitHub token** em
-Updates e salve. Ele fica no aparelho, e uma restauração de fábrica o apaga.
+verificação precisa de um token do GitHub com acesso de leitura ao conteúdo: abra **Token do GitHub** em
+**Atualizações** e salve. Ele fica no aparelho, e uma restauração de fábrica o apaga.
 
 ## Pela tela frontal
 
@@ -41,10 +40,10 @@ Um token do GitHub, quando é preciso, é salvo na web, nunca digitado na tela.
 
 ## Por um arquivo
 
-**Install from a file** (instalar de um arquivo) aceita uma imagem de sistema `.squashfs` do seu
-computador. Se for a imagem da última versão, aparece como **Signed** (assinada). Qualquer outra imagem
-mostra um aviso; marque **I trust where this file came from** (confio na origem deste arquivo) e
-**Install anyway** (instalar mesmo assim) para instalar. Ela também inicia como teste.
+**Instalar de um arquivo…** aceita uma imagem de sistema `.squashfs` do seu
+computador. Se for a imagem da última versão, aparece como **✓ Assinada**. Qualquer outra imagem
+mostra um aviso; marque **Confio na origem deste arquivo** e
+**Instalar mesmo assim** para instalar. Ela também inicia como teste.
 
 ## Assinada ou não
 
@@ -55,5 +54,5 @@ recusado: o arquivo foi danificado ou alterado no caminho. Veja [SECURITY.md](..
 
 ## Voltando
 
-A outra cópia continua no aparelho. **Go back to this version** (voltar para esta versão), na versão de
-antes em System, inicia essa cópia uma vez e a mantém se ela subir.
+A outra cópia continua no aparelho. **Voltar para esta versão**, na versão de
+antes em **Sistema**, inicia essa cópia uma vez e a mantém se ela subir.

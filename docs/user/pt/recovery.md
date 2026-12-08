@@ -10,8 +10,8 @@ Do mais leve ao mais forte.
 ## Uma versão que não inicia
 
 Não precisa fazer nada: o aparelho volta sozinho para a versão de antes (veja [Atualizações](update.md)).
-O sino na barra de cima do KVM e a página System (sistema) avisam que isso aconteceu, e o registro de
-inicialização fica em **System, Logs** (registros).
+O sino na barra de cima do KVM e a página **Sistema** avisam que isso aconteceu, e o registro de
+inicialização fica em **Sistema**, **Registros**.
 
 ## Restauração de fábrica
 
@@ -20,7 +20,7 @@ configurações de rede, o nome do aparelho e o fuso horário, o PIN da tela fro
 de tela, a privacidade da saída HDMI, o console serial, e as configurações de atualização e o token do
 GitHub. O certificado HTTPS, os registros e as duas cópias do sistema ficam.
 
-- **Pela web**: System, **Factory reset** (restauração de fábrica).
+- **Pela web**: **Sistema**, **Restaurar padrão**.
 - **Pelo botão**: segure o botão de reset por 10 segundos. A tela frontal faz a contagem regressiva;
   soltar antes do fim cancela.
 

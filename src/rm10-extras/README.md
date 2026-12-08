@@ -20,6 +20,15 @@ the network routes, the serial console switch (`/api/extras/privacy/serial`) and
 (`/api/extras/setup/code`); the screen changes the serial console only behind its PIN. Anything that needs root goes through a small helper called with `sudo`, one rule
 each.
 
+## Languages
+
+The pages follow the browser: a `pt` in `navigator.languages` gives Brazilian Portuguese, anything else
+English. Each page's `text.js` has both dictionaries with the same keys; the HTML keeps the English and
+marks what changes (`data-i18n`, `data-i18n-attr`), and script builds the rest with `t()`, all through
+`web/share/js/i18n.js`. The phone page's server serves that one shared file and nothing else of `share/`.
+Use the front screen's words (`src/rm10-screen/src/i18n.c`) for the same things. Messages written by the
+service itself (errors of a join, a check, a download) are still English only.
+
 ## Network
 
 - **Wi-Fi**: talks to `wpa_supplicant` through its control socket (the `netdev` group). Scan, join, forget
