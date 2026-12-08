@@ -1,0 +1,28 @@
+name: CI
+
+# The fast checks of each push: the extras' Python tests and the screen's unit tests. The image itself
+# (Buildroot, 1 to 2 hours) is built locally for now.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extras (Python)
+        working-directory: src/rm10-extras
+        run: python3 -B -m unittest discover -s test
+      - name: Telinha (testes de unidade)
+        working-directory: src/rm10-screen
+        run: make test BUILD=/tmp/screen-build

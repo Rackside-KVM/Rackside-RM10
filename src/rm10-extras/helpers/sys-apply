@@ -95,6 +95,7 @@ def firmware() -> dict:
             "present": True,
             "name": release.get("NAME", ""),
             "build": release.get("BUILD_ID", ""),
+            "version": release.get("VERSION_ID", ""),
         })
     return {
         "booted": state.get("booted", ""),

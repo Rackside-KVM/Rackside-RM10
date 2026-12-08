@@ -20,6 +20,14 @@ saida=${SAIDA:-/b/out}
 # Build do sistema no os-release: o commit do repositório, com "+" se havia mudança não commitada.
 build=$(git -C "$repo" rev-parse --short HEAD)
 [ -z "$(git -C "$repo" status --porcelain)" ] || build="$build+"
+# Versão: a tag da release (v1.2.3 vira 1.2.3) quando o commit é o da tag; depois dela, 1.2.3-dev.N
+# (N commits a mais). Sem tag nenhuma, 0.0.0-dev.
+versao=$(git -C "$repo" describe --tags --match 'v[0-9]*' 2>/dev/null || true)
+case $versao in
+"") versao=0.0.0-dev ;;
+*-*-g*) versao=$(echo "$versao" | sed 's/^v\(.*\)-\([0-9]*\)-g[0-9a-f]*$/\1-dev.\2/') ;;
+*) versao=${versao#v} ;;
+esac
 
 exec podman run --rm --arch arm64 \
     -v rs-br:/b:z \
@@ -29,6 +37,7 @@ exec podman run --rm --arch arm64 \
     -e BR2_DL_DIR=/b/dl \
     -e FORCE_UNSAFE_CONFIGURE=1 \
     -e SISTEMA_BUILD="$build" \
+    -e SISTEMA_VERSAO="$versao" \
     "$CONTAINER" \
     bash -c "set -e
         apt-get -qq update && apt-get -qq install -y --no-install-recommends $PACOTES >/dev/null
