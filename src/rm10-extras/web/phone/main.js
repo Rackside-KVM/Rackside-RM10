@@ -87,7 +87,7 @@ async function scan() {
 	list.setAttribute("aria-busy", "true");
 	list.replaceChildren(el("div", "ph-row ph-quiet", "Looking for networks…"));
 	try {
-		const nets = (await call("POST", "scan")).networks.filter((n) => n.ssid && n.security !== "unsupported");
+		const nets = (await call("POST", "scan", {})).networks.filter((n) => n.ssid && n.security !== "unsupported");
 		nets.sort((a, b) => (b.saved - a.saved) || (b.signal - a.signal));
 		list.replaceChildren();
 		for (const n of nets) {

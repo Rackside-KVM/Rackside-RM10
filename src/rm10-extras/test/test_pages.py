@@ -127,6 +127,17 @@ class PagesTest(unittest.TestCase):
         for name in ("index.html", "main.js", "system.css", "icon.svg"):
             self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(__file__), "..", "web", "system", name)))
 
+    def test_posts_send_json(self) -> None:
+        # The guard refuses a POST without a JSON body (415): every page must send one, {} at least.
+        import re
+        web = os.path.join(os.path.dirname(__file__), "..", "web")
+        for page in sorted(os.listdir(web)):
+            path = os.path.join(web, page, "main.js")
+            if os.path.isfile(path):
+                with open(path) as file:
+                    bare = re.findall(r'call\("POST", [^,)]*\)', file.read())
+                self.assertEqual(bare, [], f"{page}/main.js posts without a body")
+
     def test_setup_code(self) -> None:
         s = setup.Setup(None)
         s._Setup__needed = True  # type: ignore[attr-defined]  # pylint: disable=protected-access
