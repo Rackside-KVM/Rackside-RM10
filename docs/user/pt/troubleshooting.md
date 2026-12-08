@@ -63,4 +63,4 @@ A versão nova não iniciou direito, então o aparelho voltou sozinho. Nada se p
 
 ## O aparelho não liga de jeito nenhum
 
-Veja [Recuperação](recovery.md): os passos de instalação trazem o aparelho de volta.
+Veja [Recuperação](recovery.md): a recuperação da GL.iNet grava o firmware dela de volta, e depois é só fazer a [Instalação](install.md) de novo.

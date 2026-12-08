@@ -11,7 +11,7 @@ o sistema operacional dele iniciar. Estes guias são para quem usa o aparelho; n
 
 ## Primeiros passos
 
-- [Instalação](install.md): coloque o Rackside OS no aparelho, pelo modo de recuperação dele.
+- [Instalação](install.md): coloque o Rackside OS no aparelho, com um comando por SSH a partir do firmware da GL.iNet.
 - [Primeiro uso](first-start.md): ligue o aparelho na sua rede, abra a página dele e crie sua senha.
 
 ## No dia a dia
@@ -37,5 +37,5 @@ o sistema operacional dele iniciar. Estes guias são para quem usa o aparelho; n
 - Um computador, tablet ou celular com navegador, na mesma rede do aparelho. As páginas do próprio
   aparelho aparecem em português quando o navegador está em português; a página do KVM, que vem do
   PiKVM, fica em inglês.
-- Só para a instalação: um computador com porta de rede (ou um adaptador de rede USB), um cabo de rede e
-  um alfinete para o furinho do botão de reset.
+- Só para a instalação: o aparelho com o firmware da GL.iNet e internet, e um computador na mesma rede
+  com um terminal (`ssh`).

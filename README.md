@@ -25,7 +25,8 @@ at and takes away what you did not ask for.
 
 ## Why switch?
 
-- **Nothing phones home.** No vendor account, no cloud tunnel, no remote terminal. Outside your
+- **Nothing phones home.** No vendor account, no cloud tunnel, no remote terminal, and SSH stays off
+  until you add your key and turn it on. Outside your
   network it reaches only the time servers, the daily update check (which you can turn off) and, as
   PiKVM does, Google's STUN server, which tells it its public address for the video.
 - **The full PiKVM in your browser.** The screen of the other computer, up to 4K, with keyboard, mouse
@@ -36,8 +37,8 @@ at and takes away what you did not ask for.
   once as a trial and stays only if it works; if not, the device goes back by itself and tells you.
 - **Signed, never locked.** Every release is signed. The device shows whether a file comes from the
   project, and still lets you install your own after a warning: it is your device.
-- **Always reversible.** The device's U-Boot and its factory recovery mode never change, so the
-  original firmware goes back the same way.
+- **Always reversible.** The device's U-Boot and its factory recovery mode never change, so GL.iNet's
+  own recovery always puts the original firmware back.
 
 ## How do I install it?
 

@@ -64,4 +64,4 @@ the logs (**System**, **Logs**) and report it on the project's GitHub page.
 
 ## The device does not start at all
 
-See [Recovery](recovery.md): the install steps bring it back.
+See [Recovery](recovery.md): GL.iNet's recovery puts its firmware back, then [Install](install.md) again.

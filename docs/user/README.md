@@ -11,7 +11,7 @@ operating system starts. These guides are for people who use the device; nothing
 
 ## Get started
 
-- [Install](install.md): put Rackside OS on the device, through its own recovery mode.
+- [Install](install.md): put Rackside OS on the device, with one command over SSH from GL.iNet's firmware.
 - [First start](first-start.md): put it on your network, open its page and create your password.
 
 ## Everyday
@@ -34,5 +34,5 @@ operating system starts. These guides are for people who use the device; nothing
 
 - The Comet Pro, its power supply, and the cables that came with it.
 - A computer, tablet or phone with a web browser on the same network as the device.
-- For the install only: a computer with a network port (or a USB network adapter), a network cable and
-  a pin for the reset hole.
+- For the install only: the device online on GL.iNet's firmware, and a computer on the same network
+  with a terminal (`ssh`).
