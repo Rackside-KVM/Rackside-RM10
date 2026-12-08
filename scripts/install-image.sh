@@ -10,10 +10,13 @@
 #   next to the rootfs).
 #
 # What the vendor's recovery does with it: it writes each part of the package to the device partition of
-# the same name and skips every partition the package does not carry. This package carries only
-#   boot    our boot.img (kernel, device tree, initramfs)
-#   rootfs  our system image; on the first start the initramfs copies it into a slot of /userdata
-# and never uboot, recovery, misc, oem or userdata: U-Boot and the recovery mode stay the vendor's, so
+# the same name and skips every partition the package does not carry. This package carries
+#   boot       our boot.img (kernel, device tree, initramfs)
+#   rootfs     our system image; on the first start the initramfs copies it into a slot of /userdata
+# and, unchanged from the vendor image, the Rockchip package's own loader (in its header), the partition
+# table (parameter) and the bootloader part: closed Rockchip and GL.iNet binaries, the same bytes the
+# device already runs (whether the recovery needs them is checked in docs/dev/device-tests.md).
+# It never carries uboot, recovery, misc, oem or userdata: U-Boot and the recovery mode stay the vendor's, so
 # the official firmware can always be flashed back the same way. U-Boot only checks the format and the
 # model (rm10); the image is not signed by the vendor, and does not need to be on this path.
 set -eu

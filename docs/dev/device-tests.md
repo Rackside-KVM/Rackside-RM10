@@ -43,6 +43,9 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
   says so; from a computer at `192.168.1.2`, upload `rackside-os-rm10-X.Y.Z-install.img` at
   `http://192.168.1.1`. It restarts in about 3 minutes into Rackside OS, with the settings kept
   ([docs/user/install.md](../user/install.md)).
+- [ ] **Install file without vendor pieces**: the same, with an install file built without the `bootloader`
+  and `parameter` parts (`--drop bootloader --drop parameter` in `scripts/install-image.sh`). If the
+  recovery takes it and the device starts, those parts leave the release's install file.
 - [ ] **Restart from the front screen or from the web**: it comes back to Rackside OS, not to the GL.iNet
   system.
 

@@ -21,8 +21,10 @@
   attached to the release by hand. It is a complete system, so it contains the two files it takes from
   the OEM layer (the Wi-Fi chip firmware and the U-Boot screens); the source repository does not.
 - **Sources in the release**: with the image goes `<file>-X.Y.Z-sources.tar`, Buildroot's legal-info of
-  the same build: the source and patches of every open-source package in the image, their licences and a
-  manifest (`manifest.csv`). That is what the GPL asks of whoever ships the binaries. Steps, after the
+  the same build: the source and patches of every open-source package in the image (and gcc's, whose
+  runtime libraries are in it), their licences and a manifest (`manifest.csv`), plus this repository at
+  the tag (`<file>-X.Y.Z-repository.tar.gz`: the kernel config, the board files and everything else the
+  build reads). That is what the GPL asks of whoever ships the binaries. Steps, after the
   build of the tag's commit:
 
   ```sh
@@ -33,9 +35,12 @@
 - **Install file**: `scripts/install-image.sh <boot.img> <rootfs.squashfs> <vendor-firmware.img>`
   builds `<file>-X.Y.Z-install.img`, the file owners flash through the vendor's U-Boot web recovery
   ([docs/user/install.md](../user/install.md)); it goes in the release with the image. It is a Rockchip
-  update image with only `boot` and `rootfs` in it: the vendor's recovery writes each part to the device
-  partition of the same name and skips the ones the package does not carry, so U-Boot and recovery are
-  never written. U-Boot checks only the format and the model (`rm10`), not a signature; the vendor's web
+  update image with our `boot` and `rootfs`, and three vendor pieces kept byte for byte from the official
+  image: the package's loader (in its header), the partition table (`parameter`) and the `bootloader`
+  part. They are closed Rockchip and GL.iNet binaries, the same the device already runs; whether the
+  recovery accepts a package without them is still to test on the device. The vendor's recovery writes
+  each part to the device partition of the same name and skips the ones the package does not carry, so
+  U-Boot and recovery are never written. U-Boot checks only the format and the model (`rm10`), not a signature; the vendor's web
   update page does check GL.iNet's signature, so it cannot install it. On the first start the initramfs
   copies the image from the `rootfs` partition into a slot ([system.md](system.md)).
 - **Signature**: the release carries the image, `manifest.json` (name, version, build, file, size,

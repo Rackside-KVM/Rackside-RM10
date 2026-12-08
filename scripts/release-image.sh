@@ -6,8 +6,8 @@
 #     <file>-X.Y.Z.squashfs  the image, named after its version
 #     manifest.json          name, version, build, image, size, sha256
 #     manifest.json.sig      ML-DSA-65 signature (post-quantum, FIPS 204) of the manifest by the project key
-#     <file>-X.Y.Z-sources.tar  Buildroot's legal-info of the same build: the source, patches and licence
-#                               of every package in the image, as the GPL asks of whoever ships binaries
+#     <file>-X.Y.Z-sources.tar  Buildroot's legal-info of the same build (the source, patches and licence
+#                               of every package in the image) and this repository at the tag
 #   and uploads them to the release (gh release upload, replacing any already there).
 #   <legal-info-folder> is /b/out/legal-info of the build volume, copied out (see docs/dev/releases.md).
 #   --no-upload  only writes and checks them, for a test.
@@ -62,9 +62,45 @@ openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$dir/manifest.json" 
 	|| { echo "the signature does not match $public: wrong key?" >&2; exit 1; }
 echo "$name $version ($build): $file, $size bytes, signed"
 sources="${file%.squashfs}-sources.tar"
-# Only what is in the image: the host tools (host-*) build it but are not shipped, so the GPL does not ask
-# for their source, and they would double the size (about 600 MB without them).
-tar -C "$(dirname "$legal")" -cf "$dir/$sources" --exclude='host-*' "$(basename "$legal")"
+# What the image is made of, as the GPL asks of whoever ships binaries:
+# - Buildroot's legal-info, without the host tools (host-*: they build the image but are not shipped, and
+#   would double the size), except gcc, whose runtime libraries (libgcc_s, libstdc++) are in the image;
+#   legal-info.sha256 lists only the files that are in the archive.
+# - This repository at the release's tag (git archive): the kernel config, the brand, the board files and
+#   our own sources the build reads, so the image can be built again.
+repo_tar=$(mktemp)
+git -C "$repo" archive --format=tar.gz --prefix="$BRAND_FILE-$version-repository/" "v$version" > "$repo_tar" \
+	|| { echo "no tag v$version in this repository" >&2; exit 1; }
+python3 -I - "$legal" "$dir/$sources" "$repo_tar" "$BRAND_FILE-$version-repository.tar.gz" <<'PY'
+import io, os, sys, tarfile
+legal, out, repo_tar, repo_name = sys.argv[1:]
+top = os.path.basename(os.path.normpath(legal))
+
+def keep(rel):
+    first = rel.split("/", 1)[0]
+    return not first.startswith("host-") or "/gcc-final-" in "/" + rel
+
+with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as tar:
+    for root, dirs, files in os.walk(legal):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, legal)
+            if rel == "legal-info.sha256" or not keep(rel):
+                continue
+            tar.add(path, arcname=f"{top}/{rel}", recursive=False)
+    sums = os.path.join(legal, "legal-info.sha256")
+    if os.path.exists(sums):
+        lines = [l for l in open(sums, encoding="utf-8").read().splitlines(keepends=True)
+                 if len(l.split(None, 1)) < 2 or keep(l.split(None, 1)[1].strip())]
+        data = "".join(lines).encode()
+        info = tarfile.TarInfo(f"{top}/legal-info.sha256")
+        info.size = len(data)
+        info.mtime = int(os.path.getmtime(sums))
+        tar.addfile(info, io.BytesIO(data))
+    tar.add(repo_tar, arcname=f"{top}/{repo_name}")
+PY
+rm -f "$repo_tar"
 echo "sources: $sources, $(du -h "$dir/$sources" | cut -f1)"
 
 [ "$upload" = 1 ] || exit 0

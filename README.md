@@ -83,8 +83,9 @@ licence only forbids selling it or making a competing product from it (see [Lice
 - **Trust**: each release has a manifest (version, build, SHA-256) with a post-quantum signature
   (ML-DSA-65, NIST FIPS 204), checked against the project key built into the system. Details in
   [SECURITY.md](SECURITY.md).
-- **Install path**: the install file is a Rockchip update image with only the `boot` and `rootfs`
-  partitions; the vendor's U-Boot recovery writes it, and the first start moves the system into one of
+- **Install path**: the install file is a Rockchip update image with our `boot` and `rootfs`,
+  plus the vendor's loader and partition table unchanged (closed binaries, the same the device runs); the
+  vendor's U-Boot recovery writes it, and the first start moves the system into one of
   the two slots. See [docs/dev/system.md](docs/dev/system.md).
 
 ### Building it
