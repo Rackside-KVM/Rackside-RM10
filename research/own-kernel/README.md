@@ -13,7 +13,7 @@ In a `debian:trixie-slim` arm64 container:
    `patches/aic8800/0001-linux-without-android.patch` (removes `ANDROID_PLATFORM`, which picks the wrong
    cfg80211 API on a plain Linux kernel; GL.iNet did the same). The firmware stays the one in
    `/vendor/etc/firmware`. The MAC comes from `scripts/device/wifi-mac.sh` (below). GL.iNet's `gl-hw-info`
-   stays until phase 2 (tracker #30), because GL.iNet's `repeater` needs it to connect (section at the
+   stays until phase 2, because GL.iNet's `repeater` needs it to connect (section at the
    end).
 3. `build.sh` builds the kernel, modules and device tree, adds `panic=10` to the `bootargs`, replaces
    `rk-kernel.dtb` inside GL.iNet's `resource` image (`repack-resource.py`) and generates the FIT image
@@ -33,7 +33,7 @@ In a `debian:trixie-slim` arm64 container:
 - On the test kernel, `deadman.sh` also opens a root terminal on a serial port over the KVM's USB
   (`/dev/cu.usbmodem…` on the computer connected to the KVM), so the device stays reachable without a
   network. This is only for the test on the development device; in the product the port will be optional
-  and off by default (tracker #29).
+  and off by default.
 - Swapping the Wi-Fi driver while the device is running does not work: after `rmmod` of `aic8800_bsp`
   the chip disappears from the bus and no driver finds it again until a reboot. The swap is always
   through boot.
@@ -49,7 +49,7 @@ In a `debian:trixie-slim` arm64 container:
 ## Wi-Fi without `gl-hw-info` (2026-12-06)
 
 The public driver works: it loads the firmware, scans for networks and ends up with the right MAC
-(`94:83:c4:00:3c:5a`). But the device does not connect, because what connects on GL.iNet's system is
+(`94:83:c4:xx:xx:xx`). But the device does not connect, because what connects on GL.iNet's system is
 `repeater` (`/usr/bin/repeater`, compiled Lua, closed). It keeps the networks and passwords in
 `/etc/glinet/gl-repeater.conf` and hands them to `wpa_supplicant`; `connman` keeps no password at all.
 `repeater` reads `/proc/gl-hw-info/model` and, without `gl-hw-info`, does not stay running (it does not
@@ -57,4 +57,4 @@ show in `ps` on the test boot). While the system is GL.iNet's (phase 1), removin
 the device without Wi-Fi.
 
 With `gl-hw-info` back (option 1, decided on 2026-12-06), the test kernel with the public driver
-connected to the network by itself after boot, with MAC `94:83:c4:00:3c:5a`.
+connected to the network by itself after boot, with MAC `94:83:c4:xx:xx:xx`.

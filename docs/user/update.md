@@ -14,8 +14,8 @@ Open **System** in the web interface (the PiKVM index, then System), section **U
 2. **Download and install** downloads the image, checks its signature and installs it in the other copy.
 3. **Restart now** starts the new version. About a minute without video, keyboard and mouse.
 
-While the project's repository is private, the check needs a GitHub token with read access to its
-contents: open **GitHub token** under Updates and save it. It stays on the device, and a factory reset
+If your device follows releases from a private repository (a private fork, for example), the check
+needs a GitHub token with read access to its contents: open **GitHub token** under Updates and save it. It stays on the device, and a factory reset
 erases it.
 
 ## From the front screen
@@ -29,7 +29,7 @@ newer version is known, the Device tile and the System cell show it in amber.
   it.
 - An image that is not signed by the project stops before installing and asks for a second hold.
 
-The GitHub token for private releases is saved on the web, never typed on the screen.
+A GitHub token, when one is needed, is saved on the web, never typed on the screen.
 
 ## From a file
 

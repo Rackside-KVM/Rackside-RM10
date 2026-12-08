@@ -14,16 +14,16 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
     Connected or Could not join. With a wrong password, Try again goes back to the phone step.
   - After connecting, the page shows the new address and the device's Wi-Fi disappears in about 30 s.
   - The X closes the device's Wi-Fi right away.
-- [ ] **Credits (Créditos)** (#34): the list scrolls with a finger.
+- [ ] **Credits (Créditos)**: the list scrolls with a finger.
 - [ ] **Network**: cable unplugged shows Not connected; with a cable, the address; the top shows
   `rackside.local`.
-- [ ] **Wake (Acordar)** (#35): with the computer asleep, the preview shows The screen is off (all-black image) or
+- [ ] **Wake (Acordar)**: with the computer asleep, the preview shows The screen is off (all-black image) or
   No signal, and Wake (Acordar) wakes the computer.
-- [ ] **Live preview** (#35): open it by touch, see the image moving.
+- [ ] **Live preview**: open it by touch, see the image moving.
 - [ ] **Time zone (Fuso horário)**: Display, Time zone, pick region and city; the home clock changes.
 - [ ] **PIN**: create a PIN in Display, wait for the front screen to turn off, see the keyboard asking for
   the PIN on wake. The keyboard's back button while creating the PIN stays.
-- [ ] **Serial console on the front screen** (#29): the switch only works with a PIN.
+- [ ] **Serial console on the front screen**: the switch only works with a PIN.
 - [ ] **Wi-Fi from the front screen**: join a network with a password using the on-screen keyboard.
 - [ ] **First password code**: shows on the front screen when the web asks for it (only after a reset).
 
@@ -50,11 +50,11 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 
 - [ ] **Remove PIN** on the Privacy and ports page, with the front screen stuck on the PIN keyboard: it
   unlocks in about 3 s.
-- [ ] **Screenshot** (#17) and **smooth 1080p60** in the browser (#18); **automatic resolution** when
-  changing the computer's resolution (#16).
-- [ ] **Virtual media** (#32): swap ISO and disk image from the web with the Mac unlocked.
-- [ ] **/legal page** while logged in (#34).
-- [ ] **Second Wi-Fi network** saved from the network page (#25).
+- [ ] **Screenshot** and **smooth 1080p60** in the browser; **automatic resolution** when
+  changing the computer's resolution.
+- [ ] **Virtual media**: swap ISO and disk image from the web with the Mac unlocked.
+- [ ] **/legal page** while logged in.
+- [ ] **Second Wi-Fi network** saved from the network page.
 - [ ] **System page** in the browser: the two versions, the clock running, save and clear time servers,
   download the logs and open the .tar.gz, and Restore factory default (same effect as the 10 s button).
   Going back to the previous version, Restart, time servers and logs I have already tested through the
@@ -67,5 +67,5 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 
 ## To close in the tracker
 
-Items that are ready and only wait for their sim: nginx from nginx.org (#21), brand coming from
-`config/brand.env` with the web titles still "PiKVM" (#20), video through Janus (#14).
+Items that are ready and only wait for their sim: nginx from nginx.org, brand coming from
+`config/brand.env` with the web titles still "PiKVM", video through Janus.

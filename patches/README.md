@@ -7,7 +7,7 @@ which commit the patches were made on top of.
 ## ustreamer
 
 `0001-rockchip-mpp-nv12-subdev.patch`, on `pikvm/ustreamer` `922590b` (6.67, 2026-12-06). It does three
-things, which may still become separate patches (for the contribution to PiKVM, tracker #15):
+things, which may still become separate patches (for the contribution to PiKVM):
 
 - **H.264 encoder through Rockchip's open MPP** (`rockchip-linux/mpp`), chosen with
   `--h264-m2m-device=mpp` and built with `MK_WITH_MPP=1`. The frame goes from the capture to the encoder

@@ -18,9 +18,8 @@
   older tag as newer). `BUILD_ID` stays the commit (with `+` if
   there was an uncommitted change). The front screen (Device) and the System page show both.
 - **Image in the release**: while CI does not build it, the image built locally from the tag's commit is
-  attached to the release by hand. It is a complete system, so it contains the OEM layer (the vendor's
-  Wi-Fi firmware, Rockchip media libraries and U-Boot screens, credited to GL.iNet and Rockchip); the
-  source repository does not.
+  attached to the release by hand. It is a complete system, so it contains the two files it takes from
+  the OEM layer (the Wi-Fi chip firmware and the U-Boot screens); the source repository does not.
 - **Sources in the release**: with the image goes `<file>-X.Y.Z-sources.tar`, Buildroot's legal-info of
   the same build: the source and patches of every open-source package in the image, their licences and a
   manifest (`manifest.csv`). That is what the GPL asks of whoever ships the binaries. Steps, after the
@@ -42,9 +41,8 @@
 - **Signature**: the release carries the image, `manifest.json` (name, version, build, file, size,
   SHA-256) and `manifest.json.sig`, an ML-DSA-65 signature of the manifest (post-quantum, FIPS 204;
   OpenSSL 3.5 or newer). `scripts/release-image.sh <rootfs.squashfs> <legal-info>` generates them from the image
-  built at the tag's commit and attaches them to the release. The private key stays on the Mac, in
-  `~/.config/rackside/release-key-ml-dsa-65.pem` (outside the repository; keep a copy in the password
-  manager). The public one, `config/release-key.pub.pem`, goes in every image
+  built at the tag's commit and attaches them to the release. The private key is held offline by the
+  maintainer (by default `~/.config/rackside/release-key-ml-dsa-65.pem`, outside the repository). The public one, `config/release-key.pub.pem`, goes in every image
   (`/usr/share/rm10/release-key.pub.pem`).
 - **The signature does not lock**: the firmware is not official, so the device shows whether the image
   matches the project key and installs one that does not match after a warning and the person's
@@ -53,9 +51,9 @@
   the warning.
 - **Update from the web** (System page, Updates): the device checks the latest release of the `HOME_URL`
   repository once a day (can be turned off), downloads the image, checks it and installs it in the other
-  copy, which boots once as a trial; or it receives a `.squashfs` uploaded through the page. While the
-  repository is private, the check needs a GitHub token with content read access, saved on the same
-  page.
+  copy, which boots once as a trial; or it receives a `.squashfs` uploaded through the page. Releases from a
+  private repository (a private fork, for example) need a GitHub token with content read access, saved
+  on the same page.
 - **Update from the front screen** (Device, then the System cell): the same engine, through the extras'
   screen socket (`/api/extras/update/screen/*`, no token or notes on that side). Install is held 2 s and
   does it all in one step: download, signature and SHA-256, install in the other copy, restart. An image

@@ -20,14 +20,15 @@ that the manufacturer publishes late.
 
 ## OEM layer
 
-Some of the manufacturer's binaries cannot be replaced: the ones that talk directly to the hardware, such
-as the Rockchip video, the Wi-Fi firmware and the HDMI chip utilities. They form the OEM layer, with
-credit to GL.iNet and Rockchip.
+Some of the manufacturer's files cannot be rebuilt from published source. They form the OEM layer
+([config/oem.txt](../../config/oem.txt)). The system image takes only two things from it: the firmware
+that runs inside the Wi-Fi and Bluetooth chip, and the pictures U-Boot shows while installing. The
+video goes through Rockchip's open MPP, so the closed Rockit library and its kernel modules are not in
+the image.
 
-The source repository does not hold these binaries: a build from source extracts the OEM layer from the
-official image the person downloaded, as LineageOS does with the blobs of each phone. The release images
-are complete systems, so they do include the OEM layer, credited to GL.iNet and Rockchip. Everything that cannot be redone on our side goes into it. The list, what was
-measured and where the copy is kept are in [oem-layer.md](oem-layer.md).
+The source repository does not hold these files: a build from source extracts them from the official
+image the person downloaded, as LineageOS does with the blobs of each phone. The release images are
+complete systems, so they include them.
 
 Each phase ends with something that runs on the device and does not remove any function that the previous
 one delivered. Known exception: the virtual webcam leaves with `gl-pion` when our own system comes in, and

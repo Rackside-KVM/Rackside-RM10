@@ -1,6 +1,5 @@
 # OEM layer: what we cannot rebuild from published source.
-# Source: the official image in config/base.env. The inventory, with the reason for each item, is in
-# docs/dev/oem-layer.md.
+# Source: the official image in config/base.env.
 #
 # Format: <category> <path>
 #   permanent     hardware or chip vendor; stays even in the complete system (phase 4)

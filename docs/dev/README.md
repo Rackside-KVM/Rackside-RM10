@@ -8,7 +8,6 @@ How Rackside OS differs from the vendor firmware, part by part. The owner-facing
 | [roadmap.md](roadmap.md) | Phases, what is done and what is next |
 | [system.md](system.md) | The OS: Buildroot, boot, the two system copies, updates, measurements |
 | [kernel.md](kernel.md) | Our kernel and how it was compared with the vendor's |
-| [oem-layer.md](oem-layer.md) | The vendor files we cannot rebuild, and why each one stays |
 | [front-screen.md](front-screen.md) | The front touchscreen app |
 | [phase4.md](phase4.md) | The extras service and pages (network, privacy, system, updates) |
 | [serial-console.md](serial-console.md) | The opt-in serial console over USB |
@@ -22,7 +21,7 @@ How Rackside OS differs from the vendor firmware, part by part. The owner-facing
 ### Phase 1 image (available now)
 
 Only the root filesystem changes; bootloader, kernel and recovery stay identical. Removed, each with its
-reason in [docs/removidos.md](removed.md) and exact paths in [config/remover.txt](../../transition/remove.txt):
+reason in [removed.md](removed.md) and exact paths in [transition/remove.txt](../../transition/remove.txt):
 
 - **Cloud remote access:** the GoodCloud agent (`gl-cloud`), the AstroWarp tunnel (`gl_aw`), the P2P
   daemon, the remote terminal through vendor servers (`rtty`) and the cloud link monitor.
@@ -44,7 +43,7 @@ vendor's closed web UI, touchscreen app and WebRTC engine still run in this phas
 
 Built from `rockchip-linux/kernel`, branch `develop-6.1` (6.1.172), with the patches in
 [patches/kernel](../../patches/kernel). The vendor's published kernel source turned out not to be the kernel
-the device runs, so we compared the two symbol by symbol; see [docs/kernel.md](kernel.md).
+the device runs, so we compared the two symbol by symbol; see [kernel.md](kernel.md).
 
 | Patch | Origin | What it does |
 | :--- | :--- | :--- |
@@ -60,7 +59,7 @@ Also removed: the cloud identity tokens in the device tree, and `/dev/crypto`, w
 leaves writable by every user and nothing uses.
 
 A serial console over the KVM's USB cable is supported but **off by default and opt-in**, because it
-gives the controlled computer a way into the KVM: see [docs/console-serial.md](serial-console.md).
+gives the controlled computer a way into the KVM: see [serial-console.md](serial-console.md).
 
 ### HDMI splitter controller
 

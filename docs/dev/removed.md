@@ -53,7 +53,7 @@ the system uses stay (`rkipc`, `rkaiq_3A_server`, `rknn_server`). The exact list
 `transition/remove.txt`.
 
 They leave the user image, but are not lost: the ones with no published source are kept in the OEM layer,
-category `development` (see [oem-layer.md](oem-layer.md)), because they are useful to test screen, touch,
+category `development`, because they are useful to test screen, touch,
 video and audio directly on the device while the applications are rebuilt. The MPP tests (`mpi_*_test`
 and `mpp_info_test`) have source in `rockchip-linux/mpp` and are compiled when we need them.
 
@@ -71,7 +71,7 @@ whoever wants the manufacturer's cloud uses the official firmware.
 
 | Component | Replacement | Why |
 | :--- | :--- | :--- |
-| `lt86102sxe_setup` | `lt86102d` ([src/lt86102d](../../src/lt86102d)), compiled in the build | The closed program controlled the HDMI splitter and picked 1080p at every start because of a state bug (tracker #28). The old name stays as a link to the new one, because init, kvmd and `webrtc_client` call it and send signals to it by that name |
+| `lt86102sxe_setup` | `lt86102d` ([src/lt86102d](../../src/lt86102d)), compiled in the build | The closed program controlled the HDMI splitter and picked 1080p at every start because of a state bug. The old name stays as a link to the new one, because init, kvmd and `webrtc_client` call it and send signals to it by that name |
 
 ## What stays
 

@@ -15,7 +15,7 @@ The base of the system built from source with Buildroot, with no GL.iNet image u
 | Access | OpenSSH, key only |
 | Brand | `config/brand.env`: the device's network name, `os-release` and login message |
 
-It has no GL.iNet program: not `gl-hw-info` (tracker #30), not `repeater`, not their web interface or
+It has no GL.iNet program: not `gl-hw-info`, not `repeater`, not their web interface or
 front screen. The KVM (kvmd, video, web) comes in at phase 3.
 
 ## Decisions
@@ -187,7 +187,7 @@ the partition to kvmd. `kvmd-otg` needs two PiKVM kernel patches (`0006` and `00
 [kernel.md](kernel.md)). Test on the device: an image uploaded through the API, attached as a CD, and the
 Mac mounted it and read the file.
 
-**macOS and image swapping** (tracker #32, measured on 2026-12-07 with a test kernel that logged every
+**macOS and image swapping** (measured on 2026-12-07 with a test kernel that logged every
 SCSI command). The gadget is right: the Mac asks about the media every second (`TEST UNIT READY`) and sees
 right away each image inserted and removed (`UNIT ATTENTION`, media changed). It locks the media, reads
 the disk, and the one that refuses is the Mac itself: `diskarbitrationd` probes the file system

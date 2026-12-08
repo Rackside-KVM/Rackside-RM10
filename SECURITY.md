@@ -9,6 +9,7 @@ Each release carries:
 | `<name>-X.Y.Z.squashfs` | The system image |
 | `manifest.json` | Name, version, build (commit), image file name, size and SHA-256 |
 | `manifest.json.sig` | ML-DSA-65 signature of `manifest.json` (post-quantum, NIST FIPS 204) |
+| `<name>-X.Y.Z-install.img` | The first install over the vendor firmware, through U-Boot: our `boot` and the image above. It is not in the signed manifest; check it against the release page, or build it yourself from the image with `scripts/install-image.sh` |
 | `<name>-X.Y.Z-sources.tar` | Source, patches and licences of every open-source package in the image (Buildroot legal-info) |
 
 The device verifies the signature with the project's public key, built into every image at
@@ -23,6 +24,12 @@ shasum -a 256 <name>-X.Y.Z.squashfs     # must match "sha256" in manifest.json
 ```
 
 The private key is held offline by the maintainer and never enters CI or the repository.
+
+**What the signature protects.** The device installs an update through `rm10-extras`, the service behind
+the web pages and the front screen, and a root helper (`sys-apply install-update`) moves the image into the
+other slot. Since an unsigned image also installs after the owner confirms, whoever controls
+`rm10-extras` (or the web login) can install any system: treat that service as root, not as a limited
+user. The helpers still validate every argument and take files without following links.
 
 **Signatures are for trust, not lock-in.** An image that is not signed by the project key still installs,
 after a warning and the owner's confirmation. A download from a signed release that does not verify is

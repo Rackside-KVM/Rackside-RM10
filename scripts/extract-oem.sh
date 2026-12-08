@@ -1,7 +1,7 @@
 #!/bin/sh
 # Extracts the OEM layer from the official vendor image, in a Linux container: the parts we cannot
-# rebuild from published source (Wi-Fi firmware, Rockchip media libraries, U-Boot screens). The OS build
-# (scripts/build-os.sh) takes the output folder. The list and the reasons are in config/oem.txt.
+# rebuild from published source. The OS build (scripts/build-os.sh) takes the output folder and uses
+# only the Wi-Fi chip firmware and the U-Boot screens from it. The list and the reasons are in config/oem.txt.
 # Usage: scripts/extract-oem.sh <official-image.img> <output-folder>
 # Needs podman or docker. The container image is pinned by digest; the input must match config/base.env.
 set -eu
