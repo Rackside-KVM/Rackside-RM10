@@ -1,7 +1,7 @@
 # Roadmap
 
-The goal is an open operating system of our own for the Comet Pro (GL-RM10): built from source, with no
-cloud, and with as little closed code as possible.
+The goal is an operating system of our own for the Comet Pro (GL-RM10): built from source, with the
+source available, no cloud, and as little closed code as possible.
 
 ## Base: the original PiKVM
 
@@ -24,9 +24,9 @@ Some of the manufacturer's binaries cannot be replaced: the ones that talk direc
 as the Rockchip video, the Wi-Fi firmware and the HDMI chip utilities. They form the OEM layer, with
 credit to GL.iNet and Rockchip.
 
-Whoever owns the device has a license for these binaries, but the project does not redistribute them: the
-build extracts the OEM layer from the official image that the person downloaded, as LineageOS does with
-the blobs of each phone. Everything that cannot be redone on our side goes into it. The list, what was
+The source repository does not hold these binaries: a build from source extracts the OEM layer from the
+official image the person downloaded, as LineageOS does with the blobs of each phone. The release images
+are complete systems, so they do include the OEM layer, credited to GL.iNet and Rockchip. Everything that cannot be redone on our side goes into it. The list, what was
 measured and where the copy is kept are in [oem-layer.md](oem-layer.md).
 
 Each phase ends with something that runs on the device and does not remove any function that the previous

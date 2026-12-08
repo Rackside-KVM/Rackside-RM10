@@ -145,7 +145,7 @@ saved network list) and reads `/etc/glinet/*.conf`.
 | `repeater` | Wi-Fi management on top of connman | closed (Lua bytecode) | 4 |
 | `glmwan`, `kmwan` | Multiple WANs | open kernel module, closed program | 4 |
 | `gl-route-monitor` | Watches routes | closed | 4 |
-| `lt86102sxe_setup` | HDMI splitter (capture and pass-through output) | replaced by `lt86102d`, open ([src/lt86102d](../../src/lt86102d)) | 1 |
+| `lt86102sxe_setup` | HDMI splitter (capture and pass-through output) | replaced by `lt86102d`, ours ([src/lt86102d](../../src/lt86102d)) | 1 |
 | `rkipc` | USB camera mode | Rockchip, closed | OEM |
 | `connman`, `dnsmasq`, `nginx`, `dropbear`, `ttyd`, `bluetoothd` | Network, DNS, web, SSH, terminal, Bluetooth | open | 4 |
 

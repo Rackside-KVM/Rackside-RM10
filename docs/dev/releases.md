@@ -16,10 +16,22 @@
   `VERSION_ID=X.Y.Z` in os-release; after it, `X.Y.Z-dev.N`. `BUILD_ID` stays the commit (with `+` if
   there was an uncommitted change). The front screen (Device) and the System page show both.
 - **Image in the release**: while CI does not build it, the image built locally from the tag's commit is
-  attached to the release by hand.
+  attached to the release by hand. It is a complete system, so it contains the OEM layer (the vendor's
+  Wi-Fi firmware, Rockchip media libraries and U-Boot screens, credited to GL.iNet and Rockchip); the
+  source repository does not.
+- **Sources in the release**: with the image goes `<file>-X.Y.Z-sources.tar`, Buildroot's legal-info of
+  the same build: the source and patches of every open-source package in the image, their licences and a
+  manifest (`manifest.csv`). That is what the GPL asks of whoever ships the binaries. Steps, after the
+  build of the tag's commit:
+
+  ```sh
+  scripts/build-os.sh oem/ legal-info
+  podman run --rm -v rs-br:/b:z -v "$PWD/out:/o" debian:trixie-slim cp -a /b/out/legal-info /b/out/images/rootfs.squashfs /o/
+  scripts/release-image.sh out/rootfs.squashfs out/legal-info
+  ```
 - **Signature**: the release carries the image, `manifest.json` (name, version, build, file, size,
   SHA-256) and `manifest.json.sig`, an ML-DSA-65 signature of the manifest (post-quantum, FIPS 204;
-  OpenSSL 3.5 or newer). `scripts/release-image.sh <rootfs.squashfs>` generates the three from the image
+  OpenSSL 3.5 or newer). `scripts/release-image.sh <rootfs.squashfs> <legal-info>` generates them from the image
   built at the tag's commit and attaches them to the release. The private key stays on the Mac, in
   `~/.config/rackside/release-key-ml-dsa-65.pem` (outside the repository; keep a copy in the password
   manager). The public one, `config/release-key.pub.pem`, goes in every image

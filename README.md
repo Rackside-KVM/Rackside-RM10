@@ -1,6 +1,6 @@
 # Rackside OS
 
-An open, cloud-free operating system for the GL.iNet Comet Pro (GL-RM10) KVM over IP.
+A cloud-free operating system for the GL.iNet Comet Pro (GL-RM10) KVM over IP, with its source available.
 
 Rackside OS replaces the vendor firmware with a system built from source: the original
 [PiKVM](https://github.com/pikvm/kvmd) for keyboard, video and mouse, our own kernel, a touchscreen app
@@ -46,8 +46,10 @@ your device, and the firmware is unofficial. Details in [SECURITY.md](SECURITY.m
 ## Building it
 
 Everything is built in containers from pinned sources, so the same commit gives the same image.
-The parts that cannot be rebuilt (the Wi-Fi chip firmware, Rockchip's media libraries) are taken from the
-vendor image you download yourself; the project does not redistribute them.
+The parts that cannot be rebuilt (the Wi-Fi chip firmware, Rockchip's media libraries, the U-Boot
+screens) are not in this repository: a build takes them from the vendor image you download yourself. The
+release images are complete systems, so they include those vendor files, credited to GL.iNet and
+Rockchip.
 
 ```sh
 scripts/extract-oem.sh glkvm-RM10-1.10.3-1122-1795347044.img oem/   # the vendor files we cannot rebuild
@@ -70,9 +72,18 @@ The engineering notes are in [docs/dev](docs/dev/README.md).
 | [transition](transition) | Phase 1: the vendor firmware with the cloud removed, built from the vendor image |
 | [research](research) | Records of experiments on the device (ATX board, HDMI splitter protocol, first own kernel) |
 
-## Credits and licences
+## Licence
 
-`kvmd` and `ustreamer` come from PiKVM under GPL-3.0; the Linux kernel and Buildroot are GPL-2.0, and
-our changes to them keep their licences. The kernel uses Rockchip's drivers, the Wi-Fi driver comes from
+Our own code is source-available under [PolyForm Shield 1.0.0](LICENSES/PolyForm-Shield-1.0.0.md): use
+it for anything, at home or in your company, change it and share it, but do not sell it or build a
+competing product or service with it. Our changes to PiKVM, the Linux kernel, Janus and Buildroot keep
+their GPL licences. [LICENSE.md](LICENSE.md) has the full map, file by file in [REUSE.toml](REUSE.toml).
+
+Each release also publishes the source of every open-source package in the image, with its licence
+(Buildroot's legal-info), as the GPL asks.
+
+## Credits
+
+`kvmd` and `ustreamer` come from PiKVM under GPL-3.0; the Linux kernel and Buildroot are GPL-2.0. The kernel uses Rockchip's drivers, the Wi-Fi driver comes from
 AICSemi (as packaged by Radxa), and the board support and the OEM layer are credited to GL.iNet and
 Rockchip. This project is not affiliated with GL.iNet or PiKVM.

@@ -9,6 +9,7 @@ Each release carries:
 | `<name>-X.Y.Z.squashfs` | The system image |
 | `manifest.json` | Name, version, build (commit), image file name, size and SHA-256 |
 | `manifest.json.sig` | ML-DSA-65 signature of `manifest.json` (post-quantum, NIST FIPS 204) |
+| `<name>-X.Y.Z-sources.tar` | Source, patches and licences of every open-source package in the image (Buildroot legal-info) |
 
 The device verifies the signature with the project's public key, built into every image at
 `/usr/share/rm10/release-key.pub.pem` (from [config/release-key.pub.pem](config/release-key.pub.pem)),

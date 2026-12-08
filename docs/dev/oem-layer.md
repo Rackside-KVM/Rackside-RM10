@@ -14,8 +14,9 @@ item, is in [config/oem.txt](../../config/oem.txt):
   without changing anything, and generates `MANIFEST.sha256`. Running it again on the same image produces
   the same files.
 - The extraction of 1.10.3 is kept in a private repository, for the personal use of the device's owner,
-  together with the whole official image (attached to a release). This repository does not redistribute
-  the binaries.
+  together with the whole official image (attached to a release). The source repository does not hold
+  the binaries, but the release images do: the OEM layer is part of the system image (see
+  [releases.md](releases.md)).
 
 This way the device stays recoverable, and the system stays buildable, even if the manufacturer takes the
 image offline.

@@ -34,7 +34,7 @@ reason in [docs/removidos.md](removed.md) and exact paths in [config/remover.txt
   `/etc/kvmd/user/scripts/` as root at every boot, and a bench-test autorun.
 - **Connectivity checks:** connman no longer contacts an external server to test the connection.
 
-Replaced: the closed HDMI splitter program `lt86102sxe_setup` by our open `lt86102d` (below).
+Replaced: the closed HDMI splitter program `lt86102sxe_setup` by our own `lt86102d` (below).
 
 Kept, because the user turns them on by choice or they are part of PiKVM: Tailscale, NetBird, ZeroTier,
 Cloudflare Tunnel, the KVM core (`kvmd`, `janus`, `ustreamer`, `nginx`) and local networking. The
@@ -67,7 +67,7 @@ gives the controlled computer a way into the KVM: see [docs/console-serial.md](s
 The vendor's closed `lt86102sxe_setup` decided "not 4K" at every start because of a state bug, so the
 computer was offered 1080p until someone unplugged and replugged the cable. We recorded its I2C traffic,
 documented the protocol ([research/hdmi-splitter](../../research/hdmi-splitter)) and wrote
-[`lt86102d`](../../src/lt86102d/lt86102d.c), a small open replacement:
+[`lt86102d`](../../src/lt86102d/lt86102d.c), a small replacement with its source published:
 
 - The computer gets the capture chip's own EDID. 4K30 stays when there is no monitor on the loop-out or
   the monitor accepts 4K30; otherwise the EDID is limited to 1080p so the monitor always gets a picture.

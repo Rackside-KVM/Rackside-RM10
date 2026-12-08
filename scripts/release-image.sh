@@ -1,22 +1,26 @@
 #!/bin/sh
 # Signs a built image and attaches it to the GitHub release of its version.
-# Usage: scripts/release-image.sh <rootfs.squashfs> [--no-upload]
+# Usage: scripts/release-image.sh <rootfs.squashfs> <legal-info-folder> [--no-upload]
 #   Reads the name, version and build from the os-release inside the image; the version must be a release
 #   one (X.Y.Z, no -dev) and the tag vX.Y.Z must exist on GitHub. Writes, next to the image:
 #     <file>-X.Y.Z.squashfs  the image, named after its version
 #     manifest.json          name, version, build, image, size, sha256
 #     manifest.json.sig      ML-DSA-65 signature (post-quantum, FIPS 204) of the manifest by the project key
-#   and uploads the three to the release (gh release upload, replacing any already there).
+#     <file>-X.Y.Z-sources.tar  Buildroot's legal-info of the same build: the source, patches and licence
+#                               of every package in the image, as the GPL asks of whoever ships binaries
+#   and uploads them to the release (gh release upload, replacing any already there).
+#   <legal-info-folder> is /b/out/legal-info of the build volume, copied out (see docs/dev/releases.md).
 #   --no-upload  only writes and checks them, for a test.
 # Private key: RELEASE_KEY, or ~/.config/rackside/release-key-ml-dsa-65.pem. The public key the device checks
 # with is config/release-key.pub.pem; the signature is checked against it before the upload.
 set -eu
 
-[ $# -ge 1 ] || { echo "usage: $0 <rootfs.squashfs> [--no-upload]" >&2; exit 2; }
+[ $# -ge 2 ] || { echo "usage: $0 <rootfs.squashfs> <legal-info-folder> [--no-upload]" >&2; exit 2; }
 repo=$(cd "$(dirname "$0")/.." && pwd)
 image=$1
+legal=$2
 upload=1
-[ "${2:-}" = "--no-upload" ] && upload=0
+[ "${3:-}" = "--no-upload" ] && upload=0
 key=${RELEASE_KEY:-$HOME/.config/rackside/release-key-ml-dsa-65.pem}
 public=$repo/config/release-key.pub.pem
 . "$repo/config/brand.env"
@@ -24,6 +28,7 @@ public=$repo/config/release-key.pub.pem
 [ -r "$image" ] || { echo "no image: $image" >&2; exit 1; }
 [ "$(head -c 4 "$image")" = hsqs ] || { echo "$image is not squashfs" >&2; exit 1; }
 [ -r "$key" ] || { echo "no private key: $key" >&2; exit 1; }
+[ -f "$legal/manifest.csv" ] || { echo "$legal is not a Buildroot legal-info folder" >&2; exit 1; }
 
 field() { unsquashfs -cat "$image" usr/lib/os-release | sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p"; }
 name=$(field NAME)
@@ -50,11 +55,16 @@ openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$dir/manifest.json" 
 	-sigfile "$dir/manifest.json.sig" > /dev/null \
 	|| { echo "the signature does not match $public: wrong key?" >&2; exit 1; }
 echo "$name $version ($build): $file, $size bytes, signed"
+sources="${file%.squashfs}-sources.tar"
+# Only what is in the image: the host tools (host-*) build it but are not shipped, so the GPL does not ask
+# for their source, and they would double the size (about 600 MB without them).
+tar -C "$(dirname "$legal")" -cf "$dir/$sources" --exclude='host-*' "$(basename "$legal")"
+echo "sources: $sources, $(du -h "$dir/$sources" | cut -f1)"
 
 [ "$upload" = 1 ] || exit 0
 slug=$(echo "$BRAND_URL" | sed -n 's#^https://github.com/##p')
 gh release view "v$version" --repo "$slug" > /dev/null \
 	|| { echo "there is no release v$version in $slug" >&2; exit 1; }
 gh release upload "v$version" --repo "$slug" --clobber \
-	"$dir/$file" "$dir/manifest.json" "$dir/manifest.json.sig"
+	"$dir/$file" "$dir/manifest.json" "$dir/manifest.json.sig" "$dir/$sources"
 echo "uploaded to release v$version"

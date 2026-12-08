@@ -67,7 +67,7 @@ whoever wants the manufacturer's cloud uses the official firmware.
 | `S99custom` | Runs as root, on every boot, any `S??*` in `/etc/kvmd/user/scripts/` | Remove; it is not from PiKVM, no interface uses it, and the only published use is the manufacturer's self-hosted cloud installer, which brings up `rtty` through it |
 | `S99-auto-reboot` | Runs test scripts in `/userdata/rockchip-test/` if they exist | Remove; bench test with no function for the user |
 
-## Replaced by open source
+## Replaced by our own code
 
 | Component | Replacement | Why |
 | :--- | :--- | :--- |

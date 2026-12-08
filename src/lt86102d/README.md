@@ -1,6 +1,6 @@
 # lt86102d
 
-Open controller for the Lontium LT86102SXE HDMI splitter of the Comet Pro (GL-RM10). It replaces the
+Controller for the Lontium LT86102SXE HDMI splitter of the Comet Pro (GL-RM10). It replaces the
 vendor's closed `lt86102sxe_setup`, which offered the computer 1080p at every start because of a state
 bug (tracker #28).
 
