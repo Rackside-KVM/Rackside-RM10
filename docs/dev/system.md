@@ -78,12 +78,17 @@ works as on a stock device.
   `recovery` partition; its `updateEngine` writes our `boot.img` to `boot` and our system image to
   `rootfs`. On the next start, the initramfs finds one of our images there (it mounts and has `os-slot`)
   that it has not copied yet (`os/from-rootfs`: its mkfs time and size), copies it to the slot that is not
-  active, makes it active and deletes `/userdata/update.img`. The vendor's rootfs is noted and left alone.
+  active and makes it active, deleting `/userdata/update.img` first so a full `/userdata` does not stop the
+  copy. The vendor's rootfs is noted and left alone (only when it mounted: a passing failure is tried
+  again). If no slot holds a system at all, `/init` boots our image straight from the rootfs partition.
   Tested on the device on 2026-12-08 by writing U-Boot's `misc` message from Linux: the vendor's recovery
   wrote both partitions and the first start installed and booted the image, byte for byte.
 - **Update**: `os-slot install <image>` puts the new image on the copy that is not running and marks it as
-  trial. On the next reboot it starts once; when kvmd, nginx and extras are up, `os-commit.service`
-  confirms it. Any reboot before that (by hand, by `os-trial-guard` after 10 minutes without
+  trial. It refuses an image built for another kernel (its modules must match `uname -r`: the kernel is
+  in the boot partition, which only the install file writes) and refuses to install while the running
+  system is itself an unconfirmed trial. On the next reboot the trial starts once; when kvmd, nginx and
+  extras are active, answer on their sockets and stay up a minute without a restart (`os-health`),
+  `os-commit.service` confirms it. If the trial mark cannot be saved, `/init` boots the active image. Any reboot before that (by hand, by `os-trial-guard` after 10 minutes without
   confirmation, by a kernel panic with `panic=10` or by the chip's watchdog, 30 s) returns to the previous
   one and writes `failed=` in the state. An image that does not mount is skipped right away.
 - **Watchdog**: systemd feeds the hardware watchdog (`RuntimeWatchdogSec=30s`); a hung kernel or systemd

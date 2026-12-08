@@ -1,6 +1,6 @@
 # A new system image boots once as a trial (os-slot). Once the KVM, the web and the extras service are
-# up, it becomes the active image; if any of them fails, nothing is confirmed and os-trial-guard
-# reboots into the previous image.
+# up, answer, and stay up a minute without a restart (os-health), it becomes the active image; if any of
+# them fails, nothing is confirmed and os-trial-guard reboots into the previous image.
 [Unit]
 Description=Confirm the system image that booted
 Requires=kvmd.service kvmd-nginx.service rm10-extras.service
@@ -8,7 +8,11 @@ After=kvmd.service kvmd-nginx.service rm10-extras.service
 
 [Service]
 Type=oneshot
+# Only on a trial boot: a confirmed image has nothing to wait for.
+ExecCondition=/bin/sh -c '/usr/libexec/rm10/os-slot status | grep -q " trial=[ab] "'
+ExecStartPre=/usr/libexec/rm10/os-health
 ExecStart=/usr/libexec/rm10/os-slot commit
+TimeoutStartSec=8min
 
 [Install]
 WantedBy=multi-user.target

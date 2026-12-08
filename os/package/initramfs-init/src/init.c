@@ -109,8 +109,9 @@ static void state_read(struct state *st)
 		st->active = 'a';
 }
 
-/* Written to a new file, then renamed over the old one, so a power cut leaves one or the other. */
-static void state_write(const struct state *st)
+/* Written to a new file, then renamed over the old one, so a power cut leaves one or the other. A write
+ * that fails leaves the old file as it was. 0, or -1 when nothing was written. */
+static int state_write(const struct state *st)
 {
 	char text[128];
 	int n = snprintf(text, sizeof(text), "active=%c\n", st->active);
@@ -123,18 +124,26 @@ static void state_write(const struct state *st)
 	fd = open(STATE ".new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (fd < 0) {
 		say("<3>init: cannot write %s: %s\n", STATE, strerror(errno));
-		return;
+		return -1;
 	}
-	if (write(fd, text, (size_t)n) != n || fsync(fd))
+	if (write(fd, text, (size_t)n) != n || fsync(fd)) {
 		say("<3>init: cannot write %s: %s\n", STATE, strerror(errno));
+		close(fd);
+		unlink(STATE ".new");
+		return -1;
+	}
 	close(fd);
-	if (rename(STATE ".new", STATE))
+	if (rename(STATE ".new", STATE)) {
 		say("<3>init: cannot write %s: %s\n", STATE, strerror(errno));
+		unlink(STATE ".new");
+		return -1;
+	}
 	fd = open(OS_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (fd >= 0) {
 		fsync(fd);
 		close(fd);
 	}
+	return 0;
 }
 
 static int lower_mount(const char *image, int quiet);
@@ -197,6 +206,11 @@ static void install_from_rootfs(void)
 	st.active = st.active == 'a' ? 'b' : 'a';
 	snprintf(dst, sizeof(dst), OS_DIR "/%c.squashfs", st.active);
 	snprintf(tmp, sizeof(tmp), "%s.new", dst);
+	/* The file U-Boot stored for the vendor's recovery is not needed once we booted, and it can take the
+	 * room the copy needs: removed first, so a full /userdata does not stop the install (the rootfs
+	 * partition still holds the image, so a failed copy is tried again at the next boot). */
+	if (!unlink(UPDATE_IMG))
+		sync();
 	say("<5>init: installing the image from the rootfs partition into image %c\n", st.active);
 	out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (out < 0 || lseek(in, 0, SEEK_SET)) {
@@ -219,13 +233,13 @@ static void install_from_rootfs(void)
 	st.trial = 0;
 	st.tried = 0;
 	st.failed = 0;
-	state_write(&st);
+	if (state_write(&st))
+		goto done;              /* not noted as copied: the next boot copies it again */
 	fd = open(FROM_ROOTFS, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (fd >= 0) {
 		if (write(fd, id, strlen(id)) < 0 || fsync(fd)) { /* copied again on the next boot, harmless */ }
 		close(fd);
 	}
-	unlink(UPDATE_IMG);
 	sync();
 done:
 	if (out >= 0)
@@ -243,7 +257,11 @@ static char slot_pick(void)
 		return st.active;
 	if (!st.tried) {
 		st.tried = 1;
-		state_write(&st);
+		/* Unsaved, the trial would boot again at every start and never fall back: boot the active one. */
+		if (state_write(&st)) {
+			say("<3>init: cannot record the trial of image %c; booting image %c\n", st.trial, st.active);
+			return st.active;
+		}
 		say("<5>init: trying image %c once; image %c stays active\n", st.trial, st.active);
 		return st.trial;
 	}
@@ -253,6 +271,22 @@ static char slot_pick(void)
 	st.tried = 0;
 	state_write(&st);
 	return st.active;
+}
+#endif
+
+#ifdef SLOTS
+/* Last way to boot, when no slot holds a system (the first copy failed): our image straight from the
+ * rootfs partition, read-only. 0 when mounted on /lower; the vendor's system there is never booted. */
+static int rootfs_partition(void)
+{
+	if (lower_mount(ROOTFS_DEV, 0))
+		return -1;
+	if (access("/lower" OURS, X_OK)) {
+		umount("/lower");
+		return -1;
+	}
+	say("<4>init: no slot holds a system; booting the image in the rootfs partition\n");
+	return 0;
 }
 #endif
 
@@ -344,7 +378,7 @@ int main(void)
 	snprintf(image, sizeof(image), OS_DIR "/%c.squashfs", slot);
 	if (lower_mount(image, 0)) {
 		snprintf(image, sizeof(image), OS_DIR "/%c.squashfs", slot == 'a' ? 'b' : 'a');
-		if (lower_mount(image, 0) && lower_mount(IMAGE, 0))
+		if (lower_mount(image, 0) && lower_mount(IMAGE, 0) && rootfs_partition())
 			fail("mount a system image");
 	}
 #else

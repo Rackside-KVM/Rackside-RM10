@@ -1,0 +1,44 @@
+#!/bin/sh
+# Whether the system that booted is really up, before os-commit confirms it: the KVM, its web server and
+# the extras (which hold the way back on the web and the front screen) are active, answer on their
+# sockets, and are still running, with no restart, HOLD seconds later. A service that starts and then
+# crashes must not be confirmed. Exit 0 when healthy; otherwise 1, and the trial is not confirmed.
+set -u
+HOLD=${HOLD:-60}
+UNITS="kvmd.service kvmd-nginx.service rm10-extras.service"
+
+answers() { # <unix socket> <path>: any HTTP answer counts (kvmd asks for a login; it is up all the same)
+	python3 -I - "$1" "$2" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(5)
+try:
+    s.connect(sys.argv[1])
+    s.sendall(f"GET {sys.argv[2]} HTTP/1.0\r\nHost: localhost\r\n\r\n".encode())
+    sys.exit(0 if s.recv(12).startswith(b"HTTP/1.") else 1)
+except OSError:
+    sys.exit(1)
+PY
+}
+
+restarts() { for u in $UNITS; do systemctl show -P NRestarts "$u"; done | tr '\n' ' '; }
+
+healthy() {
+	for u in $UNITS; do
+		systemctl is-active -q "$u" || { echo "os-health: $u is not active" >&2; return 1; }
+	done
+	answers /run/kvmd/kvmd.sock /info || { echo "os-health: kvmd does not answer" >&2; return 1; }
+	answers /run/rm10-extras/extras.sock /api/extras/update/state || { echo "os-health: the extras do not answer" >&2; return 1; }
+}
+
+# Up to 5 minutes for everything to come up (the guard reboots at 10).
+tries=0
+until healthy 2>/dev/null; do
+	tries=$((tries + 1))
+	[ "$tries" -lt 60 ] || { healthy; exit 1; }
+	sleep 5
+done
+before=$(restarts)
+sleep "$HOLD"
+healthy || exit 1
+[ "$(restarts)" = "$before" ] || { echo "os-health: a service restarted while it was watched" >&2; exit 1; }

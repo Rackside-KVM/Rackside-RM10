@@ -49,6 +49,31 @@ trial=$(get trial)
 tried=$(get tried); tried=${tried:-0}
 failed=$(get failed)
 
+# A trial that booted and is not confirmed yet is not a base to install over: the other slot holds the last
+# good image, the only way back.
+unconfirmed() {
+	[ -n "$trial" ] && [ "$trial" = "$(booted)" ] || return 1
+	echo "os-slot: this system is a trial that is not confirmed yet; wait for it to be confirmed (a few minutes after it starts) or restart into the previous one" >&2
+}
+
+# The kernel is in the boot partition, its modules in the image: an image built for another kernel would
+# boot without them (Wi-Fi among them). Such an image goes in with the install file, which brings both.
+same_kernel() {
+	m=$(mktemp -d)
+	if ! mount -t squashfs -o loop,ro "$1" "$m" 2>/dev/null; then
+		rmdir "$m"
+		echo "os-slot: $1 does not mount" >&2
+		return 1
+	fi
+	ok=0
+	[ -x "$m/usr/libexec/rm10/os-slot" ] || { echo "os-slot: $1 is not a system image of this project" >&2; ok=1; }
+	[ "$ok" = 1 ] || [ -d "$m/lib/modules/$(uname -r)" ] || [ -d "$m/usr/lib/modules/$(uname -r)" ] || {
+		echo "os-slot: $1 is for another kernel than $(uname -r): install it with the install file" >&2; ok=1; }
+	umount "$m"
+	rmdir "$m"
+	return $ok
+}
+
 case "${1:-}" in
 status)
 	echo "booted=$(booted) active=$active trial=$trial tried=$tried failed=$failed"
@@ -56,6 +81,8 @@ status)
 install)
 	src=${2:?usage: os-slot install <image.squashfs>}
 	[ "$(head -c 4 "$src")" = hsqs ] || { echo "os-slot: $src is not a squashfs image" >&2; exit 1; }
+	unconfirmed && exit 1
+	[ -n "${OS_ROOT:-}" ] || same_kernel "$src" || exit 1
 	now=$(booted)
 	case "$now" in a|b) ;; *) now=$active ;; esac
 	[ "$now" = a ] && to=b || to=a
@@ -75,6 +102,12 @@ try)
 	case "$now" in a|b) ;; *) echo "os-slot: not booted from a slot" >&2; exit 1 ;; esac
 	[ "$now" = a ] && to=b || to=a
 	[ -s "$D/$to.squashfs" ] || { echo "os-slot: there is no image $to" >&2; exit 1; }
+	# On an unconfirmed trial the next boot already goes back to the active image: nothing to mark (marking
+	# would make this trial the active one).
+	if [ -n "$trial" ] && [ "$trial" = "$now" ]; then
+		echo "this trial is not confirmed; the next boot goes back to image $active"
+		exit 0
+	fi
 	put "$now" "$to" 0 "$failed"
 	echo "image $to is tried at the next boot, image $now stays active"
 	;;
