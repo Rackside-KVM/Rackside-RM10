@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <time.h>
 
 /* The panel is 180x456 standing up; the app draws it lying down, turned a quarter to the left. */
@@ -113,6 +114,22 @@ void format_hdmi(char *buf, size_t len, const struct state *st, enum lang lang);
 void format_link(char *buf, size_t len, int mbps);
 /* Wi-Fi bars, 1 to 4, from the signal level in dBm; 0 when unknown */
 int signal_bars(int dbm);
+/*
+ * "The screen is off": the picture arrives but is all black. One sample a second (mean and peak luma, 0 to
+ * 255, from a small grid of the picture); black when the mean is under BLANK_MEAN_MAX and the peak under
+ * BLANK_PEAK_MAX for BLANK_SAMPLES samples in a row, and the first sample that is not black undoes it. The
+ * app's BlankDetector: video black and JPEG noise pass, a dark terminal with text or a cursor does not.
+ */
+#define BLANK_MEAN_MAX 20
+#define BLANK_PEAK_MAX 40
+#define BLANK_SAMPLES 3
+struct blank {
+	int run;
+	bool blank;
+};
+bool blank_sample(struct blank *b, int mean, int peak);
+/* Mean and peak luma of an XRGB8888 picture, every step-th pixel each way. */
+void picture_luma(const uint32_t *px, int w, int h, int step, int *mean, int *peak);
 /* "UTC", "UTC−3", "UTC+5:30" (offset in minutes) */
 void format_utc_offset(char *buf, size_t len, int minutes);
 /* A zone name to show: "America/Sao_Paulo" as "America/Sao Paulo"; skip leaves out that many leading

@@ -56,11 +56,19 @@ static void write_bmp(const char *path)
 	fclose(f);
 }
 
+static bool sim_black;  /* the computer's screen is off: an all-black picture */
+
 /* A stand-in for the HDMI picture: a desktop with a dark window and a light one. */
 static bool sim_take(uint32_t *dst, unsigned *seq)
 {
 	int x, y;
 
+	if (sim_black) {
+		for (y = 0; y < 320 * 180; y++)
+			dst[y] = 0xFF0C0C0C;
+		(*seq)++;
+		return true;
+	}
 	for (y = 0; y < SCREEN_H; y++)
 		for (x = 0; x < 320; x++) {
 			uint32_t c = 0xFF000000u | (uint32_t)(0x2B - y / 12) << 16 | (uint32_t)(0x3A - y / 12) << 8 |
@@ -227,14 +235,26 @@ int main(int argc, char **argv)
 		st.hdmi_signal = false;
 		st.watching = 0;
 		st.hdmi_out_open = true;
-		ui_update(&st);
 		ui_show(SCR_HDMI);
-		settle();
+		/* No signal shows after 1.5 s without one. */
+		for (i = 0; i < 4; i++) {
+			ui_update(&st);
+			settle();
+		}
 		snprintf(path, sizeof(path), "%s/HdmiNoSignal-%s.bmp", argv[2], lang_code((enum lang)lang));
 		write_bmp(path);
 		st.hdmi_signal = true;
 		st.watching = 1;
 		st.hdmi_out_open = false;
+		/* Preview with an all-black picture: the screen is off. */
+		sim_black = true;
+		ui_show(SCR_MAIN);
+		ui_show(SCR_HDMI_PREVIEW);
+		for (i = 0; i < 6; i++)
+			settle();
+		snprintf(path, sizeof(path), "%s/HdmiPreviewBlank-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		sim_black = false;
 		/* Display scrolled to the end: time zone and PIN. */
 		ui_show(SCR_DISPLAY);
 		settle();

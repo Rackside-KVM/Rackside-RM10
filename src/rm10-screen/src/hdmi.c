@@ -19,13 +19,20 @@ static struct {
 	lv_obj_t *res_row, *nosig, *nosig_head, *nosig_line, *icon_preview, *icon_wake;
 	bool can_preview, have;
 	uint32_t sent_at;           /* when Wake was pressed, 0 when not lately */
+	uint32_t off_since;         /* when the signal went, 0 while there is one */
+	bool was_on;
 	struct state last;
 } hd;
 
 #define SENT_MS 3000
+#define NO_SIGNAL_MS 1500           /* the input drops for a moment when the resolution changes */
+#define LUMA_EVERY_MS 1000
 
 static struct {
 	lv_obj_t *img, *led, *rate, *w, *h, *hz;
+	lv_obj_t *off, *off_line, *off_button, *off_label, *off_icon;  /* the screen is off */
+	struct blank blank;
+	uint32_t luma_at, sent_at;
 	lv_image_dsc_t dsc;
 	unsigned seq;
 	uint32_t frames[2];         /* the rate shown: frames in the last second */
@@ -141,9 +148,24 @@ static void update_input(const struct state *st)
 {
 	char buf[48];
 	bool on = st->hdmi_signal && st->hdmi_width > 0, sent, lit;
-	uint32_t ink;
+	uint32_t ink, now = lv_tick_get();
 
-	hd.last = *st;
+	/* No signal counts after 1.5 s without it, as in the app; until then the last picture stays. */
+	if (on) {
+		hd.off_since = 0;
+		hd.was_on = true;
+	} else if (hd.was_on) {
+		if (!hd.off_since)
+			hd.off_since = now ? now : 1;
+		if (now - hd.off_since < NO_SIGNAL_MS)
+			st = &hd.last;
+		else
+			hd.was_on = false;
+		on = st->hdmi_signal && st->hdmi_width > 0;
+	}
+
+	if (st != &hd.last)
+		hd.last = *st;
 	hd.have = true;
 	if (on || (hd.sent_at && lv_tick_get() - hd.sent_at > SENT_MS))
 		hd.sent_at = 0;
@@ -216,8 +238,39 @@ static void update_input(const struct state *st)
 
 /* ---- live preview ---- */
 
+/* The screen is off: the overlay over the picture, with Wake (canvas board HdmiPreviewBlank). */
+static void show_off(void)
+{
+	bool sent = pv.sent_at && lv_tick_get() - pv.sent_at < SENT_MS;
+	uint32_t ink = sent ? C_INK : C_ON_AMBER;
+
+	if (!sent)
+		pv.sent_at = 0;
+	lv_obj_set_hidden(pv.off, !pv.blank.blank);
+	lv_label_set_text(pv.off_line, tx(sent ? T_SENT_WAITING : T_SCREEN_OFF_LINE));
+	lv_label_set_text(pv.off_label, tx(sent ? T_SENT : T_WAKE));
+	lv_obj_set_style_bg_color(pv.off_button, lv_color_hex(sent ? C_SELECTED : C_AMBER), 0);
+	lv_obj_set_style_text_color(pv.off_label, lv_color_hex(ink), 0);
+	icon_set_color(pv.off_icon, ink);
+}
+
+static void pressed_off_wake(lv_event_t *e)
+{
+	if (pv.sent_at || !ui_preview_ops.wake)
+		return;
+	ui_preview_ops.wake();
+	pv.sent_at = lv_tick_get();
+	if (!pv.sent_at)
+		pv.sent_at = 1;
+	show_off();
+}
+
 static void preview_shown(lv_event_t *e)
 {
+	pv.blank = (struct blank){ 0 };
+	pv.luma_at = 0;
+	pv.sent_at = 0;
+	show_off();
 	memset(picture, 0, sizeof(picture));
 	lv_image_cache_drop(&pv.dsc);
 	lv_obj_invalidate(pv.img);
@@ -238,7 +291,7 @@ static void preview_hidden(lv_event_t *e)
 
 static void build_preview(void)
 {
-	lv_obj_t *scr = ui_screen(), *back, *side;
+	lv_obj_t *scr = ui_screen(), *back, *side, *pic;
 
 	lv_obj_set_style_bg_color(scr, lv_color_hex(0x000000), 0);
 	ui_row(scr, 0);
@@ -264,9 +317,39 @@ static void build_preview(void)
 	pv.dsc.header.stride = PREVIEW_W * 4;
 	pv.dsc.data_size = sizeof(picture);
 	pv.dsc.data = (const uint8_t *)picture;
-	pv.img = lv_image_create(scr);
+	pic = ui_box(scr);
+	lv_obj_set_size(pic, PREVIEW_W, PREVIEW_H);
+	pv.img = lv_image_create(pic);
 	lv_image_set_src(pv.img, &pv.dsc);
 	lv_obj_set_size(pv.img, PREVIEW_W, PREVIEW_H);
+
+	/* Over the picture while it is all black. */
+	pv.off = ui_box(pic);
+	lv_obj_set_size(pv.off, PREVIEW_W, PREVIEW_H);
+	lv_obj_set_style_bg_color(pv.off, lv_color_hex(0x050505), 0);
+	lv_obj_set_style_bg_opa(pv.off, LV_OPA_COVER, 0);
+	ui_column(pv.off, 6);
+	lv_obj_set_flex_align(pv.off, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	icon_create(pv.off, ICON_HDMI, 26, C_DIM, 2.0f);
+	ui_label(pv.off, fonts.action, C_INK, 0, tx(T_SCREEN_OFF));
+	pv.off_line = ui_label(pv.off, fonts.body14, C_MUTED, 0, "");
+	lv_obj_set_width(pv.off_line, 270);
+	lv_obj_set_style_text_align(pv.off_line, LV_TEXT_ALIGN_CENTER, 0);
+	lv_label_set_long_mode(pv.off_line, LV_LABEL_LONG_MODE_WRAP);
+	pv.off_button = ui_box(pv.off);
+	lv_obj_set_height(pv.off_button, 38);
+	lv_obj_set_style_pad_hor(pv.off_button, 18, 0);
+	lv_obj_set_style_margin_top(pv.off_button, 4, 0);
+	lv_obj_set_style_radius(pv.off_button, 10, 0);
+	lv_obj_set_style_bg_opa(pv.off_button, LV_OPA_COVER, 0);
+	lv_obj_set_width(pv.off_button, LV_SIZE_CONTENT);
+	ui_row(pv.off_button, 8);
+	lv_obj_set_clickable(pv.off_button, true);
+	lv_obj_set_ext_click_area(pv.off_button, 6);
+	lv_obj_add_event_cb(pv.off_button, pressed_off_wake, LV_EVENT_CLICKED, NULL);
+	pv.off_icon = icon_create(pv.off_button, ICON_WAKE, 18, C_ON_AMBER, 2.2f);
+	pv.off_label = ui_label(pv.off_button, fonts.action, C_ON_AMBER, 0, "");
+	show_off();
 
 	side = ui_box(scr);
 	lv_obj_set_height(side, SCREEN_H);
@@ -299,13 +382,25 @@ void hdmi_tick(void)
 
 	if (ui_current() != SCR_HDMI_PREVIEW || !ui_preview_ops.take)
 		return;
+	now = lv_tick_get();
 	if (ui_preview_ops.take(picture, &pv.seq)) {
 		lv_image_cache_drop(&pv.dsc);
 		lv_obj_invalidate(pv.img);
 		ui_led_set(pv.led, LED_GREEN);
 		pv.count++;
+		/* One luma sample a second, as the app takes them. */
+		if (!pv.luma_at || now - pv.luma_at >= LUMA_EVERY_MS) {
+			int mean, peak;
+			bool was = pv.blank.blank;
+
+			pv.luma_at = now ? now : 1;
+			picture_luma(picture, PREVIEW_W, PREVIEW_H, 8, &mean, &peak);
+			if (blank_sample(&pv.blank, mean, peak) != was)
+				show_off();
+		}
 	}
-	now = lv_tick_get();
+	if (pv.sent_at && now - pv.sent_at >= SENT_MS)
+		show_off();
 	if (now - pv.since >= 2000) {
 		/* Frames a second over the last 2 s, the rate the screen actually gets. */
 		snprintf(buf, sizeof(buf), "%d fps", (pv.count + 1) / 2);

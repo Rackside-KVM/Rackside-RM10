@@ -39,6 +39,9 @@ deles. O KVM (kvmd, vídeo, web) entra na fase 3.
 - **Saídas para a internet**: NTP em `pool.ntp.org` quando o DHCP não informa servidor (a placa não tem
   bateria de relógio). DNS só o que a rede entrega: o `systemd-resolved` vem sem os servidores públicos
   de reserva que ele traz por padrão.
+- **Nome na rede local**: o `systemd-resolved` responde mDNS no cabo e no Wi-Fi (drop-in `50-mdns.conf`
+  em `/usr/lib/systemd/network/<interface>.network.d`), então o aparelho atende por `<nome>.local`, com o
+  nome da página Network. LLMNR continua desligado.
 
 ## Boot de desenvolvimento
 

@@ -414,3 +414,34 @@ void format_zone(char *buf, size_t len, const char *zone, int skip)
 		buf[n++] = *zone == '_' ? ' ' : *zone;
 	buf[n] = '\0';
 }
+
+bool blank_sample(struct blank *b, int mean, int peak)
+{
+	if (mean < BLANK_MEAN_MAX && peak < BLANK_PEAK_MAX) {
+		if (++b->run >= BLANK_SAMPLES)
+			b->blank = true;
+	} else {
+		b->run = 0;
+		b->blank = false;
+	}
+	return b->blank;
+}
+
+void picture_luma(const uint32_t *px, int w, int h, int step, int *mean, int *peak)
+{
+	long sum = 0, n = 0;
+	int x, y, top = 0;
+
+	for (y = step / 2; y < h; y += step)
+		for (x = step / 2; x < w; x += step) {
+			uint32_t c = px[y * w + x];
+			int l = (int)((77 * (c >> 16 & 0xff) + 150 * (c >> 8 & 0xff) + 29 * (c & 0xff)) >> 8);
+
+			sum += l;
+			n++;
+			if (l > top)
+				top = l;
+		}
+	*mean = n ? (int)(sum / n) : 0;
+	*peak = top;
+}

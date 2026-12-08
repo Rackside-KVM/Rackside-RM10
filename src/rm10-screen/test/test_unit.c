@@ -252,6 +252,29 @@ static void test_settings(void)
 	CHECK(s.lang == LANG_EN && s.brightness == BRIGHTNESS_DEFAULT && s.sleep_s == SLEEP_DEFAULT && !s.pin[0]);
 }
 
+static void test_blank(void)
+{
+	static uint32_t px[32 * 18];
+	struct blank b = { 0 };
+	int mean, peak, i;
+
+	/* Three black samples in a row; a bright one undoes it at once. */
+	CHECK(!blank_sample(&b, 16, 30));
+	CHECK(!blank_sample(&b, 16, 30));
+	CHECK(blank_sample(&b, 16, 30));
+	CHECK(blank_sample(&b, 0, 0));
+	CHECK(!blank_sample(&b, 16, 200));   /* a cursor on black */
+	CHECK(!blank_sample(&b, 10, 10));
+	/* Luma: black, then one white pixel on the grid. */
+	for (i = 0; i < 32 * 18; i++)
+		px[i] = 0xFF101010;
+	picture_luma(px, 32, 18, 4, &mean, &peak);
+	CHECK(mean == 16 && peak == 16);
+	px[2 * 32 + 2] = 0xFFFFFFFF;
+	picture_luma(px, 32, 18, 4, &mean, &peak);
+	CHECK(peak == 255 && mean == (31 * 16 + 255) / 32);   /* 4 x 8 samples */
+}
+
 static void test_zones(void)
 {
 	char buf[64];
@@ -279,6 +302,7 @@ static void test_zones(void)
 int main(void)
 {
 	test_zones();
+	test_blank();
 	test_texts();
 	test_settings();
 	test_touch();

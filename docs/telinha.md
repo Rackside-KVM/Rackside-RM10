@@ -15,7 +15,7 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | Device | sistema e build, número de série, tempo ligado, endereço da web | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | Error | falha de hardware, segurar 1 s para reiniciar | texto pronto; ainda não há quem dispare a tela |
 | HDMI input | sinal, resolução e Hz, quem assiste, saída HDMI, botão Prévia; sem sinal, botão Acordar | chip HDMI (timings), kvmd, modo de privacidade em `/userdata/system/kvmd/privacy` |
-| HdmiPreview | a imagem da entrada em 320x180, cerca de 2 por segundo | streamer do kvmd (`/snapshot`) |
+| HdmiPreview | a imagem da entrada em 320x180, cerca de 2 por segundo; toda preta, o aviso de tela apagada com Acordar | streamer do kvmd (`/snapshot`) |
 | Credits | os principais pacotes da imagem, com versão e licença, e o total; aponta para a página /legal | `/usr/share/rm10-screen/credits.tsv`, gerado na montagem |
 | Display | luz, tempo para apagar (30 s, 1 min, 5 min, nunca), idioma, fuso horário e PIN | `/userdata/system/screen/settings`; o fuso pelo extras |
 | TimeZone | região, depois cidade, com a diferença para UTC; a atual em destaque | `network/timezones` do extras (a `zone.tab` do sistema) |
@@ -44,7 +44,14 @@ relógio sem reiniciar.
 
 **Acordar.** Sem sinal na entrada HDMI, o botão Prévia vira Acordar, como no app: o kvmd mexe o mouse um
 pouco e volta (`send_mouse_nudge`, patch `0005` do kvmd, em volta da última posição, como o jiggler) e
-aperta Shift. A tela diz que mandou e espera a imagem por 3 s.
+aperta Shift. A tela diz que mandou e espera a imagem por 3 s. Como no app, sem sinal só conta depois de
+1,5 s sem ele (a entrada cai um instante ao trocar de resolução).
+
+**Tela apagada.** Com sinal mas a imagem toda preta (o monitor do computador dormiu e a placa de vídeo
+continua mandando preto), a prévia mostra "A tela está apagada" com Acordar por cima da imagem. A regra é
+a do `BlankDetector` do app: uma amostra por segundo de uma grade do quadro, média abaixo de 20 e pico
+abaixo de 40 em 3 amostras seguidas; a primeira imagem que não é preta tira o aviso. Só a prévia vê a
+imagem: a tela de entrada não liga o vídeo para conferir.
 
 **Primeira senha da web.** Enquanto a web não tem senha, a página `/setup/` pede um código, e a telinha
 o mostra na frente (SetupCode), acendendo a luz e sem apagar enquanto ele vale. Com PIN, o código fica
