@@ -52,4 +52,14 @@ exec podman run --rm --arch arm64 \
         for p in /repo/patches/buildroot/*.patch; do git apply \"\$p\"; done
         # Always from the repository's defconfig: a change to it applies at the next build.
         make -s O=$out BR2_EXTERNAL=/repo/os rm10_defconfig
-        make O=$out $targets"
+        make O=$out $targets
+        # legal-info leaves Buildroot itself out when it comes from git; the GPL also asks for the scripts that
+        # control the build. So: Buildroot's source at this version, our patches to it and our external tree.
+        case \" $targets \" in *\" legal-info \"*)
+            mkdir -p $out/legal-info/buildroot
+            git archive --format=tar.gz --prefix=buildroot-$BUILDROOT_VERSION/ HEAD > $out/legal-info/buildroot/buildroot-$BUILDROOT_VERSION.tar.gz
+            cp /repo/patches/buildroot/*.patch $out/legal-info/buildroot/
+            tar -C /repo --exclude=__pycache__ -czf $out/legal-info/buildroot/br2-external-os.tar.gz os
+            printf 'Buildroot %s (buildroot-%s.tar.gz) with the patches here applied in order, and the external\\ntree passed as BR2_EXTERNAL (br2-external-os.tar.gz, defconfig rm10_defconfig).\\n' $BUILDROOT_VERSION $BUILDROOT_VERSION > $out/legal-info/buildroot/README
+            ;;
+        esac"
