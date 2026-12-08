@@ -6,7 +6,7 @@ que viu; o rastreio (frente `rackside-os`) fecha cada parte com o seu sim.
 
 ## Telinha
 
-- [ ] **Pelo celular** (#26): em Sem rede ou no topo do Wi-Fi, tocar Pelo celular.
+- [x] **Pelo celular** (#26, testado pelo usuário em 2026-12-08): em Sem rede ou no topo do Wi-Fi, tocar Pelo celular.
   - O passo 1 mostra um QR; a câmera do celular oferece entrar em `RACKSIDE-xxxx`.
   - Ao entrar, a telinha vai para o passo 2 e o celular abre a página sozinho (se não abrir, ler o QR do
     passo 2 ou abrir `10.42.0.1`).
