@@ -272,15 +272,14 @@ static void build_panel(void)
 	lv_obj_set_grid_dsc_array(scr, cols, rows);
 	lv_obj_set_layout(scr, LV_LAYOUT_GRID);
 
-	/* Screens still to come (rastreio #26) open nothing yet. */
 	tile(scr, 0, 0, ICON_CLOCK, tx(T_CLOCK), SCR_MAIN, false);
 	pn.network = tile(scr, 1, 0, ICON_NETWORK, tx(T_NETWORK), SCR_NETWORK, true);
 	pn.wifi = tile(scr, 2, 0, ICON_WIFI, tx(T_WIFI), SCR_WIFI, true);
 	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, tx(T_HDMI_INPUT), SCR_HDMI, true);
-	pn.serial = tile(scr, 0, 1, ICON_SERIAL, tx(T_SERIAL), SCR_COUNT, true);
+	pn.serial = tile(scr, 0, 1, ICON_SERIAL, tx(T_SERIAL), SCR_SERIAL, true);
 	tile(scr, 1, 1, ICON_DISPLAY, tx(T_DISPLAY), SCR_DISPLAY, false);
 	tile(scr, 2, 1, ICON_DEVICE, tx(T_DEVICE), SCR_DEVICE, false);
-	tile(scr, 3, 1, ICON_LOCK, tx(T_LOCK), SCR_COUNT, false);
+	tile(scr, 3, 1, ICON_LOCK, tx(T_LOCK), SCR_LOCK, false);
 	ui_register(SCR_PANEL, scr);
 }
 
@@ -289,7 +288,11 @@ static void update_panel(const struct state *st)
 	ui_led_set(pn.network, st->address[0] ? LED_GREEN : LED_OFF);
 	ui_led_set(pn.wifi, st->net == NET_WIFI && st->address[0] ? LED_GREEN : LED_OFF);
 	ui_led_set(pn.hdmi, st->hdmi_signal ? LED_GREEN : LED_OFF);
-	ui_led_set(pn.serial, LED_OFF);
+}
+
+void panel_serial_led(bool on)
+{
+	ui_led_set(pn.serial, on ? LED_GREEN : LED_OFF);
 }
 
 /* ---- Device ---- */
@@ -646,6 +649,8 @@ void ui_init(enum screen_id first)
 	credits_build(ui_credits_path);
 	display_build();
 	network_build();
+	lock_build();
+	serial_build();
 	build_error();
 	setup_build();
 	hdmi_build();

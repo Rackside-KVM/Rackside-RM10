@@ -103,12 +103,13 @@ int main(int argc, char **argv)
 		[SCR_DEVICE] = "Device", [SCR_ERROR] = "Error", [SCR_OFFLINE] = "Offline", [SCR_WIFI] = "Wifi",
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
-		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network",
+		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network", [SCR_LOCK] = "Lock", [SCR_SERIAL] = "Serial",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
 		.job_error = "Wrong password", .cable_carrier = true, .cable_ip = "192.168.1.50",
 		.wifi_ip = "192.168.1.187", .wifi_ssid = "Home 5G",
+		.serial = { .known = true, .on = false, .root_password = true },
 		.nets = {
 			{ .ssid = "Home 5G", .signal = 82, .sec = SEC_PSK, .saved = true, .saved_id = 0, .current = true },
 			{ .ssid = "Home 2.4", .signal = 60, .sec = SEC_PSK, .saved = true, .saved_id = 1 },
@@ -155,6 +156,13 @@ int main(int argc, char **argv)
 	ui_preview_ops.want = sim_want;
 	ui_preview_ops.take = sim_take;
 	ui_init(SCR_MAIN);
+	/* With a PIN: Lock draws the PIN pad, Serial and Display their switches as with one. */
+	{
+		struct settings set = { .lang = LANG_EN, .brightness = 80, .sleep_s = 60 };
+
+		settings_set_pin(&set, "1234");
+		display_set(&set);
+	}
 
 	/* Every screen in every language: names end in -en, -pt. */
 	for (lang = 0; lang < LANG_COUNT; lang++) {
@@ -170,6 +178,8 @@ int main(int argc, char **argv)
 			settle();
 			snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], names[i], lang_code((enum lang)lang));
 			write_bmp(path);
+			/* Showing Lock locks: the screens after it still draw. */
+			ui_lock(false);
 		}
 		ui_show(SCR_MAIN);
 		for (i = 1; i < (int)(sizeof(homes) / sizeof(homes[0])); i++) {

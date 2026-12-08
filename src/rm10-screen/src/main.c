@@ -130,6 +130,8 @@ static void idle(lv_timer_t *timer)
 		ui_show(home);
 	if (!asleep && set.sleep_s && idle_ms > (uint32_t)set.sleep_s * 1000) {
 		asleep = true;
+		/* With a PIN, the screen asks for it when it wakes. */
+		lock_engage();
 		panel_set_asleep(true);
 		panel_backlight(0);
 	}
@@ -154,12 +156,16 @@ int main(void)
 	ui_preview_ops.take = preview_take;
 	preview_init();
 	ui_display_ops.change = display_change;
+	ui_serial_ops.set = netsetup_serial;
 
 	apply_settings();
 	sources_init(&st);
 	sources_poll_fast(&st);
 	ui_init(SCR_BOOTING);
 	display_set(&set);
+	/* With a PIN, the screen starts locked: the boot shows, then the PIN pad. */
+	if (settings_has_pin(&set))
+		ui_lock(true);
 	slow(NULL);
 	panel_backlight(set.brightness);
 

@@ -1,7 +1,8 @@
 """Serves the extras' API on UNIX sockets.
 
 The web socket carries the whole API; kvmd's nginx proxies to it behind the web login. The screen socket
-carries only the network routes, for the front screen app's user: it sets up Wi-Fi, nothing else.
+carries only the network routes and the serial console switch, for the front screen app's user: it sets up
+Wi-Fi and, behind the screen's PIN, turns the serial console on or off; nothing else.
 """
 
 import asyncio
@@ -73,6 +74,7 @@ async def _serve() -> None:
     ports.setup(web_app)
     screen_app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
     network.setup(screen_app, net)
+    ports.setup_serial(screen_app)
 
     sockets = _systemd_sockets()
     # rm10-extras.socket: nginx's user only (kvmd-nginx group); rm10-extras-screen.socket: the screen's.

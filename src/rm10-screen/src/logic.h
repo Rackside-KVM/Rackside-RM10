@@ -68,6 +68,10 @@ struct wifi_view {
 	char cable_ip[48], wifi_ip[48];
 	bool cable_static;      /* the cable has a fixed address, set on the web page */
 	char wifi_ssid[33];     /* the network the Wi-Fi is on, "" when not on one */
+	/* The serial console on USB, as the extras report it. */
+	struct {
+		bool known, on, forced, root_password, busy, failed;
+	} serial;
 	enum job_state job;
 	char job_ssid[33];
 	char job_error[96];
@@ -94,6 +98,14 @@ void format_hdmi(char *buf, size_t len, const struct state *st, enum lang lang);
 void format_link(char *buf, size_t len, int mbps);
 /* Wi-Fi bars, 1 to 4, from the signal level in dBm; 0 when unknown */
 int signal_bars(int dbm);
+/* SHA-256 of data, as 64 lowercase hex digits and a NUL. */
+void sha256_hex(const void *data, size_t len, char out[65]);
+/* The screen PIN: exactly PIN_LEN digits. */
+#define PIN_LEN 4
+bool pin_valid(const char *pin);
+/* What the settings keep for a PIN: sha256 of "salt:pin", in hex. */
+void pin_hash(const char *salt, const char *pin, char out[65]);
+
 /* dBm to 0..100 percent: -100 or less is 0, -50 or more is 100. */
 int signal_percent(int dbm);
 /* Wi-Fi bars, 1 to 4, from the signal in percent (scan results) */

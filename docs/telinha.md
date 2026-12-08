@@ -19,14 +19,14 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | Credits | os principais pacotes da imagem, com versão e licença, e o total; aponta para a página /legal | `/usr/share/rm10-screen/credits.tsv`, gerado na montagem |
 | Display | luz, tempo para apagar (30 s, 1 min, 5 min, nunca) e idioma | `/userdata/system/screen/settings` |
 | Network | nome do aparelho; cabo (DHCP ou fixo) e Wi-Fi (rede e sinal), cada um com o endereço ou o motivo de não ter | `/state` do extras (endereço por interface, modo do cabo), `/proc/net/wireless` |
+| Lock | teclado de PIN: pede o PIN ao acordar; também cria um PIN novo, digitado duas vezes | `pin=` em `/userdata/system/screen/settings` |
+| Serial | console serial no USB, ligado ou não, e a chave para mudar (só com PIN) | `/api/extras/privacy/serial` no socket da telinha |
 | Offline | sem rede: cabo e Wi-Fi salvo, botões Manual e Pelo celular | `/state` do extras |
 | Wi-Fi | redes ao alcance, sinal, salva ou aberta; a atual em destaque | `wifi/scan` e `/state` do extras |
 | Keyboard | senha da rede, com mostrar e ocultar | digitado na tela; vai só no pedido de conexão |
 | Joining, JoinFailed, SetupDone | entrando, não entrou (senha errada, rede sem resposta), conectado com o endereço da web | o trabalho de conexão do extras |
 
-Faltam, nesta ordem: Serial e Lock (com a chave de PIN do quadro Display), e a configuração
-pelo celular. Os blocos delas no menu ainda não abrem
-nada.
+Falta a configuração pelo celular.
 
 **Entrada HDMI.** Lida direto do chip de captura (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS` no subdispositivo
 do LT6911C, achado pelo nome). O chip responde mesmo sem ninguém assistindo, quando o kvmd está com o
@@ -75,6 +75,25 @@ o aparelho aplica nele. Os pacotes do próprio repositório (versão `local`) fi
 A telinha mostra os principais, na ordem de `MAIN` no script, e o total. Aparelho > CRÉDITOS abre a
 tela.
 
+## PIN
+
+Com PIN, a tela bloqueia ao apagar a luz e ao ligar o aparelho (o boot aparece; depois, o teclado de
+PIN). Bloqueada, só mostram o teclado de PIN, o boot e a tela de erro: relógio, menu, prévia e
+configurações ficam atrás dele. O bloco Bloquear do menu bloqueia na hora; sem PIN, cria um.
+
+O PIN tem 4 dígitos, criado em Tela > Bloquear com PIN (digitado duas vezes) ou pelo bloco Bloquear.
+Guarda-se só o hash (SHA-256 de um sal aleatório e do PIN) no arquivo de configuração, que passa a ser
+0600. Cinco PINs errados seguidos fazem esperar 30 s. Desligar a chave tira o PIN: quem chega à tela
+Tela já passou pelo bloqueio. No modo de criar, o cadeado vira uma seta de voltar (o quadro Lock só
+desenha o desbloqueio).
+
+## Console serial
+
+A chave liga ou desliga o console serial de root no USB, pelo extras. Só funciona com PIN na tela:
+sem PIN, a tela mostra o estado e diz para criar um em Tela. Também fica parada sem senha de root
+(o console não liga sem ela) e quando a imagem de desenvolvimento força o console. Mudar reconecta o
+USB, e com ele teclado e mouse do computador controlado.
+
 ## Sem rede
 
 Se o boot passa 30 s sem endereço, a telinha sai do Booting para Sem rede, que oferece sempre os dois
@@ -121,9 +140,10 @@ Usuário próprio, `rm10-screen`, nos grupos `video` (framebuffer e luz de fundo
 membros desse grupo). O `sudo` libera só `systemctl reboot`, para a tela de erro.
 
 Para configurar o Wi-Fi, a telinha fala com o extras por um socket só dela,
-`/run/rm10-extras/screen.sock` (grupo `rm10-screen`), que serve apenas as rotas de rede. O socket da
-web (`extras.sock`, grupo do nginx) continua com a API inteira, atrás do login; a telinha não alcança
-portas, privacidade nem senha de root.
+`/run/rm10-extras/screen.sock` (grupo `rm10-screen`), que serve apenas as rotas de rede e a chave do
+console serial (`/api/extras/privacy/serial`, que a telinha só usa atrás do PIN). O socket da web
+(`extras.sock`, grupo do nginx) continua com a API inteira, atrás do login; a telinha não alcança HDMI,
+USB, EDID nem senha de root.
 
 ## Conferir contra o canvas
 

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "i18n.h"
@@ -99,6 +100,24 @@ static void test_formats(void)
 		CHECK_STR(c.license, "GPL-2.0");
 		CHECK(credit_parse(rest, &c) && !c.main && !c.version[0]);
 		CHECK(!credit_parse(bad, &c));
+	}
+	{
+		char h[65], big[200];
+
+		sha256_hex("", 0, h);
+		CHECK_STR(h, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+		sha256_hex("abc", 3, h);
+		CHECK_STR(h, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+		/* 56 bytes: the padding takes a second block */
+		sha256_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, h);
+		CHECK_STR(h, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+		memset(big, 'a', sizeof(big));
+		sha256_hex(big, sizeof(big), h);
+		CHECK_STR(h, "c2a908d98f5df987ade41b5fce213067efbcc21ef2240212a41e54b5e7c28ae5");
+		CHECK(pin_valid("0123") && !pin_valid("012") && !pin_valid("01234") && !pin_valid("12a4"));
+		pin_hash("00ff", "1234", h);
+		sha256_hex("00ff:1234", 9, big);
+		CHECK_STR(h, big);
 	}
 	CHECK(signal_percent(-41) == 100);
 	CHECK(signal_percent(-59) == 82);
@@ -208,10 +227,29 @@ static void test_settings(void)
 	fclose(f);
 	settings_load(path, &s);
 	CHECK(s.brightness == BRIGHTNESS_DEFAULT && s.sleep_s == 300);
+	/* The PIN: kept as salt and hash, checked, cleared; a broken line is no PIN. */
+	CHECK(!settings_set_pin(&s, "12"));
+	CHECK(settings_set_pin(&s, "4821") && settings_has_pin(&s) && !strstr(s.pin, "4821"));
+	CHECK(settings_save(path, &s));
+	{
+		struct stat sb;
+
+		CHECK(stat(path, &sb) == 0 && (sb.st_mode & 0777) == 0600);
+	}
+	settings_load(path, &s);
+	CHECK(settings_pin_ok(&s, "4821") && !settings_pin_ok(&s, "4822") && !settings_pin_ok(&s, "482"));
+	{
+		struct settings t = s;
+
+		CHECK(settings_set_pin(&t, "4821") && strcmp(t.pin, s.pin) != 0);  /* a new salt each time */
+		t.pin[5] = 'z';
+		CHECK(!settings_has_pin(&t) && !settings_pin_ok(&t, "4821"));
+	}
+	CHECK(settings_set_pin(&s, NULL) && !settings_has_pin(&s));
 	unlink(path);
 	/* A missing file gives the defaults. */
 	settings_load(path, &s);
-	CHECK(s.lang == LANG_EN && s.brightness == BRIGHTNESS_DEFAULT && s.sleep_s == SLEEP_DEFAULT);
+	CHECK(s.lang == LANG_EN && s.brightness == BRIGHTNESS_DEFAULT && s.sleep_s == SLEEP_DEFAULT && !s.pin[0]);
 }
 
 int main(void)

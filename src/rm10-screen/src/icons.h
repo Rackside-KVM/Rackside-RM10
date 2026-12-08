@@ -18,6 +18,7 @@ enum icon {
 	ICON_PHONE,
 	ICON_PREVIEW,
 	ICON_CLOSE,
+	ICON_WARN,
 	ICON_COUNT
 };
 

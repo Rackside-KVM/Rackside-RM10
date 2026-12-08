@@ -1,5 +1,5 @@
-/* Display: light, the time before the screen turns off, and the language, as the canvas board Display draws
- * them. The PIN switch of that board comes with the Lock screen. */
+/* Display: light, the time before the screen turns off, the language and the PIN, as the canvas board
+ * Display draws them. */
 #include <stdio.h>
 
 #include "ui.h"
@@ -9,13 +9,24 @@ struct ui_display_ops ui_display_ops;
 static struct settings cur = { .lang = LANG_EN, .brightness = BRIGHTNESS_DEFAULT, .sleep_s = SLEEP_DEFAULT };
 
 static struct {
-	lv_obj_t *slider, *value, *sleep[4], *lang[LANG_COUNT];
+	lv_obj_t *slider, *value, *sleep[4], *lang[LANG_COUNT], *track, *knob;
 } dp;
+
+const struct settings *ui_settings(void)
+{
+	return &cur;
+}
 
 static void change(bool save)
 {
 	if (ui_display_ops.change)
 		ui_display_ops.change(&cur, save);
+}
+
+void ui_settings_change(const struct settings *s, bool save)
+{
+	cur = *s;
+	change(save);
 }
 
 /* A choice button: selected has the amber edge (canvas: 1.5px, here 2). */
@@ -29,6 +40,7 @@ static void choice_style(lv_obj_t *b, bool on)
 static void show_values(void)
 {
 	char buf[8];
+	bool on;
 	int i;
 
 	if (!dp.slider)
@@ -40,6 +52,10 @@ static void show_values(void)
 		choice_style(dp.sleep[i], settings_sleep_choices[i] == cur.sleep_s);
 	for (i = 0; i < LANG_COUNT; i++)
 		choice_style(dp.lang[i], i == (int)cur.lang);
+	on = settings_has_pin(&cur);
+	lv_obj_set_style_bg_color(dp.track, lv_color_hex(on ? C_AMBER : C_OFF), 0);
+	lv_obj_set_style_bg_color(dp.knob, lv_color_hex(on ? 0xFFFFFF : C_INK), 0);
+	lv_obj_align(dp.knob, on ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, on ? -3 : 3, 0);
 }
 
 void display_set(const struct settings *s)
@@ -71,6 +87,18 @@ static void picked_lang(lv_event_t *e)
 	cur.lang = l;
 	show_values();
 	change(true);
+}
+
+/* On: set a PIN (typed twice on the PIN pad). Off: drop it; whoever is here is past the lock already. */
+static void toggled_pin(lv_event_t *e)
+{
+	if (settings_has_pin(&cur)) {
+		settings_set_pin(&cur, NULL);
+		show_values();
+		change(true);
+	} else {
+		lock_new_pin(SCR_DISPLAY);
+	}
 }
 
 static lv_obj_t *caption(lv_obj_t *parent, enum text t)
@@ -177,6 +205,30 @@ void display_build(void)
 	row = choices(group);
 	for (i = 0; i < LANG_COUNT; i++)
 		dp.lang[i] = choice(row, lang_names[i], picked_lang, i);
+
+	/* Lock with PIN, and its switch */
+	row = ui_card(list);
+	lv_obj_set_width(row, LV_PCT(100));
+	lv_obj_set_style_radius(row, 10, 0);
+	lv_obj_set_style_pad_hor(row, 12, 0);
+	lv_obj_set_style_pad_ver(row, 8, 0);
+	ui_row(row, 12);
+	group = ui_box(row);
+	lv_obj_set_flex_grow(group, 1);
+	ui_column(group, 0);
+	ui_label(group, fonts.body17, C_INK, 0, tx(T_LOCK_WITH_PIN));
+	ui_label(group, fonts.body14, C_MUTED, 0, tx(T_LOCK_HINT));
+	dp.track = ui_box(row);
+	lv_obj_set_size(dp.track, 52, 32);
+	lv_obj_set_style_radius(dp.track, 16, 0);
+	lv_obj_set_style_bg_opa(dp.track, LV_OPA_COVER, 0);
+	lv_obj_set_ext_click_area(dp.track, 8);
+	lv_obj_set_clickable(dp.track, true);
+	lv_obj_add_event_cb(dp.track, toggled_pin, LV_EVENT_CLICKED, NULL);
+	dp.knob = ui_box(dp.track);
+	lv_obj_set_size(dp.knob, 26, 26);
+	lv_obj_set_style_radius(dp.knob, 13, 0);
+	lv_obj_set_style_bg_opa(dp.knob, LV_OPA_COVER, 0);
 
 	show_values();
 	ui_register(SCR_DISPLAY, scr);

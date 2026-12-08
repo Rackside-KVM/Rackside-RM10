@@ -43,6 +43,8 @@ enum screen_id {
 	SCR_CREDITS,
 	SCR_DISPLAY,
 	SCR_NETWORK,
+	SCR_LOCK,
+	SCR_SERIAL,
 	SCR_COUNT
 };
 
@@ -69,6 +71,9 @@ struct fonts {
 	lv_font_t *mono12;
 	lv_font_t *body18;     /* Inter 18 medium */
 	lv_font_t *mono18;     /* JetBrains Mono 18, Network addresses */
+	lv_font_t *pin;        /* Space Grotesk 26, PIN keys */
+	lv_font_t *pin_title;  /* Space Grotesk 19, the PIN pad's title */
+	lv_font_t *mono14_bold;
 };
 
 extern struct fonts fonts;
@@ -125,6 +130,24 @@ void network_update(const struct state *st);
 void network_wifi_update(const struct wifi_view *v);
 /* The settings in use, shown on the screen. */
 void display_set(const struct settings *s);
+const struct settings *ui_settings(void);
+void ui_settings_change(const struct settings *s, bool save);
+/* Lock (lock.c). Locked, ui_show only shows the PIN pad (and Booting, Error). */
+void ui_lock(bool on);
+bool ui_locked(void);
+void lock_build(void);
+/* Locks now, if there is a PIN. */
+void lock_engage(void);
+/* Asks for a new PIN twice, then goes to back_to. */
+void lock_new_pin(enum screen_id back_to);
+/* Serial console (serial.c): the switch works only with a PIN set (the screen is then locked when away). */
+struct ui_serial_ops {
+	void (*set)(bool on);
+};
+extern struct ui_serial_ops ui_serial_ops;
+void serial_build(void);
+void serial_update(const struct wifi_view *v);
+void panel_serial_led(bool on);
 
 /* The setup screens (setup.c), built and updated with the others. */
 void setup_build(void);

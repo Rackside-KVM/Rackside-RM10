@@ -88,6 +88,27 @@ def _watched() -> bool:
         return False
 
 
+def _serial_routes(routes: web.RouteTableDef, base: str) -> None:
+    @routes.get(f"{base}/serial")
+    async def get_serial(_: web.Request) -> web.Response:
+        return web.json_response(_serial())
+
+    @routes.post(f"{base}/serial")
+    async def post_serial(request: web.Request) -> web.Response:
+        on = (await body_of(request)).get("on")
+        if not isinstance(on, bool):
+            raise BadRequest("on must be true or false")
+        await run_helper(HELPER, "serial", ("on" if on else "off"))
+        return web.json_response({})
+
+
+def setup_serial(app: web.Application) -> None:
+    """Only the serial console routes: for the front screen, which lets them change only behind its PIN."""
+    routes = web.RouteTableDef()
+    _serial_routes(routes, "/api/extras/privacy")
+    app.add_routes(routes)
+
+
 def setup(app: web.Application) -> None:
     routes = web.RouteTableDef()
     base = "/api/extras/privacy"
@@ -112,13 +133,7 @@ def setup(app: web.Application) -> None:
         await run_helper(HELPER, "privacy", str(mode))
         return web.json_response({})
 
-    @routes.post(f"{base}/serial")
-    async def post_serial(request: web.Request) -> web.Response:
-        on = (await body_of(request)).get("on")
-        if not isinstance(on, bool):
-            raise BadRequest("on must be true or false")
-        await run_helper(HELPER, "serial", ("on" if on else "off"))
-        return web.json_response({})
+    _serial_routes(routes, base)
 
     @routes.post(f"{base}/usb")
     async def post_usb(request: web.Request) -> web.Response:

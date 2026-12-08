@@ -87,9 +87,12 @@ bool ui_load_fonts(const char *dir)
 	fonts.mono12 = font(dir, MONO, 12);
 	fonts.body18 = font(dir, INTER_MEDIUM, 18);
 	fonts.mono18 = font(dir, MONO, 18);
+	fonts.pin = font(dir, GROTESK, 26);
+	fonts.mono14_bold = font(dir, MONO_BOLD, 14);
+	fonts.pin_title = font(dir, GROTESK, 19);
 	return fonts.clock && fonts.title && fonts.label && fonts.small && fonts.mono13 && fonts.mono14 &&
 	       fonts.mono16 && fonts.body14 && fonts.body15 && fonts.body16 && fonts.body17 && fonts.button && fonts.action && fonts.key &&
-	       fonts.mono20 && fonts.big && fonts.tiny && fonts.mono12 && fonts.body18 && fonts.mono18;
+	       fonts.mono20 && fonts.big && fonts.tiny && fonts.mono12 && fonts.body18 && fonts.mono18 && fonts.pin && fonts.pin_title && fonts.mono14_bold;
 }
 
 lv_obj_t *ui_screen(void)
@@ -290,8 +293,23 @@ void ui_forget_screens(void)
 	lv_obj_delete_delayed(blank, 0);
 }
 
+static bool locked;
+
+void ui_lock(bool on)
+{
+	locked = on;
+}
+
+bool ui_locked(void)
+{
+	return locked;
+}
+
 void ui_show(enum screen_id id)
 {
+	/* Locked: only the PIN pad, and the screens that show before anyone could unlock. */
+	if (locked && id < SCR_COUNT && id != SCR_LOCK && id != SCR_ERROR && id != SCR_BOOTING)
+		id = SCR_LOCK;
 	if (id >= SCR_COUNT || !screens[id] || id == current)
 		return;
 	current = id;

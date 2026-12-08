@@ -117,6 +117,28 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_DHCP] = { "DHCP", "DHCP" },
 	[T_STATIC] = { "STATIC", "FIXO" },
 	[T_NOT_CONNECTED] = { "Not connected", "Não conectado" },
+
+	[T_ENTER_PIN] = { "Enter PIN", "Digite o PIN" },
+	[T_WRONG_PIN] = { "Wrong PIN", "PIN errado" },
+	[T_NEW_PIN] = { "New PIN", "Novo PIN" },
+	[T_REPEAT_PIN] = { "Repeat PIN", "Repita o PIN" },
+	[T_PIN_MISMATCH] = { "Didn't match", "Não confere" },
+	/* %d: seconds */
+	[T_WAIT_S] = { "Wait %d s", "Aguarde %d s" },
+	[T_LOCK_WITH_PIN] = { "Lock with PIN", "Bloquear com PIN" },
+	[T_LOCK_HINT] = { "Asks for it when the screen wakes", "Pede ao acordar a tela" },
+	[T_SERIAL_TITLE] = { "Serial console", "Console serial" },
+	[T_SERIAL_ON] = { "ON · USB", "LIGADO · USB" },
+	[T_SERIAL_OFF] = { "OFF", "DESLIGADO" },
+	[T_SERIAL_ON_HINT] = { "Asks for the root password", "Pede a senha de root" },
+	[T_SERIAL_OFF_HINT] = { "No serial port on the USB cable", "Sem porta serial no cabo USB" },
+	[T_SERIAL_WARN] = { "Anyone at the controlled computer can try to log in here. Changing it reconnects the keyboard and mouse.",
+			    "Quem estiver no computador controlado pode tentar entrar por aqui. Mudar reconecta teclado e mouse." },
+	[T_SERIAL_FORCED] = { "Always on in this build", "Sempre ligado nesta versão" },
+	[T_SERIAL_NO_ROOT] = { "Set a root password on the web first", "Defina a senha de root na web antes" },
+	[T_SERIAL_NO_PIN] = { "Set a PIN in Display first", "Defina antes um PIN em Tela" },
+	[T_SERIAL_CHANGING] = { "Changing…", "Mudando…" },
+	[T_SERIAL_UNKNOWN] = { "Reading…", "Lendo…" },
 };
 
 void i18n_set(enum lang lang)

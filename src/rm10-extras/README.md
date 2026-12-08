@@ -16,7 +16,8 @@ The service runs as `rm10-extras`. systemd makes its socket (`rm10-extras.socket
 `/run/rm10-extras/extras.sock`) readable only by nginx's user, and nginx checks the web login before
 proxying `/api/extras/...` to it. Changes must be JSON (a form on another site cannot send one) and come
 from the same origin. The front screen gets a second socket, `/run/rm10-extras/screen.sock`, with only
-the network routes. Anything that needs root goes through a small helper called with `sudo`, one rule
+the network routes and the serial console switch (`/api/extras/privacy/serial`); the screen changes the
+serial console only behind its PIN. Anything that needs root goes through a small helper called with `sudo`, one rule
 each.
 
 ## Network

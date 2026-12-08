@@ -10,6 +10,7 @@
 
 #define SOCK "/run/rm10-extras/screen.sock"
 #define BASE "/api/extras/network"
+#define SERIAL_PATH "/api/extras/privacy/serial"
 #define STATE_EVERY 5           /* seconds between state reads while idle */
 #define JOB_LIMIT 90            /* seconds to wait for a join */
 
@@ -17,7 +18,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static struct wifi_view view;
 static struct {
-	bool scan, connect, join;
+	bool scan, connect, join, serial, serial_on;
 	char ssid[33], password[64];
 	int id;
 } want;
@@ -119,6 +120,37 @@ static void do_scan(struct wifi_view *v, char saved[][33], const int *saved_ids,
 	json_decref(root);
 }
 
+static void read_serial(struct wifi_view *v)
+{
+	json_t *root;
+
+	if (http_unix(SOCK, "GET", SERIAL_PATH, NULL, body, sizeof(body)) != 200)
+		return;
+	root = json_loads(body, 0, NULL);
+	if (!root)
+		return;
+	v->serial.known = true;
+	v->serial.on = json_is_true(json_object_get(root, "on"));
+	v->serial.forced = json_is_true(json_object_get(root, "forced"));
+	v->serial.root_password = json_is_true(json_object_get(root, "root_password"));
+	json_decref(root);
+}
+
+/* The helper reconnects the USB gadget: it takes a few seconds, hence the wait. */
+static void set_serial(bool on)
+{
+	struct wifi_view v;
+	bool ok = http_unix_wait(SOCK, "POST", SERIAL_PATH, on ? "{\"on\":true}" : "{\"on\":false}", body,
+				 sizeof(body), 30) == 200;
+
+	memset(&v, 0, sizeof(v));
+	read_serial(&v);
+	pthread_mutex_lock(&lock);
+	view.serial = v.serial;
+	view.serial.failed = !ok;
+	pthread_mutex_unlock(&lock);
+}
+
 /* Starts a join and follows the job until it ends. */
 static void do_job(const char *path, const char *request)
 {
@@ -166,7 +198,7 @@ static void *worker(void *arg)
 
 	for (;;) {
 		struct timespec until;
-		bool scan, connect, join;
+		bool scan, connect, join, serial, serial_on;
 		char ssid[33], password[64], request[512];
 		int id;
 		struct wifi_view v;
@@ -174,7 +206,7 @@ static void *worker(void *arg)
 		pthread_mutex_lock(&lock);
 		clock_gettime(CLOCK_REALTIME, &until);
 		until.tv_sec += STATE_EVERY;
-		while (!want.scan && !want.connect && !want.join)
+		while (!want.scan && !want.connect && !want.join && !want.serial)
 			if (pthread_cond_timedwait(&wake, &lock, &until))
 				break;
 		scan = want.scan;
@@ -183,13 +215,19 @@ static void *worker(void *arg)
 		snprintf(ssid, sizeof(ssid), "%s", want.ssid);
 		snprintf(password, sizeof(password), "%s", want.password);
 		id = want.id;
+		serial = want.serial;
+		serial_on = want.serial_on;
 		memset(want.password, 0, sizeof(want.password));
-		want.scan = want.connect = want.join = false;
+		want.scan = want.connect = want.join = want.serial = false;
 		if (scan)
 			view.scanning = true;
 		v = view;
 		pthread_mutex_unlock(&lock);
 
+		if (serial) {
+			set_serial(serial_on);
+			continue;
+		}
 		if (connect || join) {
 			json_t *req = connect ? json_pack("{s:s, s:s, s:b}", "ssid", ssid, "password", password,
 							  "hidden", 0)
@@ -206,6 +244,7 @@ static void *worker(void *arg)
 		}
 
 		read_state(&v, saved, ids, &n_saved, current);
+		read_serial(&v);
 		if (scan) {
 			do_scan(&v, saved, ids, n_saved, current);
 			v.scanned = true;
@@ -224,6 +263,11 @@ static void *worker(void *arg)
 			v.scanning = view.scanning;
 			v.scan_failed = view.scan_failed;
 		}
+		/* A switch asked for meanwhile stays busy until it runs. */
+		if (want.serial) {
+			v.serial.busy = true;
+			v.serial.failed = false;
+		}
 		view = v;
 		pthread_mutex_unlock(&lock);
 	}
@@ -236,6 +280,17 @@ void netsetup_start(void)
 
 	pthread_create(&t, NULL, worker, NULL);
 	pthread_detach(t);
+}
+
+void netsetup_serial(bool on)
+{
+	pthread_mutex_lock(&lock);
+	want.serial = true;
+	want.serial_on = on;
+	view.serial.busy = true;
+	view.serial.failed = false;
+	pthread_cond_signal(&wake);
+	pthread_mutex_unlock(&lock);
 }
 
 void netsetup_scan(void)

@@ -69,11 +69,17 @@ static const struct part close_x[] = {
 	{ LINE, 6, 6, 18, 18 }, { LINE, 18, 6, 6, 18 }, { END }
 };
 
+/* M12 3l10 18H2z, M12 10v5, M12 18v.5 */
+static const struct part warn[] = {
+	{ LINE, 12, 3, 22, 21 }, { LINE, 22, 21, 2, 21 }, { LINE, 2, 21, 12, 3 }, { LINE, 12, 10, 12, 15 },
+	{ DOT, 12, 18.25f }, { END }
+};
+
 static const struct part *const icons[ICON_COUNT] = {
 	[ICON_BACK] = back, [ICON_CLOCK] = clock, [ICON_NETWORK] = network, [ICON_WIFI] = wifi,
 	[ICON_HDMI] = hdmi, [ICON_SERIAL] = serial, [ICON_DISPLAY] = display, [ICON_DEVICE] = device,
 	[ICON_LOCK] = lock, [ICON_EYE] = eye, [ICON_CABLE] = cable,
-	[ICON_PHONE] = phone, [ICON_PREVIEW] = preview, [ICON_CLOSE] = close_x,
+	[ICON_PHONE] = phone, [ICON_PREVIEW] = preview, [ICON_CLOSE] = close_x, [ICON_WARN] = warn,
 };
 
 struct icon_data {

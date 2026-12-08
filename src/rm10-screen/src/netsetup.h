@@ -1,4 +1,5 @@
-/* Wi-Fi setup through the extras API (its screen socket), on a thread of its own. */
+/* Wi-Fi setup and the serial console switch through the extras API (its screen socket), on a thread of
+ * its own. */
 #pragma once
 
 #include "logic.h"
@@ -10,5 +11,7 @@ void netsetup_scan(void);
 void netsetup_connect(const char *ssid, const char *password);
 /* Joins a network saved before. */
 void netsetup_join_saved(int id, const char *ssid);
+/* Turns the serial console on USB on or off (the caller checks the PIN). */
+void netsetup_serial(bool on);
 /* Copies the latest view. */
 void netsetup_get(struct wifi_view *out);

@@ -42,10 +42,10 @@ class PagesTest(unittest.TestCase):
         paths = {(m, p) for (m, p, _) in app.routes}
         self.assertEqual(paths, {
             ("GET", "/api/extras/privacy/state"), ("POST", "/api/extras/privacy/hdmi"),
-            ("POST", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/usb"),
-            ("POST", "/api/extras/privacy/edid"),
+            ("GET", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/serial"),
+            ("POST", "/api/extras/privacy/usb"), ("POST", "/api/extras/privacy/edid"),
         })
-        get = [f for (m, _, f) in app.routes if m == "GET"][0]
+        get = [f for (m, p, f) in app.routes if p == "/api/extras/privacy/state"][0]
         answer = asyncio.run(get(None))
         self.assertEqual(answer["status"], 200)
         data = answer["data"]
@@ -55,6 +55,15 @@ class PagesTest(unittest.TestCase):
         self.assertFalse(data["usb"]["custom"])
         self.assertEqual(data["edid"]["name"], "Lontium semi")
         self.assertFalse(data["edid"]["custom"])
+
+    def test_screen_serial_only(self) -> None:
+        # The screen's socket gets the serial switch and nothing else of the ports: no HDMI, USB, EDID.
+        app = _App()
+        ports.setup_serial(app)
+        paths = {(m, p) for (m, p, _) in app.routes}
+        self.assertEqual(paths, {("GET", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/serial")})
+        get = [f for (m, _, f) in app.routes if m == "GET"][0]
+        self.assertEqual(asyncio.run(get(None))["data"], {"on": False, "forced": False, "root_password": False})
 
     def test_network_routes(self) -> None:
         app = _App()

@@ -1,9 +1,13 @@
 #include "settings.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
+
+#define SALT_BYTES 8
 
 const int settings_sleep_choices[4] = { 30, 60, 300, 0 };
 
@@ -34,6 +38,7 @@ void settings_load(const char *path, struct settings *s)
 	s->lang = LANG_EN;
 	s->brightness = BRIGHTNESS_DEFAULT;
 	s->sleep_s = SLEEP_DEFAULT;
+	s->pin[0] = '\0';
 	if (!f)
 		return;
 	while (fgets(line, sizeof(line), f)) {
@@ -51,7 +56,8 @@ void settings_load(const char *path, struct settings *s)
 			s->sleep_s = number(v, 0, 3600, SLEEP_DEFAULT);
 			if (!settings_sleep_valid(s->sleep_s))
 				s->sleep_s = SLEEP_DEFAULT;
-		}
+		} else if (!strcmp(line, "pin"))
+			snprintf(s->pin, sizeof(s->pin), "%s", v);
 	}
 	fclose(f);
 }
@@ -63,13 +69,79 @@ bool settings_save(const char *path, const struct settings *s)
 	bool ok;
 
 	snprintf(tmp, sizeof(tmp), "%s.new", path);
-	f = fopen(tmp, "w");
-	if (!f)
+	int fd;
+
+	/* Only the screen's user reads it: it holds the PIN's hash. */
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0)
 		return false;
+	fchmod(fd, 0600);
+	f = fdopen(fd, "w");
+	if (!f) {
+		close(fd);
+		return false;
+	}
 	fprintf(f, "lang=%s\nbrightness=%d\nsleep=%d\n", lang_code(s->lang), s->brightness, s->sleep_s);
+	if (settings_has_pin(s))
+		fprintf(f, "pin=%s\n", s->pin);
 	ok = fflush(f) == 0;
 	ok = fclose(f) == 0 && ok;
 	return ok && rename(tmp, path) == 0;
+}
+
+/* "salt:hash": SALT_BYTES * 2 hex digits, a colon, 64 hex digits. */
+bool settings_has_pin(const struct settings *s)
+{
+	size_t i;
+
+	if (strlen(s->pin) != SALT_BYTES * 2 + 1 + 64 || s->pin[SALT_BYTES * 2] != ':')
+		return false;
+	for (i = 0; s->pin[i]; i++)
+		if (i != SALT_BYTES * 2 && !strchr("0123456789abcdef", s->pin[i]))
+			return false;
+	return true;
+}
+
+bool settings_set_pin(struct settings *s, const char *pin)
+{
+	unsigned char raw[SALT_BYTES];
+	char salt[SALT_BYTES * 2 + 1], hash[65];
+	int fd, i;
+	bool ok;
+
+	if (!pin) {
+		s->pin[0] = '\0';
+		return true;
+	}
+	if (!pin_valid(pin))
+		return false;
+	fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+	ok = fd >= 0 && read(fd, raw, sizeof(raw)) == (ssize_t)sizeof(raw);
+	if (fd >= 0)
+		close(fd);
+	if (!ok)
+		return false;
+	for (i = 0; i < SALT_BYTES; i++)
+		snprintf(salt + 2 * i, 3, "%02x", raw[i]);
+	pin_hash(salt, pin, hash);
+	snprintf(s->pin, sizeof(s->pin), "%s:%s", salt, hash);
+	return true;
+}
+
+bool settings_pin_ok(const struct settings *s, const char *pin)
+{
+	char salt[SALT_BYTES * 2 + 1], hash[65];
+	unsigned char diff = 0;
+	int i;
+
+	if (!settings_has_pin(s) || !pin_valid(pin))
+		return false;
+	memcpy(salt, s->pin, SALT_BYTES * 2);
+	salt[SALT_BYTES * 2] = '\0';
+	pin_hash(salt, pin, hash);
+	for (i = 0; i < 64; i++)
+		diff |= (unsigned char)(hash[i] ^ s->pin[SALT_BYTES * 2 + 1 + i]);
+	return diff == 0;
 }
 
 bool settings_changed(const char *path)
