@@ -5,8 +5,8 @@ own products such as PiKVM Switch), but this device is not called PiKVM. Every s
 so a kvmd update that changes one stops the build instead of leaving the old name on a page.
 
 The start page, the login and the KVM page's top bar show the system's mark (brand-mark.svg, next to
-this file) where PiKVM's logo was; the start page credits PiKVM in its title line and keeps PiKVM's
-copyright line. PiKVM's own About window keeps PiKVM's logo.
+this file) where PiKVM's logo was; the start page and the login credit PiKVM next to the name, and the
+start page keeps PiKVM's copyright line. PiKVM's own About window keeps PiKVM's logo.
 
 Usage: web_brand.py <web folder>   (BRAND_NAME and BRAND_URL in the environment)
 """
@@ -28,7 +28,8 @@ SWAPS = [
     ("login/index.html",
      '<td><img class="svg-gray" id="login-logo" src="../share/svg/logo.svg" alt="&amp;pi;-kvm"></td>\n              <td></td>',
      '<td colspan="2"><img id="login-logo" src="../' + MARK + '" alt="" style="vertical-align: middle;">'
-     '<b style="vertical-align: middle; margin-left: 10px;">{b}</b></td>'),
+     '<span style="display: inline-block; vertical-align: middle; margin-left: 10px; line-height: 1.2;">'
+     '<b>{b}</b><br><span style="font-size: 0.75em;">based on PiKVM</span></span></td>'),
     ("kvm/index.html",
      '<img class="svg-gray" src="../share/svg/logo.svg" alt="&amp;pi;-kvm" style="height: 25px;">',
      '<img src="../' + MARK + '" alt="{b}" style="height: 25px;">'),
