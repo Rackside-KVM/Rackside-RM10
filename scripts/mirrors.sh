@@ -6,7 +6,8 @@
 #     preservado/<date>/<name> before updating (the folder name "preservado" is
 #     kept for compatibility with the mirrors that already exist);
 #   - branch or tag deleted at the source: stays in the mirror.
-# Usage: MIRRORS_TOKEN=... ORG=<organization> scripts/mirrors.sh
+# Usage: MIRRORS_TOKEN=... ORG=<organization> scripts/mirrors.sh [mirror]
+#   With a mirror name, syncs only that one (the workflow runs one job per mirror).
 set -euo pipefail
 : "${MIRRORS_TOKEN:?set MIRRORS_TOKEN}" "${ORG:?set ORG}"
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,7 +19,13 @@ trap 'rm -rf "$workdir"' EXIT
 dest_url() { echo "${DEST_BASE:-https://x-access-token:${MIRRORS_TOKEN}@github.com/${ORG}}/$1.git"; }
 
 echo "## Mirrors ($today)" >> "$summary"
-grep -v -e '^\s*#' -e '^\s*$' "$root/config/mirrors.txt" | while read -r source mirror; do
+only=${1:-}
+list=$(grep -v -e '^\s*#' -e '^\s*$' "$root/config/mirrors.txt")
+if [ -n "$only" ]; then
+    list=$(echo "$list" | awk -v m="$only" '$2 == m')
+    [ -n "$list" ] || { echo "no mirror named $only in config/mirrors.txt" >&2; exit 2; }
+fi
+echo "$list" | while read -r source mirror; do
     g="$workdir/$mirror.git"
     git init -q --bare "$g"
     git -C "$g" fetch -q "$(dest_url "$mirror")" '+refs/heads/*:refs/mirror/heads/*' '+refs/tags/*:refs/mirror/tags/*'
@@ -43,8 +50,15 @@ grep -v -e '^\s*#' -e '^\s*$' "$root/config/mirrors.txt" | while read -r source 
         case "$name" in */preservado/*) continue ;; esac
         git -C "$g" rev-parse -q --verify "refs/source/$name" >/dev/null || vanished=$((vanished + 1))
     done < <(git -C "$g" for-each-ref --format='%(refname)' refs/mirror/)
+    # In batches: GitHub answers 500 to one push carrying thousands of refs (kvmd has about 1800 tags).
+    # Branches go first, so the first batch carries most of the objects.
     if [ ${#refspecs[@]} -gt 0 ]; then
-        git -C "$g" push -q "$(dest_url "$mirror")" "${refspecs[@]}"
+        ordered=()
+        while read -r spec; do ordered+=("$spec"); done < <(printf '%s\n' "${refspecs[@]}" | grep ':refs/heads/'; printf '%s\n' "${refspecs[@]}" | grep -v ':refs/heads/')
+        refspecs=("${ordered[@]}")
+        for ((i = 0; i < ${#refspecs[@]}; i += 300)); do
+            git -C "$g" push -q "$(dest_url "$mirror")" "${refspecs[@]:i:300}"
+        done
     fi
     line="- \`$mirror\`: $added new, $updated updated, $preserved preserved (source rewritten), $vanished gone from the source and kept here"
     echo "$line" >> "$summary"

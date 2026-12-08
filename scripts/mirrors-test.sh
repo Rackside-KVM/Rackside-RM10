@@ -29,4 +29,7 @@ day=$(date -u +%Y-%m-%d)
 [ -n "$(ref refs/tags/preservado/$day/v1)" ] || fail "old tag not preserved"
 [ -n "$(ref refs/heads/old)" ] || fail "branch deleted at the source vanished from the mirror"
 out=$(run); echo "$out" | grep -q "0 new, 0 updated, 0 preserved" || fail "second pass is not neutral: $out"
-echo "ok: copy, advance, rewrite preserved, deletion kept, idempotent"
+run1() { MIRRORS_TOKEN=x ORG=x DEST_BASE="$t/dest" GITHUB_STEP_SUMMARY=/dev/null "$t/root/scripts/mirrors.sh" "$1"; }
+out=$(run1 mir); echo "$out" | grep -q '^- `mir`' || fail "one mirror by name: $out"
+if run1 nope >/dev/null 2>&1; then fail "an unknown mirror name was accepted"; fi
+echo "ok: copy, advance, rewrite preserved, deletion kept, idempotent, one by name"

@@ -67,7 +67,7 @@ The engineering notes are in [docs/dev](docs/dev/README.md).
 | [src](src) | Our programs: the front screen app, the extras service and pages, the HDMI splitter controller |
 | [patches](patches) | Our changes to upstream projects (kernel, PiKVM, ustreamer, Janus, Buildroot) |
 | [config](config) | The brand, the vendor image we start from, the OEM file list, the release public key |
-| [scripts](scripts) | Build, OEM extraction, release signing, source mirrors |
+| [scripts](scripts) | Build, OEM extraction, release signing, source mirrors and archive |
 | [docs](docs) | Owner guides (docs/user) and engineering notes (docs/dev) |
 | [transition](transition) | Phase 1: the vendor firmware with the cloud removed, built from the vendor image |
 | [research](research) | Records of experiments on the device (ATX board, HDMI splitter protocol, first own kernel) |
