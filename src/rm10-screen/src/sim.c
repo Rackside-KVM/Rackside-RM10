@@ -161,7 +161,7 @@ int main(int argc, char **argv)
 		.address = "192.168.1.187", .net = NET_WIFI, .ssid = "Home 5G", .signal_dbm = -60, .wifi_dbm = -59,
 		.temp_c = 57, .temp_known = true, .hdmi_signal = true,
 		.hdmi_width = 3840, .hdmi_height = 2160, .watching = 1,
-		.os_version = "0.1", .build = "e17328d", .serial = "RM10-0042",
+		.os_version = "0.10.0-dev.12", .build = "f784024+", .serial = "0123456789ABCDEF",
 		.model = "GL-RM10", .hdmi_hz = 60, .hdmi_out_known = true, .hdmi_out_open = false, .video_ready = false, .web_ready = false, .uptime_s = 3 * 86400 + 4 * 3600,
 	};
 	static const struct {

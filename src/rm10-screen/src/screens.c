@@ -301,22 +301,29 @@ static struct {
 	lv_obj_t *model, *system, *build, *serial, *uptime, *web;
 } dv;
 
+/* One line per value, always: the left column fills what the right one leaves and cuts with dots; the right
+ * column (short values: build, uptime) is as wide as its content. A label in dots mode only cuts when its
+ * height is fixed; with a content height it wraps, which pushed the web row off the screen. */
 static lv_obj_t *field(lv_obj_t *grid, int col, int row, const char *name, const lv_font_t *font)
 {
 	lv_obj_t *cell = ui_box(grid), *value;
 
-	lv_obj_set_grid_cell(cell, LV_GRID_ALIGN_STRETCH, col, 1, LV_GRID_ALIGN_START, row, 1);
+	lv_obj_set_grid_cell(cell, col == 0 ? LV_GRID_ALIGN_STRETCH : LV_GRID_ALIGN_START, col, 1,
+			     LV_GRID_ALIGN_START, row, 1);
 	ui_column(cell, 0);
 	ui_label(cell, fonts.label, C_MUTED, 2, name);
 	value = ui_label(cell, font, C_INK, 0, "");
-	lv_obj_set_width(value, LV_PCT(100));
-	lv_label_set_long_mode(value, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_height(value, lv_font_get_line_height(font));
+	if (col == 0) {
+		lv_obj_set_width(value, LV_PCT(100));
+		lv_label_set_long_mode(value, LV_LABEL_LONG_MODE_DOTS);
+	}
 	return value;
 }
 
 static void build_device(void)
 {
-	static int32_t cols[] = { LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST };
+	static int32_t cols[] = { LV_GRID_FR(1), LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
 	static int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
 	lv_obj_t *scr, *content, *head, *tags, *chip, *dl, *web;
 
