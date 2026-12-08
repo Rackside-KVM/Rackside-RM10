@@ -9,10 +9,9 @@ on:
     types: [completed]
     branches: [main]
 
+# Only the tag and the release: no comments or labels on issues and pull requests (.releaserc.json).
 permissions:
   contents: write
-  issues: write
-  pull-requests: write
 
 concurrency:
   group: release
@@ -24,13 +23,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      # Pinned by commit: this job holds a write token.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8 semantic-release
+        run: npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 semantic-release
