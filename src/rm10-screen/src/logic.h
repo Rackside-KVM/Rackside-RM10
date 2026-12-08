@@ -66,6 +66,33 @@ struct tz_zone {
 	int offset;             /* minutes */
 };
 
+/* Software updates, as the extras report them to the screen (update.py, screen routes). */
+struct update_view {
+	bool known;             /* the extras answered */
+	bool checking;          /* a check is running */
+	bool check_failed;      /* the last check did not reach the releases */
+	bool needs_token;       /* the releases are private and no token is saved */
+	time_t checked_at;      /* 0: never */
+	char current[32];       /* this system's version */
+	char available[32];     /* a newer release's version, "" when none */
+	bool avail_signed, avail_image;
+	long avail_size;        /* bytes */
+	char job[16];           /* idle, downloading, verifying, ready, installing, installed, restarting, error */
+	int pct;
+	bool job_signed, job_release;  /* job_release: the image is the release's, not a file sent on the web */
+	char job_version[32];
+	bool asked;             /* an action was sent and its answer has not come yet */
+};
+
+/* What the Software update screen shows (canvas board Update, lever State). */
+enum update_status {
+	UPS_UNKNOWN, UPS_CURRENT, UPS_CHECKING, UPS_AVAILABLE, UPS_NO_IMAGE, UPS_DOWNLOADING, UPS_VERIFYING,
+	UPS_UNSIGNED, UPS_INSTALLED, UPS_RESTARTING, UPS_CHECK_FAILED, UPS_TOKEN, UPS_FAILED
+};
+enum update_status update_status(const struct update_view *u);
+/* A newer release is known: the amber marks on Menu and Device. */
+bool update_pending(const struct update_view *u);
+
 struct wifi_view {
 	bool scanning, scanned, scan_failed;
 	int count;
@@ -97,6 +124,7 @@ struct wifi_view {
 		char ssid[33], password[16], page[32];
 		int phones, left;
 	} phone;
+	struct update_view update;
 };
 
 /* Touch point (panel axes, 0..max) to screen point. */

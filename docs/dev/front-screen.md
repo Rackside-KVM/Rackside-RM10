@@ -22,6 +22,7 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 | SetupCode | the code for the first web password and how long until it expires | `setup/code` on the front screen socket |
 | Network | in the design of No network (Sem rede): online or not, the name to open in the browser (`<name>.local`), how it is connected (network and signal), cable and Wi-Fi with the address or the reason there is none, and the Manual setup (Manual) buttons (network list, in amber) and By phone (Pelo celular), as in No network | `/state` of the extras (address per interface), `/proc/net/wireless` |
 | Lock | PIN keyboard: asks for the PIN on wake; also creates a new PIN, typed twice | `pin=` in `/userdata/system/screen/settings` |
+| Software update | this version, the newer release, Check and Install (held 2 s), download progress, signed or not, why a check failed | `/api/extras/update/screen/*` on the front screen socket (see [releases.md](releases.md)) |
 | Serial | serial console over USB, on or off, and the switch to change it (only with a PIN) | `/api/extras/privacy/serial` on the front screen socket |
 | Offline | no network: cable and saved Wi-Fi, Manual setup (Manual) and By phone (Pelo celular) buttons | `/state` of the extras |
 | Wi-Fi | networks in range, signal, saved or open; the current one highlighted | `wifi/scan` and `/state` of the extras |

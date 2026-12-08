@@ -18,6 +18,19 @@ While the project's repository is private, the check needs a GitHub token with r
 contents: open **GitHub token** under Updates and save it. It stays on the device, and a factory reset
 erases it.
 
+## From the front screen
+
+On the device's screen, open the menu, then **Device**, then tap the **System** cell (the version). When a
+newer version is known, the Device tile and the System cell show it in amber.
+
+- **Check** asks GitHub now (the device also checks once a day).
+- **Install** is held for 2 seconds. The device downloads the image, checks its signature, installs it
+  in the other copy and restarts by itself. The KVM keeps working during the download; **Cancel** stops
+  it.
+- An image that is not signed by the project stops before installing and asks for a second hold.
+
+The GitHub token for private releases is saved on the web, never typed on the screen.
+
 ## From a file
 
 **Install from a file** takes a `.squashfs` system image from your computer. If it is the image of the

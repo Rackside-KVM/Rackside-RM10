@@ -476,3 +476,36 @@ void picture_luma(const uint32_t *px, int w, int h, int step, int *mean, int *pe
 	*mean = n ? (int)(sum / n) : 0;
 	*peak = top;
 }
+
+/* The job first (it is what is happening), then the last check. */
+enum update_status update_status(const struct update_view *u)
+{
+	if (!u->known)
+		return UPS_UNKNOWN;
+	if (!strcmp(u->job, "installing") || !strcmp(u->job, "restarting"))
+		return UPS_RESTARTING;
+	if (!strcmp(u->job, "downloading"))
+		return UPS_DOWNLOADING;
+	if (!strcmp(u->job, "verifying"))
+		return UPS_VERIFYING;
+	if (!strcmp(u->job, "installed"))
+		return UPS_INSTALLED;
+	if (!strcmp(u->job, "ready") && u->job_release && !u->job_signed)
+		return UPS_UNSIGNED;
+	if (!strcmp(u->job, "error"))
+		return UPS_FAILED;
+	if (u->checking)
+		return UPS_CHECKING;
+	if (u->needs_token)
+		return UPS_TOKEN;
+	if (u->check_failed)
+		return UPS_CHECK_FAILED;
+	if (u->available[0])
+		return u->avail_image ? UPS_AVAILABLE : UPS_NO_IMAGE;
+	return UPS_CURRENT;
+}
+
+bool update_pending(const struct update_view *u)
+{
+	return u->known && u->available[0] && u->avail_image;
+}

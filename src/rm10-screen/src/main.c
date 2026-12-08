@@ -206,6 +206,9 @@ int main(void)
 	ui_display_ops.change = display_change;
 	ui_serial_ops.set = netsetup_serial;
 	ui_phone_ops.set = netsetup_phone;
+	ui_update_ops.check = netsetup_update_check;
+	ui_update_ops.apply = netsetup_update_apply;
+	ui_update_ops.cancel = netsetup_update_cancel;
 
 	apply_settings();
 	sources_init(&st);

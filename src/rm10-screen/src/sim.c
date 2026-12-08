@@ -139,7 +139,7 @@ int main(int argc, char **argv)
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
 		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network", [SCR_LOCK] = "Lock", [SCR_SERIAL] = "Serial",
-		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold", [SCR_PHONE] = "PhoneStep1",
+		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold", [SCR_PHONE] = "PhoneStep1", [SCR_UPDATE] = "Update",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
@@ -198,6 +198,10 @@ int main(int argc, char **argv)
 	ui_preview_ops.wake = sim_wake;
 	ui_tz_ops.zones = sim_zones;
 	ui_tz_ops.set = sim_set_tz;
+	/* A newer release, signed, as the canvas boards Menu, Device and Update draw by default. */
+	wv.update = (struct update_view){ .known = true, .current = "0.2.0", .available = "0.3.0", .avail_signed = true,
+					  .avail_image = true, .avail_size = 52L << 20, .checked_at = st.now,
+					  .job = "idle" };
 	ui_init(SCR_MAIN);
 	/* With a PIN: Lock draws the PIN pad, Serial and Display their switches as with one. */
 	{
@@ -251,6 +255,50 @@ int main(int argc, char **argv)
 		st.hdmi_signal = true;
 		st.watching = 1;
 		st.hdmi_out_open = false;
+		/* Software update, every state of the canvas board Update (Update-<state>-<lang>). */
+		{
+			static const struct {
+				const char *name, *job, *avail;
+				bool checking, failed, token, image, signed_, release;
+				int pct;
+			} ups[] = {
+				{ "Current", "idle", "", false, false, false, false, false, false, 0 },
+				{ "Checking", "idle", "", true, false, false, false, false, false, 0 },
+				{ "NoImage", "idle", "0.3.0", false, false, false, false, false, false, 0 },
+				{ "Downloading", "downloading", "0.3.0", false, false, false, true, true, true, 34 },
+				{ "Verifying", "verifying", "0.3.0", false, false, false, true, true, true, 100 },
+				{ "Unsigned", "ready", "0.3.0", false, false, false, true, false, true, 100 },
+				{ "Restarting", "restarting", "0.3.0", false, false, false, true, true, true, 0 },
+				{ "Installed", "installed", "0.3.0", false, false, false, true, true, false, 0 },
+				{ "CheckFailed", "idle", "", false, true, false, false, false, false, 0 },
+				{ "Token", "idle", "", false, true, true, false, false, false, 0 },
+				{ "Failed", "error", "0.3.0", false, false, false, true, true, true, 0 },
+			};
+			struct update_view keep = wv.update;
+			size_t k;
+
+			for (k = 0; k < sizeof(ups) / sizeof(ups[0]); k++) {
+				wv.update = keep;
+				snprintf(wv.update.job, sizeof(wv.update.job), "%s", ups[k].job);
+				snprintf(wv.update.available, sizeof(wv.update.available), "%s", ups[k].avail);
+				snprintf(wv.update.job_version, sizeof(wv.update.job_version), "0.3.0");
+				wv.update.checking = ups[k].checking;
+				wv.update.check_failed = ups[k].failed;
+				wv.update.needs_token = ups[k].token;
+				wv.update.avail_image = ups[k].image;
+				wv.update.avail_signed = wv.update.job_signed = ups[k].signed_;
+				wv.update.job_release = ups[k].release;
+				wv.update.pct = ups[k].pct;
+				ui_wifi_update(&wv);
+				ui_show(SCR_UPDATE);
+				settle();
+				snprintf(path, sizeof(path), "%s/Update%s-%s.bmp", argv[2], ups[k].name,
+					 lang_code((enum lang)lang));
+				write_bmp(path);
+			}
+			wv.update = keep;
+			ui_wifi_update(&wv);
+		}
 		/* By phone, step 2: a phone joined. */
 		wv.phone.phones = 1;
 		ui_wifi_update(&wv);

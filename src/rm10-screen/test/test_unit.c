@@ -311,6 +311,49 @@ static void test_zones(void)
 	CHECK_STR(buf, "Sao P");
 }
 
+static void test_update_status(void)
+{
+	struct update_view u = { 0 };
+
+	CHECK(update_status(&u) == UPS_UNKNOWN);
+	u.known = true;
+	strcpy(u.job, "idle");
+	strcpy(u.current, "0.2.0");
+	CHECK(update_status(&u) == UPS_CURRENT);
+	CHECK(!update_pending(&u));
+	strcpy(u.available, "0.3.0");
+	CHECK(update_status(&u) == UPS_NO_IMAGE);   /* a tag with no image yet: nothing to install */
+	CHECK(!update_pending(&u));
+	u.avail_image = true;
+	CHECK(update_status(&u) == UPS_AVAILABLE);
+	CHECK(update_pending(&u));
+	u.checking = true;
+	CHECK(update_status(&u) == UPS_CHECKING);
+	u.checking = false;
+	u.check_failed = u.needs_token = true;
+	CHECK(update_status(&u) == UPS_TOKEN);       /* the reason that has a fix comes first */
+	u.needs_token = false;
+	CHECK(update_status(&u) == UPS_CHECK_FAILED);
+	/* What is happening wins over the last check. */
+	strcpy(u.job, "downloading");
+	CHECK(update_status(&u) == UPS_DOWNLOADING);
+	strcpy(u.job, "verifying");
+	CHECK(update_status(&u) == UPS_VERIFYING);
+	strcpy(u.job, "ready");
+	u.job_release = true;
+	CHECK(update_status(&u) == UPS_UNSIGNED);
+	u.job_release = false;                       /* a file sent on the web is not the screen's to install */
+	CHECK(update_status(&u) == UPS_CHECK_FAILED);
+	strcpy(u.job, "installing");
+	CHECK(update_status(&u) == UPS_RESTARTING);
+	strcpy(u.job, "restarting");
+	CHECK(update_status(&u) == UPS_RESTARTING);
+	strcpy(u.job, "installed");
+	CHECK(update_status(&u) == UPS_INSTALLED);
+	strcpy(u.job, "error");
+	CHECK(update_status(&u) == UPS_FAILED);
+}
+
 int main(void)
 {
 	test_wifi_qr();
@@ -321,6 +364,7 @@ int main(void)
 	test_touch();
 	test_fb();
 	test_formats();
+	test_update_status();
 	if (failures) {
 		fprintf(stderr, "%d failed\n", failures);
 		return 1;

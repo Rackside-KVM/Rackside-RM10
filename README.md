@@ -21,8 +21,9 @@ for the front panel and a few pages PiKVM does not have. Nothing on the device t
   and System (firmware, time servers, logs, restart, factory reset).
 - **Safe updates**: the device keeps two copies of the system. A new version boots once as a trial and
   stays only if it starts; otherwise the device goes back on its own.
-- **Updates from the web**: the System page checks the project's releases, downloads, verifies and
-  installs; a bell in the top bar tells you when there is something new.
+- **Updates from the web or the front screen**: the device checks the project's releases, downloads,
+  verifies and installs; a bell in the top bar and an amber light on the screen tell you when there is
+  something new.
 - **No cloud, no phone-home**: no vendor agents, tunnels, remote terminals or connectivity checks.
 
 The hardware is HDMI 1.4: 4K at 30 frames per second is the maximum, on the capture side and on the

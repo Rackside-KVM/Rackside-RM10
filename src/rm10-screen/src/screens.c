@@ -233,7 +233,7 @@ static void update_main(const struct state *st)
 /* ---- Panel: the menu ---- */
 
 static struct {
-	lv_obj_t *network, *wifi, *hdmi, *serial;
+	lv_obj_t *network, *wifi, *hdmi, *serial, *device;
 } pn;
 
 static lv_obj_t *tile(lv_obj_t *grid, int col, int row, enum icon icon, const char *text, enum screen_id to,
@@ -278,7 +278,7 @@ static void build_panel(void)
 	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, tx(T_HDMI_INPUT), SCR_HDMI, true);
 	pn.serial = tile(scr, 0, 1, ICON_SERIAL, tx(T_SERIAL), SCR_SERIAL, true);
 	tile(scr, 1, 1, ICON_DISPLAY, tx(T_DISPLAY), SCR_DISPLAY, false);
-	tile(scr, 2, 1, ICON_DEVICE, tx(T_DEVICE), SCR_DEVICE, false);
+	pn.device = tile(scr, 2, 1, ICON_DEVICE, tx(T_DEVICE), SCR_DEVICE, true);
 	tile(scr, 3, 1, ICON_LOCK, tx(T_LOCK), SCR_LOCK, false);
 	ui_register(SCR_PANEL, scr);
 }
@@ -295,10 +295,19 @@ void panel_serial_led(bool on)
 	ui_led_set(pn.serial, on ? LED_GREEN : LED_OFF);
 }
 
+/* Amber while a newer release is known; no light otherwise (the canvas board Menu, lever update). */
+void panel_update_led(bool on)
+{
+	if (pn.device) {
+		ui_led_set(pn.device, on ? LED_AMBER : LED_OFF);
+		lv_obj_set_hidden(pn.device, !on);
+	}
+}
+
 /* ---- Device ---- */
 
 static struct {
-	lv_obj_t *model, *system, *build, *serial, *uptime, *web;
+	lv_obj_t *model, *system, *build, *serial, *uptime, *web, *mark;
 } dv;
 
 /* One line per value, always: the left column fills what the right one leaves and cuts with dots; the right
@@ -319,6 +328,41 @@ static lv_obj_t *field(lv_obj_t *grid, int col, int row, const char *name, const
 		lv_label_set_long_mode(value, LV_LABEL_LONG_MODE_DOTS);
 	}
 	return value;
+}
+
+/* The System cell opens Software update: the whole cell is the target, with a › after the version and,
+ * while a newer release is known, an amber UPDATE after the label (the canvas board Device). */
+static void system_cell(lv_obj_t *value)
+{
+	lv_obj_t *cell = lv_obj_get_parent(value), *label = lv_obj_get_child(cell, 0), *head, *line, *chevron;
+
+	head = ui_box(cell);
+	ui_row(head, 6);
+	lv_obj_move_to_index(head, 0);
+	lv_obj_set_parent(label, head);
+	dv.mark = ui_box(head);
+	ui_row(dv.mark, 6);
+	ui_led(dv.mark, LED_AMBER);
+	ui_label(dv.mark, fonts.label, C_AMBER, 2, tx(T_UPDATE_MARK));
+	lv_obj_set_hidden(dv.mark, true);
+
+	line = ui_box(cell);
+	lv_obj_set_width(line, LV_PCT(100));
+	ui_row(line, 6);
+	lv_obj_set_parent(value, line);
+	lv_obj_set_width(value, LV_SIZE_CONTENT);
+	lv_obj_set_flex_grow(value, 0);
+	lv_obj_set_style_max_width(value, LV_PCT(90), 0);
+	chevron = ui_label(line, fonts.body17, C_MUTED, 0, "›");
+	(void)chevron;
+	ui_pressable(cell);
+	ui_go_on_click(cell, SCR_UPDATE);
+}
+
+void device_update_mark(bool on)
+{
+	if (dv.mark)
+		lv_obj_set_hidden(dv.mark, !on);
 }
 
 static void build_device(void)
@@ -360,6 +404,7 @@ static void build_device(void)
 	lv_obj_set_grid_dsc_array(dl, cols, rows);
 	lv_obj_set_layout(dl, LV_LAYOUT_GRID);
 	dv.system = field(dl, 0, 0, tx(T_SYSTEM), fonts.body17);
+	system_cell(dv.system);
 	dv.build = field(dl, 1, 0, tx(T_BUILD), fonts.mono16);
 	dv.serial = field(dl, 0, 1, tx(T_SERIAL_NUMBER), fonts.mono16);
 	dv.uptime = field(dl, 1, 1, tx(T_UP_FOR), fonts.body17);
@@ -662,6 +707,7 @@ void ui_init(enum screen_id first)
 	setup_code_build();
 	reset_build();
 	phone_build();
+	update_build();
 	build_error();
 	setup_build();
 	hdmi_build();

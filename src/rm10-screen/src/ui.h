@@ -50,6 +50,7 @@ enum screen_id {
 	SCR_SETUP_CODE,
 	SCR_RESET,
 	SCR_PHONE,
+	SCR_UPDATE,
 	SCR_COUNT
 };
 
@@ -198,6 +199,18 @@ void phone_leave(void);
 /* The Display screen's TIME ZONE row; zone NULL while unknown. */
 void display_tz(const char *zone, int offset);
 void panel_serial_led(bool on);
+/* Software update (update.c), the canvas board Update: Device's System cell opens it. Install is held 2 s;
+ * the amber marks on Menu's Device tile and Device's System cell show a newer release. */
+struct ui_update_ops {
+	void (*check)(void);
+	void (*apply)(bool unsigned_ok);
+	void (*cancel)(void);
+};
+extern struct ui_update_ops ui_update_ops;
+void update_build(void);
+void update_refresh(const struct wifi_view *v);
+void panel_update_led(bool on);
+void device_update_mark(bool on);
 
 /* The setup screens (setup.c), built and updated with the others. */
 void setup_build(void);

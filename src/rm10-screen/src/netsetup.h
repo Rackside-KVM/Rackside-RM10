@@ -21,5 +21,10 @@ void netsetup_want_zones(void);
 int netsetup_zones(struct tz_zone *out, int max);
 /* Sets the time zone (a name from the list). */
 void netsetup_timezone(const char *zone);
+/* Software update (the extras' screen routes): check now; download, verify, install and restart
+ * (unsigned_ok: the second hold on an image that is not signed); stop a download. */
+void netsetup_update_check(void);
+void netsetup_update_apply(bool unsigned_ok);
+void netsetup_update_cancel(void);
 /* Copies the latest view. */
 void netsetup_get(struct wifi_view *out);

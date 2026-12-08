@@ -30,4 +30,8 @@
 #define LV_BUILD_EXAMPLES 0
 #define LV_BUILD_DEMOS 0
 
+/* Lines break at spaces and these, not at "." (LVGL's default has it): versions (0.3.0) and addresses
+ * (192.168.1.187) stay whole on one line. */
+#define LV_TXT_BREAK_CHARS " ,;:-_)]}"
+
 #endif

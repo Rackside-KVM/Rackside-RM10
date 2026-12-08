@@ -786,6 +786,7 @@ void ui_wifi_update(const struct wifi_view *v)
 		ui_show(SCR_JOINING);
 	}
 	serial_update(v);
+	update_refresh(v);
 	timezone_update(v);
 	update_offline();
 	update_wifi();

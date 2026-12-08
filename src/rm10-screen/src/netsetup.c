@@ -15,6 +15,7 @@
 #define STATE_EVERY 5           /* seconds between state reads while idle */
 #define PHONE_EVERY 2           /* while the own Wi-Fi is on: a phone joining shows soon */
 #define PHONE_PATH "/api/extras/phone"
+#define UPDATE_PATH "/api/extras/update/screen"
 #define JOB_LIMIT 90            /* seconds to wait for a join */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -22,6 +23,7 @@ static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static struct wifi_view view;
 static struct {
 	bool scan, connect, join, serial, serial_on, zones, tz, phone, phone_on;
+	bool up_check, up_apply, up_unsigned, up_cancel;
 	char ssid[33], password[64], tz_zone[48];
 	int id;
 } want;
@@ -200,6 +202,57 @@ static void set_phone(bool on)
 	pthread_mutex_unlock(&lock);
 }
 
+/* The updates, as the screen sees them (update.py's screen_state). */
+static void read_update(struct wifi_view *v)
+{
+	json_t *root, *avail, *job;
+
+	if (http_unix(SOCK, "GET", UPDATE_PATH "/state", NULL, body, sizeof(body)) != 200)
+		return;
+	root = json_loads(body, 0, NULL);
+	if (!root)
+		return;
+	memset(&v->update, 0, sizeof(v->update));
+	v->update.known = true;
+	v->update.checking = json_is_true(json_object_get(root, "checking"));
+	v->update.check_failed = str(root, "error")[0] != '\0';
+	v->update.needs_token = json_is_true(json_object_get(root, "needs_token"));
+	v->update.checked_at = (time_t)json_number_value(json_object_get(root, "checked_at"));
+	snprintf(v->update.current, sizeof(v->update.current), "%s", str(root, "current"));
+	avail = json_object_get(root, "available");
+	if (json_is_object(avail)) {
+		snprintf(v->update.available, sizeof(v->update.available), "%s", str(avail, "version"));
+		v->update.avail_signed = json_is_true(json_object_get(avail, "signed"));
+		v->update.avail_image = json_is_true(json_object_get(avail, "image"));
+		v->update.avail_size = (long)json_integer_value(json_object_get(avail, "size"));
+	}
+	job = json_object_get(root, "job");
+	snprintf(v->update.job, sizeof(v->update.job), "%s", str(job, "state"));
+	v->update.pct = (int)json_integer_value(json_object_get(job, "pct"));
+	v->update.job_signed = json_is_true(json_object_get(job, "signed"));
+	v->update.job_release = !strcmp(str(job, "source"), "release");
+	snprintf(v->update.job_version, sizeof(v->update.job_version), "%s", str(job, "version"));
+	json_decref(root);
+}
+
+static void update_action(bool check, bool apply, bool unsigned_ok, bool cancel)
+{
+	struct wifi_view v;
+
+	if (check)
+		http_unix(SOCK, "POST", UPDATE_PATH "/check", "{}", body, sizeof(body));
+	else if (apply)
+		http_unix(SOCK, "POST", UPDATE_PATH "/apply", unsigned_ok ? "{\"unsigned\":true}" : "{\"unsigned\":false}",
+			  body, sizeof(body));
+	else if (cancel)
+		http_unix_wait(SOCK, "POST", UPDATE_PATH "/cancel", "{}", body, sizeof(body), 30);
+	memset(&v, 0, sizeof(v));
+	read_update(&v);
+	pthread_mutex_lock(&lock);
+	view.update = v.update;
+	pthread_mutex_unlock(&lock);
+}
+
 /* The helper reconnects the USB gadget: it takes a few seconds, hence the wait. */
 static void set_serial(bool on)
 {
@@ -312,6 +365,7 @@ static void *worker(void *arg)
 	for (;;) {
 		struct timespec until;
 		bool scan, connect, join, serial, serial_on, get_zones, tz, phone, phone_on;
+		bool up_check, up_apply, up_unsigned, up_cancel;
 		char ssid[33], password[64], request[512], tz_zone[48];
 		int id;
 		struct wifi_view v;
@@ -320,7 +374,7 @@ static void *worker(void *arg)
 		clock_gettime(CLOCK_REALTIME, &until);
 		until.tv_sec += view.phone.on ? PHONE_EVERY : STATE_EVERY;
 		while (!want.scan && !want.connect && !want.join && !want.serial && !want.zones && !want.tz &&
-		       !want.phone)
+		       !want.phone && !want.up_check && !want.up_apply && !want.up_cancel)
 			if (pthread_cond_timedwait(&wake, &lock, &until))
 				break;
 		scan = want.scan;
@@ -336,6 +390,11 @@ static void *worker(void *arg)
 		phone = want.phone;
 		phone_on = want.phone_on;
 		want.phone = false;
+		up_check = want.up_check;
+		up_apply = want.up_apply;
+		up_unsigned = want.up_unsigned;
+		up_cancel = want.up_cancel;
+		want.up_check = want.up_apply = want.up_unsigned = want.up_cancel = false;
 		snprintf(tz_zone, sizeof(tz_zone), "%s", want.tz_zone);
 		want.zones = want.tz = false;
 		memset(want.password, 0, sizeof(want.password));
@@ -351,6 +410,10 @@ static void *worker(void *arg)
 		}
 		if (phone) {
 			set_phone(phone_on);
+			continue;
+		}
+		if (up_check || up_apply || up_cancel) {
+			update_action(up_check, up_apply, up_unsigned, up_cancel);
 			continue;
 		}
 		if (tz) {
@@ -380,6 +443,7 @@ static void *worker(void *arg)
 		read_serial(&v);
 		read_setup(&v);
 		read_phone(&v);
+		read_update(&v);
 		if (scan) {
 			do_scan(&v, saved, ids, n_saved, current);
 			v.scanned = true;
@@ -411,6 +475,9 @@ static void *worker(void *arg)
 			snprintf(v.tz_zone, sizeof(v.tz_zone), "%s", want.tz_zone);
 		}
 		v.zones_seq = view.zones_seq;
+		/* An update action asked for meanwhile: its answer is still coming. */
+		if (want.up_check || want.up_apply || want.up_cancel)
+			v.update.asked = true;
 		view = v;
 		pthread_mutex_unlock(&lock);
 	}
@@ -434,6 +501,33 @@ void netsetup_serial(bool on)
 	view.serial.failed = false;
 	pthread_cond_signal(&wake);
 	pthread_mutex_unlock(&lock);
+}
+
+static void want_update(bool check, bool apply, bool unsigned_ok, bool cancel)
+{
+	pthread_mutex_lock(&lock);
+	want.up_check = check;
+	want.up_apply = apply;
+	want.up_unsigned = unsigned_ok;
+	want.up_cancel = cancel;
+	view.update.asked = true;
+	pthread_cond_signal(&wake);
+	pthread_mutex_unlock(&lock);
+}
+
+void netsetup_update_check(void)
+{
+	want_update(true, false, false, false);
+}
+
+void netsetup_update_apply(bool unsigned_ok)
+{
+	want_update(false, true, unsigned_ok, false);
+}
+
+void netsetup_update_cancel(void)
+{
+	want_update(false, false, false, true);
 }
 
 void netsetup_want_zones(void)
