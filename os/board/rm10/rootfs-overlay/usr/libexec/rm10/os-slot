@@ -60,9 +60,10 @@ install)
 	case "$now" in a|b) ;; *) now=$active ;; esac
 	[ "$now" = a ] && to=b || to=a
 	mkdir -p "$D"
-	# Same partition: a rename. From elsewhere: a copy beside the slot first.
+	# Same partition: a rename. From elsewhere: a copy beside the slot first, removed if it fails half way
+	# (a full /userdata must not keep a partial image).
 	if ! mv "$src" "$D/$to.squashfs.new" 2>/dev/null; then
-		cp "$src" "$D/$to.squashfs.new"
+		cp "$src" "$D/$to.squashfs.new" || { rm -f "$D/$to.squashfs.new"; echo "os-slot: could not copy $src" >&2; exit 1; }
 	fi
 	sync "$D/$to.squashfs.new"
 	mv "$D/$to.squashfs.new" "$D/$to.squashfs"

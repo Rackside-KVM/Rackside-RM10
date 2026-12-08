@@ -29,7 +29,10 @@ async def guard(request: web.Request, handler):  # type: ignore[no-untyped-def]
     # body (a form on another site cannot send one) and, when the browser says, the same origin.
     if request.method not in ("GET", "HEAD"):
         # The update's image is the one raw body; a form on another site cannot send that type either.
-        raw = request.path == f"{update.BASE}/upload" and request.content_type == "application/octet-stream"
+        # The type must be sent, not assumed (aiohttp takes a missing one as octet-stream, which a no-cors
+        # fetch from another site can send), and the browser's Origin must be there to compare.
+        raw = (request.path == f"{update.BASE}/upload" and "Content-Type" in request.headers
+               and request.content_type == "application/octet-stream" and "Origin" in request.headers)
         if request.content_type != "application/json" and not raw:
             return _error(415, "Expected a JSON body")
         origin = request.headers.get("Origin")

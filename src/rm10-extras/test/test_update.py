@@ -124,6 +124,39 @@ class SignatureTest(unittest.TestCase):
         result = update.verify(self.manifest, b"x" * 64, self.image, "/nonexistent.pem")
         self.assertFalse(result["signed"])
 
+    def test_manifest_not_an_object(self) -> None:
+        result = update.verify(b"[1]", self.sign(b"[1]", self.key), self.image, self.pub)
+        self.assertEqual(result, {"signed": False, "why": "The manifest is not a JSON object"})
+
+    def _staged(self, release: str, current: str) -> dict:
+        """The staged image checked against a release named `release` on a system at `current`."""
+        up = update.Updates(self.tmp.name)
+        up.release = {"VERSION_ID": current}
+        latest = {"version": release, "manifest": self.manifest.decode(), "sig": self.sign(self.manifest, self.key).hex()}
+        saved = update.verify
+        update.verify = lambda m, sig, image: saved(m, sig, image, self.pub)  # type: ignore[assignment]
+        try:
+            asyncio.run(up._verify_staged(latest, required=True))
+        finally:
+            update.verify = saved
+        return up.job
+
+    def test_signed_for_this_release(self) -> None:
+        job = self._staged("0.3.0", "0.2.0")
+        self.assertEqual((job["state"], job["signed"], job["version"]), ("ready", True, "0.3.0"))
+
+    def test_signed_for_another_release(self) -> None:
+        # An old signed image attached to a new tag: refused, nothing staged.
+        job = self._staged("0.4.0", "0.2.0")
+        self.assertEqual(job["state"], "error")
+        self.assertIn("for version 0.3.0, not 0.4.0", job["error"])
+        self.assertFalse(os.path.exists(self.image))
+
+    def test_signed_but_not_newer(self) -> None:
+        job = self._staged("0.3.0", "0.3.0")
+        self.assertEqual(job["state"], "error")
+        self.assertIn("not newer than this system", job["error"])
+
 
 class UpdatesTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -169,6 +202,17 @@ class UpdatesTest(unittest.TestCase):
             asyncio.run(self.up.install(True))
         self.up.discard()
         self.assertFalse(os.path.exists(self.up.path("image.squashfs")))
+
+    def test_no_room(self) -> None:
+        saved = update.shutil.disk_usage
+        update.shutil.disk_usage = lambda _: types.SimpleNamespace(free=100 << 20)  # type: ignore[assignment]
+        try:
+            self.up._room_for(10 << 20)
+            with self.assertRaises(BadRequest) as ctx:
+                self.up._room_for(60 << 20)
+            self.assertIn("free 24 MB more", str(ctx.exception))
+        finally:
+            update.shutil.disk_usage = saved
 
     def test_dismiss(self) -> None:
         n = notices.Notices(self.up)

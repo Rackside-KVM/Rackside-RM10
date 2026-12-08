@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import time
 
@@ -42,6 +43,7 @@ SYS = "/usr/libexec/rm10-extras/sys-apply"
 KEY = "/usr/share/rm10/release-key.pub.pem"
 OS_RELEASE = "/usr/lib/os-release"
 IMAGE_MAX = 512 * 1024 * 1024
+ROOM_SPARE = 64 * 1024 * 1024  # Left free on /userdata after a download, for the state and the logs
 CHECK_EVERY = 24 * 3600
 RETRY_EVERY = 3600  # After a failed check: the network or the clock was not ready
 API = "https://api.github.com"
@@ -102,6 +104,8 @@ def verify(manifest: bytes, sig: bytes, image_path: str, key: str = KEY) -> dict
         info = json.loads(manifest)
     except ValueError:
         return {"signed": False, "why": "The manifest is not JSON"}
+    if not isinstance(info, dict):
+        return {"signed": False, "why": "The manifest is not a JSON object"}
     if not os.path.exists(key):
         return {"signed": False, "why": "This system has no project key"}
     mpath = image_path + ".manifest"
@@ -113,6 +117,8 @@ def verify(manifest: bytes, sig: bytes, image_path: str, key: str = KEY) -> dict
             file.write(sig)
         proc = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", key, "-rawin",
                                "-in", mpath, "-sigfile", spath], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as ex:
+        return {"signed": False, "why": f"The signature could not be checked ({type(ex).__name__})"}
     finally:
         for path in (mpath, spath):
             try:
@@ -266,6 +272,14 @@ class Updates:
             except OSError:
                 pass
 
+    def _room_for(self, size: int) -> None:
+        """Refuses an image that would leave /userdata, which also holds both system copies, almost full."""
+        os.makedirs(self.dir, exist_ok=True)
+        free = shutil.disk_usage(self.dir).free
+        if size + ROOM_SPARE > free:
+            need = (size + ROOM_SPARE - free + (1 << 20) - 1) >> 20
+            raise BadRequest(f"Not enough free space for the image: free {need} MB more and try again")
+
     async def download(self) -> None:
         import aiohttp
 
@@ -273,6 +287,11 @@ class Updates:
         if not latest or not latest.get("image"):
             raise BadRequest("There is no newer release with an image")
         self._clear()
+        try:
+            self._room_for(int(latest["image"].get("size") or 0))
+        except BadRequest as ex:  # download() runs in the background: the error goes in the job
+            self.job = {"state": "error", "error": str(ex), "version": latest["version"]}
+            return
         self.job = {"state": "downloading", "pct": 0, "version": latest["version"], "source": "release"}
         part = self.path("image.part")
         try:
@@ -302,6 +321,7 @@ class Updates:
 
     async def upload(self, request: web.Request) -> None:
         self._clear()
+        self._room_for(request.content_length or 0)
         self.job = {"state": "uploading", "pct": 0, "source": "file"}
         part = self.path("image.part")
         size = request.content_length or 0
@@ -327,6 +347,15 @@ class Updates:
 
     async def _verify_staged(self, latest: dict, required: bool) -> None:
         self.job.update({"state": "verifying", "pct": 100})
+        try:
+            await self._verify(latest, required)
+        except Exception as ex:  # noqa: BLE001: a job left at "verifying" would block every update action
+            logging.exception("Checking the staged image failed")
+            self._clear()
+            self.job = {"state": "error", "error": f"The image could not be checked: {ex}. Nothing was installed.",
+                        "version": latest.get("version", "")}
+
+    async def _verify(self, latest: dict, required: bool) -> None:
         manifest = (latest.get("manifest") or "").encode()
         sig = bytes.fromhex(latest.get("sig") or "")
         image = self.path("image.squashfs")
@@ -334,6 +363,15 @@ class Updates:
             result = await asyncio.to_thread(verify, manifest, sig, image)
         else:
             result = {"signed": False, "why": "The release has no signature"}
+        if result["signed"]:
+            # The signature says the project built it, not that it is this release: an older signed image
+            # attached to a new tag would otherwise install as signed (a downgrade).
+            version = str(result["manifest"].get("version", ""))
+            if version != latest.get("version"):
+                result = {"signed": False, "why": f"The signed manifest is for version {version or '?'}, "
+                                                  f"not {latest.get('version') or '?'}"}
+            elif not is_newer(version, self.current()["version"]):
+                result = {"signed": False, "why": "The signed image is not newer than this system"}
         if result["signed"]:
             info = result["manifest"]
             self.job = {"state": "ready", "signed": True, "version": info.get("version", ""),
@@ -475,6 +513,11 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
         await body_of(request)
         if _busy():
             raise BadRequest("Wait for the current step to end")
+        latest = up.available()
+        if not latest or not latest.get("image"):
+            raise BadRequest("There is no newer release with an image")
+        # Busy from now, before the task starts: a second request in between must not start another.
+        up.job = {"state": "downloading", "pct": 0, "version": latest["version"], "source": "release"}
         _background(up.download())
         return web.json_response(up.state())
 

@@ -147,7 +147,7 @@ static void install_from_rootfs(void)
 	unsigned long long used, left;
 	unsigned mkfs;
 	struct state st;
-	int in, out, ours, fd;
+	int in, out, ours, mounted, fd;
 
 	in = open(ROOTFS_DEV, O_RDONLY | O_CLOEXEC);
 	if (in < 0)
@@ -170,12 +170,19 @@ static void install_from_rootfs(void)
 		close(in);
 		return;
 	}
-	/* Ours only: it must mount and carry os-slot. The vendor's rootfs is noted, not checked again. */
-	ours = !lower_mount(ROOTFS_DEV, 1) && !access("/lower" OURS, X_OK);
-	umount("/lower");
+	/* Ours only: it must mount and carry os-slot. The vendor's rootfs is noted, not checked again; one that
+	 * did not mount is not noted, so a passing loop or mount failure is tried again at the next boot. */
+	mounted = !lower_mount(ROOTFS_DEV, 1);
+	ours = mounted && !access("/lower" OURS, X_OK);
+	if (mounted)
+		umount("/lower");
 	mkdir("/userdata/system", 0755);
 	mkdir(OS_DIR, 0755);
 	if (!ours) {
+		if (!mounted) {
+			close(in);
+			return;
+		}
 		fd = open(FROM_ROOTFS, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 		if (fd >= 0) {
 			if (write(fd, id, strlen(id)) < 0 || fsync(fd)) { /* checked again next boot, harmless */ }

@@ -15,6 +15,8 @@
 import io
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -113,6 +115,39 @@ def _run(cmd: list[str]) -> bytes:
     return subprocess.run(cmd, check=False, capture_output=True, timeout=60).stdout
 
 
+def take_update() -> str:
+    """The service wrote the image in its own directory. Root takes the file it opened, never a name the
+    service could swap for a link between a check and a use: opened without following links, made root's
+    through the descriptor, and linked by that descriptor into the slots' directory, which is root's."""
+    try:
+        fd = os.open(UPDATE_IMAGE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise Refused("There is no image ready to install") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refused("There is no image ready to install")
+        os.fchown(fd, 0, 0)
+        os.fchmod(fd, 0o644)
+        staged = os.path.join(OS_DIR, "incoming.squashfs")
+        os.makedirs(OS_DIR, exist_ok=True)
+        try:
+            os.unlink(staged)
+        except FileNotFoundError:
+            pass
+        try:
+            os.link(f"/proc/self/fd/{fd}", staged)
+        except OSError:  # Another file system, or no /proc: a copy of the opened file, read through fd
+            with os.fdopen(os.dup(fd), "rb") as src, open(staged, "xb") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
+    finally:
+        os.close(fd)
+    try:
+        os.unlink(UPDATE_IMAGE)
+    except OSError:
+        pass
+    return staged
+
+
 def logs() -> bytes:
     stamp = time.strftime("%Y%m%d-%H%M")
     top = f"logs-{stamp}"
@@ -161,13 +196,13 @@ def main() -> None:
         elif args == ["factory-reset"]:
             os.execv(RESET, [RESET])
         elif args == ["install-update"]:
-            if not os.path.isfile(UPDATE_IMAGE) or os.path.islink(UPDATE_IMAGE):
-                raise Refused("There is no image ready to install")
-            # The service wrote it; from here on it is root's, out of the service's reach.
-            os.chown(UPDATE_IMAGE, 0, 0)
-            os.chmod(UPDATE_IMAGE, 0o644)
-            proc = subprocess.run([OS_SLOT, "install", UPDATE_IMAGE], capture_output=True, text=True)
+            staged = take_update()
+            proc = subprocess.run([OS_SLOT, "install", staged], capture_output=True, text=True)
             if proc.returncode != 0:
+                try:
+                    os.unlink(staged)
+                except OSError:
+                    pass
                 raise Refused(proc.stderr.strip() or "Could not install the image")
         elif args == ["logs"]:
             sys.stdout.buffer.write(logs())
