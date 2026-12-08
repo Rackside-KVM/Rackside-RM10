@@ -62,7 +62,9 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
 ## Boot
 
 Since 2026-12-08, on the development Comet, the `boot` partition is ours and the GL.iNet system no longer
-starts (its `rootfs` partition is still there, unused; its U-Boot and web recovery did not change).
+starts. Its U-Boot never changed. Its `rootfs` partition now carries the image of the last install, and
+its `recovery` partition is GL.iNet's original again (restored on 2026-12-08), so the U-Boot web recovery
+works as on a stock device.
 
 - **`boot.img`** (`boot` partition): kernel, device tree, a `resource` with the device tree and the U-Boot
   screens (`uboot_*.bmp`, `resetting.bmp`, `upgrading.bmp`, taken from the OEM layer; the GL.iNet logos are
@@ -70,6 +72,15 @@ starts (its `rootfs` partition is still there, unused; its U-Boot and web recove
 - **Two copies of the system** in `/userdata/system/os`: `a.squashfs` and `b.squashfs`. The initramfs
   `/init` (`os/package/initramfs-init`, built with `SLOTS`) reads `os/state`, mounts the chosen image by
   loop with a writable layer in memory, and hands over to systemd.
+- **Install** (from the vendor firmware, or over a device that does not start): the install file
+  (`scripts/install-image.sh`) goes through the vendor's U-Boot web recovery, which stores it in
+  `/userdata/update.img`, writes the recovery command in `misc` (offset 16 KiB) and starts the vendor's
+  `recovery` partition; its `updateEngine` writes our `boot.img` to `boot` and our system image to
+  `rootfs`. On the next start, the initramfs finds one of our images there (it mounts and has `os-slot`)
+  that it has not copied yet (`os/from-rootfs`: its mkfs time and size), copies it to the slot that is not
+  active, makes it active and deletes `/userdata/update.img`. The vendor's rootfs is noted and left alone.
+  Tested on the device on 2026-12-08 by writing U-Boot's `misc` message from Linux: the vendor's recovery
+  wrote both partitions and the first start installed and booted the image, byte for byte.
 - **Update**: `os-slot install <image>` puts the new image on the copy that is not running and marks it as
   trial. On the next reboot it starts once; when kvmd, nginx and extras are up, `os-commit.service`
   confirms it. Any reboot before that (by hand, by `os-trial-guard` after 10 minutes without
@@ -90,7 +101,10 @@ until reboot. This happened once with the `rootfs.squashfs` of the development p
 
 ## Development boot (recovery)
 
-The previous path remains in the `recovery` partition, as a safety net:
+Until 2026-12-08 this path lived in the `recovery` partition, as a safety net. It left on that day,
+because the vendor's U-Boot web recovery needs the vendor's `recovery` there (it hands the uploaded file
+to it): with ours in its place, the device could not be brought back through U-Boot. `boot-dev.img` is
+still built and kept in `/userdata/system`. The path was:
 
 1. `boot-dev.img` (kernel, device tree, a `resource` with only the device tree and the initramfs without
    slots).

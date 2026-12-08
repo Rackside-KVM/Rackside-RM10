@@ -26,3 +26,9 @@ network cable, set up Wi-Fi again on the front screen (or **By phone**).
 Rackside OS never touches the bootloader or the vendor's U-Boot recovery mode, so the official firmware
 can always be flashed back: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
 (GL.iNet documentation).
+
+## A device that does not start at all
+
+The same recovery mode takes the Rackside OS install file: follow [Install](install.md). It rewrites the
+system and keeps the settings and both copies on the data partition; the installed version becomes the
+one that starts.

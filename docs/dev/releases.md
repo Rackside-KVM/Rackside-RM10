@@ -31,6 +31,14 @@
   podman run --rm -v rs-br:/b:z -v "$PWD/out:/o" debian:trixie-slim cp -a /b/out/legal-info /b/out/images/rootfs.squashfs /o/
   scripts/release-image.sh out/rootfs.squashfs out/legal-info
   ```
+- **Install file**: `scripts/install-image.sh <boot.img> <rootfs.squashfs> <vendor-firmware.img>`
+  builds `<file>-X.Y.Z-install.img`, the file owners flash through the vendor's U-Boot web recovery
+  ([docs/user/install.md](../user/install.md)); it goes in the release with the image. It is a Rockchip
+  update image with only `boot` and `rootfs` in it: the vendor's recovery writes each part to the device
+  partition of the same name and skips the ones the package does not carry, so U-Boot and recovery are
+  never written. U-Boot checks only the format and the model (`rm10`), not a signature; the vendor's web
+  update page does check GL.iNet's signature, so it cannot install it. On the first start the initramfs
+  copies the image from the `rootfs` partition into a slot ([system.md](system.md)).
 - **Signature**: the release carries the image, `manifest.json` (name, version, build, file, size,
   SHA-256) and `manifest.json.sig`, an ML-DSA-65 signature of the manifest (post-quantum, FIPS 204;
   OpenSSL 3.5 or newer). `scripts/release-image.sh <rootfs.squashfs> <legal-info>` generates them from the image
