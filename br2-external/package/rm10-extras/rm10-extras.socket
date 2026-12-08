@@ -7,6 +7,7 @@ ListenStream=/run/rm10-extras/extras.sock
 SocketUser=rm10-extras
 SocketGroup=kvmd-nginx
 SocketMode=0660
+FileDescriptorName=web
 
 [Install]
 WantedBy=sockets.target

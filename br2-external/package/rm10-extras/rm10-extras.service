@@ -1,9 +1,10 @@
 [Unit]
 Description=Extras pages API (network)
-Requires=rm10-extras.socket
-After=rm10-extras.socket network-state.service
+Requires=rm10-extras.socket rm10-extras-screen.socket
+After=rm10-extras.socket rm10-extras-screen.socket network-state.service
 
 [Service]
+Sockets=rm10-extras.socket rm10-extras-screen.socket
 User=rm10-extras
 Group=rm10-extras
 Environment=PYTHONPATH=/usr/lib/rm10-extras PYTHONDONTWRITEBYTECODE=1

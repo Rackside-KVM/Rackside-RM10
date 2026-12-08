@@ -1,4 +1,8 @@
-"""Serves the extras' API on a UNIX socket; kvmd's nginx proxies to it behind the web login."""
+"""Serves the extras' API on UNIX sockets.
+
+The web socket carries the whole API; kvmd's nginx proxies to it behind the web login. The screen socket
+carries only the network routes, for the front screen app's user: it sets up Wi-Fi, nothing else.
+"""
 
 import asyncio
 import logging
@@ -12,6 +16,7 @@ from .errors import BadRequest, HelperError
 from .wpa import WpaError
 
 SOCKET = "/run/rm10-extras/extras.sock"
+SCREEN_SOCKET = "/run/rm10-extras/screen.sock"
 
 
 @web.middleware
@@ -38,23 +43,42 @@ def _error(status: int, text: str) -> web.Response:
     return web.json_response({"error": text}, status=status)
 
 
-async def _serve() -> None:
-    app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
-    network.setup(app)
-    ports.setup(app)
+def _systemd_sockets() -> dict[str, socket.socket]:
+    """Sockets systemd passed, by FileDescriptorName (fds from 3)."""
+    count = int(os.environ.get("LISTEN_FDS", "0"))
+    names = os.environ.get("LISTEN_FDNAMES", "").split(":")
+    return {
+        (names[i] if i < len(names) else str(i)): socket.socket(fileno=3 + i)
+        for i in range(count)
+    }
+
+
+async def _site(app: web.Application, sock: (socket.socket | None), path: str) -> None:
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
-    if os.environ.get("LISTEN_FDS") == "1":
-        # rm10-extras.socket made the socket, readable by nginx's user only (kvmd-nginx group).
-        sock = socket.socket(fileno=3)
+    if sock is not None:
         await web.SockSite(runner, sock).start()
     else:  # Started by hand, for a test
         try:
-            os.unlink(SOCKET)
+            os.unlink(path)
         except FileNotFoundError:
             pass
-        await web.UnixSite(runner, SOCKET).start()
-    logging.info("Listening on %s", SOCKET)
+        await web.UnixSite(runner, path).start()
+    logging.info("Listening on %s", path)
+
+
+async def _serve() -> None:
+    web_app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
+    net = network.setup(web_app)
+    ports.setup(web_app)
+    screen_app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
+    network.setup(screen_app, net)
+
+    sockets = _systemd_sockets()
+    # rm10-extras.socket: nginx's user only (kvmd-nginx group); rm10-extras-screen.socket: the screen's.
+    await _site(web_app, sockets.get("web"), SOCKET)
+    if sockets or os.environ.get("RM10_EXTRAS_SCREEN") == "1":
+        await _site(screen_app, sockets.get("screen"), SCREEN_SOCKET)
     await asyncio.Event().wait()
 
 

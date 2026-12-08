@@ -17,6 +17,7 @@ enable kvmd-nginx.service
 enable kvmd-media.service
 enable kvmd-janus.service
 enable rm10-extras.socket
+enable rm10-extras-screen.socket
 enable rm10-extras.service
 enable rm10-screen.service
 # kvmd-nginx runs nginx with kvmd's config; the plain nginx service stays off.

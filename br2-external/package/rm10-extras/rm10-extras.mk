@@ -33,7 +33,8 @@ endef
 
 define RM10_EXTRAS_INSTALL_INIT_SYSTEMD
 	$(INSTALL) -D -m 0644 -t $(TARGET_DIR)/usr/lib/systemd/system \
-		$(RM10_EXTRAS_PKGDIR)/rm10-extras.socket $(RM10_EXTRAS_PKGDIR)/rm10-extras.service
+		$(RM10_EXTRAS_PKGDIR)/rm10-extras.socket $(RM10_EXTRAS_PKGDIR)/rm10-extras-screen.socket \
+		$(RM10_EXTRAS_PKGDIR)/rm10-extras.service
 endef
 
 $(eval $(generic-package))

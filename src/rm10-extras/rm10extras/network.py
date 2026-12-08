@@ -238,8 +238,9 @@ async def _addresses() -> dict[str, list[dict]]:
 
 # ===== HTTP
 
-def setup(app: web.Application) -> None:
-    net = Network(Wpa())
+def setup(app: web.Application, net: (Network | None) = None) -> Network:
+    """Adds the network routes to app. Pass the same net to serve them on more than one socket."""
+    net = net or Network(Wpa())
     routes = web.RouteTableDef()
     base = "/api/extras/network"
 
@@ -299,6 +300,7 @@ def setup(app: web.Application) -> None:
         return web.json_response({})
 
     app.add_routes(routes)
+    return net
 
 
 async def body_of(request: web.Request) -> dict:

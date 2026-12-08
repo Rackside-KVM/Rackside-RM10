@@ -1,0 +1,14 @@
+[Unit]
+Description=Extras API socket for the front screen (network only)
+
+[Socket]
+ListenStream=/run/rm10-extras/screen.sock
+# Only the screen app's user reaches it, and it carries only the network routes.
+SocketUser=rm10-extras
+SocketGroup=rm10-screen
+SocketMode=0660
+FileDescriptorName=screen
+Service=rm10-extras.service
+
+[Install]
+WantedBy=sockets.target
