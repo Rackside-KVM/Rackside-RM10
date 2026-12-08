@@ -50,8 +50,8 @@ button.
 
 `phone.py`. The front screen starts the device's own Wi-Fi (`net-apply ap start`, which writes a new
 password and starts `rm10-ap.service`) and shows it as a QR code. On that Wi-Fi nginx serves only the page
-(`web/phone`) and `/api/extras/phone/` on 10.42.0.1:80, without the web login; the logged-in server does not
-route those paths. The page scans, joins (the network page's own join job) and follows the job. Every page
+(`web/phone`) and `/api/extras/phone/` on 10.42.0.1:80, without the web login, and only to clients in 10.42.0.0/24 (`allow`/`deny` in the nginx
+server block; Linux accepts 10.42.0.1 on eth0 too); the logged-in server does not route those paths. The page scans, joins (the network page's own join job) and follows the job. Every page
 route answers 409 while the own Wi-Fi is off. It closes after 10 minutes, on the screen's X, or 30 s after
 a join from the page succeeds.
 
