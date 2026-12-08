@@ -1,5 +1,9 @@
 // Privacy and ports page.
 
+import {init, t} from "../share/js/i18n.js";
+import TEXT from "./text.js";
+init(TEXT);
+
 const API = "../api/extras/privacy";
 const $ = (id) => document.getElementById(id);
 let busy = false;
@@ -13,7 +17,7 @@ async function call(method, path, body) {
 	const resp = await fetch(`${API}/${path}`, opts);
 	if (resp.status === 401) {
 		location.href = "../login";
-		throw new Error("Not logged in");
+		throw new Error(t("not-logged"));
 	}
 	let data = {};
 	try {
@@ -22,7 +26,7 @@ async function call(method, path, body) {
 		// nginx error pages are not JSON
 	}
 	if (!resp.ok) {
-		throw new Error(data.error || `The device answered ${resp.status}`);
+		throw new Error(data.error || t("answered", resp.status));
 	}
 	return data;
 }
@@ -38,9 +42,9 @@ function render(state) {
 		input.checked = (Number(input.value) === hdmi.mode);
 		input.closest("label").classList.toggle("on", input.checked);
 	}
-	let now = hdmi.open ? "Now: the local monitor shows the screen." : "Now: the local monitor is dark.";
+	let now = hdmi.open ? t("now-open") : t("now-dark");
 	if (hdmi.mode === 3) {
-		now += hdmi.watched ? " Someone is watching." : " Nobody is watching.";
+		now += hdmi.watched ? t("watched") : t("not-watched");
 	}
 	$("hdmi-now").textContent = now;
 
@@ -48,24 +52,24 @@ function render(state) {
 	const sw = $("serial");
 	sw.setAttribute("aria-checked", String(serial.on));
 	sw.disabled = serial.forced || (!serial.on && !serial.root_password);
-	$("serial-title").textContent = serial.on ? "On" : "Off";
+	$("serial-title").textContent = serial.on ? t("on") : t("off");
 	if (serial.forced) {
-		$("serial-detail").textContent = "Always on in the development image";
+		$("serial-detail").textContent = t("forced");
 	} else if (!serial.on && !serial.root_password) {
-		$("serial-detail").textContent = "Set a root password first: log in over SSH and run passwd";
+		$("serial-detail").textContent = t("need-root");
 	} else if (serial.on) {
-		$("serial-detail").textContent = "Shows on the controlled computer as /dev/ttyACM0 (Linux) or /dev/cu.usbmodem\u2026 (macOS)";
+		$("serial-detail").textContent = t("serial-as");
 	} else {
-		$("serial-detail").textContent = "No serial port on the USB cable";
+		$("serial-detail").textContent = t("serial-none");
 	}
 }
 
 // The front screen's PIN: read when the page opens and after a removal (each read is a root helper call).
 function renderPin(pin) {
-	$("pin-title").textContent = pin.on ? "PIN set" : "No PIN";
+	$("pin-title").textContent = pin.on ? t("pin-set") : t("pin-none");
 	$("pin-detail").textContent = pin.on
-		? "The screen asks for it when it wakes. Removing it unlocks the screen."
-		: "Anyone at the rack can use the screen.";
+		? t("pin-set-text")
+		: t("pin-none-text");
 	$("pin-remove").hidden = !pin.on;
 }
 
@@ -80,7 +84,7 @@ async function tick() {
 			showError(null);
 		}
 	} catch (ex) {
-		showError(`${ex.message}. Still trying…`);
+		showError(t("retrying", ex.message));
 	}
 	setTimeout(tick, 3000);
 }
@@ -107,8 +111,8 @@ document.addEventListener("DOMContentLoaded", () => {
 		const on = (sw.getAttribute("aria-checked") !== "true");
 		busy = true;
 		sw.disabled = true;
-		$("serial-title").textContent = on ? "Turning on\u2026" : "Turning off\u2026";
-		$("serial-detail").textContent = "The USB devices reconnect on the controlled computer";
+		$("serial-title").textContent = on ? t("turning-on") : t("turning-off");
+		$("serial-detail").textContent = t("reconnect");
 		try {
 			showError(null);
 			await call("POST", "serial", {on: on});

@@ -1,5 +1,9 @@
 // The page on the phone during the setup by phone (phone.py): pick a network, type its password, and follow
 // the join. As the canvas board PhoneSetup draws it.
+import {init, t} from "../share/js/i18n.js";
+import TEXT from "./text.js";
+init(TEXT);
+
 const API = "/api/extras/phone/";
 const $ = (id) => document.getElementById(id);
 const AMBER = "#d5a442", GREEN = "#5bd68a", RED = "#ff8a7d";
@@ -15,7 +19,7 @@ async function call(method, path, body) {
 	const response = await fetch(API + path, init);
 	const data = await response.json().catch(() => ({}));
 	if (!response.ok) {
-		const ex = new Error(data.error || `Error ${response.status}`);
+		const ex = new Error(data.error || t("error", response.status));
 		ex.status = response.status;
 		throw ex;
 	}
@@ -42,14 +46,14 @@ function svg(attrs, children) {
 }
 
 function lockIcon() {
-	return svg({width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "#9a9fa6", "stroke-width": "2.2", "stroke-linecap": "round", "aria-label": "Password", role: "img"},
+	return svg({width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "#9a9fa6", "stroke-width": "2.2", "stroke-linecap": "round", "aria-label": t("password"), role: "img"},
 		[["rect", {x: 5, y: 11, width: 14, height: 10, rx: 2}], ["path", {d: "M8 11V7a4 4 0 0 1 8 0v4"}]]);
 }
 
 function barsIcon(signal) {
 	const n = signal >= 67 ? 3 : (signal >= 34 ? 2 : 1);
 	const fill = (i) => (i < n ? "#c3c3c3" : "#5a5e65");
-	return svg({width: 14, height: 14, viewBox: "0 0 14 14", "aria-label": `Signal ${n} of 3`, role: "img"},
+	return svg({width: 14, height: 14, viewBox: "0 0 14 14", "aria-label": t("signal", n), role: "img"},
 		[["rect", {x: 0, y: 9, width: 3, height: 5, rx: 1, fill: fill(0)}],
 		 ["rect", {x: 5, y: 5, width: 3, height: 9, rx: 1, fill: fill(1)}],
 		 ["rect", {x: 10, y: 0, width: 3, height: 14, rx: 1, fill: fill(2)}]]);
@@ -69,8 +73,8 @@ function head(title, intro) {
 
 function closed() {
 	show("status");
-	head("Wi-Fi closed", "");
-	status(RED, "This Wi-Fi is off", "Start the setup by phone again on the device's front screen.");
+	head(t("closed"), "");
+	status(RED, t("closed-head"), t("closed-text"));
 }
 
 function status(color, title, text) {
@@ -85,7 +89,7 @@ async function scan() {
 	const list = $("list");
 	$("rescan").disabled = true;
 	list.setAttribute("aria-busy", "true");
-	list.replaceChildren(el("div", "ph-row ph-quiet", "Looking for networks…"));
+	list.replaceChildren(el("div", "ph-row ph-quiet", t("looking")));
 	try {
 		const nets = (await call("POST", "scan", {})).networks.filter((n) => n.ssid && n.security !== "unsupported");
 		nets.sort((a, b) => (b.saved - a.saved) || (b.signal - a.signal));
@@ -94,7 +98,7 @@ async function scan() {
 			const row = el("button", "ph-row");
 			row.type = "button";
 			row.appendChild(el("span", "ph-ssid", n.ssid));
-			if (n.saved) row.appendChild(el("span", "ph-tag", "SAVED"));
+			if (n.saved) row.appendChild(el("span", "ph-tag", t("saved")));
 			if (n.security !== "open") row.appendChild(lockIcon());
 			row.appendChild(barsIcon(n.signal));
 			row.addEventListener("click", () => pick({ssid: n.ssid, security: n.security, other: false}));
@@ -102,7 +106,7 @@ async function scan() {
 		}
 		const other = el("button", "ph-row ph-quiet");
 		other.type = "button";
-		other.appendChild(el("span", "ph-ssid", "Other network…"));
+		other.appendChild(el("span", "ph-ssid", t("other-net")));
 		other.addEventListener("click", () => pick({ssid: "", security: "psk", other: true}));
 		list.appendChild(other);
 	} catch (ex) {
@@ -121,8 +125,8 @@ function pick(net) {
 		return;
 	}
 	show("form");
-	head(net.other ? "Other network" : "Pick your Wi-Fi",
-		net.other ? "For a network that does not show its name." : "Type the network's password.");
+	head(net.other ? t("other") : t("title"),
+		net.other ? t("other-intro") : t("pass-intro"));
 	$("ssid-row").hidden = !net.other;
 	$("chosen").hidden = net.other;
 	$("chosen").textContent = net.ssid;
@@ -145,8 +149,8 @@ function check() {
 async function join(password) {
 	const ssid = picked.other ? $("ssid").value : picked.ssid;
 	show("status");
-	head("Joining…", "");
-	status(AMBER, `Joining ${ssid}`, "This takes up to 30 seconds. Keep this page open.");
+	head(t("joining"), "");
+	status(AMBER, t("joining-ssid", ssid), t("joining-text"));
 	try {
 		await call("POST", "join", {ssid: ssid, password: password, hidden: picked.other});
 	} catch (ex) {
@@ -168,8 +172,8 @@ async function follow(ssid) {
 		}
 		if (job.state === "done") {
 			if (!job.address) continue;  // Joined, the address comes a moment later
-			head("Done", "");
-			status(GREEN, `On ${ssid}`, "This Wi-Fi closes in 30 seconds. Join your network again with this phone and open:");
+			head(t("done"), "");
+			status(GREEN, t("on-ssid", ssid), t("done-text"));
 			$("address").textContent = `https://${job.address}`;
 			$("address").hidden = false;
 			return;
@@ -179,11 +183,12 @@ async function follow(ssid) {
 }
 
 function failed(ssid, error) {
-	head("Could not join", "");
+	head(t("failed"), "");
+	// The device's own words for the error; only the wrong password has a text of this page.
 	if (error === "Wrong password") {
-		status(RED, "Wrong password", `${ssid} refused the password. Nothing changed on the device.`);
+		status(RED, t("wrong-pass"), t("wrong-pass-text", ssid));
 	} else {
-		status(RED, "Could not join", error || `${ssid} did not answer.`);
+		status(RED, t("failed"), error || t("no-answer", ssid));
 	}
 	$("retry").hidden = false;
 }
@@ -193,7 +198,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	$("ssid").addEventListener("input", check);
 	$("pass").addEventListener("input", check);
 	$("show").addEventListener("change", () => { $("pass").type = $("show").checked ? "text" : "password"; });
-	$("back").addEventListener("click", () => { show("list"); head("Pick your Wi-Fi", "The device joins the network you pick here. Its front screen shows how it went too."); });
+	$("back").addEventListener("click", () => { show("list"); head(t("title"), t("intro")); });
 	$("retry").addEventListener("click", () => pick(picked));
 	$("form").addEventListener("submit", (ev) => { ev.preventDefault(); if (!$("join").disabled) join($("pass").value); });
 	call("GET", "info").then((info) => { $("name").textContent = info.ssid; scan(); }).catch((ex) => (ex.status === 409 ? closed() : scan()));

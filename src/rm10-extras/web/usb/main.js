@@ -1,5 +1,9 @@
 // Identity page: the USB device and the screen (EDID) the controlled computer sees.
 
+import {init, t} from "../share/js/i18n.js";
+import TEXT from "./text.js";
+init(TEXT);
+
 const API = "../api/extras/privacy";
 const $ = (id) => document.getElementById(id);
 
@@ -12,7 +16,7 @@ async function call(method, path, body) {
 	const resp = await fetch(`${API}/${path}`, opts);
 	if (resp.status === 401) {
 		location.href = "../login";
-		throw new Error("Not logged in");
+		throw new Error(t("not-logged"));
 	}
 	let data = {};
 	try {
@@ -21,7 +25,7 @@ async function call(method, path, body) {
 		// nginx error pages are not JSON
 	}
 	if (!resp.ok) {
-		throw new Error(data.error || `The device answered ${resp.status}`);
+		throw new Error(data.error || t("answered", resp.status));
 	}
 	return data;
 }
@@ -50,7 +54,7 @@ function section(part, keys, form, note, resetButton, busyText) {
 			await call("POST", part, body);
 			saved = (await call("GET", "state"))[part];
 			fill();
-			note.textContent = "Applied.";
+			note.textContent = t("applied");
 		} catch (ex) {
 			note.hidden = true;
 			showError(ex.message);
@@ -86,9 +90,9 @@ function section(part, keys, form, note, resetButton, busyText) {
 document.addEventListener("DOMContentLoaded", async () => {
 	const usb = section("usb", ["manufacturer", "product", "vendor_id", "product_id", "serial",
 		"cdrom_vendor", "cdrom_product", "flash_vendor", "flash_product"],
-		$("usb-form"), $("note"), $("reset"), "Applying: the USB devices reconnect on the controlled computer\u2026");
+		$("usb-form"), $("note"), $("reset"), t("applying-usb"));
 	const edid = section("edid", ["name", "vendor", "product", "serial"],
-		$("edid-form"), $("edid-note"), $("edid-reset"), "Applying: the controlled computer rereads its screen\u2026");
+		$("edid-form"), $("edid-note"), $("edid-reset"), t("applying-edid"));
 	try {
 		const state = await call("GET", "state");
 		usb(state);

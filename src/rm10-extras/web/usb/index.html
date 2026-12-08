@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Identity</title>
+	<title data-i18n="title">Identity</title>
 	<link rel="icon" type="image/png" sizes="32x32" href="../share/favicon-32x32.png">
 	<link rel="stylesheet" href="../share/css/vars.css">
 	<link rel="stylesheet" href="../share/css/main.css">
@@ -16,62 +16,62 @@
 <body>
 	<div class="start-box">
 		<div class="start net">
-			<a class="net-index" href="../">&nbsp;&nbsp;&larr;&nbsp;&nbsp; [ Index ]</a>
+			<a class="net-index" href="../">&nbsp;&nbsp;&larr;&nbsp;&nbsp; [ <span data-i18n="index">Index</span> ]</a>
 			<hr>
-			<h1>Identity</h1>
-			<p class="net-text" style="margin-top: 8px">What the controlled computer sees of this device: a USB keyboard, mouse and drive, and a screen on its HDMI port. Some computers and programs treat a device called &ldquo;PiKVM&rdquo; or a &ldquo;Lontium&rdquo; screen differently; here you can give them other names.</p>
+			<h1 data-i18n="title">Identity</h1>
+			<p class="net-text" style="margin-top: 8px" data-i18n="intro">What the controlled computer sees of this device: a USB keyboard, mouse and drive, and a screen on its HDMI port. Some computers and programs treat a device called &ldquo;PiKVM&rdquo; or a &ldquo;Lontium&rdquo; screen differently; here you can give them other names.</p>
 			<div class="net-error" id="error" role="alert" hidden></div>
 			<form id="usb-form">
-				<h2>USB device</h2>
+				<h2 data-i18n="usb-h">USB device</h2>
 				<div class="net-grid">
-					<label>Manufacturer<input type="text" name="manufacturer" maxlength="64" autocomplete="off"></label>
-					<label>Product<input type="text" name="product" maxlength="64" autocomplete="off"></label>
-					<label>Vendor ID (hex)<input type="text" name="vendor_id" maxlength="4" autocomplete="off" spellcheck="false"></label>
-					<label>Product ID (hex)<input type="text" name="product_id" maxlength="4" autocomplete="off" spellcheck="false"></label>
-					<label>Serial number<input type="text" name="serial" maxlength="32" autocomplete="off" spellcheck="false"></label>
+					<label data-i18n="manufacturer">Manufacturer<input type="text" name="manufacturer" maxlength="64" autocomplete="off"></label>
+					<label data-i18n="product">Product<input type="text" name="product" maxlength="64" autocomplete="off"></label>
+					<label data-i18n="vendor-id">Vendor ID (hex)<input type="text" name="vendor_id" maxlength="4" autocomplete="off" spellcheck="false"></label>
+					<label data-i18n="product-id">Product ID (hex)<input type="text" name="product_id" maxlength="4" autocomplete="off" spellcheck="false"></label>
+					<label data-i18n="serial">Serial number<input type="text" name="serial" maxlength="32" autocomplete="off" spellcheck="false"></label>
 				</div>
-				<h2>Virtual drive names</h2>
+				<h2 data-i18n="drives-h">Virtual drive names</h2>
 				<div class="net-grid">
-					<label>CD-ROM vendor (up to 8)<input type="text" name="cdrom_vendor" maxlength="8" placeholder="Same as manufacturer" autocomplete="off"></label>
-					<label>CD-ROM product (up to 16)<input type="text" name="cdrom_product" maxlength="16" autocomplete="off"></label>
-					<label>Flash drive vendor (up to 8)<input type="text" name="flash_vendor" maxlength="8" placeholder="Same as manufacturer" autocomplete="off"></label>
-					<label>Flash drive product (up to 16)<input type="text" name="flash_product" maxlength="16" autocomplete="off"></label>
+					<label data-i18n="cd-vendor">CD-ROM vendor (up to 8)<input type="text" name="cdrom_vendor" maxlength="8" placeholder="Same as manufacturer" data-i18n-attr="placeholder:same" autocomplete="off"></label>
+					<label data-i18n="cd-product">CD-ROM product (up to 16)<input type="text" name="cdrom_product" maxlength="16" autocomplete="off"></label>
+					<label data-i18n="flash-vendor">Flash drive vendor (up to 8)<input type="text" name="flash_vendor" maxlength="8" placeholder="Same as manufacturer" data-i18n-attr="placeholder:same" autocomplete="off"></label>
+					<label data-i18n="flash-product">Flash drive product (up to 16)<input type="text" name="flash_product" maxlength="16" autocomplete="off"></label>
 				</div>
 				<div class="net-warn">
 					<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
-					<span>Applying reconnects the keyboard, mouse and virtual drive on the controlled computer. A Vendor ID you do not own can clash with drivers for that vendor's products.</span>
+					<span data-i18n="usb-warn">Applying reconnects the keyboard, mouse and virtual drive on the controlled computer. A Vendor ID you do not own can clash with drivers for that vendor's products.</span>
 				</div>
 				<div class="net-job" id="note" role="status" hidden></div>
 				<hr>
 				<div class="us-actions">
-					<button type="button" id="reset">Back to the defaults</button>
+					<button type="button" id="reset" data-i18n="defaults">Back to the defaults</button>
 					<div>
-						<button type="button" id="revert">Revert</button>
-						<button type="submit" class="primary" id="apply">Apply</button>
+						<button type="button" id="revert" data-i18n="revert">Revert</button>
+						<button type="submit" class="primary" id="apply" data-i18n="apply">Apply</button>
 					</div>
 				</div>
 			</form>
 			<hr>
 			<form id="edid-form">
-				<h2>Screen (EDID)</h2>
-				<p class="net-text">The display the controlled computer finds on its HDMI port. Only the names and numbers change; the resolutions stay the ones this device can capture.</p>
+				<h2 data-i18n="edid-h">Screen (EDID)</h2>
+				<p class="net-text" data-i18n="edid-text">The display the controlled computer finds on its HDMI port. Only the names and numbers change; the resolutions stay the ones this device can capture.</p>
 				<div class="net-grid">
-					<label>Monitor name (up to 13)<input type="text" name="name" maxlength="13" autocomplete="off"></label>
-					<label>Manufacturer code (3 letters)<input type="text" name="vendor" maxlength="3" autocomplete="off" spellcheck="false" style="text-transform: uppercase"></label>
-					<label>Product code (hex)<input type="text" name="product" maxlength="4" autocomplete="off" spellcheck="false"></label>
-					<label>Serial number<input type="text" name="serial" maxlength="10" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+					<label data-i18n="monitor-name">Monitor name (up to 13)<input type="text" name="name" maxlength="13" autocomplete="off"></label>
+					<label data-i18n="monitor-vendor">Manufacturer code (3 letters)<input type="text" name="vendor" maxlength="3" autocomplete="off" spellcheck="false" style="text-transform: uppercase"></label>
+					<label data-i18n="monitor-product">Product code (hex)<input type="text" name="product" maxlength="4" autocomplete="off" spellcheck="false"></label>
+					<label data-i18n="serial">Serial number<input type="text" name="serial" maxlength="10" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
 				</div>
 				<div class="net-warn">
 					<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
-					<span>Applying makes the controlled computer&rsquo;s screen go dark for a moment while it reads the new display.</span>
+					<span data-i18n="edid-warn">Applying makes the controlled computer&rsquo;s screen go dark for a moment while it reads the new display.</span>
 				</div>
 				<div class="net-job" id="edid-note" role="status" hidden></div>
 				<hr>
 				<div class="us-actions">
-					<button type="button" id="edid-reset">Back to chip defaults</button>
+					<button type="button" id="edid-reset" data-i18n="chip-defaults">Back to chip defaults</button>
 					<div>
-						<button type="button" id="edid-revert">Revert</button>
-						<button type="submit" class="primary">Apply</button>
+						<button type="button" id="edid-revert" data-i18n="revert">Revert</button>
+						<button type="submit" class="primary" data-i18n="apply">Apply</button>
 					</div>
 				</div>
 			</form>

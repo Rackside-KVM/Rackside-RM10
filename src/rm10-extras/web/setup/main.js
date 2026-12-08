@@ -1,6 +1,10 @@
 // First password page: no login here. The device shows a code on its front screen; this page sends it
 // back with the new password, once. The API refuses everything when the web already has a password.
 
+import {init, t} from "../share/js/i18n.js";
+import TEXT from "./text.js";
+init(TEXT);
+
 const API = "../api/extras/setup";
 const $ = (id) => document.getElementById(id);
 const MIN = 8;
@@ -25,7 +29,7 @@ async function call(method, path, body) {
 		showDone();
 	}
 	if (!resp.ok) {
-		throw new Error(data.error || `The device answered ${resp.status}`);
+		throw new Error(data.error || t("answered", resp.status));
 	}
 	return data;
 }
@@ -51,11 +55,11 @@ function check() {
 	const pass = $("pass").value;
 	const again = $("again").value;
 	if (pass && pass.length < MIN) {
-		note(`At least ${MIN} characters.`, true);
+		note(t("min", MIN), true);
 	} else if (again && again !== pass) {
-		note("The two passwords differ.", true);
+		note(t("differ"), true);
 	} else if (again && again === pass) {
-		note("Passwords match.", false);
+		note(t("match"), false);
 	} else {
 		note("", false);
 	}
@@ -119,7 +123,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 			});
 			done = true;
 			$("pass").value = $("again").value = "";
-			note("Created. Taking you to the login…", false);
+			note(t("created"), false);
 			setTimeout(() => {
 				location.href = "../login/";
 			}, 1500);

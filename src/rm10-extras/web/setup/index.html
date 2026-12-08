@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Create the admin password</title>
+	<title data-i18n="title">Create the admin password</title>
 	<link rel="icon" type="image/png" sizes="32x32" href="../share/favicon-32x32.png">
 	<link rel="stylesheet" href="../share/css/vars.css">
 	<link rel="stylesheet" href="../share/css/main.css">
@@ -15,31 +15,31 @@
 	<main class="setup">
 		<form class="setup-box" id="form" autocomplete="off" hidden>
 			<div>
-				<h1>Create the admin password</h1>
-				<p>This device has no password yet. To prove you are at it, type the code its front screen shows now.</p>
+				<h1 data-i18n="title">Create the admin password</h1>
+				<p data-i18n="intro">This device has no password yet. To prove you are at it, type the code its front screen shows now.</p>
 			</div>
-			<label class="setup-field">Code on the front screen
+			<label class="setup-field" data-i18n="code">Code on the front screen
 				<input id="code" class="setup-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" required>
 			</label>
-			<label class="setup-field">User
+			<label class="setup-field" data-i18n="user">User
 				<input value="admin" readonly class="setup-readonly" autocomplete="username">
 			</label>
-			<label class="setup-field">Password (at least 8 characters)
+			<label class="setup-field" data-i18n="pass">Password (at least 8 characters)
 				<input id="pass" type="password" autocomplete="new-password" maxlength="128" required>
 			</label>
-			<label class="setup-field">Password again
+			<label class="setup-field" data-i18n="again">Password again
 				<input id="again" type="password" autocomplete="new-password" maxlength="128" required>
 			</label>
 			<div class="setup-note" id="note" aria-live="polite"></div>
 			<label class="setup-check" id="tz-row" hidden>
-				<input type="checkbox" id="tz" checked> Also set the time zone to <b id="tz-name"></b>
+				<input type="checkbox" id="tz" checked> <span data-i18n="tz">Also set the time zone to</span> <b id="tz-name"></b>
 			</label>
-			<button type="submit" id="create" disabled>Create password</button>
+			<button type="submit" id="create" data-i18n="create" disabled>Create password</button>
 		</form>
 		<div class="setup-box" id="done" hidden>
-			<h1>This device has a password</h1>
-			<p>Log in with it. To change it later, use <code>kvmd-htpasswd</code> on the device.</p>
-			<a class="setup-button" href="../login/">Log in</a>
+			<h1 data-i18n="done-title">This device has a password</h1>
+			<p><span data-i18n="done-a">Log in with it. To change it later, use</span> <code>kvmd-htpasswd</code> <span data-i18n="done-b">on the device.</span></p>
+			<a class="setup-button" href="../login/" data-i18n="login">Log in</a>
 		</div>
 	</main>
 </body>
