@@ -90,7 +90,7 @@ def _watched() -> bool:
         return False
 
 
-def _serial_routes(routes: web.RouteTableDef, base: str) -> None:
+def _serial_routes(routes: web.RouteTableDef, base: str, screen: bool = False) -> None:
     @routes.get(f"{base}/serial")
     async def get_serial(_: web.Request) -> web.Response:
         return web.json_response(_serial())
@@ -100,6 +100,9 @@ def _serial_routes(routes: web.RouteTableDef, base: str) -> None:
         on = (await body_of(request)).get("on")
         if not isinstance(on, bool):
             raise BadRequest("on must be true or false")
+        # The screen asks for its PIN first; checked here too, so the screen's socket alone is not enough.
+        if screen and not await _screen_pin():
+            raise BadRequest("Set a PIN on the front screen first")
         await run_helper(HELPER, "serial", ("on" if on else "off"))
         return web.json_response({})
 
@@ -107,7 +110,7 @@ def _serial_routes(routes: web.RouteTableDef, base: str) -> None:
 def setup_serial(app: web.Application) -> None:
     """Only the serial console routes: for the front screen, which lets them change only behind its PIN."""
     routes = web.RouteTableDef()
-    _serial_routes(routes, "/api/extras/privacy")
+    _serial_routes(routes, "/api/extras/privacy", screen=True)
     app.add_routes(routes)
 
 

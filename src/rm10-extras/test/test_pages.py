@@ -67,6 +67,35 @@ class PagesTest(unittest.TestCase):
         get = [f for (m, _, f) in app.routes if m == "GET"][0]
         self.assertEqual(asyncio.run(get(None))["data"], {"on": False, "forced": False, "root_password": False})
 
+    def test_screen_serial_needs_its_pin(self) -> None:
+        # The screen asks for its PIN first; the extras check it too, so the screen's socket alone is not enough.
+        app = _App()
+        ports.setup_serial(app)
+        post = [f for (m, _, f) in app.routes if m == "POST"][0]
+        calls: list = []
+
+        async def body(_):  # type: ignore[no-untyped-def]
+            return {"on": True}
+
+        async def helper(*args: str) -> None:
+            calls.append(args[1:])
+
+        saved = (ports.body_of, ports.run_helper, ports._screen_pin)
+        ports.body_of, ports.run_helper = body, helper  # type: ignore[assignment]
+        try:
+            for (pin, refused) in ((False, True), (True, False)):
+                async def has_pin(pin: bool = pin) -> bool:
+                    return pin
+                ports._screen_pin = has_pin  # type: ignore[assignment]
+                if refused:
+                    with self.assertRaises(BadRequest):
+                        asyncio.run(post(None))
+                else:
+                    asyncio.run(post(None))
+            self.assertEqual(calls, [("serial", "on")])
+        finally:
+            (ports.body_of, ports.run_helper, ports._screen_pin) = saved
+
     def test_network_routes(self) -> None:
         app = _App()
         network.setup(app)

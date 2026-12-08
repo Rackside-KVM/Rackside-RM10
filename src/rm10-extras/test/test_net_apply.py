@@ -39,7 +39,7 @@ class NetApplyTest(unittest.TestCase):
                 net_apply.static_text(*args)
 
     def test_ap(self) -> None:
-        self.assertEqual(net_apply.ap_name("rackside", "94:83:c4:00:3c:5a"), "RACKSIDE-3C5A")
+        self.assertEqual(net_apply.ap_name("rackside", "02:00:00:00:3c:5a"), "RACKSIDE-3C5A")
         for _ in range(50):
             pw = net_apply.ap_password()
             self.assertRegex(pw, r"^[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}$")
