@@ -41,10 +41,10 @@ refused, since it was damaged or altered on the way.
   behind the same login; a change must come from the device's own pages (JSON body, same origin).
 - The setup by phone opens the device's own Wi-Fi only while the front screen shows it, with a new password
   each time, shown on the screen as a QR code. Its page and API need no web login, so nginx answers them
-  only to addresses of that Wi-Fi's own network (10.42.0.0/24), and the kernel's strict reverse path filter
-  drops packets with such a source that arrive on the wired port. The device has no firewall: a host on the
-  wired LAN cannot reach the setup API by routing to 10.42.0.1, but the address check is the only
-  barrier, so keep the window short and do not run it on a network you do not trust.
+  only to addresses of that Wi-Fi's own network (10.42.0.0/24). A host on the wired LAN that routes to
+  10.42.0.1 is refused, and one that fakes a 10.42.0.x source never sees the answers, so it cannot finish a
+  TCP connection. The device has no firewall, so that address check is the barrier: keep the window short
+  and do not run it on a network you do not trust.
 - The serial console over the KVM's USB cable is off by default. It is turned on from the Privacy page
   (behind the web login) or from the front screen, where the switch works only behind a PIN
   ([docs/dev/serial-console.md](docs/dev/serial-console.md)).

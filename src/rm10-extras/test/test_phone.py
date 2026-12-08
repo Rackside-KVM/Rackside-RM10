@@ -78,7 +78,8 @@ class PhoneFlagTest(unittest.TestCase):
                             "usr", "lib", "systemd", "system", "rm10-ap.service")
         with open(path) as file:
             text = file.read()
-        self.assertIn("PartOf=rm10-extras.service", text)
+        self.assertIn("StopPropagatedFrom=rm10-extras.service", text)
+        self.assertNotIn("PartOf=", text)
         self.assertIn("RuntimeMaxSec=660", text)
         self.assertGreater(660, phone.ON_SECONDS + phone.WATCH_EVERY)
 

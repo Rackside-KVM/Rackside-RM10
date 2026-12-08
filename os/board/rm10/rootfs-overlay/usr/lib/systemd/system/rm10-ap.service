@@ -4,8 +4,9 @@
 Description=Own Wi-Fi for the setup by phone
 After=wpa_supplicant@wlan0.service
 Wants=rm10-ap-dns.service
-# Stopped and restarted with the extras, whose timer is the one that closes it.
-PartOf=rm10-extras.service
+# Stopped with the extras, whose timer is the one that closes it. Only the stop: a restart of the extras
+# must not start it again (their startup stops one left over, phone.py close_stale).
+StopPropagatedFrom=rm10-extras.service
 
 [Service]
 # Type=simple (wpa_supplicant stays in the foreground), so the limit applies: closes it for good a bit after
