@@ -56,8 +56,18 @@ version and writes the release notes. The image is built from the tag and attach
 ## Licence of contributions
 
 Our own code is under PolyForm Shield 1.0.0 and the patches keep their upstream licences
-([LICENSE.md](LICENSE.md)). A contribution is accepted under the licence of the files it changes. New
-top-level folders or files with a different licence need an entry in [REUSE.toml](REUSE.toml).
+([LICENSE.md](LICENSE.md)). New top-level folders or files with a different licence need an entry in
+[REUSE.toml](REUSE.toml).
+
+- **Patches to upstream projects** (`patches/`, and the files [REUSE.toml](REUSE.toml) marks with an
+  upstream licence) are accepted under that licence only.
+- **Our own code**: you keep the copyright of what you contribute, and you grant the project's
+  maintainers (the Rackside-KVM organisation on GitHub) a perpetual, worldwide, non-exclusive, free,
+  irrevocable licence to use, change and distribute your contribution and to license it to others under
+  any terms, including the project's licence at the time and any later one. This lets the project change
+  its licence, or offer the code under other terms, without asking every contributor again.
+- Sign off each commit (`git commit -s`, the [Developer Certificate of Origin](https://developercertificate.org/))
+  to confirm that you wrote the change or may contribute it on these terms.
 
 ## Rules the code keeps
 
