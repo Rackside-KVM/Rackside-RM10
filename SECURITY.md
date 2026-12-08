@@ -1,0 +1,45 @@
+# Security
+
+## Release signatures
+
+Each release carries:
+
+| File | Contents |
+| :--- | :--- |
+| `<name>-X.Y.Z.squashfs` | The system image |
+| `manifest.json` | Name, version, build (commit), image file name, size and SHA-256 |
+| `manifest.json.sig` | ML-DSA-65 signature of `manifest.json` (post-quantum, NIST FIPS 204) |
+
+The device verifies the signature with the project's public key, built into every image at
+`/usr/share/rm10/release-key.pub.pem` (from [config/release-key.pub.pem](config/release-key.pub.pem)),
+then checks the image's size and SHA-256 against the manifest. To check a release yourself (OpenSSL 3.5
+or newer):
+
+```sh
+openssl pkeyutl -verify -pubin -inkey config/release-key.pub.pem -rawin \
+    -in manifest.json -sigfile manifest.json.sig
+shasum -a 256 <name>-X.Y.Z.squashfs     # must match "sha256" in manifest.json
+```
+
+The private key is held offline by the maintainer and never enters CI or the repository.
+
+**Signatures are for trust, not lock-in.** An image that is not signed by the project key still installs,
+after a warning and the owner's confirmation. A download from a signed release that does not verify is
+refused, since it was damaged or altered on the way.
+
+## What the device exposes
+
+- The web interface (HTTPS) behind PiKVM's login, with optional two-factor codes. The extras pages are
+  behind the same login; a change must come from the device's own pages (JSON body, same origin).
+- The setup by phone opens the device's own Wi-Fi only while the front screen shows it, with a new password
+  each time, shown on the screen as a QR code.
+- The serial console over the KVM's USB cable is off by default. It is turned on from the Privacy page
+  (behind the web login) or from the front screen, where the switch works only behind a PIN
+  ([docs/dev/serial-console.md](docs/dev/serial-console.md)).
+- Nothing connects to a vendor cloud. The only outgoing connections the OS makes by itself are NTP and,
+  when turned on, the daily release check on GitHub.
+
+## Reporting a vulnerability
+
+Please report privately through GitHub: the repository's **Security** tab, **Report a vulnerability**.
+Do not open a public issue for a vulnerability.

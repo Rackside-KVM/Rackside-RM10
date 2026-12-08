@@ -1,0 +1,64 @@
+# Contributing
+
+## Layout
+
+| Folder | What is in it |
+| :--- | :--- |
+| `os/` | Buildroot external tree: `board/rm10` (overlays, post-build and post-image scripts, boot), `configs/rm10_defconfig`, `package/` (our packages and the PiKVM ones) |
+| `src/rm10-screen/` | Front screen app (C, LVGL 9), with a desktop simulator and unit tests |
+| `src/rm10-extras/` | Extras service (Python, aiohttp), its root helpers and web pages |
+| `src/lt86102d/` | HDMI splitter controller (C) |
+| `patches/` | Changes to upstream projects; each folder is applied by the build ([patches/README.md](patches/README.md)) |
+| `config/` | `brand.env` (the only place with the product name), `base.env` (the vendor image), `oem.txt`, `release-key.pub.pem` |
+| `scripts/` | `extract-oem.sh`, `build-os.sh`, `release-image.sh`, `mirrors.sh`, `rkfw.py` (Rockchip image tool) |
+| `transition/` | Phase 1 image: the vendor firmware without the cloud (`transition/build.sh`) |
+| `research/` | Records of experiments on the device; not part of the build |
+| `docs/user/`, `docs/dev/` | Owner guides and engineering notes |
+
+## Building
+
+Needs `podman` (the OEM step also works with `docker`).
+
+```sh
+scripts/extract-oem.sh <vendor-image.img> oem/    # checks the image's sha256 against config/base.env
+scripts/build-os.sh oem/                          # Buildroot in an arm64 container
+```
+
+Buildroot, the download cache and the output live in the podman volume `rs-br`. The image is
+`/b/out/images/rootfs.squashfs` in that volume, next to `boot.img` and `boot-dev.img`. A first build
+takes one to two hours; later ones rebuild only what changed (`scripts/build-os.sh oem/ <package>-dirclean all`
+forces one package).
+
+The version in the image comes from `git describe`: `X.Y.Z` on a release tag, `X.Y.Z-dev.N` after it,
+and the build is the commit (with `+` when the tree had uncommitted changes).
+
+## Tests
+
+```sh
+(cd src/rm10-extras && python3 -B -m unittest discover -s test)
+(cd src/rm10-screen && make test BUILD=/tmp/screen-build)
+bash scripts/mirrors-test.sh
+```
+
+CI runs the same on every push and pull request. The Buildroot build also runs the extras and
+`lt86102d` tests before packaging. Tests that need the device in hand are listed in
+[docs/dev/device-tests.md](docs/dev/device-tests.md).
+
+The front screen has a simulator that renders each screen to a PNG: see `src/rm10-screen/Makefile`
+(`make sim`).
+
+## Commits and releases
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/), with the scopes `screen`,
+`extras`, `web`, `boot`, `system` and `build`. After CI passes on `main`, semantic-release tags the
+version and writes the release notes. The image is built from the tag and attached with
+`scripts/release-image.sh`, which signs it. Details in [docs/dev/releases.md](docs/dev/releases.md).
+
+## Rules the code keeps
+
+- The product name lives only in `config/brand.env`: packages, files, settings keys and identifiers use
+  neutral names (`rm10-*`), so renaming the project changes one file.
+- No vendor binary goes into the repository; the build takes them from the vendor image each person
+  downloads (`config/oem.txt`).
+- The bootloader and the vendor's recovery mode are never modified.
+- A signature never locks the owner out: unsigned images install after a warning.

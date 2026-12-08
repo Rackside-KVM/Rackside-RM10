@@ -1,0 +1,37 @@
+# Update
+
+The device keeps two copies of the system, A and B. An update always goes to the copy that is not
+running. At the next restart the new version starts once as a trial; it stays only when the KVM, the web
+and the extras service come up. If it does not start (or nothing confirms it within 10 minutes), the
+device goes back to the version before on its own, and tells you so.
+
+## From the web
+
+Open **System** in the web interface (the PiKVM index, then System), section **Updates**.
+
+1. **Check now** asks GitHub for the latest release. With **Check for updates once a day** on, the device
+   does this by itself and the bell in the KVM top bar shows a new version.
+2. **Download and install** downloads the image, checks its signature and installs it in the other copy.
+3. **Restart now** starts the new version. About a minute without video, keyboard and mouse.
+
+While the project's repository is private, the check needs a GitHub token with read access to its
+contents: open **GitHub token** under Updates and save it. It stays on the device, and a factory reset
+erases it.
+
+## From a file
+
+**Install from a file** takes a `.squashfs` system image from your computer. If it is the image of the
+latest release, it shows as **Signed**. Any other image shows a warning; tick **I trust where this file
+came from** and **Install anyway** to install it. It still starts as a trial.
+
+## Signed or not signed
+
+Each release has a `manifest.json` (version, build, size, SHA-256) and `manifest.json.sig`, an ML-DSA-65
+signature (post-quantum) by the project key. The device verifies it with the public key built into the
+system. A download from a signed release that does not match is refused: it was damaged or changed on
+the way. See [SECURITY.md](../../SECURITY.md).
+
+## Going back
+
+The other copy stays on the device. **Go back to this version**, on the version before in System, starts
+it once and keeps it if it starts.

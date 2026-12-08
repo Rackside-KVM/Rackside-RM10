@@ -1,0 +1,28 @@
+# Recovery
+
+From the gentlest to the strongest.
+
+## A version that does not start
+
+Nothing to do: the device goes back to the version before by itself (see [Update](update.md)). The bell
+in the KVM top bar and the System page say it happened, and the boot log is in **System, Logs**.
+
+## Factory reset
+
+Erases the settings and keeps the firmware: the web password and two-factor key, Wi-Fi networks and
+network settings, device name and time zone, the front screen PIN, USB and screen identity, HDMI output
+privacy, the serial console, and the update settings and GitHub token. The HTTPS certificate, the logs
+and both system copies stay.
+
+- **From the web**: System, **Factory reset**.
+- **With the button**: hold the reset button for 10 seconds. The front screen counts down; letting go
+  before the end cancels it.
+
+After the restart the web asks for a new password, with a code shown on the front screen. Without a
+network cable, set up Wi-Fi again on the front screen (or **By phone**).
+
+## Back to the vendor firmware
+
+Rackside OS never touches the bootloader or the vendor's U-Boot recovery mode, so the official firmware
+can always be flashed back: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
+(GL.iNet documentation).

@@ -1,0 +1,34 @@
+name: Bug report
+description: Something on the device or in the build does not work
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: System page, Firmware (or the front screen, Device). For a build problem, the commit.
+      placeholder: 0.2.0, build 8c33a19
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Video, Keyboard and mouse, Virtual media, Front screen, Network and Wi-Fi, Web pages, Updates, Build]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: System, Logs downloads a .tar.gz without passwords or Wi-Fi keys. Attach it if you can.
