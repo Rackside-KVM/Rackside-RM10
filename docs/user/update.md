@@ -9,7 +9,7 @@ device goes back to the version before on its own, and tells you so.
 
 Open **System** in the web interface (the PiKVM index, then System), section **Updates**.
 
-1. **Check now** asks GitHub for the latest release. With **Check for updates once a day** on, the device
+1. **Check now** asks GitHub for the newest release that has a system image. With **Check for updates once a day** on, the device
    does this by itself and the bell in the KVM top bar shows a new version.
 2. **Download and install** downloads the image, checks its signature and installs it in the other copy.
 3. **Restart now** starts the new version. About a minute without video, keyboard and mouse.

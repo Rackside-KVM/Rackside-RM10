@@ -43,7 +43,8 @@ at and takes away what you did not ask for.
 You need the device, a computer with a network port (or a USB network adapter), a network cable and a
 pin for the reset hole. It takes about five minutes:
 
-1. Download the install file from the [latest release](https://github.com/Rackside-KVM/Rackside-RM10/releases/latest).
+1. Download the install file (`…-install.img`) from the newest [release](https://github.com/Rackside-KVM/Rackside-RM10/releases)
+   that has one.
 2. Turn the device off and connect your computer to it with the cable.
 3. Hold the reset pinhole and power the device on. Let go when its screen tells you to.
 4. Set your computer's address to `192.168.1.2`, open `http://192.168.1.1` and upload the file.

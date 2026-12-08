@@ -9,7 +9,7 @@ FIPS 204) of the manifest by the project key (scripts/release-image.sh); the pub
 Web socket only (behind the web login):
   GET  /api/extras/update/state
   POST /api/extras/update/check     {}
-  POST /api/extras/update/download  {}                  the latest release's image
+  POST /api/extras/update/download  {}                  the newest release image
   POST /api/extras/update/upload    the image's bytes (application/octet-stream)
   POST /api/extras/update/install   {"unsigned": bool}  true is needed for an image that is not verified
   POST /api/extras/update/discard   {}
@@ -66,6 +66,18 @@ def repo_of(home_url: str) -> str:
     """"https://github.com/Owner/Repo" -> "Owner/Repo"; "" when it is not a GitHub repository."""
     m = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?", home_url.strip())
     return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def pick_release(releases: list) -> (dict | None):
+    """The newest published release that carries a system image. A release with notes only (made for each
+    change, before an image is attached by hand) is skipped, so the device never offers what it cannot get."""
+    if not isinstance(releases, list):
+        raise ValueError("GitHub's release list is not a list")
+    ready = [r for r in releases
+             if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease")
+             and parse_version(str(r.get("tag_name", ""))) != (0, 0, 0, 0)
+             and any(str(a.get("name", "")).endswith(".squashfs") for a in r.get("assets") or [])]
+    return max(ready, key=lambda r: parse_version(str(r["tag_name"]).lstrip("v")), default=None)
 
 
 def os_release(path: str = OS_RELEASE) -> dict:
@@ -225,12 +237,17 @@ class Updates:
         else:
             try:
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
-                    async with http.get(f"{API}/repos/{repo}/releases/latest", headers=self._headers()) as resp:
+                    async with http.get(f"{API}/repos/{repo}/releases?per_page=30",
+                                        headers=self._headers()) as resp:
                         if resp.status == 404:
                             raise RuntimeError("No release found (a private repository needs a token)")
                         if resp.status != 200:
                             raise RuntimeError(f"GitHub answered {resp.status}")
-                        rel = await resp.json()
+                        rel = pick_release(await resp.json())
+                    if rel is None:
+                        # Releases with notes only (no image yet) are not offered: nothing to install.
+                        self._write_json("check.json", result)
+                        return result
                     assets = {a["name"]: a for a in rel.get("assets", [])}
                     image = next((a for n, a in assets.items() if n.endswith(".squashfs")), None)
                     manifest = sig = b""

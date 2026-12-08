@@ -62,6 +62,21 @@ class VersionTest(unittest.TestCase):
         self.assertFalse(update.is_newer("0.1.9", "0.2.0"))
         self.assertFalse(update.is_newer("garbage", "0.0.0-dev"))
 
+    def test_pick_release(self) -> None:
+        def rel(tag: str, files: list, **kw: bool) -> dict:
+            return {"tag_name": tag, "assets": [{"name": f} for f in files], **kw}
+        notes_only = rel("v0.9.0", [])
+        image = rel("v0.8.0", ["os-0.8.0.squashfs", "manifest.json"])
+        older = rel("v0.7.0", ["os-0.7.0.squashfs"])
+        self.assertIs(update.pick_release([notes_only, image, older]), image)
+        self.assertIs(update.pick_release([older, image]), image)  # by version, not by order
+        self.assertIsNone(update.pick_release([notes_only]))
+        self.assertIsNone(update.pick_release([rel("v1.0.0", ["a.squashfs"], draft=True),
+                                               rel("v1.0.1", ["a.squashfs"], prerelease=True),
+                                               rel("nightly", ["a.squashfs"])]))
+        with self.assertRaises(ValueError):
+            update.pick_release({"message": "Not Found"})  # type: ignore[arg-type]
+
     def test_repo(self) -> None:
         self.assertEqual(update.repo_of("https://github.com/Owner/Repo-1"), "Owner/Repo-1")
         self.assertEqual(update.repo_of("https://github.com/Owner/Repo.git"), "Owner/Repo")

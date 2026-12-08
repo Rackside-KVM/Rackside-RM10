@@ -49,8 +49,8 @@
   confirmation. An image downloaded from the release that came signed and does not match is refused
   (corrupted download or swapped on the way); a file uploaded by hand without a signature installs with
   the warning.
-- **Update from the web** (System page, Updates): the device checks the latest release of the `HOME_URL`
-  repository once a day (can be turned off), downloads the image, checks it and installs it in the other
+- **Update from the web** (System page, Updates): the device checks the newest release of the `HOME_URL`
+  repository that carries an image (releases with notes only are skipped) once a day (can be turned off), downloads the image, checks it and installs it in the other
   copy, which boots once as a trial; or it receives a `.squashfs` uploaded through the page. Releases from a
   private repository (a private fork, for example) need a GitHub token with content read access, saved
   on the same page.
