@@ -13,7 +13,9 @@
   with the notes. Commits that are only `docs`, `ci`, `test`, `chore` and `refactor` do not produce a
   release.
 - **Version in the image**: `scripts/build-os.sh` reads `git describe`. On the tag's commit,
-  `VERSION_ID=X.Y.Z` in os-release; after it, `X.Y.Z-dev.N`. `BUILD_ID` stays the commit (with `+` if
+  `VERSION_ID=X.Y.Z` in os-release; N commits after it, `X.Y.(Z+1)-dev.N`, a pre-release of the next
+  patch, so it sorts after the tag (as `X.Y.Z-dev.N` it would sort before, and the updater would offer the
+  older tag as newer). `BUILD_ID` stays the commit (with `+` if
   there was an uncommitted change). The front screen (Device) and the System page show both.
 - **Image in the release**: while CI does not build it, the image built locally from the tag's commit is
   attached to the release by hand. It is a complete system, so it contains the OEM layer (the vendor's

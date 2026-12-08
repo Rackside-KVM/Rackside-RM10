@@ -22,12 +22,13 @@ out=${OUT_DIR:-/b/out}
 # The build in os-release: the repository's commit, with "+" when there were uncommitted changes.
 build=$(git -C "$repo" rev-parse --short HEAD)
 [ -z "$(git -C "$repo" status --porcelain)" ] || build="$build+"
-# Version: the release tag (v1.2.3 becomes 1.2.3) on the tag's commit; after it, 1.2.3-dev.N (N commits
-# later). With no tag at all, 0.0.0-dev.
+# Version: the release tag (v1.2.3 becomes 1.2.3) on the tag's commit; N commits after it, 1.2.4-dev.N, a
+# pre-release of the next patch, so it sorts after 1.2.3 (1.2.3-dev.N would sort before it, and the updater
+# would offer 1.2.3 as newer). With no tag at all, 0.0.0-dev.
 version=$(git -C "$repo" describe --tags --match 'v[0-9]*' 2>/dev/null || true)
 case $version in
 "") version=0.0.0-dev ;;
-*-*-g*) version=$(echo "$version" | sed 's/^v\(.*\)-\([0-9]*\)-g[0-9a-f]*$/\1-dev.\2/') ;;
+*-*-g*) version=$(echo "$version" | awk -F- '{ split(substr($1, 2), v, "."); printf "%d.%d.%d-dev.%d", v[1], v[2], v[3] + 1, $(NF - 1) }') ;;
 *) version=${version#v} ;;
 esac
 
