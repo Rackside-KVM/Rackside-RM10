@@ -38,3 +38,18 @@ fw=$OEM_DIR/rootfs/vendor/etc/firmware
 rm -rf "$TARGET/lib/firmware/aic8800D80"
 mkdir -p "$TARGET/lib/firmware/aic8800D80"
 cp -p "$fw"/* "$TARGET/lib/firmware/aic8800D80/"
+
+# Credits for the front screen and the web page /legal: every third-party package of the image with its
+# version, license texts and source, from Buildroot's own data (show-info reads the configuration, it builds
+# nothing).
+mkdir -p "$TARGET/usr/share/rm10-screen"
+rm -rf "$TARGET/usr/share/kvmd/web/legal"
+info=$(mktemp)
+brmake() { env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS make -s -C "$BASE_DIR" "$@"; }
+brmake show-info > "$info"
+BUILDROOT_DIR=$(brmake printvars VARS=TOPDIR RAW_VARS=1 | sed -n 's/^TOPDIR=//p') \
+"$HOST_DIR/bin/python3" "$BR2_EXTERNAL_RM10_PATH/board/rm10/credits.py" "$info" \
+	"$(brmake print-version)" \
+	"$(cat "$BUILD_DIR"/linux-custom/include/config/kernel.release)" "$BUILD_DIR" \
+	"$TARGET/usr/share/rm10-screen/credits.tsv" "$TARGET/usr/share/kvmd/web/legal"
+rm -f "$info"

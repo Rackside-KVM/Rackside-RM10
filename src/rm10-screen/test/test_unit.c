@@ -89,6 +89,17 @@ static void test_formats(void)
 	CHECK_STR(buf, "");
 	CHECK(signal_bars(-27) == 4 && signal_bars(-60) == 3 && signal_bars(-70) == 2 && signal_bars(-90) == 1);
 	CHECK(signal_bars(0) == 0);
+	{
+		char good[] = "1\tLinux\t6.1.172\tGPL-2.0\n", rest[] = "0\tzlib\t\tZlib", bad[] = "1\tLinux";
+		struct credit c;
+
+		CHECK(credit_parse(good, &c) && c.main);
+		CHECK_STR(c.name, "Linux");
+		CHECK_STR(c.version, "6.1.172");
+		CHECK_STR(c.license, "GPL-2.0");
+		CHECK(credit_parse(rest, &c) && !c.main && !c.version[0]);
+		CHECK(!credit_parse(bad, &c));
+	}
 	CHECK(refresh_hz(148500000ULL, 2200, 1125) == 60);
 	CHECK(refresh_hz(594000000ULL, 4400, 2250) == 60);
 	CHECK(refresh_hz(0, 2200, 1125) == 0 && refresh_hz(148500000ULL, 0, 1125) == 0);

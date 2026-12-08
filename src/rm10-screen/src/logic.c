@@ -256,6 +256,30 @@ size_t ws_frame_make(unsigned char *out, int opcode, const unsigned char *payloa
 	return 6 + len;
 }
 
+bool credit_parse(char *line, struct credit *out)
+{
+	char *field[4], *p = line;
+	int i;
+
+	line[strcspn(line, "\r\n")] = '\0';
+	for (i = 0; i < 4; i++) {
+		field[i] = p;
+		p = strchr(p, '\t');
+		if (i < 3) {
+			if (!p)
+				return false;
+			*p++ = '\0';
+		}
+	}
+	if (!field[1][0])
+		return false;
+	out->main = field[0][0] == '1';
+	out->name = field[1];
+	out->version = field[2];
+	out->license = field[3];
+	return true;
+}
+
 static const char *const lang_codes[LANG_COUNT] = { "en", "pt" };
 
 const char *lang_code(enum lang lang)

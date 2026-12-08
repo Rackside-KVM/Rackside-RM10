@@ -39,6 +39,7 @@ enum screen_id {
 	SCR_JOIN_FAILED,
 	SCR_HDMI,
 	SCR_HDMI_PREVIEW,
+	SCR_CREDITS,
 	SCR_COUNT
 };
 
@@ -103,6 +104,10 @@ extern struct ui_preview_ops ui_preview_ops;
 void hdmi_build(void);
 void hdmi_update(const struct state *st);
 void hdmi_tick(void);
+/* Credits (credits.c): the list comes from path, made by the image build. */
+void credits_build(const char *path);
+void credits_update(const struct state *st);
+extern const char *ui_credits_path;
 
 /* The setup screens (setup.c), built and updated with the others. */
 void setup_build(void);

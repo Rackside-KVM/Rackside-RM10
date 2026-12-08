@@ -16,6 +16,7 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | Error | falha de hardware, segurar 1 s para reiniciar | texto pronto; ainda não há quem dispare a tela |
 | HDMI input | sinal, resolução e Hz, quem assiste, saída HDMI, botão Prévia | chip HDMI (timings), kvmd, modo de privacidade em `/userdata/system/kvmd/privacy` |
 | HdmiPreview | a imagem da entrada em 320x180, cerca de 2 por segundo | streamer do kvmd (`/snapshot`) |
+| Credits | os principais pacotes da imagem, com versão e licença, e o total; aponta para a página /legal | `/usr/share/rm10-screen/credits.tsv`, gerado na montagem |
 | Offline | sem rede: cabo e Wi-Fi salvo, botões Manual e Pelo celular | `/state` do extras |
 | Wi-Fi | redes ao alcance, sinal, salva ou aberta; a atual em destaque | `wifi/scan` e `/state` do extras |
 | Keyboard | senha da rede, com mostrar e ocultar | digitado na tela; vai só no pedido de conexão |
@@ -60,6 +61,17 @@ existir, deve valer antes da prévia, porque ela mostra a tela do computador a q
 
 O estado ao vivo segue o trilho da sessão do app: LED verde fixo e AO VIVO em âmbar, com a taxa real
 embaixo.
+
+## Créditos e avisos de terceiros
+
+A montagem gera a lista sozinha, dos dados do próprio Buildroot (`make show-info`, que só lê a
+configuração): `board/rm10/credits.py`, chamado no post-build, escreve a lista da telinha e a página web
+`/legal` (atrás do login, como as outras). A página tem cada pacote de terceiros da imagem com versão,
+licença, o texto de cada arquivo de licença que vem com o código, de onde o código vem e quantos patches
+o aparelho aplica nele. Os pacotes do próprio repositório (versão `local`) ficam de fora.
+
+A telinha mostra os principais, na ordem de `MAIN` no script, e o total. Aparelho > CRÉDITOS abre a
+tela.
 
 ## Sem rede
 

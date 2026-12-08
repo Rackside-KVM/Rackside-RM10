@@ -315,7 +315,7 @@ static void build_device(void)
 {
 	static int32_t cols[] = { LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST };
 	static int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
-	lv_obj_t *scr, *content, *head, *dl, *web;
+	lv_obj_t *scr, *content, *head, *tags, *chip, *dl, *web;
 
 	content = ui_back_screen(&scr, SCR_PANEL);
 	lv_obj_set_style_pad_ver(content, 8, 0);
@@ -326,8 +326,20 @@ static void build_device(void)
 	ui_row(head, 10);
 	lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	ui_label(head, fonts.title, C_INK, 0, tx(T_DEVICE));
-	dv.model = ui_tape(head, fonts.small, "");
+	tags = ui_box(head);
+	ui_row(tags, 8);
+	dv.model = ui_tape(tags, fonts.small, "");
 	lv_obj_set_style_pad_hor(dv.model, 6, 0);
+	chip = ui_card(tags);
+	lv_obj_set_height(chip, 30);
+	lv_obj_set_style_radius(chip, 8, 0);
+	lv_obj_set_style_border_color(chip, lv_color_hex(C_LINE), 0);
+	lv_obj_set_style_pad_hor(chip, 10, 0);
+	lv_obj_set_layout(chip, LV_LAYOUT_FLEX);
+	lv_obj_set_flex_align(chip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	ui_pressable(chip);
+	ui_label(chip, fonts.label, C_INK, 1, tx(T_CREDITS_TAG));
+	ui_go_on_click(chip, SCR_CREDITS);
 
 	dl = ui_card(content);
 	lv_obj_set_width(dl, LV_PCT(100));
@@ -631,6 +643,7 @@ void ui_init(enum screen_id first)
 	build_main();
 	build_panel();
 	build_device();
+	credits_build(ui_credits_path);
 	build_error();
 	setup_build();
 	hdmi_build();
@@ -653,6 +666,7 @@ void ui_update(const struct state *st)
 	update_main(st);
 	update_panel(st);
 	update_device(st);
+	credits_update(st);
 	setup_update(st);
 	hdmi_update(st);
 }

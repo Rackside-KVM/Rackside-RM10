@@ -115,6 +115,13 @@ size_t ws_frame_parse(const unsigned char *buf, size_t len, int *opcode, size_t 
 /* A final client frame (masked, payload up to 125 bytes) into out, which needs len + 6 bytes; its size. */
 size_t ws_frame_make(unsigned char *out, int opcode, const unsigned char *payload, size_t len, const unsigned char mask[4]);
 
+/* One line of the credits list: main<TAB>name<TAB>version<TAB>license. Edits line in place. */
+struct credit {
+	bool main;
+	const char *name, *version, *license;
+};
+bool credit_parse(char *line, struct credit *out);
+
 /* "en", "pt" */
 const char *lang_code(enum lang lang);
 /* Language from its code; false when unknown. */

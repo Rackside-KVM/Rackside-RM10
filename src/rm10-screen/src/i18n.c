@@ -99,6 +99,15 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_PREVIEW] = { "Preview", "Prévia" },
 	[T_LIVE] = { "LIVE", "AO VIVO" },
 	[T_INPUT] = { "INPUT", "ENTRADA" },
+
+	[T_CREDITS_TAG] = { "CREDITS ›", "CRÉDITOS ›" },
+	[T_OPEN_SOURCE] = { "Open source", "Código aberto" },
+	/* %d: how many packages */
+	[T_PACKAGES] = { "%d PACKAGES", "%d PACOTES" },
+	[T_CREDITS_INTRO] = { "This system is built from free software. Thanks to everyone behind it.",
+			      "Este sistema é feito de software livre. Obrigado a quem faz cada parte." },
+	[T_CREDITS_MORE] = { "Every package, its license text and where to get the source:",
+			     "Todos os pacotes, o texto de cada licença e onde baixar o código:" },
 };
 
 void i18n_set(enum lang lang)

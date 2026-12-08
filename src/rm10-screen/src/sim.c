@@ -103,6 +103,7 @@ int main(int argc, char **argv)
 		[SCR_DEVICE] = "Device", [SCR_ERROR] = "Error", [SCR_OFFLINE] = "Offline", [SCR_WIFI] = "Wifi",
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
+		[SCR_CREDITS] = "Credits",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
@@ -147,6 +148,9 @@ int main(int argc, char **argv)
 	lv_display_set_flush_cb(disp, flush);
 	if (!ui_load_fonts(argv[1]))
 		return 1;
+	/* The credits list the image build makes (SIM_CREDITS: a copy of it). */
+	if (getenv("SIM_CREDITS"))
+		ui_credits_path = getenv("SIM_CREDITS");
 	ui_preview_ops.want = sim_want;
 	ui_preview_ops.take = sim_take;
 	ui_init(SCR_MAIN);

@@ -11,7 +11,7 @@ LVGL_CFLAGS = $(CFLAGS) $(COMMON_CFLAGS) -w
 
 LVGL_SRCS = $(shell find $(LVGL_DIR)/src -name '*.c')
 LVGL_OBJS = $(patsubst $(LVGL_DIR)/%.c,$(BUILD)/lvgl/%.o,$(LVGL_SRCS))
-UI_OBJS := $(addprefix $(BUILD)/app/,ui.o screens.o setup.o hdmi.o icons.o logic.o i18n.o)
+UI_OBJS := $(addprefix $(BUILD)/app/,ui.o screens.o setup.o hdmi.o credits.o icons.o logic.o i18n.o)
 DEVICE_OBJS := $(addprefix $(BUILD)/app/,main.o panel.o sources.o http.o settings.o netsetup.o preview.o)
 
 .PHONY: all sim test clean
