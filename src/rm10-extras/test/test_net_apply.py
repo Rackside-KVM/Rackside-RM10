@@ -47,7 +47,7 @@ class NetApplyTest(unittest.TestCase):
         self.assertEqual(net_apply.ap_frequency("Connected to x\n\tfreq: 5320.0\n"), 2437)
         self.assertEqual(net_apply.ap_frequency("Not connected.\n"), 2437)
         conf = net_apply.ap_conf("RACKSIDE-3C5A", "k7m2-q9xf", 2437)
-        self.assertIn("ssid=5241434b534944452d42383838\n", conf)
+        self.assertIn("ssid=5241434b534944452d33433541\n", conf)
         self.assertIn('psk="k7m2-q9xf"', conf)
         self.assertIn("mode=2", conf)
         with self.assertRaises(net_apply.Refused):

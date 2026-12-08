@@ -16,8 +16,7 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
 - keeps the vendor program's interface: `SIGUSR1` and `SIGUSR2` close and open the loop-out in privacy
   mode 3 (`/etc/kvmd/user/privacy`), and `hdmi_out` in sysfs reports the loop-out.
 
-Single C file, no dependencies. The register sequences come from I2C traces of the vendor program,
-documented in [research/hdmi-splitter](../../research/hdmi-splitter).
+Single C file, no dependencies. The register sequences come from I2C traces of the vendor program.
 
 ## Build and test
 

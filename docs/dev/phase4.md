@@ -29,7 +29,7 @@ The PiKVM web lists the extras in the menu, and nginx protects everything with t
 | 3 | USB identity and EDID | kvmd already accepts manufacturer, product, VID, PID and serial in `override.yaml`; the page is missing |
 | 4 | Privacy switches for the HDMI output and the serial console | Files that `lt86102d` and `kvmd-otg` already read |
 | 5 | VPNs: Tailscale, ZeroTier, NetBird, Cloudflare Tunnel | Left for later (user decision, 2026-12-07) |
-| 6 | ATX through the GL.iNet board | kvmd plugin ([research/atx](../../research/atx/README.md)); needs the board |
+| 6 | ATX through the GL.iNet board | kvmd plugin; needs the board |
 
 ## Progress
 

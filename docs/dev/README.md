@@ -66,7 +66,7 @@ gives the controlled computer a way into the KVM: see [docs/console-serial.md](s
 
 The vendor's closed `lt86102sxe_setup` decided "not 4K" at every start because of a state bug, so the
 computer was offered 1080p until someone unplugged and replugged the cable. We recorded its I2C traffic,
-documented the protocol ([research/hdmi-splitter](../../research/hdmi-splitter)) and wrote
+worked out the protocol and wrote
 [`lt86102d`](../../src/lt86102d/lt86102d.c), a small replacement with its source published:
 
 - The computer gets the capture chip's own EDID. 4K30 stays when there is no monitor on the loop-out or

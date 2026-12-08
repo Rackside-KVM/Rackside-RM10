@@ -79,8 +79,7 @@ image's Python 3.12. The system assembly (phase 4) needs Python 3.14.
 
 Test beside the vendor's system, without touching it: kvmd 4.242 runs from `/userdata/rackside-test`
 with a standalone Python 3.14 (`python-build-standalone`) and kvmd's libraries, and the original web
-comes up on its own nginx on port 8889. The files are in
-[`research/original-kvmd`](../research/original-kvmd). The vendor's kvmd stays stopped during the test.
+comes up on its own nginx on port 8889. The vendor's kvmd stays stopped during the test.
 
 It worked: login with the vendor web's password (the same `htpasswd`), H.264 WebRTC video at 4K through
 `ustreamer` with MPP, USB keyboard and mouse (the vendor's gadget has the same HID reports as PiKVM with
