@@ -10,7 +10,7 @@
 | `src/lt86102d/` | HDMI splitter controller (C) |
 | `patches/` | Changes to upstream projects; each folder is applied by the build ([patches/README.md](patches/README.md)) |
 | `config/` | `brand.env` (the only place with the product name), `base.env` (the vendor image), `oem.txt`, `release-key.pub.pem` |
-| `scripts/` | `extract-oem.sh`, `build-os.sh`, `release-image.sh`, `mirrors.sh`, `sources-archive.sh`, `rkfw.py` (Rockchip image tool) |
+| `scripts/` | `extract-oem.sh`, `build-os.sh`, `release-image.sh`, `rkfw.py` (Rockchip image tool) |
 | `transition/` | Phase 1 image: the vendor firmware without the cloud (`transition/build.sh`) |
 | `research/` | Records of experiments on the device; not part of the build |
 | `docs/user/`, `docs/dev/` | Owner guides and engineering notes |
@@ -37,7 +37,6 @@ and the build is the commit (with `+` when the tree had uncommitted changes).
 ```sh
 (cd src/rm10-extras && python3 -B -m unittest discover -s test)
 (cd src/rm10-screen && make test BUILD=/tmp/screen-build)
-bash scripts/mirrors-test.sh
 ```
 
 CI runs the same on every push and pull request. The Buildroot build also runs the extras and

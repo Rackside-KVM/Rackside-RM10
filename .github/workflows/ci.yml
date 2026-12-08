@@ -26,5 +26,3 @@ jobs:
       - name: Front screen (unit tests)
         working-directory: src/rm10-screen
         run: make test BUILD=/tmp/screen-build
-      - name: Source mirror sync (local repositories)
-        run: bash scripts/mirrors-test.sh

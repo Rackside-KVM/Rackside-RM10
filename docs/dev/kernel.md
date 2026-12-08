@@ -6,7 +6,7 @@ necessary. No module without source goes into the image.
 
 ## The source published by GL.iNet is not the device's kernel
 
-The mirror `Rackside-KVM/gl-inet-kernel-6.1` has two commits ("first commit" and "sync kernel source") and
+GL.iNet's `gl-inet/kernel-6.1` has two commits ("first commit" and "sync kernel source") and
 is Linux 6.1.118. The device runs 6.1.141. The kernel flashed on the Comet cannot be audited from the
 published source.
 

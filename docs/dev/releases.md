@@ -55,19 +55,3 @@
   Menu's Device tile and Device's System cell show it in amber. The token is never typed on the screen.
 - **Notifications**: the bell at the top of the KVM page (kvmd patch 0006) lists a new version, a version
   that did not boot and a clock that is not set. Dismissing a notice lasts until something else happens.
-
-## Copies of what the build uses
-
-The repository holds our code and patches; everything they apply to comes from upstream. So that a build
-never depends on an upstream staying online, two copies are kept in private repositories of the
-organization, and neither ever deletes anything:
-
-- **Git mirrors** (`config/mirrors.txt`, `scripts/mirrors.sh`, weekly workflow `mirrors.yml` with the
-  `MIRRORS_TOKEN` secret): the GL.iNet sources, and every upstream we patch or pin (kvmd, ustreamer,
-  Janus, Rockchip MPP, aic8800, LVGL, Buildroot), with full history to rebase the patches on. A branch the
-  source rewrites is kept under `preservado/<date>/`; a deleted one stays. Rockchip's kernel (3.9 GB) is
-  over GitHub's push limit, so it is not mirrored here.
-- **Sources archive** (`scripts/sources-archive.sh`, repository named in `SOURCES_REPO`): every file of
-  Buildroot's download folder (each package's source, the pinned kernel tarball, the toolchain and the
-  host tools), as assets of the release `dl` with a `SHA256SUMS`. `upload` after a build that downloaded
-  something new; `restore` fills an empty build volume from it, so the build works offline.
