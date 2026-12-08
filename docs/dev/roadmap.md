@@ -1,102 +1,106 @@
-# Roteiro
+# Roadmap
 
-O objetivo é um sistema operacional próprio e aberto para o Comet Pro (GL-RM10): montado a partir do
-fonte, sem nuvem, e com o mínimo possível de código fechado.
+The goal is an open operating system of our own for the Comet Pro (GL-RM10): built from source, with no
+cloud, and with as little closed code as possible.
 
-## Base: o PiKVM original
+## Base: the original PiKVM
 
-Decidido em 2026-12-06: o Rackside OS segue o PiKVM original (`pikvm/kvmd`, `pikvm/ustreamer` e Janus), e
-não o fork do fabricante. Assim o projeto acompanha as versões do PiKVM em vez de depender de um fonte
-que o fabricante publica com atraso.
+Decided on 2026-12-06: Rackside OS follows the original PiKVM (`pikvm/kvmd`, `pikvm/ustreamer` and Janus),
+not the manufacturer's fork. This way the project tracks PiKVM releases instead of depending on source
+that the manufacturer publishes late.
 
-- O que o Comet precisa e o PiKVM não tem vira um conjunto pequeno de patches nossos sobre o PiKVM,
-  reaplicado a cada versão nova. O principal é o codificador de vídeo da Rockchip (`kmpp`) no `ustreamer`.
-- O que é só do Comet (rede, VPNs, atualização, telinha, acessórios) fica separado do código do PiKVM: um
-  serviço nosso com a sua API e uma página de extras na web, pelo mecanismo de extras que o PiKVM já tem
-  (`/usr/share/kvmd/extras`). O fonte publicado do fabricante serve de referência para essas funções.
-- O vídeo no navegador e no app vai pelo Janus, o caminho do PiKVM. O `gl-pion` sai junto com a web do
-  fabricante. A comparação com ele está em [paridade.md](paridade.md).
+- What the Comet needs and PiKVM lacks becomes a small set of our own patches on top of PiKVM, reapplied
+  on every new release. The main one is the Rockchip video encoder (`kmpp`) in `ustreamer`.
+- What is specific to the Comet (network, VPNs, update, front screen, accessories) is kept apart from the
+  PiKVM code: a service of ours with its own API and an extras page on the web, using the extras mechanism
+  PiKVM already has (`/usr/share/kvmd/extras`). The manufacturer's published source serves as a reference
+  for these functions.
+- Video in the browser and in the app goes through Janus, the PiKVM path. `gl-pion` leaves together with
+  the manufacturer's web interface. The comparison with it is in [parity.md](parity.md).
 
-## Camada OEM
+## OEM layer
 
-Alguns binários do fabricante não têm como ser trocados: o que conversa direto com o hardware, como o
-vídeo da Rockchip, o firmware do Wi-Fi e os utilitários dos chips HDMI. Eles formam a camada OEM, com
-crédito à GL.iNet e à Rockchip.
+Some of the manufacturer's binaries cannot be replaced: the ones that talk directly to the hardware, such
+as the Rockchip video, the Wi-Fi firmware and the HDMI chip utilities. They form the OEM layer, with
+credit to GL.iNet and Rockchip.
 
-Quem tem o aparelho tem licença para esses binários, mas o projeto não os redistribui: o build extrai a
-camada OEM da imagem oficial que a própria pessoa baixou, como o LineageOS faz com os blobs de cada
-celular. Tudo o que não der para refazer do nosso lado entra nela. A lista, o que foi medido e onde a
-cópia fica guardada estão em [oem.md](oem.md).
+Whoever owns the device has a license for these binaries, but the project does not redistribute them: the
+build extracts the OEM layer from the official image that the person downloaded, as LineageOS does with
+the blobs of each phone. Everything that cannot be redone on our side goes into it. The list, what was
+measured and where the copy is kept are in [oem-layer.md](oem-layer.md).
 
-Cada fase termina com algo que roda no aparelho e não remove nenhuma função que a anterior entregava.
-Exceção conhecida: a webcam virtual sai com o `gl-pion` quando o sistema próprio entra e volta no fim do projeto.
+Each phase ends with something that runs on the device and does not remove any function that the previous
+one delivered. Known exception: the virtual webcam leaves with `gl-pion` when our own system comes in, and
+returns at the end of the project.
 
-## Fase 0: conhecer o aparelho (feita)
+## Phase 0: get to know the device (done)
 
-- Formato da imagem oficial (RKFW, RKAF, assinatura Ed25519 e MD5) documentado e reproduzido.
-- Caminho de gravação: o `updateEngine` da Rockchip, o mesmo da atualização oficial.
-- Caminho de recuperação: o modo web do U-Boot, que fica numa partição que este projeto não altera.
+- The format of the official image (RKFW, RKAF, Ed25519 signature and MD5) is documented and reproduced.
+- Flashing path: Rockchip's `updateEngine`, the same one used by the official update.
+- Recovery path: the U-Boot web mode, which lives in a partition that this project does not change.
 
-## Fase 1: imagem de transição
+## Phase 1: transition image
 
-A imagem oficial sem os componentes de nuvem, gerada por script a partir do arquivo do fabricante. Serve
-para tirar a nuvem dos aparelhos já, e para validar no aparelho a gravação e a recuperação que as fases
-seguintes vão usar. O código fechado do fabricante que não fala com a nuvem continua presente.
+The official image without the cloud components, generated by script from the manufacturer's file. It
+serves to remove the cloud from existing devices right away, and to validate on the device the flashing
+and recovery that the following phases will use. The manufacturer's closed code that does not talk to the
+cloud is still present.
 
-## Ordem das fases seguintes
+## Order of the following phases
 
-Revista em 2026-12-06. As fases 0 e 1 tiraram os riscos (gravação e recuperação, vídeo pela MPP aberta,
-kvmd original no Comet). A partir daqui o sistema próprio vem primeiro, e cada fase termina numa imagem
-gerada do fonte e gravada no Comet de desenvolvimento. Telinha e extras entram como pacotes desse sistema,
-não como mudanças na imagem do fabricante. A imagem de transição da fase 1 continua para quem quer só
-tirar a nuvem.
+Revised on 2026-12-06. Phases 0 and 1 removed the risks (flashing and recovery, video through the open
+MPP, original kvmd on the Comet). From here on our own system comes first, and each phase ends in an image
+built from source and flashed on the development Comet. The front screen and the extras come in as
+packages of this system, not as changes to the manufacturer's image. The phase 1 transition image remains
+for those who only want to remove the cloud.
 
-## Fase 2: base do sistema
+## Phase 2: system base
 
-Buildroot próprio (árvore `BR2_EXTERNAL` neste repositório) e kernel próprio a partir do fonte público da
-Rockchip (`rockchip-linux/kernel`), não do fork da GL.iNet. Do fork entra só o que for revisado e
-necessário: a descrição da placa RM10, o driver do chip HDMI (LT6911C) e o do Wi-Fi (AIC8800). Nenhum
-módulo sem fonte (`rockit`, `kmpp`, `gl_hw_info`); o firmware binário do Wi-Fi vem da camada OEM. A
-imagem liga com rede por cabo e Wi-Fi, SSH e o nome da marca vindo de `config/marca.env`. O carregador de
-boot e a recuperação pelo U-Boot continuam os do aparelho.
+Our own Buildroot (a `BR2_EXTERNAL` tree in this repository, `os/`) and our own kernel from Rockchip's
+public source (`rockchip-linux/kernel`), not from the GL.iNet fork. From the fork only what is reviewed
+and necessary comes in: the RM10 board description, the HDMI chip driver (LT6911C) and the Wi-Fi driver
+(AIC8800). No module without source (`rockit`, `kmpp`, `gl_hw_info`); the binary Wi-Fi firmware comes from
+the OEM layer. The image comes up with wired network and Wi-Fi, SSH and the brand name taken from
+`config/brand.env`. The bootloader and the recovery through U-Boot remain the device's own.
 
-## Fase 3: o KVM do PiKVM
+## Phase 3: the PiKVM KVM
 
-Pacotes do PiKVM original sobre a base: kvmd e `ustreamer` com os patches de `patches/`, Janus, o
-terminal (`kvmd-webterm`) e o nginx sem alteração, do fonte do nginx.org, rodando com usuário próprio. O
-gadget USB passa a ser montado pelo `kvmd-otg`, com a mídia virtual. Python 3.14, que o kvmd pede.
+Packages of the original PiKVM on top of the base: kvmd and `ustreamer` with the patches from `patches/`,
+Janus, the terminal (`kvmd-webterm`) and nginx unchanged, from the nginx.org source, running as its own
+user. The USB gadget is now set up by `kvmd-otg`, with virtual media. Python 3.14, which kvmd requires.
 
-## Fase 4: extras
+## Phase 4: extras
 
-Serviço e página de extras com o que hoje só a web do fabricante tem, na ordem da matriz de paridade
-(`docs/paridade.md`): Wi-Fi e rede, atualização, identidade USB e EDID, VPNs compiladas do fonte oficial
-de cada projeto, e o resto.
+An extras service and page with what today only the manufacturer's web interface has, in the order of the
+parity matrix (`docs/dev/parity.md`): Wi-Fi and network, update, USB identity and EDID, VPNs built from
+each project's official source, and the rest.
 
-## Fase 5: telinha
+## Phase 5: front screen
 
-Aplicativo próprio para a tela sensível ao toque, em C com LVGL, no lugar do `gl_kvm_gui`. Conversa com o
-kvmd e com os extras e cobre as telas da original, menos as de nuvem.
+Our own application for the touch screen, in C with LVGL, in place of `gl_kvm_gui`. It talks to kvmd and
+to the extras and covers the screens of the original, except the cloud ones.
 
-## Fase 6: lançamento
+## Phase 6: release
 
-Atualização assinada com chave do próprio projeto. O fonte e o build são publicados; a imagem pronta só
-sem a camada OEM, que cada pessoa completa a partir do próprio arquivo do fabricante.
+Signed update with the project's own key. The source and the build are published; the ready-made image
+only without the OEM layer, which each person completes from their own manufacturer file.
 
-## Pendências conhecidas
+## Known pending items
 
-- O que falta testar no aparelho, com o aparelho na mão: [testes.md](testes.md).
+- What is left to test on the device, with the device in hand: [device-tests.md](device-tests.md).
 
-- Fluxo para acompanhar as versões do PiKVM: onde os patches ficam, como são reaplicados e testados.
-- Vídeo, o maior risco da base PiKVM: o `ustreamer` do fabricante codifica pelo Rockit (`RK_MPI_*`:
-  captura, VPSS e VENC; `librockit` é fechada e está na camada OEM). Para o `ustreamer` do PiKVM há dois
-  caminhos: um codificador sobre o Rockit, ou sobre a MPP, que é aberta (`rockchip-linux/mpp`) e também
-  está na imagem (`librockchip_mpp`, compilada do pacote `rockchip-mpp-develop` do SDK).
-  Primeiro teste (2026-12-06, `mpi_enc_test` da MPP rodando em `/tmp`): a MPP codifica H.264 no
-  hardware do RV1126B pelos mesmos dispositivos do kernel que o Rockit usa (`/dev/kmpp_objs`,
-  `/dev/rkvenc`), com CPU quase parada. Medido dividindo o codificador com o `ustreamer` do fabricante,
-  que transmitia 4K30 a 20 Mbps ao mesmo tempo: sobraram cerca de 15 quadros por segundo em 4K e 32 em
-  1080p, ou seja, o hardware aguenta mais que 4K30 sozinho. A captura HDMI entrega NV12, o formato que
-  a MPP recebe direto, sem conversão.
-  Segundo teste, no mesmo dia: o `ustreamer` do PiKVM com o nosso codificador MPP leu o HDMI em 4K30 e
-  entregou H.264 válido a 20 Mbps, com 11% da CPU. O patch e as medidas estão em
-  [patches/README.md](../patches/README.md). O vídeo da base PiKVM fica de pé sem o Rockit.
+- Workflow to follow PiKVM releases: where the patches live, how they are reapplied and tested.
+- Video, the biggest risk of the PiKVM base: the manufacturer's `ustreamer` encodes through Rockit
+  (`RK_MPI_*`: capture, VPSS and VENC; `librockit` is closed and is in the OEM layer). For the PiKVM
+  `ustreamer` there are two paths: an encoder on top of Rockit, or on top of the MPP, which is open
+  (`rockchip-linux/mpp`) and is also in the image (`librockchip_mpp`, built from the SDK package
+  `rockchip-mpp-develop`).
+  First test (2026-12-06, the MPP's `mpi_enc_test` running in `/tmp`): the MPP encodes H.264 on the
+  RV1126B hardware through the same kernel devices that Rockit uses (`/dev/kmpp_objs`, `/dev/rkvenc`),
+  with the CPU almost idle. Measured while sharing the encoder with the manufacturer's `ustreamer`, which
+  was streaming 4K30 at 20 Mbps at the same time: about 15 frames per second were left at 4K and 32 at
+  1080p, so the hardware handles more than 4K30 on its own. The HDMI capture delivers NV12, the format
+  the MPP takes directly, with no conversion.
+  Second test, on the same day: the PiKVM `ustreamer` with our MPP encoder read the HDMI at 4K30 and
+  delivered valid H.264 at 20 Mbps, using 11% of the CPU. The patch and the measurements are in
+  [patches/README.md](../../patches/README.md). The video of the PiKVM base stands without Rockit.

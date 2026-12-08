@@ -1,181 +1,184 @@
 # Kernel
 
-Decisão (2026-12-06): o Rackside OS compila o próprio kernel a partir do fonte público da Rockchip
-(`rockchip-linux/kernel`, ramo `develop-6.1`) e traz do fork da GL.iNet só o que for revisado e
-necessário. Nenhum módulo sem fonte entra na imagem.
+Decision (2026-12-06): Rackside OS builds its own kernel from Rockchip's public source
+(`rockchip-linux/kernel`, branch `develop-6.1`) and takes from the GL.iNet fork only what is reviewed and
+necessary. No module without source goes into the image.
 
-## O fonte publicado pela GL.iNet não é o kernel do aparelho
+## The source published by GL.iNet is not the device's kernel
 
-O espelho `Rackside-KVM/gl-inet-kernel-6.1` tem dois commits ("first commit" e "sync kernel source") e
-é o Linux 6.1.118. O aparelho roda o 6.1.141. O kernel gravado no Comet não pode ser auditado a partir do
-fonte publicado.
+The mirror `Rackside-KVM/gl-inet-kernel-6.1` has two commits ("first commit" and "sync kernel source") and
+is Linux 6.1.118. The device runs 6.1.141. The kernel flashed on the Comet cannot be audited from the
+published source.
 
-## O que a GL.iNet mudou
+## What GL.iNet changed
 
-A árvore deles é o `develop-6.1` da Rockchip no commit `d2b4477a` (2025-06-20), o mais próximo entre os
-1410 commits com o Linux 6.1.118, mais 304 arquivos (258 novos, 46 alterados). Revisão feita com
+Their tree is Rockchip's `develop-6.1` at commit `d2b4477a` (2025-06-20), the closest among the 1410
+commits to Linux 6.1.118, plus 304 files (258 new, 46 changed). Review done with
 `git diff --no-renames d2b4477a gl/main`:
 
-| Grupo | Arquivos | O que é | No Rackside OS |
+| Group | Files | What it is | In Rackside OS |
 | :--- | :--- | :--- | :--- |
-| Wi-Fi AIC8800 | 138 | Driver do fabricante do chip, inteiro | Vem do fonte público do fabricante do chip, não desta cópia |
-| Placa RM10 e configurações | 19 | Device tree (`rv1126bp-gl-rm10*`) e `defconfig` | Entra, revisado; sem os nós `*_token` (identidade de nuvem lida da partição 9) |
-| Chip HDMI | 9 | Driver `lt6911uxc` reescrito (cerca de 4 mil linhas), divisor `lt86102sxe`, `gsv1127x` | Só o `lt86102sxe` entra; o chip HDMI usa o driver aberto da Rockchip (abaixo) e o `gsv1127x` não existe no RM10 |
-| Telinha | 27 | Touchscreen, painel MIPI DSI, ajustes de DRM/VOP | Entra na fase 5 |
-| USB gadget | 5 | HID acorda o computador ao escrever (`wakeup_on_write`, dwc2), CD-ROM virtual acima de 700 MB | Entra: útil ao KVM |
-| Roteamento com vários gateways | 18 | Patches conhecidos de rotas e gateway morto (`RTNH_F_SUSPECT`, `ip_nat_route_input`) e o módulo `kmwan` | Fica de fora até a fase 4 (rede com cabo, Wi-Fi e modem) |
-| Logos e scripts de imagem | 58 | Logos de boot da GL.iNet, `mkimg`, `resource_tool` | Logos saem; scripts só se o empacotamento precisar |
+| AIC8800 Wi-Fi | 138 | The chip vendor's driver, whole | Comes from the chip vendor's public source, not from this copy |
+| RM10 board and configs | 19 | Device tree (`rv1126bp-gl-rm10*`) and `defconfig` | Comes in, reviewed; without the `*_token` nodes (cloud identity read from partition 9) |
+| HDMI chip | 9 | Rewritten `lt6911uxc` driver (about 4 thousand lines), `lt86102sxe` splitter, `gsv1127x` | Only `lt86102sxe` comes in; the HDMI chip uses Rockchip's open driver (below) and the `gsv1127x` does not exist on the RM10 |
+| Front screen | 27 | Touchscreen, MIPI DSI panel, DRM/VOP tweaks | Comes in at phase 5 |
+| USB gadget | 5 | HID wakes the computer on write (`wakeup_on_write`, dwc2), virtual CD-ROM above 700 MB | Comes in: useful to the KVM |
+| Multi-gateway routing | 18 | Known route and dead-gateway patches (`RTNH_F_SUSPECT`, `ip_nat_route_input`) and the `kmwan` module | Left out until phase 4 (network with cable, Wi-Fi and modem) |
+| Logos and image scripts | 58 | GL.iNet boot logos, `mkimg`, `resource_tool` | Logos go; scripts only if the packaging needs them |
 
-Procurei nas linhas novas endereços IP, domínios, URLs, senhas, chamadas de programas do espaço do usuário,
-abertura de sockets e leitura de arquivos pelo kernel. Não encontrei nada fora do esperado: o Wi-Fi abre
-os próprios arquivos de firmware e de MAC e tem um invólucro de `call_usermodehelper` que nunca é chamado.
-Os nós `device_token`, `dev_token` e `custom_token` do device tree apontam para a partição 9, de onde o
-`gl_hw_info` lê a identidade de nuvem do aparelho.
+I searched the new lines for IP addresses, domains, URLs, passwords, calls to userspace programs, socket
+opening and file reads by the kernel. I found nothing unexpected: the Wi-Fi opens its own firmware and MAC
+files and has a `call_usermodehelper` wrapper that is never called. The `device_token`, `dev_token` and
+`custom_token` device tree nodes point to partition 9, from where `gl_hw_info` reads the device's cloud
+identity.
 
-## Codificador de vídeo
+## Video encoder
 
-No kernel da GL.iNet, o driver do codificador (`mpp_service` e `mpp_rkvenc2`) fica dentro do `kmpp.ko`,
-fora da árvore e sem fonte. Sem ele, a MPP não inicia (testado em 2026-12-06). O kernel público tem o
-mesmo driver aberto, em `drivers/video/rockchip/mpp`, com `rockchip,rkv-encoder-rv1126b`; a GL.iNet só
-não ligou `CONFIG_ROCKCHIP_MPP_SERVICE`. O nosso kernel liga, e funciona no aparelho (abaixo).
+In the GL.iNet kernel, the encoder driver (`mpp_service` and `mpp_rkvenc2`) lives inside `kmpp.ko`,
+out of tree and without source. Without it, the MPP does not start (tested on 2026-12-06). The public
+kernel has the same driver, open, in `drivers/video/rockchip/mpp`, with `rockchip,rkv-encoder-rv1126b`;
+GL.iNet just did not enable `CONFIG_ROCKCHIP_MPP_SERVICE`. Our kernel enables it, and it works on the
+device (below).
 
-## Primeiro kernel próprio no aparelho (2026-12-06)
+## First own kernel on the device (2026-12-06)
 
-Kernel `develop-6.1` da Rockchip em `77168c8d5` (Linux 6.1.172) com os patches de
-[`patches/kernel`](../patches/kernel) e o fragmento [`rm10.config`](../patches/kernel/rm10.config).
-Os arquivos do teste estão em [`teste/kernel-proprio`](../teste/kernel-proprio).
+Rockchip's `develop-6.1` kernel at `77168c8d5` (Linux 6.1.172) with the patches in
+[`patches/kernel`](../../patches/kernel) and the fragment
+[`rm10.config`](../../patches/kernel/rm10.config). The test files are in
+[`research/own-kernel`](../../research/own-kernel).
 
-| Patch | Origem | O que faz |
+| Patch | Origin | What it does |
 | :--- | :--- | :--- |
-| `0001` | GL.iNet | Placa RM10: device trees, `defconfig` e os limites de tensão e pinos da GL.iNet no `rv1126b.dtsi` (nos 3 conflitos com a Rockchip atual, fica a tabela da Rockchip) |
-| `0002` | GL.iNet | Divisor HDMI `lt86102sxe` (alimentação e detecção do cabo; o serviço fechado que controla o divisor depende dele, rastreio #28) |
-| `0003` | GL.iNet | USB gadget: HID acorda o computador. A mudança do CD-ROM acima de 700 MB saiu: só mudava o teste do tamanho e ainda cortava a imagem em 700 MB; o `0007` do PiKVM resolve |
-| `0004` | nosso | `gpio-regulator`: regulador só com GPIO de habilitação falhava com `-ENOMEM` (a contagem de GPIOs negativa virava um pedido de memória gigante), e isso derrubava o chip HDMI |
-| `0005` | nosso | Chip HDMI pelo driver aberto da Rockchip (`lt6911c.c`), com o que o RM10 precisa (abaixo) |
-| `0006` | PiKVM | Mídia virtual: identificação separada para pendrive e CD-ROM (`inquiry_string_cdrom`), que o `kvmd-otg` grava; sem ela o gadget USB não sobe (`pikvm/packages`, `linux-rpi-pikvm/1101`) |
-| `0007` | PiKVM | Mídia virtual: imagem maior que um CD vira DVD (`linux-rpi-pikvm/1102`) |
+| `0001` | GL.iNet | RM10 board: device trees, `defconfig` and GL.iNet's voltage limits and pins in `rv1126b.dtsi` (in the 3 conflicts with current Rockchip, Rockchip's table stays) |
+| `0002` | GL.iNet | `lt86102sxe` HDMI splitter (power and cable detection; the closed service that controls the splitter depends on it, tracker #28) |
+| `0003` | GL.iNet | USB gadget: HID wakes the computer. The CD-ROM above 700 MB change was dropped: it only changed the size test and still cut the image at 700 MB; PiKVM's `0007` solves it |
+| `0004` | ours | `gpio-regulator`: a regulator with only an enable GPIO failed with `-ENOMEM` (the negative GPIO count became a huge memory request), and this took the HDMI chip down |
+| `0005` | ours | HDMI chip through Rockchip's open driver (`lt6911c.c`), with what the RM10 needs (below) |
+| `0006` | PiKVM | Virtual media: separate identification for flash drive and CD-ROM (`inquiry_string_cdrom`), which `kvmd-otg` writes; without it the USB gadget does not come up (`pikvm/packages`, `linux-rpi-pikvm/1101`) |
+| `0007` | PiKVM | Virtual media: an image larger than a CD becomes a DVD (`linux-rpi-pikvm/1102`) |
 
-O fragmento liga o driver aberto do codificador (`ROCKCHIP_MPP_SERVICE`, `RKVENC2`, `JPGENC`) e a trava de
-hardware (`HWSPINLOCK_ROCKCHIP`). Sem a trava, o leitor do OTP espera até o prazo de 10 s do kernel, o
-relógio `pvtpll` liga com o bloco de energia já desligado e o chip trava (`SError`): foi a pane dos dois
-primeiros boots. O kernel do aparelho tem a trava; o fonte publicado pela GL.iNet não liga.
+The fragment enables the open encoder driver (`ROCKCHIP_MPP_SERVICE`, `RKVENC2`, `JPGENC`) and the
+hardware lock (`HWSPINLOCK_ROCKCHIP`). Without the lock, the OTP reader waits until the kernel's 10 s
+deadline, the `pvtpll` clock turns on with the power block already off and the chip hangs (`SError`): this
+was the crash of the first two boots. The device's kernel has the lock; the source published by GL.iNet
+does not enable it.
 
-**Como o teste roda sem risco.** O kernel de teste vai na partição `recovery` (a original está guardada
-fora do aparelho) e o Comet reinicia nela uma vez só, pelo modo de reinício `recovery`. Qualquer
-reinício seguinte volta ao kernel da GL.iNet. `panic=10` reinicia em caso de pane; um temporizador no boot
-guarda o log em `/userdata` e reinicia em 10 minutos se ninguém confirmar o teste. O U-Boot do aparelho não
-exige assinatura: não tem chave pública no device tree dele.
+**How the test runs without risk.** The test kernel goes in the `recovery` partition (the original is
+stored off the device) and the Comet reboots into it only once, through the `recovery` reboot mode. Any
+later reboot returns to the GL.iNet kernel. `panic=10` reboots on a panic; a timer at boot saves the log
+in `/userdata` and reboots after 10 minutes if nobody confirms the test. The device's U-Boot does not
+require a signature: there is no public key in its device tree.
 
-**Resultado.** Com o sistema da GL.iNet inteiro por cima, subiram Wi-Fi (MAC certo), SSH, kvmd, Janus,
-nginx, `gl-pion` e o chip HDMI; nenhum dispositivo ficou esperando dependência. O `kmpp.ko` fechado não
-carrega (versão de kernel diferente) e não faz falta.
+**Result.** With the whole GL.iNet system on top, Wi-Fi (correct MAC), SSH, kvmd, Janus, nginx, `gl-pion`
+and the HDMI chip came up; no device was left waiting for a dependency. The closed `kmpp.ko` does not load
+(different kernel version) and is not missed.
 
-**Vídeo, medido igual nos dois kernels** (2026-12-06, [`ab.sh`](../teste/kernel-proprio/ab.sh)): cinco
-sessões seguidas de `ustreamer` com H.264 pela MPP, cada uma como o kvmd abre (acorda o divisor HDMI,
-abre, fecha), 8 s de intervalo, Mac em 3840x2160 a 30 quadros:
+**Video, measured the same on both kernels** (2026-12-06,
+[`ab.sh`](../../research/own-kernel/ab.sh)): five consecutive `ustreamer` sessions with H.264 through the
+MPP, each one the way kvmd opens it (wakes the HDMI splitter, opens, closes), 8 s apart, Mac at 3840x2160
+and 30 frames:
 
-| Medida | Kernel da GL.iNet (6.1.141) | Nosso kernel (6.1.172) |
+| Measure | GL.iNet kernel (6.1.141) | Our kernel (6.1.172) |
 | :--- | :--- | :--- |
-| Sessões que recebem vídeo | 1 de 5 (as outras ficam sem quadro, com o formato certo detectado) | 5 de 5 |
-| Primeiro quadro | 0,2 a 0,3 s | 0,3 a 0,45 s |
-| Quadros por segundo | 30 | 30 |
-| CPU do `ustreamer` | 37 a 38% de um núcleo | 8 a 10% de um núcleo |
+| Sessions that receive video | 1 of 5 (the others get no frames, with the right format detected) | 5 of 5 |
+| First frame | 0.2 to 0.3 s | 0.3 to 0.45 s |
+| Frames per second | 30 | 30 |
+| `ustreamer` CPU | 37 to 38% of one core | 8 to 10% of one core |
 
-No nosso, 10 s gravados dão 300 quadros H.264 4K válidos (Constrained Baseline, nível 5.1, um quadro I a
-cada 60). A falha de reabrir a captura é do kernel da GL.iNet; no nosso, o driver de captura atual da
-Rockchip não tem o problema.
+On ours, 10 s of recording gives 300 valid 4K H.264 frames (Constrained Baseline, level 5.1, one I frame
+every 60). The failure to reopen the capture is in the GL.iNet kernel; on ours, Rockchip's current capture
+driver does not have the problem.
 
-Ainda não é o kernel final:
+It is not the final kernel yet:
 
-- Telinha apagada: os drivers dela (painel DSI, toque) entram na fase 5.
-- Para este teste, ficaram como no aparelho: o Wi-Fi da cópia da GL.iNet, o `gl-hw-info` e os nós
-  `*_token` do device tree. Depois (2026-12-06 e 07) o Wi-Fi passou para o fonte público, com o MAC lido
-  da partição de fábrica, e os cinco nós de token saíram do device tree: nenhum programa da imagem lê
-  `/proc/gl-hw-info/*_token` (eram a identidade da nuvem). O `gl-hw-info` fica até a fase 2 (rastreio
-  #30), com `device_cert`, que o `S40aic8800` da GL.iNet só confere se existe.
-- `kmwan` não compila sem os patches de roteamento (fica para a fase 4).
+- Front screen off: its drivers (DSI panel, touch) come in at phase 5.
+- For this test, these stayed as on the device: the Wi-Fi from the GL.iNet copy, `gl-hw-info` and the
+  `*_token` device tree nodes. Later (2026-12-06 and 07) the Wi-Fi moved to the public source, with the MAC
+  read from the factory partition, and the five token nodes left the device tree: no program in the image
+  reads `/proc/gl-hw-info/*_token` (they were the cloud identity). `gl-hw-info` stays until phase 2
+  (tracker #30), with `device_cert`, which GL.iNet's `S40aic8800` only checks for existence.
+- `kmwan` does not build without the routing patches (left for phase 4).
 
-**Achado no caminho.** No kernel da GL.iNet, abrir `/dev/video0` com o `v4l2-ctl` sem passar pelo
-`ustreamer` derruba o aparelho (ponteiro nulo em `rkcif_queue_setup`). O driver da Rockchip atual já tem a
-correção (`afd39d5`, "rkcif fix crash due to illegal pointer").
+**Found along the way.** On the GL.iNet kernel, opening `/dev/video0` with `v4l2-ctl` without going
+through `ustreamer` brings the device down (null pointer in `rkcif_queue_setup`). Rockchip's current
+driver already has the fix (`afd39d5`, "rkcif fix crash due to illegal pointer").
 
-O RM10 não tem ventoinha: o nó `gl-fan` está comentado no device tree da GL.iNet, e o driver que eles
-ligam no `defconfig` carrega sem dispositivo. O resfriamento é passivo; sob calor, o kernel só baixa a
-frequência da memória (`devfreq-dmc`) e do codificador (`rkvenc`). O driver não entra no nosso kernel.
+The RM10 has no fan: the `gl-fan` node is commented out in GL.iNet's device tree, and the driver they
+enable in the `defconfig` loads without a device. Cooling is passive; under heat, the kernel only lowers
+the frequency of the memory (`devfreq-dmc`) and of the encoder (`rkvenc`). The driver does not go into our
+kernel.
 
-## O kernel do aparelho comparado ao nosso (2026-12-06)
+## The device's kernel compared to ours (2026-12-06)
 
-O fonte do 6.1.141 não foi publicado e a imagem não traz a configuração embutida (`IKCONFIG`). A
-comparação usa os nomes de função: `/proc/kallsyms` do aparelho contra o `System.map` do nosso, com cada
-função mapeada para a opção de configuração que a compila.
+The 6.1.141 source was not published and the image does not carry the embedded configuration
+(`IKCONFIG`). The comparison uses function names: the device's `/proc/kallsyms` against the `System.map`
+of ours, with each function mapped to the configuration option that builds it.
 
-- **Configuração.** O kernel do aparelho liga bem mais que o `defconfig` publicado: zram, firewall IPv6,
-  `ipset`, filas de rede (`tc`), adaptadores serial USB, modem USB, áudio USB. O `rm10.config` liga
-  esses grupos, porque o sistema usa (zram no boot, `ip6tables`, VPNs) ou porque servem ao KVM (console
-  serial de servidores, modem). Ficam de fora os drivers de placas de som de estúdio, o caminho de vídeo
-  das câmeras (`DVBM`, ISP), LEDs (o RM10 não tem LED; o serviço de LED da GL.iNet só roda no RM1) e o
-  motor de criptografia (sem nó no device tree do RM10).
-- **Driver do chip HDMI.** O do aparelho é o publicado pela GL.iNet com duas funções a mais
-  (`lt6911c_set_nocable` e `plugin_detect_irq_handler`, tratamento de cabo desligado). A reescrita da
-  GL.iNet (`lt6911uxc.c`) deriva do driver aberto da Rockchip para o mesmo chip
-  (`drivers/media/i2c/lt6911c.c`, compatível `lontium,lt6911c`). Nenhum dos dois mexe no chip ao iniciar
-  ou parar o vídeo.
-- **`/dev/crypto`.** O `defconfig` da GL.iNet liga o `cryptodev`, que cria `/dev/crypto` com permissão
-  para qualquer usuário (`crw-rw-rw-`). Nenhum programa nem biblioteca da imagem abre o dispositivo. O
-  nosso kernel desliga `CONFIG_CRYPTO_DEV_ROCKCHIP_DEV` e mantém o motor de criptografia só para o
-  próprio kernel (2026-12-07).
+- **Configuration.** The device's kernel enables a lot more than the published `defconfig`: zram, IPv6
+  firewall, `ipset`, network queues (`tc`), USB serial adapters, USB modem, USB audio. `rm10.config`
+  enables these groups, either because the system uses them (zram at boot, `ip6tables`, VPNs) or because
+  they serve the KVM (serial console of servers, modem). Left out are the studio sound card drivers, the
+  camera video path (`DVBM`, ISP), LEDs (the RM10 has no LED; GL.iNet's LED service only runs on the RM1)
+  and the crypto engine (no node in the RM10 device tree).
+- **HDMI chip driver.** The device's is the one published by GL.iNet with two more functions
+  (`lt6911c_set_nocable` and `plugin_detect_irq_handler`, handling of an unplugged cable). GL.iNet's
+  rewrite (`lt6911uxc.c`) derives from Rockchip's open driver for the same chip
+  (`drivers/media/i2c/lt6911c.c`, compatible `lontium,lt6911c`). Neither touches the chip when starting or
+  stopping video.
+- **`/dev/crypto`.** GL.iNet's `defconfig` enables `cryptodev`, which creates `/dev/crypto` with
+  permission for any user (`crw-rw-rw-`). No program or library in the image opens the device. Our kernel
+  disables `CONFIG_CRYPTO_DEV_ROCKCHIP_DEV` and keeps the crypto engine only for the kernel itself
+  (2026-12-07).
 
-Com a configuração completa, no aparelho: zram ativo, `ip6tables` e `tc` funcionando, nenhum dispositivo
-esperando dependência, e vídeo 1080p a 60 quadros em três sessões seguidas, primeiro quadro em até 0,3 s
-e `ustreamer` com 8% de um núcleo (36% no kernel da GL.iNet, na mesma resolução).
+With the full configuration, on the device: zram active, `ip6tables` and `tc` working, no device waiting
+for a dependency, and 1080p video at 60 frames in three consecutive sessions, first frame within 0.3 s and
+`ustreamer` at 8% of one core (36% on the GL.iNet kernel, at the same resolution).
 
-## Driver do chip HDMI: o aberto da Rockchip, sem código da GL.iNet (2026-12-06)
+## HDMI chip driver: Rockchip's open one, with no GL.iNet code (2026-12-06)
 
-O chip HDMI (LT6911C) usa o `drivers/media/i2c/lt6911c.c` da Rockchip, com o patch `0005`. A reescrita da
-GL.iNet (`lt6911uxc.c`, derivada dele) sai da imagem.
+The HDMI chip (LT6911C) uses Rockchip's `drivers/media/i2c/lt6911c.c`, with patch `0005`. GL.iNet's
+rewrite (`lt6911uxc.c`, derived from it) leaves the image.
 
-| | Rockchip original | Com o `0005` |
+| | Rockchip original | With `0005` |
 | :--- | :--- | :--- |
-| Resolução | lista fixa até 1920x1080 | qualquer tamanho de 640x480 a 3840x2160 (4K30 é o limite do chip, HDMI 1.4) |
-| Alimentações do chip (`avdd`, `dovdd`, `dvdd`) | não liga | liga no probe |
-| Entrada medida (`0xD283`) | `0x10`: no RM10 os totais vêm errados e a interrupção de troca de resolução não chega | `0x11`, a entrada HDMI |
-| Sinal já presente no boot | só lê depois de uma interrupção | lê uma vez no fim do probe |
-| Consulta de resolução sem sinal | devolve a última | `-ENOLINK` |
-| Intervalo de quadro | o do modo da lista | o do sinal medido |
+| Resolution | fixed list up to 1920x1080 | any size from 640x480 to 3840x2160 (4K30 is the chip's limit, HDMI 1.4) |
+| Chip supplies (`avdd`, `dovdd`, `dvdd`) | does not turn on | turns on at probe |
+| Measured input (`0xD283`) | `0x10`: on the RM10 the totals come out wrong and the resolution change interrupt does not arrive | `0x11`, the HDMI input |
+| Signal already present at boot | only reads after an interrupt | reads once at the end of probe |
+| Resolution query without signal | returns the last one | `-ENOLINK` |
+| Frame interval | that of the list mode | that of the measured signal |
 
-O device tree do chip também é nosso: interrupção em `gpio4 PA3`, reset em `gpio4 PA2`. O pino de detecção do
-cabo (`gpio4 PA6`) fica com o nó do divisor, então o driver considera o cabo sempre presente.
+The chip's device tree is also ours: interrupt on `gpio4 PA3`, reset on `gpio4 PA2`. The cable detect pin
+(`gpio4 PA6`) stays with the splitter node, so the driver considers the cable always present.
 
-Testado no aparelho: no boot leu 1080p60; reconectando o cabo, respondeu "sem sinal" durante a troca e
-depois 3840x2160 a 30 quadros, com totais (4400x2250) e relógio de pixel (297 MHz) certos. Com o
-`ustreamer`, três sessões seguidas em 4K30, primeiro quadro em 0,3 s e nenhuma falha.
+Tested on the device: at boot it read 1080p60; reconnecting the cable, it answered "no signal" during the
+switch and then 3840x2160 at 30 frames, with the right totals (4400x2250) and pixel clock (297 MHz). With
+`ustreamer`, three consecutive sessions at 4K30, first frame at 0.3 s and no failures.
 
-A série de patches aplicada do zero sobre `77168c8d5` gera o mesmo driver e device tree; o kernel dela
-subiu no aparelho e capturou 1080p60 em três sessões seguidas.
+The patch series applied from scratch on `77168c8d5` produces the same driver and device tree; its kernel
+came up on the device and captured 1080p60 in three consecutive sessions.
 
-Com o driver da Rockchip, a consulta padrão de resolução (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS`) funciona no
-subdispositivo do chip. O `/dev/video0` (`rkcif`) não a repassa, então o `ustreamer` continua indo ao
-subdispositivo (`--subdev`); agora ele pode usar a consulta padrão em vez do formato.
+With Rockchip's driver, the standard resolution query (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS`) works on the
+chip's subdevice. `/dev/video0` (`rkcif`) does not pass it on, so `ustreamer` still goes to the subdevice
+(`--subdev`); now it can use the standard query instead of the format.
 
-O script de HDMI da GL.iNet (`S23hdmi`) reconhece o chip pelo nome `lt6911`; com o driver da Rockchip o nome é
-`lt6911c`, o script cai em "aparelho desconhecido" e não tenta regravar o firmware do chip.
+GL.iNet's HDMI script (`S23hdmi`) recognizes the chip by the name `lt6911`; with Rockchip's driver the name
+is `lt6911c`, the script falls into "unknown device" and does not try to rewrite the chip's firmware.
 
-## Toque da telinha (2026-12-07)
+## Front screen touch (2026-12-07)
 
-O painel da telinha e o toque são o mesmo chip, um SPD2010 da Solomon Systech: imagem por DSI, toque
-por I2C (`5-0053`). Dois patches nossos:
+The front screen's panel and touch are the same chip, a Solomon Systech SPD2010: image over DSI, touch
+over I2C (`5-0053`). Two patches of ours:
 
-- **`0008`, driver novo e curto.** Só lê toques (até 5 dedos, protocolo multitoque B). O protocolo I2C
-  segue o driver da GL.iNet (GPL-2.0, perto de 6.000 linhas), sem o que ele tem a mais: carga de
-  firmware, dispositivo de acesso a registradores pelo usuário, modos de teste e arquivos lidos do
-  disco. Como o toque só responde com o painel ligado, e o painel liga depois do probe, o driver
-  tenta de novo em segundo plano a cada meio segundo (5 s depois de 20 tentativas). Ele só reseta o
-  chip quando o chip responde.
-- **`0009`, reset do painel em nível baixo.** A GL.iNet declara o reset do painel como ativo em nível
-  alto e inverte a lógica no `panel-simple.c` do kernel dela. O driver da Rockchip segue o device tree,
-  e o painel (com o toque junto) ficava preso em reset. Corrigido no device tree, que passa a dizer o
-  que o hardware é.
+- **`0008`, new short driver.** It only reads touches (up to 5 fingers, multitouch protocol B). The I2C
+  protocol follows GL.iNet's driver (GPL-2.0, close to 6,000 lines), without what it has on top: firmware
+  loading, a user register access device, test modes and files read from disk. Since the touch only
+  answers with the panel on, and the panel turns on after the probe, the driver retries in the background
+  every half second (every 5 s after 20 attempts). It only resets the chip when the chip answers.
+- **`0009`, panel reset active low.** GL.iNet declares the panel reset as active high and inverts the
+  logic in its kernel's `panel-simple.c`. Rockchip's driver follows the device tree, and the panel (with
+  the touch) was stuck in reset. Fixed in the device tree, which now says what the hardware is.
 
-Medido no aparelho: o toque sobe sozinho no boot, cerca de 0,9 s depois do painel (`event2`, área
-180x454, em pé como o painel). Desligar o painel (`fb0/blank`) reseta o toque junto. Por isso a tela
-só deve apagar pela luz de fundo, para continuar acordando com um toque.
+Measured on the device: the touch comes up by itself at boot, about 0.9 s after the panel (`event2`,
+area 180x454, upright like the panel). Turning the panel off (`fb0/blank`) resets the touch too. So the
+screen should only go dark through the backlight, to keep waking up on a touch.

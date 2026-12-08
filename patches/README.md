@@ -1,158 +1,158 @@
 # Patches
 
-O Rackside OS usa o PiKVM original e o kernel público da Rockchip, e guarda aqui só o que o Comet
-precisa e eles não têm. Cada pasta tem o nome do projeto de origem; cada seção diz em cima de qual
-commit os patches foram feitos.
+Rackside OS uses the original PiKVM and Rockchip's public kernel, and keeps here only what the Comet
+needs and they do not have. Each folder is named after the project it comes from; each section says
+which commit the patches were made on top of.
 
 ## ustreamer
 
-`0001-rockchip-mpp-nv12-subdev.patch`, sobre `pikvm/ustreamer` `922590b` (6.67, 2026-12-06). Faz três
-coisas, que ainda podem virar patches separados (para a contribuição ao PiKVM, rastreio #15):
+`0001-rockchip-mpp-nv12-subdev.patch`, on `pikvm/ustreamer` `922590b` (6.67, 2026-12-06). It does three
+things, which may still become separate patches (for the contribution to PiKVM, tracker #15):
 
-- **Codificador H.264 pela MPP** aberta da Rockchip (`rockchip-linux/mpp`), escolhido com
-  `--h264-m2m-device=mpp` e compilado com `MK_WITH_MPP=1`. O quadro vai da captura para o codificador
-  por DMA, sem cópia.
-- **Formato NV12**, o que a captura HDMI do Comet entrega: na captura, no JPEG da CPU (capturas de tela e
-  modo MJPEG) e no cálculo de alinhamento.
-- **`--subdev`**: lê a resolução e a taxa do chip HDMI pelo formato do subdispositivo, para chips que não
-  respondem a `QUERY_DV_TIMINGS` (o LT6911C do Comet), e confere o formato uma vez por segundo, porque o
-  chip não avisa a troca e mantém o modo antigo enquanto está sem sinal.
+- **H.264 encoder through Rockchip's open MPP** (`rockchip-linux/mpp`), chosen with
+  `--h264-m2m-device=mpp` and built with `MK_WITH_MPP=1`. The frame goes from the capture to the encoder
+  by DMA, with no copy.
+- **NV12 format**, which the Comet's HDMI capture delivers: in the capture, in the CPU JPEG (screenshots
+  and MJPEG mode) and in the alignment calculation.
+- **`--subdev`**: reads the resolution and rate of the HDMI chip from the subdevice format, for chips that
+  do not answer `QUERY_DV_TIMINGS` (the Comet's LT6911C), and checks the format once per second, because
+  the chip does not signal the change and keeps the old mode while there is no signal.
 
-Medido no aparelho em 2026-12-06, com o HDMI em 3840x2160 a 30 quadros:
+Measured on the device on 2026-12-06, with HDMI at 3840x2160 at 30 frames:
 
-| Medida | Resultado |
+| Measure | Result |
 | :--- | :--- |
-| Quadros | 300 em 10 s (30 por segundo) |
-| Taxa | 20 Mbps, a pedida |
-| Fluxo | H.264 Constrained Baseline, nível 5.1, válido no ffprobe |
-| CPU | 44% de um núcleo (11% do total) |
+| Frames | 300 in 10 s (30 per second) |
+| Rate | 20 Mbps, as requested |
+| Stream | H.264 Constrained Baseline, level 5.1, valid in ffprobe |
+| CPU | 44% of one core (11% of the total) |
 
-Compilação usada no teste: container `debian:trixie-slim` arm64 (mesma glibc 2.41 do aparelho), com os
-cabeçalhos de `rockchip-linux/mpp` e ligado à `librockchip_mpp` da própria imagem.
+Build used for the test: `debian:trixie-slim` arm64 container (same glibc 2.41 as the device), with the
+`rockchip-linux/mpp` headers and linked to the image's own `librockchip_mpp`.
 
-### Com o Janus, no navegador (2026-12-06)
+### With Janus, in the browser (2026-12-06)
 
-O Janus e o `kvmd-media` da imagem do fabricante leem a memória compartilhada na versão 8 (`ustreamer`
-6.37 do fabricante); o PiKVM 6.67 usa a versão 11. Para o teste, o plugin `janus/` do mesmo commit do
-`ustreamer` foi compilado contra os cabeçalhos do Janus 1.3.1 (a versão do aparelho), sem mudança no
-código, e o kvmd e o `kvmd-janus` do aparelho foram apontados para os binários novos pelo
-`override.yaml`.
+Janus and the vendor image's `kvmd-media` read the shared memory at version 8 (the vendor's `ustreamer`
+6.37); PiKVM 6.67 uses version 11. For the test, the `janus/` plugin from the same `ustreamer` commit was
+built against the Janus 1.3.1 headers (the device's version), with no code change, and the device's kvmd
+and `kvmd-janus` were pointed to the new binaries through `override.yaml`.
 
-Resultado na web do PiKVM (porta 8888), modo WebRTC H.264: vídeo 4K30, `ustreamer` com 9% de um núcleo
-e Janus com 10%. Com o padrão do kvmd, 2 Mbps, a imagem ficou mais comprimida e o atraso pareceu maior
-que o da web do fabricante; com 20 Mbps (a taxa que o fabricante usa em 4K), o usuário avaliou os dois
-como iguais ao do fabricante. O padrão do Rackside OS em 4K deve ser 20 Mbps.
+Result in the PiKVM web (port 8888), WebRTC H.264 mode: 4K30 video, `ustreamer` at 9% of one core and
+Janus at 10%. With kvmd's default, 2 Mbps, the image was more compressed and the delay seemed larger than
+on the vendor's web; with 20 Mbps (the rate the vendor uses at 4K), the user rated both as equal to the
+vendor's. The Rackside OS default at 4K should be 20 Mbps.
 
-### Troca de resolução e JPEG (2026-12-06)
+### Resolution change and JPEG (2026-12-06)
 
-Com `--dv-timings --subdev=/dev/v4l-subdev5`, trocando a saída do Mac ligado ao Comet entre 4K30 e
-1080p60 de verdade (não a escala do macOS):
+With `--dv-timings --subdev=/dev/v4l-subdev5`, switching the output of the Mac connected to the Comet
+between 4K30 and 1080p60 for real (not macOS scaling):
 
-| Troca | Volta em | Depois |
+| Change | Back in | After |
 | :--- | :--- | :--- |
-| 4K30 → 1080p60 | cerca de 1 s | 60 quadros por segundo capturados e codificados em H.264 |
-| 1080p60 → 4K30 | cerca de 2 s | 30 quadros por segundo em 4K |
+| 4K30 → 1080p60 | about 1 s | 60 frames per second captured and encoded in H.264 |
+| 1080p60 → 4K30 | about 2 s | 30 frames per second at 4K |
 
-Captura de tela (`/snapshot`) a partir de NV12: JPEG 3840x2160 com as cores certas, de 0,06 a 0,3 s.
-Modo MJPEG em 4K: cerca de 12 quadros por segundo com 4 trabalhadores na CPU.
+Screenshot (`/snapshot`) from NV12: 3840x2160 JPEG with the right colours, in 0.06 to 0.3 s.
+MJPEG mode at 4K: about 12 frames per second with 4 workers on the CPU.
 
-O caminho `/dev/v4l-subdev5` vem da ordem do device tree; o certo é achar o subdispositivo pelo nome
-(`lt6911c`) quando o sistema for montado.
+The `/dev/v4l-subdev5` path comes from the device tree order; the right way is to find the subdevice by
+name (`lt6911c`) when the system is assembled.
 
-- Enquanto o teste roda, a web do fabricante (443) fica sem vídeo: o `gl-pion` e o `kvmd-media` só leem
-  a versão 8.
+- While the test runs, the vendor's web (443) has no video: `gl-pion` and `kvmd-media` only read
+  version 8.
 
 ## kvmd
 
-Sobre `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), um patch por assunto, gerados com `git format-patch`:
+On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:
 
-| Patch | O que faz |
+| Patch | What it does |
 | :--- | :--- |
-| `0001` | Usa o nome padrão da biblioteca (`libc.so.6`, `libxkbcommon.so.0`) quando `find_library()` falha: o Comet não tem `ldconfig`, `gcc` nem `ld` |
-| `0002` | Aceita `kvmd/info/hw/vcgencmd_cmd: []`, porque o `vcgencmd` só existe no Raspberry Pi |
-| `0003` | Lista os extras sem systemd; sem ele, um extra instalado é considerado ligado |
-| `0004` | Reconecta a USB quando a imagem ligada é de outro tipo (CD ou pendrive): o computador só lê o tipo ao conectar |
+| `0001` | Uses the library's default name (`libc.so.6`, `libxkbcommon.so.0`) when `find_library()` fails: the Comet has no `ldconfig`, `gcc` or `ld` |
+| `0002` | Accepts `kvmd/info/hw/vcgencmd_cmd: []`, because `vcgencmd` only exists on the Raspberry Pi |
+| `0003` | Lists the extras without systemd; without it, an installed extra is considered on |
+| `0004` | Reconnects the USB when the attached image is of another type (CD or flash drive): the computer only reads the type on connect |
 
-O kvmd original pede Python 3.14 e usa recursos do 3.13 em diante: não roda no Python 3.12 da imagem do
-fabricante. A montagem do sistema (fase 4) precisa de Python 3.14.
+The original kvmd asks for Python 3.14 and uses features from 3.13 on: it does not run on the vendor
+image's Python 3.12. The system assembly (phase 4) needs Python 3.14.
 
-### No aparelho (2026-12-06)
+### On the device (2026-12-06)
 
-Teste ao lado do sistema do fabricante, sem mexer nele: o kvmd 4.242 roda de `/userdata/rackside-test`
-com um Python 3.14 independente (`python-build-standalone`) e as bibliotecas do kvmd, e a web original
-sobe num nginx próprio na porta 8889. Os arquivos estão em [`teste/kvmd-original`](../teste/kvmd-original).
-O kvmd do fabricante fica parado durante o teste.
+Test beside the vendor's system, without touching it: kvmd 4.242 runs from `/userdata/rackside-test`
+with a standalone Python 3.14 (`python-build-standalone`) and kvmd's libraries, and the original web
+comes up on its own nginx on port 8889. The files are in
+[`research/original-kvmd`](../research/original-kvmd). The vendor's kvmd stays stopped during the test.
 
-Funcionou: login com a senha da web do fabricante (o mesmo `htpasswd`), vídeo WebRTC H.264 em 4K pelo
-`ustreamer` com MPP, teclado e mouse USB (o gadget do fabricante tem os mesmos relatórios HID do
-PiKVM com roda horizontal) e o terminal (extra `kvmd-webterm` 0.53, de `pikvm/packages`). O app Rackside,
-entrando pela porta 443 do fabricante, também funcionou com vídeo, teclado e mouse, porque aquele nginx
-repassa para os mesmos sockets: o app já fala com o kvmd original sem mudança.
+It worked: login with the vendor web's password (the same `htpasswd`), H.264 WebRTC video at 4K through
+`ustreamer` with MPP, USB keyboard and mouse (the vendor's gadget has the same HID reports as PiKVM with
+horizontal wheel) and the terminal (the `kvmd-webterm` 0.53 extra, from `pikvm/packages`). The Rackside
+app, entering through the vendor's port 443, also worked with video, keyboard and mouse, because that
+nginx forwards to the same sockets: the app already talks to the original kvmd with no change.
 
-Ainda não: mídia virtual (o PiKVM espera o gadget USB `kvmd` e o fabricante monta `rockchip`), ATX,
-página de log (o PiKVM lê o journal do systemd; o teste usa um substituto que só avisa a falta).
+Not yet: virtual media (PiKVM expects the `kvmd` USB gadget and the vendor mounts `rockchip`), ATX, the
+log page (PiKVM reads the systemd journal; the test uses a substitute that only warns of its absence).
 
-**Segurança.** O kvmd original dá acesso sem senha a quem conecta como `root` pelo socket UNIX
-(`kvmd/auth/usc/kvmd_users`). Se o nginx roda como `root`, como no sistema do fabricante, toda requisição
-da web entra sem login. No teste isso aconteceu por alguns minutos na rede local, até ser visto e
-desligado com `kvmd_users: []`. No sistema montado, o nginx precisa rodar com usuário próprio, como no
-PiKVM, ou essa opção precisa ficar vazia.
+**Security.** The original kvmd gives passwordless access to whoever connects as `root` through the UNIX
+socket (`kvmd/auth/usc/kvmd_users`). If nginx runs as `root`, as on the vendor's system, every web
+request gets in without login. In the test this happened for a few minutes on the local network, until it
+was noticed and turned off with `kvmd_users: []`. In the assembled system, nginx must run with its own
+user, as on PiKVM, or this option must stay empty.
 
 ## kernel
 
-Sobre `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), aplicados em ordem com
-`git apply`, mais o fragmento `rm10.config` sobre o `rv1126bp_gl_rm10_defconfig`. Três patches vêm
-do fork da GL.iNet (placa, divisor HDMI, USB), quatro são nossos (`0004`, `gpio-regulator`; `0005`, chip
-HDMI pelo driver aberto da Rockchip; `0008`, toque da telinha; `0009`, reset do painel da telinha) e dois são do kernel do PiKVM (`0006`
-e `0007`, mídia virtual; `pikvm/packages` `f8291808`, `packages/linux-rpi-pikvm`, sem mudança). O
-`0008` é um driver novo e curto para o SPD2010: segue o protocolo I2C do driver da GL.iNet (GPL-2.0),
-sem a carga de firmware, o acesso a registradores pelo usuário e os modos de teste dele. O
-`0009` declara o reset do painel em nível baixo, como o hardware é: a GL.iNet declara nível alto e
-inverte a lógica no `panel-simple.c` deles, e com o driver da Rockchip o painel e o toque (o mesmo
-chip) ficavam presos em reset. O que cada um faz
-e o teste no aparelho estão em [docs/kernel.md](../docs/kernel.md).
+On `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), applied in order with `git apply`,
+plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Three patches come from GL.iNet's fork
+(board, HDMI splitter, USB), four are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
+Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset) and two are from
+PiKVM's kernel (`0006` and `0007`, virtual media; `pikvm/packages` `f8291808`, `packages/linux-rpi-pikvm`,
+unchanged). `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of GL.iNet's
+driver (GPL-2.0), without the firmware loading, the user register access and the test modes. `0009`
+declares the panel reset as active low, as the hardware is: GL.iNet declares it active high and inverts
+the logic in their `panel-simple.c`, and with Rockchip's driver the panel and the touch (the same chip)
+stayed stuck in reset. What each one does and the test on the device are in
+[docs/dev/kernel.md](../docs/dev/kernel.md).
 
 ## aic8800
 
-Driver do Wi-Fi (AIC8800D80 por SDIO), do fonte público da AICSemi: `radxa-pkg/aic8800`, commit
-`5562c25`, pasta `src/SDIO/driver_fw/driver/aic8800`, versão 6.4.3.0 (a mesma que a GL.iNet usa, numa
-revisão mais nova). Compilado fora da árvore do kernel com:
+Wi-Fi driver (AIC8800D80 over SDIO), from AICSemi's public source: `radxa-pkg/aic8800`, commit
+`5562c25`, folder `src/SDIO/driver_fw/driver/aic8800`, version 6.4.3.0 (the same one GL.iNet uses, at a
+newer revision). Built outside the kernel tree with:
 
 ```sh
-make -C <saída do kernel> M=<pasta do driver> CONFIG_PLATFORM_ROCKCHIP2=y CONFIG_PLATFORM_UBUNTU=n \
+make -C <kernel output> M=<driver folder> CONFIG_PLATFORM_ROCKCHIP2=y CONFIG_PLATFORM_UBUNTU=n \
     CONFIG_AIC_WLAN_SUPPORT=m CONFIG_AIC8800_WLAN_SUPPORT=m CONFIG_AIC8800_BTLPM_SUPPORT=m modules
 ```
 
-Os caminhos do patch partem da raiz do repositório de origem, como o Buildroot aplica
-(`BR2_GLOBAL_PATCH_DIR` aponta para `patches/`). O pacote (`br2-external/package/aic8800`) compila com
+The patch paths start at the root of the source repository, as Buildroot applies them
+(`BR2_GLOBAL_PATCH_DIR` points to `patches/`). The package (`os/package/aic8800`) builds with
 `CONFIG_AIC_FW_PATH="/lib/firmware/aic8800D80"`.
 
-`0001-linux-sem-android.patch` tira o `ANDROID_PLATFORM`, que escolhe a API do cfg80211 do Android e
-não compila num kernel Linux comum (a GL.iNet fez o mesmo). A única outra mudança da cópia da GL.iNet,
-ler o MAC de um arquivo criado pelo `gl-hw-info`, não entra: o MAC vem de
-[scripts/aparelho/wifi-mac.sh](../scripts/aparelho/wifi-mac.sh), que lê a partição de fábrica. O
-firmware do chip vem da camada OEM. Testado no aparelho em 2026-12-06 e 07 (conecta sozinho, MAC certo).
+`0001-linux-without-android.patch` removes `ANDROID_PLATFORM`, which picks Android's cfg80211 API and does not
+build on a plain Linux kernel (GL.iNet did the same). The only other change in GL.iNet's copy, reading
+the MAC from a file created by `gl-hw-info`, is left out: the MAC comes from
+[scripts/device/wifi-mac.sh](../scripts/device/wifi-mac.sh), which reads the factory partition. The chip
+firmware comes from the OEM layer. Tested on the device on 2026-12-06 and 07 (connects by itself, right
+MAC).
 
 ## janus-gateway
 
-`0001-js-module-and-ice-servers.patch` é o `0001-js.patch` do pacote `janus-gateway-pikvm` do PiKVM
-(`pikvm/packages`, commit `307448b`), sem mudança: o `janus.js` vira módulo ES (a web do kvmd o importa) e
-aceita os servidores ICE como função. O pacote `br2-external/package/pikvm-janus` monta o Janus no mesmo
-commit (`53b4173`, 1.4.2) e com as mesmas opções do PiKVM, e põe ao lado o `adapter.js` da versão 9.0.6
-do `webrtcHacks/adapter` (o PiKVM baixa o `adapter-latest.js` sem versão fixa).
+`0001-js-module-and-ice-servers.patch` is `0001-js.patch` from PiKVM's `janus-gateway-pikvm` package
+(`pikvm/packages`, commit `307448b`), unchanged: `janus.js` becomes an ES module (kvmd's web imports it)
+and accepts the ICE servers as a function. The `os/package/pikvm-janus` package builds Janus at the same
+commit (`53b4173`, 1.4.2) and with the same options as PiKVM, and puts beside it the `adapter.js` of
+version 9.0.6 of `webrtcHacks/adapter` (PiKVM downloads `adapter-latest.js` with no pinned version).
 
 ## buildroot
 
-Correções no próprio Buildroot 2026.02.3, aplicadas pelo `scripts/sistema.sh` sobre a versão limpa antes de
-cada montagem. Cada uma é a mudança que o Buildroot faria; sai daqui quando uma versão nova do 2026.02 a trouxer.
+Fixes in Buildroot 2026.02.3 itself, applied by `scripts/build-os.sh` over the clean version before each
+build. Each one is the change Buildroot would make; it leaves here when a newer 2026.02 release brings it.
 
-| Patch | O que faz |
+| Patch | What it does |
 | :--- | :--- |
-| `0001` | nginx 1.30.2 para 1.30.8: a 1.30.2 tem seis avisos de segurança abertos no nginx.org (corrigidos na 1.30.7 e na 1.30.8). Assinatura do arquivo conferida com a chave de Sergey Kandaurov publicada no nginx.org |
+| `0001` | nginx 1.30.2 to 1.30.8: 1.30.2 has six open security advisories on nginx.org (fixed in 1.30.7 and 1.30.8). File signature checked with Sergey Kandaurov's key published on nginx.org |
 
-## python-yarl e python-propcache
+## python-yarl and python-propcache
 
-O backend de build das duas (aio-libs) copia o fonte para `/tmp/.tmp-<nome>-pep517-<aleatório>` e compila
-lá, e o C gerado pelo Cython guarda esse caminho: duas montagens do mesmo commit davam binários diferentes
-(a prova de reprodutibilidade achou só esses dois arquivos). O `0001` de cada uma compila no próprio
-fonte, que o Buildroot sempre extrai limpo.
+The build backend of both (aio-libs) copies the source to `/tmp/.tmp-<name>-pep517-<random>` and builds
+there, and the C generated by Cython keeps that path: two builds of the same commit gave different
+binaries (the reproducibility proof found only these two files). The `0001` of each builds in the source
+itself, which Buildroot always extracts clean.

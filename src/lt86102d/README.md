@@ -2,7 +2,7 @@
 
 Open controller for the Lontium LT86102SXE HDMI splitter of the Comet Pro (GL-RM10). It replaces the
 vendor's closed `lt86102sxe_setup`, which offered the computer 1080p at every start because of a state
-bug (rastreio #28).
+bug (tracker #28).
 
 The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and to the HDMI loop-out.
 `lt86102d`:
@@ -17,17 +17,17 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
   mode 3 (`/etc/kvmd/user/privacy`), and `hdmi_out` in sysfs reports the loop-out.
 
 Single C file, no dependencies. The register sequences come from I2C traces of the vendor program,
-documented in [teste/divisor-hdmi](../../teste/divisor-hdmi).
+documented in [research/hdmi-splitter](../../research/hdmi-splitter).
 
 ## Build and test
 
-The image build compiles it (`scripts/compilar.sh`, arm64 container) and runs the EDID test first. By hand,
+The image build compiles it (`transition/compile.sh`, arm64 container) and runs the EDID test first. By hand,
 on an arm64 Linux:
 
 ```sh
 gcc -O2 -Wall -Wextra -Werror -o lt86102d lt86102d.c
 gcc -O2 -fsanitize=address,undefined -o edid_test test/edid_test.c
-./edid_test test/edid-captura.hex test/edid-monitor-4k.hex test/edid-4k-esperado.hex
+./edid_test test/edid-capture.hex test/edid-monitor-4k.hex test/edid-4k-expected.hex
 ```
 
 Options: `-p <file>` reads the privacy mode from another file; `-w <socket>` makes privacy mode 3 close the

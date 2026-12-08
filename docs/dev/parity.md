@@ -1,180 +1,183 @@
-# Matriz de paridade
+# Parity matrix
 
-O Rackside OS só substitui uma peça do fabricante quando a substituta faz tudo o que a original faz, menos
-a nuvem. Esta matriz lista o que existe no firmware oficial 1.10.3, de onde dá para partir para refazer
-cada parte e em que fase isso acontece. É a referência para as fases 2 a 4: cada linha vira item de teste.
+Rackside OS only replaces a manufacturer part when the replacement does everything the original does,
+minus the cloud. This matrix lists what exists in the official 1.10.3 firmware, where each part can be
+rebuilt from, and in which phase that happens. It is the reference for phases 2 to 4: each row becomes a
+test item.
 
-Levantamento de 2026-12-06, a partir da imagem oficial e do aparelho rodando a imagem de transição.
+Survey of 2026-12-06, from the official image and from the device running the transition image.
 
-A base do Rackside OS é o PiKVM original (ver [roteiro.md](roteiro.md)). Nas tabelas, "PiKVM" quer dizer
-que a função vem pronta dele; "extras" quer dizer que é do Comet e entra no nosso serviço de extras, com
-o fonte do fabricante como referência.
+The base of Rackside OS is the original PiKVM (see [roadmap.md](roadmap.md)). In the tables, "PiKVM" means
+the function comes ready-made from it; "extras" means it is a Comet feature and goes into our extras
+service, with the manufacturer's source as reference.
 
-## Backend: API do kvmd
+## Backend: the kvmd API
 
-O kvmd 1.10.3 expõe 219 rotas HTTP e websocket. Comparando o bytecode da 1.10.3 com o fonte publicado
-da 1.10.0, **só uma rota é nova** (`/switch/gui_set_active`); o resto existe no fonte. O fonte publicado serve de
-referência para as funções que entram nos extras; a diferença de comportamento entre 1.10.0 e 1.10.3
-precisa ser conferida no aparelho para cada uma delas.
+kvmd 1.10.3 exposes 219 HTTP and websocket routes. Comparing the 1.10.3 bytecode with the published
+1.10.0 source, **only one route is new** (`/switch/gui_set_active`); the rest exist in the source. The
+published source is the reference for the functions that go into the extras; the behavior difference
+between 1.10.0 and 1.10.3 must be checked on the device for each of them.
 
-| Módulo | Rotas | O que faz | Base aberta | Fase |
+| Module | Routes | What it does | Open base | Phase |
 | :--- | ---: | :--- | :--- | :--- |
-| `hid` | 21 | Teclado, mouse, toque, atalhos, mapas de teclado, jiggler | PiKVM | 4 |
-| `msd` | 14 | Mídia virtual (ISO, partições) | PiKVM; partições do Comet nos extras | 4 |
-| `atx` | 3 | Liga, desliga e reinicia o computador | PiKVM | 4 |
-| `streamer` | 3 | Parâmetros de vídeo, EDID | PiKVM, com o patch do `kmpp` | 4 |
-| `recorder` | 3 | Gravação da tela | extras | 4 |
-| `serial` | 3 | Console serial | extras | 4 |
-| `switch` | 14 | Comutador KVM de várias portas | PiKVM | 4 |
-| `ugpio`, `redfish`, `export`, `log`, `info` | 10 | GPIO, Redfish, métricas Prometheus, log, informações | PiKVM | 4 |
-| `auth`, `twofa` | 18 | Login, bloqueio por tentativas, aprovação em duas etapas, 2FA | PiKVM (login e 2FA); bloqueio e aprovação nos extras | 4 |
-| `system` | 23 | Nome, rede, firewall, hora, configurações gerais | extras | 3 e 4 |
-| `upgrade` | 16 | Atualização de firmware | extras, com chave e servidor do projeto | 4 |
-| `repeater`, `ap`, `modem`, `rndis` | 22 | Wi-Fi cliente, ponto de acesso, modem 4G, rede pela USB | extras; o serviço `repeater` é fechado e é refeito | 3 e 4 |
-| `wol` | 5 | Wake on LAN | extras | 3 e 4 |
-| `tailscale`, `zerotier`, `netbird`, `cloudflare` | 42 | VPNs e túnel que o usuário liga | extras, com os binários oficiais de cada projeto | 3 e 4 |
-| `custom_screen` | 7 | Papel de parede e tela personalizada da telinha | extras | 2 e 3 |
-| `fingerbot` | 6 | Acessório que aperta botão físico | extras | 3 e 4 |
-| `turn` | 1 | Servidor TURN para o WebRTC | PiKVM (configuração do Janus) | 4 |
-| `init` | 2 | Primeira configuração | extras | 3 |
-| `astrowarp` | 6 | Nuvem do fabricante | removida | não refaz |
+| `hid` | 21 | Keyboard, mouse, touch, shortcuts, keymaps, jiggler | PiKVM | 4 |
+| `msd` | 14 | Virtual media (ISO, partitions) | PiKVM; Comet partitions in the extras | 4 |
+| `atx` | 3 | Power the computer on, off and restart it | PiKVM | 4 |
+| `streamer` | 3 | Video parameters, EDID | PiKVM, with the `kmpp` patch | 4 |
+| `recorder` | 3 | Screen recording | extras | 4 |
+| `serial` | 3 | Serial console | extras | 4 |
+| `switch` | 14 | Multi-port KVM switch | PiKVM | 4 |
+| `ugpio`, `redfish`, `export`, `log`, `info` | 10 | GPIO, Redfish, Prometheus metrics, log, information | PiKVM | 4 |
+| `auth`, `twofa` | 18 | Login, lockout after failed attempts, two-step approval, 2FA | PiKVM (login and 2FA); lockout and approval in the extras | 4 |
+| `system` | 23 | Name, network, firewall, time, general settings | extras | 3 and 4 |
+| `upgrade` | 16 | Firmware update | extras, with the project's key and server | 4 |
+| `repeater`, `ap`, `modem`, `rndis` | 22 | Wi-Fi client, access point, 4G modem, network over USB | extras; the `repeater` service is closed and is rebuilt | 3 and 4 |
+| `wol` | 5 | Wake on LAN | extras | 3 and 4 |
+| `tailscale`, `zerotier`, `netbird`, `cloudflare` | 42 | VPNs and tunnel that the user turns on | extras, with each project's official binaries | 3 and 4 |
+| `custom_screen` | 7 | Wallpaper and custom front screen | extras | 2 and 3 |
+| `fingerbot` | 6 | Accessory that presses a physical button | extras | 3 and 4 |
+| `turn` | 1 | TURN server for WebRTC | PiKVM (Janus configuration) | 4 |
+| `init` | 2 | First setup | extras | 3 |
+| `astrowarp` | 6 | Manufacturer cloud | removed | not rebuilt |
 
-### Comparação com o kvmd original
+### Comparison with the original kvmd
 
-Das 219 rotas do kvmd do fabricante, 164 não existem no kvmd original do PiKVM (4.242). Tirando a nuvem
-(`astrowarp`) e o Redfish (o PiKVM tem o seu, mais completo), o resto é a API do serviço de extras:
+Of the 219 routes in the manufacturer's kvmd, 164 do not exist in the original PiKVM kvmd (4.242).
+Leaving out the cloud (`astrowarp`) and Redfish (PiKVM has its own, more complete), the rest is the API of
+the extras service:
 
-| Grupo | Módulos | Rotas |
+| Group | Modules | Routes |
 | :--- | :--- | ---: |
-| Rede | `repeater`, `ap`, `modem`, `rndis`, parte de `system` | cerca de 40 |
-| VPNs e túnel | `tailscale`, `zerotier`, `netbird`, `cloudflare` | 42 |
-| Sistema e atualização | `system`, `upgrade`, `init` | cerca de 35 |
-| Segurança | `auth` (bloqueio por tentativas, aprovação em duas etapas), `twofa` | 15 |
-| Telinha | `custom_screen` | 7 |
-| Dispositivos | `msd` (partições, armazenamento externo), `hid` (toque, horário do jiggler), `serial`, `recorder`, `wol` (lista de aparelhos e busca na rede), `fingerbot` | 29 |
-| Outros | `turn`, `switch/gui_set_active` | 2 |
+| Network | `repeater`, `ap`, `modem`, `rndis`, part of `system` | about 40 |
+| VPNs and tunnel | `tailscale`, `zerotier`, `netbird`, `cloudflare` | 42 |
+| System and update | `system`, `upgrade`, `init` | about 35 |
+| Security | `auth` (lockout after failed attempts, two-step approval), `twofa` | 15 |
+| Front screen | `custom_screen` | 7 |
+| Devices | `msd` (partitions, external storage), `hid` (touch, jiggler schedule), `serial`, `recorder`, `wol` (device list and network search), `fingerbot` | 29 |
+| Other | `turn`, `switch/gui_set_active` | 2 |
 
-No sentido contrário, o PiKVM tem `/alerts` e `/hid/inactivity`, que o fork não tem.
+In the other direction, PiKVM has `/alerts` and `/hid/inactivity`, which the fork does not have.
 
-## Interface web (`glweb`, fechada)
+## Web interface (`glweb`, closed)
 
-Aplicação em `/usr/share/kvmd/glweb`, em React, sem fonte. Na fase 3 a web padrão passa a ser a do PiKVM,
-e o que só esta tem vai para a página de extras. A web do PiKVM é só em inglês; a do fabricante tem
-vários idiomas.
+React application in `/usr/share/kvmd/glweb`, no source. In phase 3 the default web becomes the PiKVM
+one, and what only `glweb` has goes to the extras page. The PiKVM web is English only; the manufacturer's
+has several languages.
 
-| Tela | Conteúdo |
+| Screen | Content |
 | :--- | :--- |
-| Primeira configuração | Senha e configuração inicial (a detalhar) |
-| Login e 2FA | Login, segundo fator, aprovação em duas etapas |
-| Principal | Vídeo, barra de estado (codec, resolução, taxa), atalhos |
-| Session | Vídeo (transferência, modo, latência, qualidade, orientação, EDID, visualização, privacidade), áudio e câmera |
-| Toolbox | Ferramentas (teclado virtual, atalhos, colar texto e outras, a detalhar) |
-| Accessories | Fingerbot, comutador KVM, serial (a detalhar) |
-| Virtual Media | Envio de ISO e imagens, partições, ejetar |
-| Apps Center | VPNs e túnel (Tailscale, ZeroTier, NetBird, Cloudflare) |
-| Settings | USB Devices, Preferences, Network (Wi-Fi, AP, modem, cabo), Security (senha, 2FA, bloqueios), Cloud (removida), System (atualização, hora, reinício, restauração) |
-| Terminal web | `webterm`, via `ttyd` |
-| Estatísticas WebRTC | Taxa, perdas, atraso |
+| First setup | Password and initial configuration (to be detailed) |
+| Login and 2FA | Login, second factor, two-step approval |
+| Main | Video, status bar (codec, resolution, rate), shortcuts |
+| Session | Video (transfer, mode, latency, quality, orientation, EDID, view, privacy), audio and camera |
+| Toolbox | Tools (virtual keyboard, shortcuts, paste text and others, to be detailed) |
+| Accessories | Fingerbot, KVM switch, serial (to be detailed) |
+| Virtual Media | Upload ISO and images, partitions, eject |
+| Apps Center | VPNs and tunnel (Tailscale, ZeroTier, NetBird, Cloudflare) |
+| Settings | USB Devices, Preferences, Network (Wi-Fi, AP, modem, cable), Security (password, 2FA, lockouts), Cloud (removed), System (update, time, restart, restore) |
+| Web terminal | `webterm`, via `ttyd` |
+| WebRTC statistics | Rate, losses, delay |
 
-### Opção por opção: o que o PiKVM já tem e o que vai para os extras
+### Option by option: what PiKVM already has and what goes to the extras
 
-Levantado dos 1.161 textos em inglês da `glweb` e comparado com a web do PiKVM original (`pikvm/kvmd`
+Taken from the 1,161 English strings of `glweb` and compared with the original PiKVM web (`pikvm/kvmd`
 4.242, 2026-12-06).
 
-**Já está na web do PiKVM:**
-- Vídeo: qualidade, FPS, taxa e GOP do H.264, resolução, orientação, tela cheia.
-- Áudio do HDMI e microfone.
-- Teclado: teclado virtual, colar texto como teclas, mapas de teclado, trocar Cmd e Ctrl.
-- Mouse: absoluto ou relativo, juntar movimentos relativos, rolagem invertida e velocidade, cursor local,
+**Already in the PiKVM web:**
+- Video: quality, FPS, H.264 rate and GOP, resolution, orientation, full screen.
+- HDMI audio and microphone.
+- Keyboard: virtual keyboard, paste text as keystrokes, keymaps, swap Cmd and Ctrl.
+- Mouse: absolute or relative, merge relative movements, reversed scroll and speed, local cursor,
   jiggler.
-- OCR de um trecho da tela, gravação da tela.
-- Mídia virtual: envio de imagem, imagem por URL, CD-ROM ou pendrive.
-- ATX, Wake on LAN, comutador KVM, terminal web.
+- OCR of part of the screen, screen recording.
+- Virtual media: image upload, image by URL, CD-ROM or flash drive.
+- ATX, Wake on LAN, KVM switch, web terminal.
 
-**Vai para os extras (só a web do fabricante tem):**
+**Goes to the extras (only the manufacturer's web has it):**
 
-| Grupo | Funções |
+| Group | Functions |
 | :--- | :--- |
-| Rede | Wi-Fi cliente (busca, redes salvas, rede oculta; rede corporativa não suportada), ponto de acesso, cabo (DHCP ou IP fixo, DNS, MTU), nome do aparelho |
-| Modem 4G | SIM e PIN, APN, comandos AT, firewall da rede celular |
-| Segurança | Senha do admin, ativar 2FA, endereços confiáveis (com padrão de redes privadas), certificado TLS próprio |
-| Sistema | Data, hora, fuso e sincronização; reiniciar; restaurar padrão de fábrica; exportar logs; atualização de firmware (pela internet e por arquivo) |
-| USB | Identidade USB (fabricante, produto, VID, PID, série, nomes da câmera, do microfone, do pendrive e do CD-ROM), escolha dos dispositivos emulados dentro do limite de endpoints, EDID próprio sincronizado com a identidade |
-| Vídeo e áudio | Privacidade da tela (desliga a saída HDMI de passagem), microfone com tecla de falar |
-| Armazenamento | Pendrive de leitura e escrita para trocar arquivos com o computador controlado, armazenamento externo no lugar do interno |
-| Telinha | Papel de parede, relógio, relógio mundial, formato de data e hora, bloqueio |
+| Network | Wi-Fi client (search, saved networks, hidden network; enterprise network not supported), access point, cable (DHCP or static IP, DNS, MTU), device name |
+| 4G modem | SIM and PIN, APN, AT commands, cellular network firewall |
+| Security | Admin password, turn on 2FA, trusted addresses (with a default of private networks), own TLS certificate |
+| System | Date, time, time zone and sync; restart; restore factory default; export logs; firmware update (over the internet and by file) |
+| USB | USB identity (manufacturer, product, VID, PID, serial, names of the camera, microphone, flash drive and CD-ROM), choice of emulated devices within the endpoint limit, own EDID synced with the identity |
+| Video and audio | Screen privacy (turns off the HDMI pass-through output), microphone with push-to-talk key |
+| Storage | Read-write flash drive to exchange files with the controlled computer, external storage in place of the internal one |
+| Front screen | Wallpaper, clock, world clock, date and time format, lock |
 | Apps | Tailscale, ZeroTier, NetBird, Cloudflare Tunnel |
-| Acessórios | Fingerbot |
-| Interface | Primeira configuração, idiomas (a do PiKVM é só em inglês), estatísticas de conexão |
+| Accessories | Fingerbot |
+| Interface | First setup, languages (PiKVM's is English only), connection statistics |
 
-**Não volta:** nuvem do fabricante (login por região, cadastro, vínculo), canal de versões de teste do
-fabricante, central de ajuda com links do fabricante, opções que só existem no `gl-pion` (FEC, modo de
-link ruim) e a webcam virtual até o fim do projeto.
+**Does not come back:** the manufacturer's cloud (login by region, registration, binding), the
+manufacturer's test-version channel, the help center with manufacturer links, options that only exist in
+`gl-pion` (FEC, bad-link mode) and the virtual webcam until the end of the project.
 
-## Telinha (`gl_kvm_gui`, fechada)
+## Front screen (`gl_kvm_gui`, closed)
 
-Aplicativo LVGL com 14 telas. Substituído na fase 5.
+LVGL application with 14 screens. Replaced in phase 5.
 
-| Tela | Conteúdo |
+| Screen | Content |
 | :--- | :--- |
-| `booting`, `welcom` | Inicialização e boas-vindas |
-| `home`, `hiboard` | Tela inicial e painel de atalhos |
-| `lock`, `screen_lock` | Bloqueio com senha e bloqueio automático |
-| `wifi` | Lista de redes, conectar, desconectar |
-| `net_info` | Endereços, cabo, Wi-Fi |
-| `dev_info`, `info` | Modelo, versão, número de série |
-| `display_setup` | Brilho, orientação, sempre ligada, idioma |
-| `hdmi_in` | Estado da entrada HDMI |
-| `vpn` | Estado das VPNs |
-| `hardware_err` | Aviso de falha de hardware |
-| `cloud_service` | Nuvem do fabricante: não refaz |
+| `booting`, `welcom` | Startup and welcome |
+| `home`, `hiboard` | Home screen and shortcut panel |
+| `lock`, `screen_lock` | Password lock and automatic lock |
+| `wifi` | Network list, connect, disconnect |
+| `net_info` | Addresses, cable, Wi-Fi |
+| `dev_info`, `info` | Model, version, serial number |
+| `display_setup` | Brightness, orientation, always on, language |
+| `hdmi_in` | HDMI input state |
+| `vpn` | VPN state |
+| `hardware_err` | Hardware failure warning |
+| `cloud_service` | Manufacturer cloud: not rebuilt |
 
-A telinha conversa com o kvmd pela API local, com o `repeater` pelo ubus (`update_wifi_info`, lista de
-redes salvas) e lê `/etc/glinet/*.conf`.
+The front screen talks to kvmd through the local API, to the `repeater` through ubus (`update_wifi_info`,
+saved network list) and reads `/etc/glinet/*.conf`.
 
-## Serviços do sistema
+## System services
 
-| Serviço | Função | Situação | Fase |
+| Service | Function | Status | Phase |
 | :--- | :--- | :--- | :--- |
-| `ustreamer` | Captura e codificação do vídeo | PiKVM (aberto) adaptado pelo fabricante para o `kmpp`, sem fonte | 4 |
-| `gl-pion` | Envio do vídeo, áudio e HID por WebRTC | fechado; sai com a `glweb` | 3 |
-| `janus` | WebRTC do PiKVM; é o que o app Rackside usa | aberto | já roda |
-| `kvmd-media` | Vídeo H.264 direto por websocket (`/api/media/ws`), usado pelo modo Direto do app | compilado pelo fabricante; o original é Python no kvmd do PiKVM | 4 |
-| `repeater` | Gerência do Wi-Fi sobre o connman | fechado (bytecode Lua) | 4 |
-| `glmwan`, `kmwan` | Várias WANs | módulo de kernel aberto, programa fechado | 4 |
-| `gl-route-monitor` | Acompanha rotas | fechado | 4 |
-| `lt86102sxe_setup` | Divisor HDMI (captura e saída de passagem) | trocado pelo `lt86102d`, aberto ([src/lt86102d](../src/lt86102d)) | 1 |
-| `rkipc` | Modo câmera USB | Rockchip, fechado | OEM |
-| `connman`, `dnsmasq`, `nginx`, `dropbear`, `ttyd`, `bluetoothd` | Rede, DNS, web, SSH, terminal, Bluetooth | abertos | 4 |
+| `ustreamer` | Video capture and encoding | PiKVM (open) adapted by the manufacturer for `kmpp`, no source | 4 |
+| `gl-pion` | Sends video, audio and HID over WebRTC | closed; leaves with `glweb` | 3 |
+| `janus` | PiKVM WebRTC; it is what the Rackside app uses | open | already runs |
+| `kvmd-media` | H.264 video straight over websocket (`/api/media/ws`), used by the app's Direct mode | compiled by the manufacturer; the original is Python in PiKVM's kvmd | 4 |
+| `repeater` | Wi-Fi management on top of connman | closed (Lua bytecode) | 4 |
+| `glmwan`, `kmwan` | Multiple WANs | open kernel module, closed program | 4 |
+| `gl-route-monitor` | Watches routes | closed | 4 |
+| `lt86102sxe_setup` | HDMI splitter (capture and pass-through output) | replaced by `lt86102d`, open ([src/lt86102d](../../src/lt86102d)) | 1 |
+| `rkipc` | USB camera mode | Rockchip, closed | OEM |
+| `connman`, `dnsmasq`, `nginx`, `dropbear`, `ttyd`, `bluetoothd` | Network, DNS, web, SSH, terminal, Bluetooth | open | 4 |
 
-## Janus ou gl-pion
+## Janus or gl-pion
 
-Os dois rodam no aparelho e leem o mesmo H.264 do `ustreamer`. Medido em 2026-12-06 no fonte, na
-configuração do aparelho e no JavaScript da web.
+Both run on the device and read the same H.264 from `ustreamer`. Measured on 2026-12-06 in the source, in
+the device configuration and in the web JavaScript.
 
-| | Janus (PiKVM) | `gl-pion` (fabricante) |
+| | Janus (PiKVM) | `gl-pion` (manufacturer) |
 | :--- | :--- | :--- |
-| Código | Aberto | Fechado, sobre a biblioteca aberta Pion |
-| Perda de pacote no vídeo | Reenvio (NACK) | Reenvio e correção de erro (FEC) |
-| Taxa do vídeo | Fixa, igual para todos | Ajustada por cliente conforme a rede |
-| Som do HDMI e microfone | Sim, Opus | Sim, Opus |
-| Webcam virtual (câmera do navegador vira webcam USB no computador controlado) | Não | Sim: recebe a câmera e entrega ao `rkipc` |
-| Teclado e mouse | Websocket do kvmd | Canal de dados do WebRTC, com o websocket de reserva |
-| Quem usa | Web do PiKVM e o app Rackside | Só a web do fabricante |
+| Code | Open | Closed, on top of the open Pion library |
+| Packet loss in video | Retransmission (NACK) | Retransmission and error correction (FEC) |
+| Video rate | Fixed, the same for everyone | Adjusted per client according to the network |
+| HDMI sound and microphone | Yes, Opus | Yes, Opus |
+| Virtual webcam (the browser's camera becomes a USB webcam on the controlled computer) | No | Yes: receives the camera and hands it to `rkipc` |
+| Keyboard and mouse | kvmd websocket | WebRTC data channel, with the websocket as fallback |
+| Who uses it | PiKVM web and the Rackside app | Only the manufacturer's web |
 
-A webcam virtual é a única função que só o `gl-pion` tem. Caminho medido: o navegador manda a câmera em
-H.264, o `gl-pion` (módulo `vplay`) grava os quadros numa memória compartilhada própria ("V3 SHM"), e o
-`rkipc` (programa da Rockchip modificado pelo fabricante, fechado, na camada OEM) lê dali e se apresenta
-como webcam USB (UVC). O `rkipc` só roda com a câmera ligada. O microfone virtual o Janus já faz: o plugin
-do `ustreamer` toca o áudio do navegador na placa de som USB (`aplay`, `multi_uac_output`).
+The virtual webcam is the only function that only `gl-pion` has. Measured path: the browser sends the
+camera in H.264, `gl-pion` (module `vplay`) writes the frames to its own shared memory ("V3 SHM"), and
+`rkipc` (a Rockchip program modified by the manufacturer, closed, in the OEM layer) reads from there and
+presents itself as a USB webcam (UVC). `rkipc` only runs with the camera on. Janus already does the
+virtual microphone: the `ustreamer` plugin plays the browser audio on the USB sound card (`aplay`,
+`multi_uac_output`).
 
-Decisão: Janus. Se a qualidade no Wi-Fi ficar ruim, o caminho é um servidor nosso sobre a Pion,
-compatível com o mesmo protocolo, que está todo no JavaScript aberto (`pion_*.js`). A webcam virtual precisa
-de uma peça nossa de qualquer jeito: um serviço pequeno sobre a Pion que receba a câmera do navegador e a
-entregue ao `rkipc` no formato da memória compartilhada dele, ou direto a um gadget UVC aberto do Linux.
-Fica para o final do projeto, junto do HDR. O `gl-pion` sai na fase 3 com a web do fabricante, e a webcam
-virtual fica fora até lá.
+Decision: Janus. If quality over Wi-Fi turns out bad, the path is a server of our own on top of Pion,
+compatible with the same protocol, which is entirely in the open JavaScript (`pion_*.js`). The virtual
+webcam needs a piece of our own anyway: a small service on top of Pion that receives the browser camera
+and hands it to `rkipc` in its shared memory format, or straight to an open Linux UVC gadget. It is left
+for the end of the project, together with HDR. `gl-pion` leaves in phase 3 with the manufacturer's web,
+and the virtual webcam stays out until then.
 
-O `kvmd-janus` consulta um servidor STUN a cada 10 segundos para descobrir o IP externo (padrão do
-PiKVM, Google). No fork do fabricante, com o país configurado como China, ele troca para
-`stun.gl-inet.cn`. Os dois se ajustam no `override.yaml`.
+`kvmd-janus` queries a STUN server every 10 seconds to find the external IP (PiKVM default, Google). In
+the manufacturer's fork, with the country set to China, it switches to `stun.gl-inet.cn`. Both can be
+adjusted in `override.yaml`.

@@ -1,57 +1,60 @@
-# Teste do kernel próprio
+# Own kernel test
 
-Como o primeiro kernel próprio foi montado e testado no Comet de desenvolvimento em 2026-12-06. O
-resultado está em [docs/kernel.md](../../docs/kernel.md).
+How the first own kernel was built and tested on the development Comet on 2026-12-06. The result is in
+[docs/dev/kernel.md](../../docs/dev/kernel.md).
 
-## Montagem
+## Build
 
-Em container `debian:trixie-slim` arm64:
+In a `debian:trixie-slim` arm64 container:
 
-1. `rockchip-linux/kernel`, ramo `develop-6.1`, commit `77168c8d5`, com `patches/kernel/0*.patch`.
-2. Wi-Fi: o driver público da AICSemi para o AIC8800 SDIO (`radxa-pkg/aic8800`, commit `5562c25`,
-   pasta `src/SDIO/driver_fw/driver/aic8800`, versão 6.4.3.0, a mesma que a GL.iNet usa, só que mais
-   nova), com `patches/aic8800/0001-linux-sem-android.patch` (tira o `ANDROID_PLATFORM`, que escolhe a API errada do cfg80211
-   num kernel Linux comum; a GL.iNet fez o mesmo). O firmware continua o de `/vendor/etc/firmware`.
-   O MAC vem do `scripts/aparelho/wifi-mac.sh` (abaixo). O `gl-hw-info` da GL.iNet continua até a fase 2 (rastreio #30),
-   porque o `repeater` da GL.iNet precisa dele para conectar (seção no fim).
-3. `build.sh` compila kernel, módulos e device tree, acrescenta `panic=10` aos `bootargs`, troca o
-   `rk-kernel.dtb` dentro da imagem `resource` da GL.iNet (`repack-resource.py`) e gera a imagem FIT
-   (`rackside-test.its`, `mkimage -E -p 0x800`, sem assinatura).
-4. Os módulos vão para `/lib/modules/6.1.172` **sem índice** (`modules.*`): com índice, o udev carrega o
-   Wi-Fi antes do `gl-hw-info` entregar o MAC, e o aparelho troca de MAC e de IP.
+1. `rockchip-linux/kernel`, branch `develop-6.1`, commit `77168c8d5`, with `patches/kernel/0*.patch`.
+2. Wi-Fi: AICSemi's public driver for the AIC8800 SDIO (`radxa-pkg/aic8800`, commit `5562c25`, folder
+   `src/SDIO/driver_fw/driver/aic8800`, version 6.4.3.0, the same one GL.iNet uses, only newer), with
+   `patches/aic8800/0001-linux-without-android.patch` (removes `ANDROID_PLATFORM`, which picks the wrong
+   cfg80211 API on a plain Linux kernel; GL.iNet did the same). The firmware stays the one in
+   `/vendor/etc/firmware`. The MAC comes from `scripts/device/wifi-mac.sh` (below). GL.iNet's `gl-hw-info`
+   stays until phase 2 (tracker #30), because GL.iNet's `repeater` needs it to connect (section at the
+   end).
+3. `build.sh` builds the kernel, modules and device tree, adds `panic=10` to the `bootargs`, replaces
+   `rk-kernel.dtb` inside GL.iNet's `resource` image (`repack-resource.py`) and generates the FIT image
+   (`rackside-test.its`, `mkimage -E -p 0x800`, unsigned).
+4. The modules go to `/lib/modules/6.1.172` **without an index** (`modules.*`): with an index, udev loads
+   the Wi-Fi before `gl-hw-info` delivers the MAC, and the device changes MAC and IP.
 
-## No aparelho
+## On the device
 
-- `deadman.sh` é chamado pelo `S09re-mountall.sh` e só age no kernel de teste: guarda `dmesg` e estado
-  em `/userdata/rackside-test/kernel/logs` e reinicia em 10 minutos, a menos que exista
-  `/tmp/rs-kernel-ok`.
-- `wifi-mac.sh` (cópia de `scripts/aparelho/wifi-mac.sh` com uma linha a mais no início, que sai se o
-  kernel não for o 6.1.172) é chamado pelo `S40aic8800` logo depois do `insmod` e só age no kernel de teste: lê o
-  MAC base da partição de fábrica (`/dev/mmcblk0p9`, posição `0x0a`) e dá ao `wlan0` o MAC base + 1,
-  o mesmo que o driver da GL.iNet usava.
-- No kernel de teste, o `deadman.sh` também abre um terminal de root numa porta serial pela USB do KVM
-  (`/dev/cu.usbmodem…` no computador ligado ao KVM), para o aparelho ficar acessível sem rede. Isso é
-  só do teste no aparelho de desenvolvimento; no produto a porta será opcional e desligada por padrão
-  (rastreio #29).
-- Trocar o driver de Wi-Fi com o aparelho ligado não funciona: depois do `rmmod` do `aic8800_bsp` o
-  chip some do barramento e nenhum driver o acha de novo até reiniciar. A troca é sempre pelo boot.
-- A imagem vai para a partição `recovery` (`/dev/mmcblk0p4`), conferida por sha256 depois de gravada.
-- Reinício para ela, uma vez só:
+- `deadman.sh` is called by `S09re-mountall.sh` and only acts on the test kernel: it saves `dmesg` and
+  state in `/userdata/rackside-test/kernel/logs` and reboots in 10 minutes, unless
+  `/tmp/rs-kernel-ok` exists.
+- `wifi-mac.sh` (a copy of `scripts/device/wifi-mac.sh` with one extra line at the start, which exits if
+  the kernel is not 6.1.172) is called by `S40aic8800` right after `insmod` and only acts on the test
+  kernel: it reads the base MAC from the factory partition (`/dev/mmcblk0p9`, offset `0x0a`) and gives
+  `wlan0` the base MAC + 1, the same as GL.iNet's driver did.
+- On the test kernel, `deadman.sh` also opens a root terminal on a serial port over the KVM's USB
+  (`/dev/cu.usbmodem…` on the computer connected to the KVM), so the device stays reachable without a
+  network. This is only for the test on the development device; in the product the port will be optional
+  and off by default (tracker #29).
+- Swapping the Wi-Fi driver while the device is running does not work: after `rmmod` of `aic8800_bsp`
+  the chip disappears from the bus and no driver finds it again until a reboot. The swap is always
+  through boot.
+- The image goes to the `recovery` partition (`/dev/mmcblk0p4`), checked by sha256 after writing.
+- Reboot into it, once only:
   `python3 -c 'import ctypes,os; os.sync(); ctypes.CDLL(None).syscall(142, 0xfee1dead, 672274793, 0xA1B2C3D4, b"recovery")'`.
-  O `reboot` do BusyBox não aceita o argumento.
-- Pane fica em `/sys/fs/pstore` (ramoops) e aparece no boot seguinte, já no kernel da GL.iNet.
-- Captura de vídeo: antes de abrir o `/dev/video0`, acordar o divisor HDMI como o kvmd faz
-  (`kill -USR1 $(cat /var/run/lt86102sxe_setup.pid)`; `-USR2` ao terminar).
+  BusyBox's `reboot` does not accept the argument.
+- A panic is kept in `/sys/fs/pstore` (ramoops) and shows up on the next boot, already on GL.iNet's
+  kernel.
+- Video capture: before opening `/dev/video0`, wake the HDMI splitter as kvmd does
+  (`kill -USR1 $(cat /var/run/lt86102sxe_setup.pid)`; `-USR2` when done).
 
-## Wi-Fi sem `gl-hw-info` (2026-12-06)
+## Wi-Fi without `gl-hw-info` (2026-12-06)
 
-O driver público funciona: carrega o firmware, busca redes e fica com o MAC certo
-(`94:83:c4:00:3c:5a`). Mas o aparelho não conecta, porque quem conecta no sistema da GL.iNet é o
-`repeater` (`/usr/bin/repeater`, Lua compilado, fechado). Ele guarda as redes e senhas em
-`/etc/glinet/gl-repeater.conf` e as entrega ao `wpa_supplicant`; o `connman` não guarda senha nenhuma.
-O `repeater` lê `/proc/gl-hw-info/model` e, sem o `gl-hw-info`, não fica rodando (não aparece no
-`ps` do boot de teste). Enquanto o sistema for o da GL.iNet (fase 1), tirar o `gl-hw-info` deixa o
-aparelho sem Wi-Fi.
+The public driver works: it loads the firmware, scans for networks and ends up with the right MAC
+(`94:83:c4:00:3c:5a`). But the device does not connect, because what connects on GL.iNet's system is
+`repeater` (`/usr/bin/repeater`, compiled Lua, closed). It keeps the networks and passwords in
+`/etc/glinet/gl-repeater.conf` and hands them to `wpa_supplicant`; `connman` keeps no password at all.
+`repeater` reads `/proc/gl-hw-info/model` and, without `gl-hw-info`, does not stay running (it does not
+show in `ps` on the test boot). While the system is GL.iNet's (phase 1), removing `gl-hw-info` leaves
+the device without Wi-Fi.
 
-Com o `gl-hw-info` de volta (opção 1, decidida em 2026-12-06), o kernel de teste com o driver público
-conectou sozinho na rede depois do boot, com o MAC `94:83:c4:00:3c:5a`.
+With `gl-hw-info` back (option 1, decided on 2026-12-06), the test kernel with the public driver
+connected to the network by itself after boot, with MAC `94:83:c4:00:3c:5a`.

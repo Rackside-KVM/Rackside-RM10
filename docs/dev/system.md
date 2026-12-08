@@ -1,224 +1,231 @@
-# Sistema próprio (fase 2)
+# Own system (phase 2)
 
-A base do sistema montada do fonte com o Buildroot, sem a imagem da GL.iNet por baixo. Rastreio #23.
+The base of the system built from source with Buildroot, with no GL.iNet image underneath. Tracker #23.
 
-## O que tem
+## What it has
 
-| Parte | Origem |
+| Part | Origin |
 | :--- | :--- |
-| Buildroot | 2026.02.3 (LTS), compilador e glibc montados do fonte |
-| Kernel | `rockchip-linux/kernel` `develop-6.1` com `patches/kernel` e `rm10.config` |
-| Inicialização | systemd |
-| Rede | `systemd-networkd` (cabo e Wi-Fi por DHCP), `systemd-resolved`, `wpa_supplicant` |
-| Wi-Fi | driver público (`patches/aic8800`), firmware da camada OEM em `/lib/firmware/aic8800D80` |
-| Divisor HDMI | `lt86102d` (`src/lt86102d`) |
-| Acesso | OpenSSH, só com chave |
-| Marca | `config/marca.env`: nome do aparelho na rede, `os-release` e mensagem de entrada |
+| Buildroot | 2026.02.3 (LTS), compiler and glibc built from source |
+| Kernel | `rockchip-linux/kernel` `develop-6.1` with `patches/kernel` and `rm10.config` |
+| Init | systemd |
+| Network | `systemd-networkd` (cable and Wi-Fi over DHCP), `systemd-resolved`, `wpa_supplicant` |
+| Wi-Fi | public driver (`patches/aic8800`), firmware from the OEM layer in `/lib/firmware/aic8800D80` |
+| HDMI splitter | `lt86102d` (`src/lt86102d`) |
+| Access | OpenSSH, key only |
+| Brand | `config/brand.env`: the device's network name, `os-release` and login message |
 
-Não tem nenhum programa da GL.iNet: nem `gl-hw-info` (rastreio #30), nem `repeater`, nem a web e a telinha
-deles. O KVM (kvmd, vídeo, web) entra na fase 3.
+It has no GL.iNet program: not `gl-hw-info` (tracker #30), not `repeater`, not their web interface or
+front screen. The KVM (kvmd, video, web) comes in at phase 3.
 
-## Decisões
+## Decisions
 
-- **systemd, e não o BusyBox init da GL.iNet.** O kvmd do PiKVM conta com o systemd (serviços do
-  `kvmd-otg`, terminal na porta serial, registros). Com ele, os patches do kvmd que contornavam a falta do
-  systemd deixam de ser necessários na fase 3.
-- **MAC da partição de fábrica.** Um serviço lê o MAC base (partição 9, posição `0x0a`) antes do `udev` e
-  escreve arquivos `.link` do systemd: o cabo fica com o MAC base e o Wi-Fi com o MAC base + 1, como no
-  sistema da GL.iNet. As interfaces já nascem com o MAC certo, sem corrida com a rede.
-- **O que persiste fica em `/userdata/system`**: chaves do SSH (`ssh/`), redes Wi-Fi (`wifi/`),
-  registros de boots de teste (`logs/`). O resto do sistema volta ao estado da imagem a cada boot.
-- **Senha do root travada na imagem.** Até 2026-12-07 o campo da senha do `root` vinha vazio e havia
-  terminal de login na serial interna da placa: quem abrisse a caixa entrava como root sem senha. Agora
-  vem `*`, e a senha que o administrador definir persiste em `/userdata`
-  ([console-serial.md](console-serial.md)).
-- **O `wpa_supplicant` usa o arquivo de `/userdata` direto.** Ele salva escrevendo um arquivo novo e
-  renomeando por cima; pelo link antigo em `/etc`, salvar trocava o link por um arquivo comum na memória,
-  que sumia no reinício e ficava legível para todos (achado em 2026-12-07). O `network-state` cria o
-  arquivo se faltar, deixa só para o root e libera o socket de controle para o grupo `netdev`.
-- **Saídas para a internet**: NTP em `pool.ntp.org` quando o DHCP não informa servidor (a placa não tem
-  bateria de relógio). DNS só o que a rede entrega: o `systemd-resolved` vem sem os servidores públicos
-  de reserva que ele traz por padrão.
-- **Reset de fábrica**: segurar o botão reset 10 s (`reset-button`, `factory-reset`). Apaga a senha da
-  web, o TOTP, as senhas de IPMI e VNC, as configurações locais do kvmd, a privacidade da saída HDMI, o
-  console serial, a identidade USB e EDID, a senha de root, a configuração e o PIN da telinha, as redes
-  Wi-Fi, o cabo, o nome, o fuso e as chaves SSH autorizadas. Ficam o sistema, o certificado HTTPS, as
-  chaves do host SSH e os logs. Depois a web pede senha nova com o código da telinha. A imagem de
-  desenvolvimento guarda as chaves SSH autorizadas (`/usr/lib/rm10/factory-reset.conf`) e reinicia para a
-  `recovery` (`reboot-self`), porque lá um reinício normal volta ao sistema da GL.iNet.
-  `factory-reset --dry-run` lista o que sairia. A gravação do firmware em si continua com o modo de
-  recuperação do U-Boot da GL.iNet.
-- **Wi-Fi próprio para configurar pelo celular**: `rm10-ap.service` (o `wpa_supplicant` em modo de
-  ponto de acesso, `BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT`, numa interface `ap0` que o `ap-iface` cria
-  ao lado do `wlan0`), DHCP do `systemd-networkd` (`30-ap0.network`, 10.42.0.1/24) e o `ap-dns`, que
-  responde todo nome com o aparelho. Nunca sobe no boot: o extras liga pelo `net-apply ap start` depois de
-  um toque na telinha. Canal: o do Wi-Fi atual quando ele está em 2,4 GHz, senão o 6 (canal de 5 GHz pode
-  exigir detecção de radar, que o ponto de acesso não faz). O nginx atende 10.42.0.1:80 só com a página
-  e a API do celular, sem login.
-- **Nome na rede local**: o `systemd-resolved` responde mDNS no cabo e no Wi-Fi (drop-in `50-mdns.conf`
-  em `/usr/lib/systemd/network/<interface>.network.d`), então o aparelho atende por `<nome>.local`, com o
-  nome da página Network. LLMNR continua desligado.
+- **systemd, not GL.iNet's BusyBox init.** PiKVM's kvmd relies on systemd (`kvmd-otg` services, terminal
+  on the serial port, logs). With it, the kvmd patches that worked around the lack of systemd are no
+  longer needed at phase 3.
+- **MAC from the factory partition.** A service reads the base MAC (partition 9, offset `0x0a`) before
+  `udev` and writes systemd `.link` files: the cable gets the base MAC and the Wi-Fi gets the base MAC + 1,
+  as in the GL.iNet system. The interfaces are born with the right MAC, with no race against the network.
+- **What persists lives in `/userdata/system`**: SSH keys (`ssh/`), Wi-Fi networks (`wifi/`), test boot
+  logs (`logs/`). The rest of the system returns to the image state on every boot.
+- **Root password locked in the image.** Until 2026-12-07 the `root` password field came empty and there
+  was a login terminal on the board's internal serial port: whoever opened the case got in as root with no
+  password. Now it comes as `*`, and the password the administrator sets persists in `/userdata`
+  ([serial-console.md](serial-console.md)).
+- **`wpa_supplicant` uses the `/userdata` file directly.** It saves by writing a new file and renaming it
+  over the old one; through the old link in `/etc`, saving replaced the link with a plain file in memory,
+  which vanished on reboot and was readable by everyone (found on 2026-12-07). `network-state` creates the
+  file if missing, leaves it root-only and opens the control socket to the `netdev` group.
+- **Outbound internet**: NTP at `pool.ntp.org` when DHCP gives no server (the board has no clock
+  battery). DNS only what the network hands out: `systemd-resolved` comes without the public fallback
+  servers it ships by default.
+- **Factory reset**: hold the reset button for 10 s (`reset-button`, `factory-reset`). It erases the web
+  password, the TOTP, the IPMI and VNC passwords, kvmd's local settings, the HDMI output privacy, the
+  serial console, the USB identity and EDID, the root password, the front screen's configuration and PIN,
+  the Wi-Fi networks, the cable, the name, the time zone and the authorized SSH keys. What stays is the
+  system, the HTTPS certificate, the SSH host keys and the logs. Afterwards the web interface asks for a
+  new password with the code from the front screen. The development image keeps the authorized SSH keys
+  (`/usr/lib/rm10/factory-reset.conf`) and reboots into `recovery` (`reboot-self`), because there a normal
+  reboot returns to the GL.iNet system. `factory-reset --dry-run` lists what would go. Flashing the
+  firmware itself remains with GL.iNet's U-Boot recovery mode.
+- **Own Wi-Fi for configuring from the phone**: `rm10-ap.service` (`wpa_supplicant` in access point mode,
+  `BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT`, on an `ap0` interface that `ap-iface` creates next to `wlan0`),
+  DHCP from `systemd-networkd` (`30-ap0.network`, 10.42.0.1/24) and `ap-dns`, which answers every name with
+  the device. It never comes up at boot: the extras service turns it on through `net-apply ap start` after
+  a touch on the front screen. Channel: the current Wi-Fi's when it is on 2.4 GHz, otherwise 6 (a 5 GHz
+  channel may require radar detection, which the access point does not do). nginx serves 10.42.0.1:80 with
+  only the phone page and API, with no login.
+- **Name on the local network**: `systemd-resolved` answers mDNS on the cable and on Wi-Fi (drop-in
+  `50-mdns.conf` in `/usr/lib/systemd/network/<interface>.network.d`), so the device answers at
+  `<name>.local`, with the name from the Network page. LLMNR stays off.
 
 ## Boot
 
-Desde 2026-12-08, no Comet de desenvolvimento, a partição `boot` é nossa e o sistema da GL.iNet não liga
-mais (a partição `rootfs` dele continua lá, sem uso; o U-Boot e a recuperação web dele não mudaram).
+Since 2026-12-08, on the development Comet, the `boot` partition is ours and the GL.iNet system no longer
+starts (its `rootfs` partition is still there, unused; its U-Boot and web recovery did not change).
 
-- **`boot.img`** (partição `boot`): kernel, device tree, um `resource` com o device tree e as telas do
-  U-Boot (`uboot_*.bmp`, `resetting.bmp`, `upgrading.bmp`, tiradas da camada OEM; os logotipos da GL.iNet
-  ficam de fora) e um initramfs.
-- **Duas cópias do sistema** em `/userdata/system/os`: `a.squashfs` e `b.squashfs`. O `/init` do
-  initramfs (`br2-external/package/initramfs-init`, compilado com `SLOTS`) lê `os/state`, monta a imagem
-  escolhida por loop com uma camada gravável na memória, e passa para o systemd.
-- **Atualização**: `os-slot install <imagem>` põe a imagem nova na cópia que não está rodando e marca
-  como teste. No reinício seguinte ela liga uma vez; quando kvmd, nginx e extras sobem, o
-  `os-commit.service` a confirma. Qualquer reinício antes disso (à mão, pelo `os-trial-guard` depois de
-  10 minutos sem confirmação, por pane do kernel com `panic=10` ou pelo watchdog do chip, 30 s) volta à
-  anterior e grava `failed=` no estado. Imagem que não monta é pulada na hora.
-- **Watchdog**: o systemd alimenta o watchdog de hardware (`RuntimeWatchdogSec=30s`); kernel ou systemd
-  travados reiniciam sozinhos.
+- **`boot.img`** (`boot` partition): kernel, device tree, a `resource` with the device tree and the U-Boot
+  screens (`uboot_*.bmp`, `resetting.bmp`, `upgrading.bmp`, taken from the OEM layer; the GL.iNet logos are
+  left out) and an initramfs.
+- **Two copies of the system** in `/userdata/system/os`: `a.squashfs` and `b.squashfs`. The initramfs
+  `/init` (`os/package/initramfs-init`, built with `SLOTS`) reads `os/state`, mounts the chosen image by
+  loop with a writable layer in memory, and hands over to systemd.
+- **Update**: `os-slot install <image>` puts the new image on the copy that is not running and marks it as
+  trial. On the next reboot it starts once; when kvmd, nginx and extras are up, `os-commit.service`
+  confirms it. Any reboot before that (by hand, by `os-trial-guard` after 10 minutes without
+  confirmation, by a kernel panic with `panic=10` or by the chip's watchdog, 30 s) returns to the previous
+  one and writes `failed=` in the state. An image that does not mount is skipped right away.
+- **Watchdog**: systemd feeds the hardware watchdog (`RuntimeWatchdogSec=30s`); a hung kernel or systemd
+  reboots by itself.
 
-Testado no aparelho em 2026-12-08: atualização normal (teste e confirmação), imagem que não monta, teste
-que não confirmou (`tried=1`) e o guarda (com 3 s no lugar de 10 min, grava
-`/userdata/system/logs/trial-failed.log` e reinicia); nos três casos o aparelho voltou à cópia anterior.
+Tested on the device on 2026-12-08: normal update (trial and confirmation), an image that does not mount,
+a trial that was not confirmed (`tried=1`) and the guard (with 3 s in place of 10 min, it writes
+`/userdata/system/logs/trial-failed.log` and reboots); in all three cases the device returned to the
+previous copy.
 
-**Para instalar uma imagem nova no desenvolvimento**: copiar para `/userdata/system/next.squashfs`,
-`os-slot install /userdata/system/next.squashfs` e reiniciar. Nunca gravar por cima da imagem que está
-rodando (`os-slot status` diz qual é): o sistema em uso passa a ler a imagem nova no meio e quebra até
-reiniciar. Aconteceu uma vez com o `rootfs.squashfs` do caminho de desenvolvimento.
+**To install a new image on the development device**: copy it to `/userdata/system/next.squashfs`, run
+`os-slot install /userdata/system/next.squashfs` and reboot. Never write over the image that is running
+(`os-slot status` says which one it is): the system in use starts reading the new image halfway and breaks
+until reboot. This happened once with the `rootfs.squashfs` of the development path.
 
-## Boot de desenvolvimento (recovery)
+## Development boot (recovery)
 
-O caminho anterior continua na partição `recovery`, como rede de segurança:
+The previous path remains in the `recovery` partition, as a safety net:
 
-1. `boot-dev.img` (kernel, device tree, um `resource` só com o device tree e o initramfs sem slots).
-2. O sistema em `/userdata/system/rootfs.squashfs`.
-3. Reinício para a `recovery`, uma vez só (`systemctl reboot --reboot-argument=recovery`). Um reinício
-   normal volta à partição `boot`; o temporizador de 10 minutos (`dev-deadman`, desligado criando
-   `/run/boot-ok`) só vale neste caminho.
+1. `boot-dev.img` (kernel, device tree, a `resource` with only the device tree and the initramfs without
+   slots).
+2. The system in `/userdata/system/rootfs.squashfs`.
+3. A reboot into `recovery`, only once (`systemctl reboot --reboot-argument=recovery`). A normal reboot
+   returns to the `boot` partition; the 10 minute timer (`dev-deadman`, turned off by creating
+   `/run/boot-ok`) only applies on this path.
 
-Também só no boot de desenvolvimento, o `dev-journal-save` grava o journal de cada boot em
-`/userdata/system/logs/shutdown-NNNNNN.log` ao desligar (os 10 últimos), para uma falha rara sobreviver ao
-reinício que a limpa. O nome é numerado porque a placa não tem bateria de relógio e um boot curto termina
-antes do NTP acertar a hora.
+Also only on the development boot, `dev-journal-save` writes the journal of each boot to
+`/userdata/system/logs/shutdown-NNNNNN.log` at shutdown (the last 10), so a rare failure survives the
+reboot that clears it. The name is numbered because the board has no clock battery and a short boot ends
+before NTP sets the time.
 
-Só neste boot, para o aparelho de desenvolvimento ficar acessível sem rede, há um terminal de root na porta
-serial pela USB do KVM (`overlay-dev`, pela função serial do `kvmd-otg`). No produto essa porta é opcional e vem desligada
-([console-serial.md](console-serial.md)).
+Only on this boot, so the development device is reachable without a network, there is a root terminal on
+the serial port over the KVM's USB (`overlay-dev`, through the serial function of `kvmd-otg`). In the
+product this port is optional and comes off ([serial-console.md](serial-console.md)).
 
-O `resource` da GL.iNet também traz as telas do U-Boot (`uboot_*.bmp`, guia do botão de recuperação).
-Quando a fase terminar e a partição `boot` passar a ser a nossa, essas telas precisam vir da camada OEM ou
-ser refeitas.
+GL.iNet's `resource` also carries the U-Boot screens (`uboot_*.bmp`, the recovery button guide). When this
+phase ends and the `boot` partition becomes ours, these screens need to come from the OEM layer or be
+redone.
 
-## No aparelho (2026-12-07)
+## On the device (2026-12-07)
 
-Primeiro boot do sistema próprio no Comet de desenvolvimento, pela `recovery`:
+First boot of our own system on the development Comet, through `recovery`:
 
-| Medida | Resultado |
+| Measure | Result |
 | :--- | :--- |
-| Boot até o systemd pronto | cerca de 20 s; `systemctl is-system-running` = `running`, nenhum serviço com falha |
-| Wi-Fi | conecta sozinho, MAC `…b8:88`, mesmo IP do sistema da GL.iNet (DHCP pelo MAC) |
-| Cabo | MAC `…b8:87`, o da GL.iNet (sem cabo ligado no teste) |
-| SSH | só chave, chaves do servidor em `/userdata/system/ssh` (mantidas entre boots) |
-| Relógio | sincronizado por NTP |
-| Divisor HDMI | `lt86102d` sobe sozinho; com o Mac acordado, 4K30 e captura de 10 quadros 3840x2160 |
-| Memória em uso | 65 MB de 987 (o sistema da GL.iNet usa cerca de 395) |
-| Imagem | `rootfs.squashfs` 25 MB, `boot-dev.img` 17 MB |
+| Boot until systemd is ready | about 20 s; `systemctl is-system-running` = `running`, no failed service |
+| Wi-Fi | connects by itself, MAC `…b8:88`, same IP as the GL.iNet system (DHCP by MAC) |
+| Cable | MAC `…b8:87`, the GL.iNet one (no cable plugged in during the test) |
+| SSH | key only, server keys in `/userdata/system/ssh` (kept across boots) |
+| Clock | synchronized by NTP |
+| HDMI splitter | `lt86102d` comes up by itself; with the Mac awake, 4K30 and a capture of 10 frames at 3840x2160 |
+| Memory in use | 65 MB of 987 (the GL.iNet system uses about 395) |
+| Image | `rootfs.squashfs` 25 MB, `boot-dev.img` 17 MB |
 
-Ajustes que o teste mostrou: o OpenSSH do Buildroot não lê `sshd_config.d` (o post-build acrescenta o
-`Include`); o `systemd-networkd` se identifica ao DHCP por DUID e recebia outro IP (`ClientIdentifier=mac`);
-o padrão do systemd para `kernel.pid_max` não é aceito por este kernel (arquivo vazio no lugar).
+Adjustments the test showed: Buildroot's OpenSSH does not read `sshd_config.d` (the post-build adds the
+`Include`); `systemd-networkd` identifies itself to DHCP by DUID and was getting another IP
+(`ClientIdentifier=mac`); systemd's default for `kernel.pid_max` is not accepted by this kernel (an empty
+file in its place).
 
-## KVM do PiKVM (fase 3, em andamento)
+## PiKVM KVM (phase 3, in progress)
 
-Pacotes no `br2-external/package`, todos do fonte e com hash:
+Packages in `os/package`, all from source and with a hash:
 
-| Pacote | O que é |
+| Package | What it is |
 | :--- | :--- |
-| `rockchip-mpp` | Biblioteca aberta do codificador de vídeo da Rockchip (`rockchip-linux/mpp`, `develop` de 2026-11-03) |
-| `pikvm-ustreamer` | `pikvm/ustreamer` com `patches/ustreamer` (H.264 pela MPP, NV12, `--subdev`), o módulo Python e o plugin do Janus |
-| `pikvm-janus` | Janus no commit e com as opções do pacote do PiKVM, com o patch dele em `patches/janus-gateway` |
-| `kvmd` | `pikvm/kvmd` 4.242 com `patches/kvmd`; usuários do `sysusers.conf` criados na montagem |
-| `python-libpass`, `python-pyotp`, `python-zstandard` | Bibliotecas que o kvmd usa e o Buildroot não tem |
+| `rockchip-mpp` | Rockchip's open video encoder library (`rockchip-linux/mpp`, `develop` of 2026-11-03) |
+| `pikvm-ustreamer` | `pikvm/ustreamer` with `patches/ustreamer` (H.264 through the MPP, NV12, `--subdev`), the Python module and the Janus plugin |
+| `pikvm-janus` | Janus at the commit and with the options of PiKVM's package, with its patch in `patches/janus-gateway` |
+| `kvmd` | `pikvm/kvmd` 4.242 with `patches/kvmd`; users from `sysusers.conf` created at build |
+| `python-libpass`, `python-pyotp`, `python-zstandard` | Libraries kvmd uses and Buildroot does not have |
 
-A plataforma do Comet (o lugar do pacote `kvmd-platform-*` do PiKVM) fica em `board/rm10/rootfs-overlay`:
-`/usr/lib/kvmd/main.yaml` (vídeo NV12 pelo `ustreamer` com MPP a 20 Mbps, HID e mídia virtual pelo `kvmd-otg`,
-sem ATX por enquanto) e `99-kvmd.rules` (nomes fixos `/dev/kvmd-*` e acesso do grupo `video` ao
-codificador). Só sobem `kvmd`, `kvmd-otg`, `kvmd-nginx`, `kvmd-media` e `kvmd-janus`; os outros serviços
-do PiKVM são do hardware dele ou opcionais.
+The Comet platform (the place of PiKVM's `kvmd-platform-*` package) lives in `board/rm10/rootfs-overlay`:
+`/usr/lib/kvmd/main.yaml` (NV12 video through `ustreamer` with MPP at 20 Mbps, HID and virtual media
+through `kvmd-otg`, no ATX for now) and `99-kvmd.rules` (fixed `/dev/kvmd-*` names and `video` group
+access to the encoder). Only `kvmd`, `kvmd-otg`, `kvmd-nginx`, `kvmd-media` and `kvmd-janus` come up; the
+other PiKVM services belong to its hardware or are optional.
 
-**O que persiste.** Senhas da web, segredo do TOTP, `override.yaml` e o certificado HTTPS ficam em
-`/userdata/system/kvmd`, preparados pelo `kvmd-state` a cada boot. Não há senha padrão: até alguém rodar
-`kvmd-htpasswd set <usuário>`, ninguém entra na web, a não ser pela página `/setup/`: com um código que só a
-telinha mostra, ela cria a senha do `admin` uma vez (`src/rm10-extras/README.md`, First password). No Comet de desenvolvimento foi copiado o
-`htpasswd` da web da GL.iNet.
+**What persists.** Web passwords, the TOTP secret, `override.yaml` and the HTTPS certificate live in
+`/userdata/system/kvmd`, prepared by `kvmd-state` on every boot. There is no default password: until
+someone runs `kvmd-htpasswd set <user>`, nobody gets into the web interface, except through the `/setup/`
+page: with a code that only the front screen shows, it creates the `admin` password once
+(`src/rm10-extras/README.md`, First password). On the development Comet, the GL.iNet web `htpasswd` was
+copied.
 
-**Saída para a internet.** O `kvmd-janus` pergunta o IP público ao STUN do Google
-(`stun.l.google.com:19302`), padrão do PiKVM, para o WebRTC passar por NAT. Decidido em 2026-12-07: fica
-assim, como no PiKVM.
+**Outbound internet.** `kvmd-janus` asks Google's STUN (`stun.l.google.com:19302`) for the public IP, the
+PiKVM default, so WebRTC can pass through NAT. Decided on 2026-12-07: it stays that way, as in PiKVM.
 
-**No aparelho (2026-12-07):** os serviços sobem sem falha (181 MB de memória em uso); `ustreamer` como
-usuário `kvmd` captura 4K30 e codifica H.264 pela MPP a 20 Mbps com 9% da CPU; o Mac vê o teclado e o mouse
-(`PiKVM Composite Device`); o Janus carrega o plugin. Ajustes que o teste pediu: o Python montado de forma
-cruzada achava o `sem_getvalue` quebrado (`external.mk` corrige), e o Buildroot ligava todos os serviços
-do kvmd (o preset desliga os que não usamos).
+**On the device (2026-12-07):** the services come up with no failure (181 MB of memory in use); `ustreamer`
+as user `kvmd` captures 4K30 and encodes H.264 through the MPP at 20 Mbps with 9% of the CPU; the Mac sees
+the keyboard and mouse (`PiKVM Composite Device`); Janus loads the plugin. Adjustments the test required:
+the cross-built Python found `sem_getvalue` broken (`external.mk` fixes it), and Buildroot enabled all
+kvmd services (the preset disables the ones we do not use).
 
-**Mídia virtual.** As imagens ficam na partição `media` do eMMC (exFAT, 27 GB), montada em
-`/var/lib/kvmd/msd` só para leitura. Para gravar, o kvmd chama `kvmd-helper-otgmsd-remount` pelo `sudo`,
-com a mesma regra única do PiKVM (`/etc/sudoers.d/kvmd`). O exFAT não tem dono de arquivo: `uid=kvmd` no
-`fstab` entrega a partição ao kvmd. O `kvmd-otg` precisa de dois patches do kernel do PiKVM (`0006` e
-`0007`, [kernel.md](kernel.md)). Teste no aparelho: imagem enviada pela API, ligada como CD, e o Mac
-montou e leu o arquivo.
+**Virtual media.** Images live in the `media` partition of the eMMC (exFAT, 27 GB), mounted at
+`/var/lib/kvmd/msd` read-only. To write, kvmd calls `kvmd-helper-otgmsd-remount` through `sudo`, with the
+same single rule as PiKVM (`/etc/sudoers.d/kvmd`). exFAT has no file owner: `uid=kvmd` in `fstab` hands
+the partition to kvmd. `kvmd-otg` needs two PiKVM kernel patches (`0006` and `0007`,
+[kernel.md](kernel.md)). Test on the device: an image uploaded through the API, attached as a CD, and the
+Mac mounted it and read the file.
 
-**macOS e troca de imagem** (rastreio #32, medido em 2026-12-07 com um kernel de teste que registrava cada
-comando SCSI). O gadget está certo: o Mac pergunta pela mídia a cada segundo (`TEST UNIT READY`) e vê na
-hora cada imagem posta e tirada (`UNIT ATTENTION`, mídia trocada). Ele trava a mídia, lê o disco, e quem
-recusa é o próprio Mac: o `diskarbitrationd` sonda o sistema de arquivos com sucesso, um cliente de
-aprovação nega a montagem (`0xF8DA0008`, não permitido) e pede a ejeção, que chega ao gadget como
-`START STOP UNIT` com ejetar. Aconteceu com CD e com pendrive, com a tela do Mac bloqueada. Com a tela
-desbloqueada o Mac monta os dois: a recusa era do bloqueio da tela. O tipo da unidade (CD ou pendrive) o
-Mac só lê quando a USB conecta: por isso o patch `0004` do kvmd reconecta o gadget inteiro quando a imagem
-ligada é de outro tipo que a anterior (teclado e mouse somem por uns segundos). Uma reconexão simples
-(`UDC` vazio e de volta) basta neste controlador: a imagem continua ligada e o teclado volta. Recusar a
-trava da mídia no gadget foi testado e piora: o Mac passa a ignorar o CD.
+**macOS and image swapping** (tracker #32, measured on 2026-12-07 with a test kernel that logged every
+SCSI command). The gadget is right: the Mac asks about the media every second (`TEST UNIT READY`) and sees
+right away each image inserted and removed (`UNIT ATTENTION`, media changed). It locks the media, reads
+the disk, and the one that refuses is the Mac itself: `diskarbitrationd` probes the file system
+successfully, an approval client denies the mount (`0xF8DA0008`, not permitted) and asks for the eject,
+which reaches the gadget as `START STOP UNIT` with eject. It happened with a CD and with a flash drive,
+with the Mac's screen locked. With the screen unlocked the Mac mounts both: the refusal came from the
+screen lock. The drive type (CD or flash drive) is only read by the Mac when the USB connects: that is why
+kvmd patch `0004` reconnects the whole gadget when the attached image is of a different type than the
+previous one (keyboard and mouse vanish for a few seconds). A simple reconnection (`UDC` empty and back) is
+enough on this controller: the image stays attached and the keyboard returns. Refusing the media lock in
+the gadget was tested and makes it worse: the Mac starts ignoring the CD.
 
-Com uma imagem montada, desligar pela web não tira o disco do Mac. Ele trava a mídia e deve parar de perguntar
-por ela (causa provável, não medida), então o disco fica montado até ser ejetado no próprio Mac. O kvmd do firmware
-original da GL.iNet (1.10.3, lido do bytecode) liga e desliga a imagem como o do PiKVM, sem reconectar
-a USB em caso nenhum: lá a troca CD/pendrive também falha no Mac. Decisão (2026-12-07): ficar com a
-reconexão só na troca de tipo, que já é melhor que o original, sem derrubar teclado e mouse a cada
-troca de imagem do mesmo tipo.
+With an image mounted, turning it off from the web interface does not remove the disk from the Mac. It
+locks the media and should stop asking about it (probable cause, not measured), so the disk stays mounted
+until it is ejected on the Mac itself. The kvmd of the original GL.iNet firmware (1.10.3, read from the
+bytecode) attaches and detaches the image like PiKVM's, without reconnecting the USB in any case: there
+the CD/flash drive swap also fails on the Mac. Decision (2026-12-07): keep the reconnection only on a type
+change, which is already better than the original, without dropping keyboard and mouse on every image swap
+of the same type.
 
-**Privacidade da saída HDMI.** Os modos da GL.iNet, no arquivo `/userdata/system/kvmd/privacy` (criado
-com `0` pelo `kvmd-state`, dono `kvmd`): `0` saída de passagem sempre ligada, `2` sempre desligada, `3`
-desligada enquanto alguém assiste. Na GL.iNet o modo 3 dependia de um programa dela mandar `SIGUSR1` e
-`SIGUSR2` ao controlador do divisor; aqui o `lt86102d -w` olha o socket do `ustreamer`, que o kvmd só
-roda com alguém na web, e o kvmd não precisa sinalizar um processo de root. Testado no aparelho: a saída
-desliga com o vídeo rodando e volta quando ele para. A chave na web está na página de extras Privacy (fase 4, `src/rm10-extras`).
+**HDMI output privacy.** GL.iNet's modes, in the file `/userdata/system/kvmd/privacy` (created with `0` by
+`kvmd-state`, owner `kvmd`): `0` pass-through output always on, `2` always off, `3` off while someone is
+watching. On GL.iNet, mode 3 depended on one of its programs sending `SIGUSR1` and `SIGUSR2` to the
+splitter controller; here `lt86102d -w` watches the `ustreamer` socket, which kvmd only runs when someone
+is on the web interface, and kvmd does not need to signal a root process. Tested on the device: the output
+turns off with the video running and comes back when it stops. The switch in the web interface is in the
+Privacy extras page (phase 4, `src/rm10-extras`).
 
-**Wi-Fi e atraso.** O driver AIC8800 vem com o registro de depuração ligado (`aicwf_dbg_level` 1039), e
-cada linha ia para o console serial a 1,5 Mbps dentro da recepção do Wi-Fi: milhares por minuto com o vídeo
-passando (27 mil em 10 minutos no teste). `/usr/lib/modprobe.d/aic8800.conf` deixa só erros e avisos (3). O console serial também passa a receber só avisos e erros do
-kernel (`/etc/sysctl.d/40-printk.conf`); o journal continua com tudo. No aparelho, um quadro leva cerca
-de 62 ms da captura ao H.264 pronto: 35 ms para o quadro 4K chegar do chip (um quadro a 30 por segundo)
-e 26 ms de codificação (medido com `ustreamer-dump --verbose`).
+**Wi-Fi and delay.** The AIC8800 driver ships with the debug log on (`aicwf_dbg_level` 1039), and each
+line went to the serial console at 1.5 Mbps inside the Wi-Fi receive path: thousands per minute with video
+flowing (27 thousand in 10 minutes in the test). `/usr/lib/modprobe.d/aic8800.conf` leaves only errors and
+warnings (3). The serial console also now receives only kernel warnings and errors
+(`/etc/sysctl.d/40-printk.conf`); the journal keeps everything. On the device, a frame takes about 62 ms
+from capture to ready H.264: 35 ms for the 4K frame to arrive from the chip (one frame at 30 per second)
+and 26 ms of encoding (measured with `ustreamer-dump --verbose`).
 
-**Defeito intermitente:** uma vez, com o sinal HDMI chegando depois do boot, a captura não recebeu
-quadros até reiniciar. Em quatro tentativas de repetir (Mac acordando 19 s e 50 s depois do boot,
-`ustreamer` ou `v4l2-ctl` abrindo a captura primeiro, sinal cortado e devolvido pelo divisor com o
-`ustreamer` rodando) a captura voltou sozinha. Rastreio #31.
+**Intermittent defect:** once, with the HDMI signal arriving after boot, the capture received no frames
+until reboot. In four attempts to repeat it (Mac waking 19 s and 50 s after boot, `ustreamer` or
+`v4l2-ctl` opening the capture first, signal cut and restored by the splitter with `ustreamer` running)
+the capture recovered by itself. Tracker #31.
 
-## Como montar
+## How to build
 
-Precisa do `podman`. A camada OEM sai da imagem oficial que cada pessoa baixa:
+Needs `podman`. The OEM layer comes from the official image that each person downloads:
 
 ```sh
-./build.sh oem glkvm-RM10-1.10.3-1122-1795347044.img oem/
-scripts/sistema.sh oem/
+scripts/extract-oem.sh glkvm-RM10-1.10.3-1122-1795347044.img oem/
+scripts/build-os.sh oem/
 ```
 
-O Buildroot, os downloads e a saída ficam no volume `rs-br` do podman; as imagens em `/b/out/images`.
+Buildroot, the downloads and the output live in the podman volume `rs-br`; the images in `/b/out/images`.
 
-**Reprodutível.** Duas montagens do zero do mesmo commit (`d4d976c`, 2026-12-07), na mesma pasta de saída,
-deram `rootfs.squashfs` e `boot-dev.img` idênticos byte a byte. A primeira prova (`360765a`) só diferiu
-no `python-yarl` e no `python-propcache`, corrigidos em `patches/` ([README](../patches/README.md)).
+**Reproducible.** Two from-scratch builds of the same commit (`d4d976c`, 2026-12-07), in the same output
+folder, gave byte-identical `rootfs.squashfs` and `boot-dev.img`. The first proof (`360765a`) only differed
+in `python-yarl` and `python-propcache`, fixed in `patches/` ([README](../../patches/README.md)).

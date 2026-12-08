@@ -1,33 +1,38 @@
-# Versões e releases
+# Versions and releases
 
-- **Commits** seguem [Conventional Commits](https://www.conventionalcommits.org/): `feat(screen): ...`,
-  `fix(extras): ...`, `docs: ...`, `ci: ...`. Escopos usados: `screen`, `extras`, `web`, `boot`, `system`,
-  `build`. Mudança que quebra algo leva `!` (`feat(boot)!: ...`) ou `BREAKING CHANGE:` no corpo.
-- **CI** (`.github/workflows/ci.yml`): a cada push no `main` e em PR, os testes do extras (Python) e os de
-  unidade da telinha. A imagem (Buildroot, 1 a 2 horas) ainda não monta no CI; monta local com
-  `scripts/sistema.sh`.
-- **Release** (`.github/workflows/release.yml`): depois do CI verde no `main`, o semantic-release lê os
-  commits desde a última tag. `feat` sobe o minor, `fix` e `perf` o patch, quebra o major (na série 0.x,
-  `feat` sobe o minor). Ele cria a tag `vX.Y.Z` e a release no GitHub com as notas. Commits só de `docs`,
-  `ci`, `test`, `chore` e `refactor` não geram release.
-- **Versão na imagem**: `scripts/sistema.sh` lê `git describe`. No commit da tag, `VERSION_ID=X.Y.Z` no
-  os-release; depois dela, `X.Y.Z-dev.N`. `BUILD_ID` segue sendo o commit (com `+` se havia mudança não
-  commitada). A telinha (Aparelho) e a página System mostram os dois.
-- **Imagem na release**: enquanto o CI não monta, a imagem montada local do commit da tag é anexada à
-  release à mão.
-- **Assinatura**: a release leva a imagem, `manifest.json` (nome, versão, build, arquivo, tamanho,
-  SHA-256) e `manifest.json.sig`, assinatura ML-DSA-65 do manifest (pós-quântica, FIPS 204; OpenSSL 3.5 ou mais novo). `scripts/release-imagem.sh
-  <rootfs.squashfs>` gera os três a partir da imagem montada no commit da tag e os anexa à release. A chave
-  privada fica no Mac, em `~/.config/rackside/release-key-ml-dsa-65.pem` (fora do repositório; guarde uma cópia no
-  gerenciador de senhas). A pública, `config/release-key.pub.pem`, vai em toda imagem
+- **Commits** follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(screen): ...`,
+  `fix(extras): ...`, `docs: ...`, `ci: ...`. Scopes used: `screen`, `extras`, `web`, `boot`, `system`,
+  `build`. A change that breaks something takes `!` (`feat(boot)!: ...`) or `BREAKING CHANGE:` in the
+  body.
+- **CI** (`.github/workflows/ci.yml`): on every push to `main` and on PRs, the extras tests (Python) and
+  the front screen unit tests. The image (Buildroot, 1 to 2 hours) does not build in CI yet; it builds
+  locally with `scripts/build-os.sh`.
+- **Release** (`.github/workflows/release.yml`): after green CI on `main`, semantic-release reads the
+  commits since the last tag. `feat` bumps the minor, `fix` and `perf` the patch, a breaking change the
+  major (in the 0.x series, `feat` bumps the minor). It creates the tag `vX.Y.Z` and the GitHub release
+  with the notes. Commits that are only `docs`, `ci`, `test`, `chore` and `refactor` do not produce a
+  release.
+- **Version in the image**: `scripts/build-os.sh` reads `git describe`. On the tag's commit,
+  `VERSION_ID=X.Y.Z` in os-release; after it, `X.Y.Z-dev.N`. `BUILD_ID` stays the commit (with `+` if
+  there was an uncommitted change). The front screen (Device) and the System page show both.
+- **Image in the release**: while CI does not build it, the image built locally from the tag's commit is
+  attached to the release by hand.
+- **Signature**: the release carries the image, `manifest.json` (name, version, build, file, size,
+  SHA-256) and `manifest.json.sig`, an ML-DSA-65 signature of the manifest (post-quantum, FIPS 204;
+  OpenSSL 3.5 or newer). `scripts/release-image.sh <rootfs.squashfs>` generates the three from the image
+  built at the tag's commit and attaches them to the release. The private key stays on the Mac, in
+  `~/.config/rackside/release-key-ml-dsa-65.pem` (outside the repository; keep a copy in the password
+  manager). The public one, `config/release-key.pub.pem`, goes in every image
   (`/usr/share/rm10/release-key.pub.pem`).
-- **Assinatura não tranca**: o firmware não é oficial, então o aparelho mostra se a imagem confere com a
-  chave do projeto e instala a que não confere depois de um aviso e de a pessoa confirmar. Imagem baixada
-  da release que veio assinada e não confere é recusada (download corrompido ou trocado no caminho);
-  arquivo enviado à mão sem assinatura instala com o aviso.
-- **Atualização pela web** (página System, Updates): o aparelho consulta a última release do repositório
-  do `HOME_URL` uma vez por dia (dá para desligar), baixa a imagem, confere e instala na outra cópia, que
-  sobe uma vez como teste; ou recebe um `.squashfs` enviado pela página. Enquanto o repositório for
-  privado, a consulta precisa de um token do GitHub com leitura do conteúdo, salvo na mesma página.
-- **Notificações**: o sino no topo da página do KVM (patch 0006 do kvmd) lista versão nova, versão que não
-  subiu e relógio sem acertar. Dispensar um aviso vale até acontecer outra coisa.
+- **The signature does not lock**: the firmware is not official, so the device shows whether the image
+  matches the project key and installs one that does not match after a warning and the person's
+  confirmation. An image downloaded from the release that came signed and does not match is refused
+  (corrupted download or swapped on the way); a file uploaded by hand without a signature installs with
+  the warning.
+- **Update from the web** (System page, Updates): the device checks the latest release of the `HOME_URL`
+  repository once a day (can be turned off), downloads the image, checks it and installs it in the other
+  copy, which boots once as a trial; or it receives a `.squashfs` uploaded through the page. While the
+  repository is private, the check needs a GitHub token with content read access, saved on the same
+  page.
+- **Notifications**: the bell at the top of the KVM page (kvmd patch 0006) lists a new version, a version
+  that did not boot and a clock that is not set. Dismissing a notice lasts until something else happens.

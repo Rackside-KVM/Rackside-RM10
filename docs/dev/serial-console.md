@@ -1,22 +1,22 @@
-# Console serial pela USB do KVM
+# Serial console over the KVM USB
 
-Uma porta serial pelo mesmo cabo USB que leva teclado e mouse ao computador controlado. Serve para
-entrar no Comet quando a rede falha. **Vem desligada e só liga por escolha de quem administra o
-aparelho.** Rastreio #29.
+A serial port over the same USB cable that carries keyboard and mouse to the controlled computer. It is
+for getting into the Comet when the network fails. **It ships off and only turns on by choice of whoever
+administers the device.** Tracker #29.
 
-## O risco
+## The risk
 
-Com a porta ligada, o computador ligado à USB do KVM passa a ter uma entrada para o próprio KVM. Com o
-terminal de login ligado, qualquer pessoa ou programa naquele computador pode tentar entrar no Comet sem
-passar pela rede. Só ligue se confiar no computador controlado, e troque antes as senhas padrão. O
-PiKVM dá o mesmo aviso.
+With the port on, the computer plugged into the KVM USB gets an entry point into the KVM itself. With the
+login terminal on, any person or program on that computer can try to log in to the Comet without going
+through the network. Only turn it on if you trust the controlled computer, and change the default
+passwords first. PiKVM gives the same warning.
 
-## Como funciona (sistema próprio, fases 2 e 3)
+## How it works (own system, phases 2 and 3)
 
-Segue o PiKVM ([Serial-over-USB connection](https://docs.pikvm.org/usb_serial/)), em dois passos
-independentes, os dois desligados por padrão:
+It follows PiKVM ([Serial-over-USB connection](https://docs.pikvm.org/usb_serial/)), in two independent
+steps, both off by default:
 
-1. **A porta.** Em `/etc/kvmd/override.yaml`:
+1. **The port.** In `/etc/kvmd/override.yaml`:
 
    ```yaml
    otg:
@@ -25,49 +25,50 @@ independentes, os dois desligados por padrão:
                enabled: true
    ```
 
-   O `kvmd-otg` acrescenta uma função ACM ao gadget USB, e o computador controlado passa a ver uma porta
-   serial (`/dev/ttyACM0` no Linux, `/dev/cu.usbmodem…` no macOS). Sem o passo 2, a porta não dá acesso a
-   nada: serve para trocar dados com programas que a abram de propósito.
+   `kvmd-otg` adds an ACM function to the USB gadget, and the controlled computer sees a serial port
+   (`/dev/ttyACM0` on Linux, `/dev/cu.usbmodem…` on macOS). Without step 2, the port gives access to
+   nothing: it is for exchanging data with programs that open it on purpose.
 
-2. **O terminal de login.** O serviço `kvmd-otg-getty@ttyGS0` põe um `getty` na porta, pedindo usuário e
-   senha. O `root` só entra por ali se `ttyGS0` estiver em `/etc/securetty`.
+2. **The login terminal.** The `kvmd-otg-getty@ttyGS0` service puts a `getty` on the port, asking for user
+   and password. `root` only gets in through it if `ttyGS0` is in `/etc/securetty`.
 
-O kernel tem suporte à função (`CONFIG_USB_CONFIGFS_ACM=y` em `patches/kernel/rm10.config`), mas
-nada a cria sem o passo 1. A imagem não traz nenhum dos dois passos ligados, e a atualização não os liga.
+The kernel supports the function (`CONFIG_USB_CONFIGFS_ACM=y` in `patches/kernel/rm10.config`), but
+nothing creates it without step 1. The image does not ship with either step on, and the update does not
+turn them on.
 
-## Fase 1
+## Phase 1
 
-A imagem de transição usa o kernel e o gadget USB da GL.iNet e não oferece a porta.
+The transition image uses GL.iNet's kernel and USB gadget and does not offer the port.
 
-## No aparelho de desenvolvimento
+## On the development device
 
-A imagem de desenvolvimento do sistema próprio (`br2-external/board/rm10/overlay-dev`) liga os dois passos
-do jeito do PiKVM, para o Comet de desenvolvimento ficar acessível sem rede: a porta por
-`/etc/kvmd/override.d/90-dev-serial.yaml` e o `kvmd-otg-getty@ttyGS0` com entrada automática de root, sem
-senha. Isso só existe nessa imagem; a imagem do produto não leva o `overlay-dev`.
+The development image of the own system (`os/board/rm10/overlay-dev`) turns on both steps the PiKVM way,
+so the development Comet is reachable without a network: the port through
+`/etc/kvmd/override.d/90-dev-serial.yaml` and `kvmd-otg-getty@ttyGS0` with automatic root login, no
+password. This only exists in that image; the product image does not carry `overlay-dev`.
 
-O teste do kernel próprio (`teste/kernel-proprio/deadman.sh`) fazia o mesmo com um gadget só de porta
-serial, só no kernel de teste.
+The own-kernel test (`research/own-kernel/deadman.sh`) did the same with a serial-only gadget, only in the
+test kernel.
 
-## A chave (fase 4)
+## The switch (phase 4)
 
-A página de extras Privacy liga e desliga os dois passos juntos, com o aviso acima (`src/rm10-extras`,
-ajudante `port-apply serial`). Quem entra é o `root`, com a senha dele (decisão de 2026-12-07): a chave
-só liga depois que o administrador define uma senha pelo SSH (`passwd`), e o `kvmd-state` só refaz a
-porta no boot enquanto essa senha existir. A escolha fica em `/userdata/system/kvmd/serial-console`.
-Ligar ou desligar reconstrói o gadget USB: teclado, mouse e mídia virtual reconectam no computador
-controlado.
+The Privacy extras page turns both steps on and off together, with the warning above (`src/rm10-extras`,
+helper `port-apply serial`). The one who logs in is `root`, with its password (decision of 2026-12-07):
+the switch only turns on after the administrator sets a password over SSH (`passwd`), and `kvmd-state`
+only rebuilds the port at boot while that password exists. The choice is kept in
+`/userdata/system/kvmd/serial-console`. Turning it on or off rebuilds the USB gadget: keyboard, mouse and
+virtual media reconnect on the controlled computer.
 
-A imagem sai com a senha do `root` travada (`*`): nenhuma entrada por senha, nem na serial interna da
-placa (`ttyFIQ0`, que antes aceitava `root` sem senha) nem na USB, até o administrador definir uma. A
-senha definida com `passwd` fica em `/userdata/system/root-passwd` (só o hash, só do root): o
-`root-passwd-save.path` guarda a cada mudança em `/etc/shadow`, e o `root-passwd` devolve no boot.
-`passwd -l root` trava de novo e apaga o hash guardado. O SSH continua só com chave.
+The image ships with the `root` password locked (`*`): no password login, neither on the board's internal
+serial (`ttyFIQ0`, which used to accept `root` without a password) nor over USB, until the administrator
+sets one. The password set with `passwd` is kept in `/userdata/system/root-passwd` (hash only, root only):
+`root-passwd-save.path` saves it from `/etc/shadow` on every change, and `root-passwd` restores it at
+boot. `passwd -l root` locks it again and deletes the saved hash. SSH stays key-only.
 
-Testado no aparelho (2026-12-07): ligar cria `/dev/ttyGS0` e o terminal de login, desligar tira os dois, o
-kvmd segue de pé; com a chave ligada, o boot refaz a porta e devolve o hash; a função ACM coube no gadget
-com teclado, mouse e mídia virtual.
+Tested on the device (2026-12-07): turning on creates `/dev/ttyGS0` and the login terminal, turning off
+removes both, kvmd stays up; with the switch on, boot rebuilds the port and restores the hash; the ACM
+function fit in the gadget with keyboard, mouse and virtual media.
 
-## A fazer
+## To do
 
-- A chave na telinha.
+- The switch on the front screen.

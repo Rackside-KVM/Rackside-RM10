@@ -1,207 +1,218 @@
-# Telinha
+# Front screen
 
-A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostra o app
-`rm10-screen` (`src/rm10-screen`), em C com LVGL 9.6. O desenho segue o canvas da telinha
-(<https://claude.ai/artifact/2Fs9kL9dkcDt2DqF3tyRA3>), no design system do app do Rackside. O
-`gl_kvm_gui` da GL.iNet não entra na imagem.
+The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x180) shows the
+`rm10-screen` app (`src/rm10-screen`), in C with LVGL 9.6. The design follows the front screen canvas
+(<https://claude.ai/artifact/2Fs9kL9dkcDt2DqF3tyRA3>), in the Rackside app's design system. GL.iNet's
+`gl_kvm_gui` is not in the image.
 
-## O que já tem (2026-12-07)
+## What exists so far (2026-12-07)
 
-| Tela | Mostra | De onde vem |
+| Screen | Shows | Where it comes from |
 | :--- | :--- | :--- |
-| Booting | etapas do boot: sistema, rede, vídeo, web | rota padrão com endereço, kvmd respondendo, porta 443 aberta |
-| Main | marca, data, hora; rede (Wi-Fi com nome e sinal, cabo com velocidade, ou nenhuma), temperatura, tempo ativo; endereço, entrada HDMI, quem assiste | `os-release`, relógio, `/proc/net/route`, extensões sem fio, `/proc/net/wireless`, `/sys/class/net`, `/sys/class/thermal`, chip HDMI, kvmd |
-| Panel | menu em 8 blocos, LED de rede e de HDMI | os mesmos dados |
-| Device | sistema e build, número de série, tempo ligado, endereço da web | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
-| Error | falha de hardware, segurar 1 s para reiniciar | texto pronto; ainda não há quem dispare a tela |
-| HDMI input | sinal, resolução e Hz, quem assiste, saída HDMI, botão Prévia; sem sinal, botão Acordar | chip HDMI (timings), kvmd, modo de privacidade em `/userdata/system/kvmd/privacy` |
-| HdmiPreview | a imagem da entrada em 320x180, cerca de 2 por segundo; toda preta, o aviso de tela apagada com Acordar | streamer do kvmd (`/snapshot`) |
-| Credits | os principais pacotes da imagem, com versão e licença, e o total; aponta para a página /legal | `/usr/share/rm10-screen/credits.tsv`, gerado na montagem |
-| Display | luz, tempo para apagar (30 s, 1 min, 5 min, nunca), idioma, fuso horário e PIN | `/userdata/system/screen/settings`; o fuso pelo extras |
-| TimeZone | região, depois cidade, com a diferença para UTC; a atual em destaque | `network/timezones` do extras (a `zone.tab` do sistema) |
-| SetupCode | o código da primeira senha da web e quanto falta para vencer | `setup/code` no socket da telinha |
-| Network | no desenho da Sem rede: online ou não, o nome para abrir no navegador (`<nome>.local`), por onde está conectado (rede e sinal), cabo e Wi-Fi com o endereço ou o motivo de não ter, e os botões Manual (lista de redes, em âmbar) e Pelo celular, como na Sem rede | `/state` do extras (endereço por interface), `/proc/net/wireless` |
-| Lock | teclado de PIN: pede o PIN ao acordar; também cria um PIN novo, digitado duas vezes | `pin=` em `/userdata/system/screen/settings` |
-| Serial | console serial no USB, ligado ou não, e a chave para mudar (só com PIN) | `/api/extras/privacy/serial` no socket da telinha |
-| Offline | sem rede: cabo e Wi-Fi salvo, botões Manual e Pelo celular | `/state` do extras |
-| Wi-Fi | redes ao alcance, sinal, salva ou aberta; a atual em destaque | `wifi/scan` e `/state` do extras |
-| Keyboard | senha da rede, com mostrar e ocultar | digitado na tela; vai só no pedido de conexão |
-| Joining, JoinFailed, SetupDone | entrando, não entrou (senha errada, rede sem resposta), conectado com o endereço da web | o trabalho de conexão do extras |
-| Phone (passo 1 e 2) | o Wi-Fi próprio em QR, com nome e senha; com um celular nele, o QR da página | `phone/state` no socket da telinha |
+| Booting | boot steps: system, network, video, web | default route with an address, kvmd answering, port 443 open |
+| Main | brand, date, time; network (Wi-Fi with name and signal, cable with speed, or none), temperature, uptime; address, HDMI input, who is watching | `os-release`, clock, `/proc/net/route`, wireless extensions, `/proc/net/wireless`, `/sys/class/net`, `/sys/class/thermal`, HDMI chip, kvmd |
+| Panel | menu in 8 blocks, network and HDMI LEDs | the same data |
+| Device | system and build, serial number, uptime, web address | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
+| Error | hardware failure, hold 1 s to restart | ready-made text; nothing triggers the screen yet |
+| HDMI input | signal, resolution and Hz, who is watching, HDMI output, Preview (Prévia) button; with no signal, a Wake (Acordar) button | HDMI chip (timings), kvmd, privacy mode in `/userdata/system/kvmd/privacy` |
+| HdmiPreview | the input image at 320x180, about 2 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/snapshot`) |
+| Credits | the main image packages, with version and license, and the total; points to the /legal page | `/usr/share/rm10-screen/credits.tsv`, generated at build |
+| Display | light, time until it turns off (30 s, 1 min, 5 min, never), language, time zone and PIN | `/userdata/system/screen/settings`; the time zone through the extras |
+| TimeZone | region, then city, with the difference from UTC; the current one highlighted | `network/timezones` of the extras (the system's `zone.tab`) |
+| SetupCode | the code for the first web password and how long until it expires | `setup/code` on the front screen socket |
+| Network | in the design of No network (Sem rede): online or not, the name to open in the browser (`<name>.local`), how it is connected (network and signal), cable and Wi-Fi with the address or the reason there is none, and the Manual setup (Manual) buttons (network list, in amber) and By phone (Pelo celular), as in No network | `/state` of the extras (address per interface), `/proc/net/wireless` |
+| Lock | PIN keyboard: asks for the PIN on wake; also creates a new PIN, typed twice | `pin=` in `/userdata/system/screen/settings` |
+| Serial | serial console over USB, on or off, and the switch to change it (only with a PIN) | `/api/extras/privacy/serial` on the front screen socket |
+| Offline | no network: cable and saved Wi-Fi, Manual setup (Manual) and By phone (Pelo celular) buttons | `/state` of the extras |
+| Wi-Fi | networks in range, signal, saved or open; the current one highlighted | `wifi/scan` and `/state` of the extras |
+| Keyboard | network password, with show and hide | typed on the screen; goes only in the connection request |
+| Joining, JoinFailed, SetupDone | joining, could not join (wrong password, network not answering), connected with the web address | the extras' connection job |
+| Phone (step 1 and 2) | the own Wi-Fi as a QR code, with name and password; with a phone on it, the page QR code | `phone/state` on the front screen socket |
 
-**Entrada HDMI.** Lida direto do chip de captura (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS` no subdispositivo
-do LT6911C, achado pelo nome). O chip responde mesmo sem ninguém assistindo, quando o kvmd está com o
-vídeo parado.
+**HDMI input.** Read straight from the capture chip (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS` on the LT6911C
+subdevice, found by name). The chip answers even with nobody watching, when kvmd has the video stopped.
 
-**Quem assiste.** Do estado do streamer no kvmd: clientes MJPEG, mais um quando a saída H.264
-(WebRTC pelo Janus) tem algum cliente. O kvmd não conta os clientes WebRTC um a um, então dois
-navegadores pelo WebRTC aparecem como um.
+**Who is watching.** From the streamer state in kvmd: MJPEG clients, plus one when the H.264 output
+(WebRTC through Janus) has any client. kvmd does not count WebRTC clients one by one, so two browsers over
+WebRTC show up as one.
 
-**Hora.** Do relógio do sistema, acertado pela rede, no fuso escolhido em Tela > Fuso horário ou na página
-Network (UTC até alguém escolher). O app chama `tzset()` a cada segundo, então a troca de fuso aparece no
-relógio sem reiniciar.
+**Time.** From the system clock, set over the network, in the time zone chosen in Display > Time zone
+(Tela > Fuso horário) or on the Network page (UTC until someone chooses). The app calls `tzset()` every
+second, so changing the time zone shows in the clock without a restart.
 
-**Acordar.** Sem sinal na entrada HDMI, o botão Prévia vira Acordar, como no app: o kvmd mexe o mouse um
-pouco e volta (`send_mouse_nudge`, patch `0005` do kvmd, em volta da última posição, como o jiggler) e
-aperta Shift. A tela diz que mandou e espera a imagem por 3 s. Como no app, sem sinal só conta depois de
-1,5 s sem ele (a entrada cai um instante ao trocar de resolução).
+**Wake.** With no signal on the HDMI input, the Preview (Prévia) button becomes Wake (Acordar), as in the
+app: kvmd moves the mouse a little and back (`send_mouse_nudge`, kvmd patch `0005`, around the last
+position, like the jiggler) and presses Shift. The screen says it was sent and waits for the image for
+3 s. As in the app, no signal only counts after 1.5 s without it (the input drops for a moment when the
+resolution changes).
 
-**Tela apagada.** Com sinal mas a imagem toda preta (o monitor do computador dormiu e a placa de vídeo
-continua mandando preto), a prévia mostra "A tela está apagada" com Acordar por cima da imagem. A regra é
-a do `BlankDetector` do app: uma amostra por segundo de uma grade do quadro, média abaixo de 20 e pico
-abaixo de 40 em 3 amostras seguidas; a primeira imagem que não é preta tira o aviso. Só a prévia vê a
-imagem: a tela de entrada não liga o vídeo para conferir.
+**Screen off.** With signal but an all-black image (the computer's monitor went to sleep and the video
+card keeps sending black), the preview shows "The screen is off (A tela está apagada)" with Wake (Acordar)
+over the image. The rule is the app's `BlankDetector`: one sample per second from a grid of the frame,
+average below 20 and peak below 40 in 3 samples in a row; the first image that is not black clears the
+notice. Only the preview sees the image: the input screen does not turn on video to check.
 
-**Primeira senha da web.** Enquanto a web não tem senha, a página `/setup/` pede um código, e a telinha
-o mostra na frente (SetupCode), acendendo a luz e sem apagar enquanto ele vale. Com PIN, o código fica
-atrás do teclado de PIN. Usado ou vencido, a tela volta para a home.
+**First web password.** While the web has no password, the `/setup/` page asks for a code, and the front
+screen shows it up front (SetupCode), turning the light on and keeping it on while the code is valid. With
+a PIN, the code stays behind the PIN keyboard. Once used or expired, the screen goes back to home.
 
-**Build.** O `scripts/sistema.sh` grava o commit do repositório no `BUILD_ID` do `os-release`
-(com `+` quando havia mudança não commitada). O sistema ainda não tem número de versão
-(`VERSION_ID`); a tela mostra só o build até ele existir.
+**Build.** `scripts/build-os.sh` writes the repository commit into the `BUILD_ID` of `os-release` (with
+`+` when there was an uncommitted change). The system does not have a version number (`VERSION_ID`) yet;
+the screen shows only the build until it exists.
 
-**Home em três estados.** A interface da rota padrão diz como o aparelho está na rede: com
-`/sys/class/net/<interface>/wireless` é Wi-Fi (nome da rede pelas extensões sem fio, que não pedem
-privilégio, e sinal em dBm de `/proc/net/wireless`, em 1 a 4 barras); sem isso é cabo (velocidade de
-`/sys/class/net/<interface>/speed`). Sem rota ou sem endereço, a home mostra a rede em vermelho e a
-faixa de baixo convida a configurar. A etiqueta âmbar é a primeira palavra do `NAME` do `os-release`,
-que vem do `config/marca.env`.
+**Home in three states.** The default route's interface says how the device is on the network: with
+`/sys/class/net/<interface>/wireless` it is Wi-Fi (network name through the wireless extensions, which do
+not need privileges, and signal in dBm from `/proc/net/wireless`, in 1 to 4 bars); without it, it is cable
+(speed from `/sys/class/net/<interface>/speed`). With no route or no address, home shows the network in
+red and the bottom strip invites setting it up. The amber label is the first word of `NAME` in
+`os-release`, which comes from `config/brand.env`.
 
-## Prévia ao vivo
+## Live preview
 
-O kvmd só liga o vídeo enquanto alguém assiste. Com a tela da prévia aberta, o app abre o websocket do
-kvmd com `stream=1` (o mesmo pedido da página web) e pega o quadro do streamer pelo socket dele, duas
-vezes por segundo. O JPEG de 4K (cerca de 770 kB) é lido já reduzido a 1/8 pelo libjpeg e encaixado em
-320x180. Ao sair da tela, o websocket fecha e o kvmd desliga o vídeo se ninguém mais assiste.
+kvmd only turns the video on while someone is watching. With the preview screen open, the app opens the
+kvmd websocket with `stream=1` (the same request as the web page) and takes the frame from the streamer
+through its socket, twice per second. The 4K JPEG (about 770 kB) is read already reduced to 1/8 by
+libjpeg and fitted into 320x180. When leaving the screen, the websocket closes and kvmd turns the video
+off if nobody else is watching.
 
-A prévia conta como alguém assistindo: no modo de privacidade 3 (fechar a saída HDMI enquanto alguém
-assiste), abrir a prévia fecha a saída. Sem sinal, o botão Prévia fica apagado. O PIN da tela Lock, quando
-existir, deve valer antes da prévia, porque ela mostra a tela do computador a quem está na frente do rack.
+The preview counts as someone watching: in privacy mode 3 (close the HDMI output while someone is
+watching), opening the preview closes the output. With no signal, the Preview (Prévia) button is dimmed.
+The PIN of the Lock screen, when it exists, must apply before the preview, because the preview shows the
+computer's screen to whoever is standing in front of the rack.
 
-O estado ao vivo segue o trilho da sessão do app: LED verde fixo e AO VIVO em âmbar, com a taxa real
-embaixo.
+The live state follows the app's session rail: solid green LED and LIVE (AO VIVO) in amber, with the real
+rate underneath.
 
-## Créditos e avisos de terceiros
+## Credits and third-party notices
 
-A montagem gera a lista sozinha, dos dados do próprio Buildroot (`make show-info`, que só lê a
-configuração): `board/rm10/credits.py`, chamado no post-build, escreve a lista da telinha e a página web
-`/legal` (atrás do login, como as outras). A página tem cada pacote de terceiros da imagem com versão,
-licença, o texto de cada arquivo de licença que vem com o código, de onde o código vem e quantos patches
-o aparelho aplica nele. Os pacotes do próprio repositório (versão `local`) ficam de fora.
+The build generates the list on its own, from Buildroot's own data (`make show-info`, which only reads the
+configuration): `board/rm10/credits.py`, called in post-build, writes the front screen list and the
+`/legal` web page (behind the login, like the others). The page has every third-party package in the
+image with version, license, the text of each license file that ships with the code, where the code comes
+from and how many patches the device applies to it. The repository's own packages (version `local`) are
+left out.
 
-A telinha mostra os principais, na ordem de `MAIN` no script, e o total. Aparelho > CRÉDITOS abre a
-tela.
+The front screen shows the main ones, in the order of `MAIN` in the script, and the total. Device > CREDITS
+(Aparelho > CRÉDITOS) opens the screen.
 
 ## PIN
 
-Com PIN, a tela bloqueia ao apagar a luz e ao ligar o aparelho (o boot aparece; depois, o teclado de
-PIN). Bloqueada, só mostram o teclado de PIN, o boot e a tela de erro: relógio, menu, prévia e
-configurações ficam atrás dele. O bloco Bloquear do menu bloqueia na hora; sem PIN, cria um.
+With a PIN, the screen locks when the light goes off and when the device powers on (the boot shows; then
+the PIN keyboard). While locked, only the PIN keyboard, the boot and the error screen are shown: clock,
+menu, preview and settings stay behind it. The Lock (Bloquear) block in the menu locks right away; with
+no PIN, it creates one.
 
-O PIN tem 4 dígitos, criado em Tela > Bloquear com PIN (digitado duas vezes) ou pelo bloco Bloquear.
-Guarda-se só o hash (SHA-256 de um sal aleatório e do PIN) no arquivo de configuração, que passa a ser
-0600. Cinco PINs errados seguidos fazem esperar 30 s. Desligar a chave tira o PIN: quem chega à tela
-Tela já passou pelo bloqueio. No modo de criar, o cadeado vira uma seta de voltar (o quadro Lock só
-desenha o desbloqueio).
+The PIN has 4 digits, created in Display > Lock with PIN (typed twice) (Tela > Bloquear com PIN) or
+through the Lock (Bloquear) block. Only the hash is stored (SHA-256 of a random salt and the PIN) in the
+configuration file, which becomes 0600. Five wrong PINs in a row make it wait 30 s. Turning the switch off
+removes the PIN: whoever gets to the Display screen (Tela) already went through the lock. In create mode,
+the padlock becomes a back arrow (the Lock canvas only draws the unlock).
 
-**PIN perdido.** A página Privacy and ports da web (com login) mostra se há PIN e tem Remover PIN; a
-telinha relê o arquivo em 3 s e, se estava no teclado de PIN, volta para a home. Sem a senha da web
-também, o caminho é o reset de fábrica pelo botão.
+**Lost PIN.** The web's Privacy and ports page (with login) shows whether there is a PIN and has Remove
+PIN; the front screen rereads the file within 3 s and, if it was on the PIN keyboard, goes back to home.
+Without the web password too, the way out is the factory reset with the button.
 
-## Reset de fábrica
+## Factory reset
 
-Segurar o botão reset (o `gpio-keys` "keys", `KEY_RESTART`) por 10 s com o aparelho ligado apaga as
-configurações e reinicia. A telinha mostra a contagem por cima de tudo, o teclado de PIN inclusive (o botão
-é físico e apaga tudo), e soltar antes cancela. Quem apaga é o `reset-button.service` (root), que lê o
-mesmo botão; a telinha só lê o estado do botão (`EVIOCGKEY`) para desenhar. O que sai e o que fica está em
-[sistema.md](sistema.md).
+Holding the reset button (the `gpio-keys` "keys", `KEY_RESTART`) for 10 s with the device on erases the
+settings and restarts. The front screen shows the countdown over everything, the PIN keyboard included
+(the button is physical and erases everything), and releasing early cancels. What erases is
+`reset-button.service` (root), which reads the same button; the front screen only reads the button state
+(`EVIOCGKEY`) to draw. What goes and what stays is in [system.md](system.md).
 
-## Console serial
+## Serial console
 
-A chave liga ou desliga o console serial de root no USB, pelo extras. Só funciona com PIN na tela:
-sem PIN, a tela mostra o estado e diz para criar um em Tela. Também fica parada sem senha de root
-(o console não liga sem ela) e quando a imagem de desenvolvimento força o console. Mudar reconecta o
-USB, e com ele teclado e mouse do computador controlado.
+The switch turns the USB root serial console on or off, through the extras. It only works with a PIN on
+the screen: with no PIN, the screen shows the state and says to create one in Display (Tela). It also
+stays idle with no root password (the console does not turn on without it) and when the development image
+forces the console. Changing it reconnects the USB, and with it the controlled computer's keyboard and
+mouse.
 
-## Sem rede
+## No network
 
-Se o boot passa 30 s sem endereço, a telinha sai do Booting para Sem rede, que oferece sempre os dois
-caminhos: Manual (lista de Wi-Fi e teclado na própria tela) e Pelo celular. Ligar um cabo ou a rede salva
-voltar leva direto para a home. Tocar na home sem rede também abre Sem rede.
+If boot goes 30 s without an address, the front screen leaves Booting for No network (Sem rede), which
+always offers both ways: Manual setup (Manual) (Wi-Fi list and keyboard on the screen itself) and By phone
+(Pelo celular). Plugging in a cable or the saved network coming back goes straight to home. Tapping home
+with no network also opens No network.
 
-**Pelo celular.** O botão (em Sem rede e no topo do Wi-Fi) liga o Wi-Fi próprio do aparelho: `ap0`, um
-segundo modo no mesmo rádio do `wlan0`, com WPA2, nome do sistema mais os 4 últimos dígitos do MAC
-(`RACKSIDE-3C5A`) e uma senha nova a cada vez, mostrada só na telinha. O passo 1 é o QR padrão de entrar
-em Wi-Fi; quando um celular entra, o passo 2 mostra o QR da página (`10.42.0.1`). O DNS desse Wi-Fi
-responde tudo com o próprio aparelho, então o celular abre a página sozinho, como um portal. A página
-lista as redes e pede a senha; a conexão que ela começa aparece na telinha nas mesmas telas de Entrando,
-Não entrou e Conectado. O Wi-Fi próprio fecha em 10 minutos, no X, ou 30 s depois de o aparelho entrar
-numa rede (para a página mostrar o endereço novo). Precisa de um toque na telinha: ninguém liga de longe.
-Com a tela nesse passo, ela não apaga.
+**By phone (Pelo celular).** The button (on No network and at the top of Wi-Fi) turns on the device's own
+Wi-Fi: `ap0`, a second mode on the same radio as `wlan0`, with WPA2, the system name plus the last 4 digits
+of the MAC (`RACKSIDE-3C5A`) and a new password each time, shown only on the front screen. Step 1 is the
+standard join-Wi-Fi QR code; when a phone joins, step 2 shows the page QR code (`10.42.0.1`). The DNS of
+that Wi-Fi answers everything with the device itself, so the phone opens the page on its own, like a
+captive portal. The page lists the networks and asks for the password; the connection it starts shows on
+the front screen in the same Joining (Entrando), Could not join (Não entrou) and Connected (Conectado)
+screens. The own Wi-Fi closes after 10 minutes, at the X, or 30 s after the device joins a network (so the
+page can show the new address). It needs a tap on the front screen: nobody turns it on remotely. While the
+screen is on this step, it does not turn off.
 
-A lista vem do extras pelo socket da telinha, numa thread à parte (a busca leva alguns segundos e a tela
-não trava). Rede salva entra com a chave já guardada (`wifi/join`); aberta entra direto; com senha abre
-o teclado. O teclado aceita o que o WPA aceita (8 a 63 caracteres ASCII) e só libera Entrar com a senha
-válida; a senha fica na memória só até o pedido sair. Enquanto a conexão roda (até 30 s), a tela não
-volta sozinha para a home. Se não entra, o extras volta para a rede de antes e a tela diz por quê.
+The list comes from the extras through the front screen socket, in a separate thread (the search takes a
+few seconds and the screen does not freeze). A saved network joins with the key already stored
+(`wifi/join`); an open one joins directly; one with a password opens the keyboard. The keyboard accepts
+what WPA accepts (8 to 63 ASCII characters) and only enables Join (Entrar) with a valid password; the
+password stays in memory only until the request goes out. While the connection runs (up to 30 s), the
+screen does not go back to home on its own. If it does not join, the extras goes back to the previous
+network and the screen says why.
 
-## Idiomas
+## Languages
 
-Inglês e português do Brasil. Os textos das telas ficam numa tabela só (`src/i18n.c`), uma coluna por
-idioma; um teste confere que nenhum texto falta nas duas. Datas e dias da semana seguem o idioma
-(`SEG 07 DEZ`); números, unidades, nomes de rede e endereços não se traduzem.
+English and Brazilian Portuguese. The screen texts live in a single table (`src/i18n.c`), one column per
+language; a test checks that no text is missing in either. Dates and weekdays follow the language
+(`MON 07 DEC` in English, `SEG 07 DEZ` in Portuguese); numbers, units, network names and addresses are not
+translated.
 
-O idioma fica em `/userdata/system/screen/settings` (`lang=en` ou `lang=pt`), que sobrevive às
-atualizações. O app relê o arquivo a cada 3 s e, se o idioma mudou, monta as telas de novo na mesma
-tela em que estava. Na telinha, a escolha fica em Menu > Tela.
+The language is kept in `/userdata/system/screen/settings` (`lang=en` or `lang=pt`), which survives
+updates. The app rereads the file every 3 s and, if the language changed, builds the screens again on the
+same screen it was on. On the front screen, the choice is in Menu > Display (Menu > Tela).
 
-O simulador desenha cada tela nos dois idiomas (`Main-en.bmp`, `Main-pt.bmp`, e a home também no cabo
-e sem rede), para conferir que o português cabe.
+The simulator draws each screen in both languages (`Main-en.bmp`, `Main-pt.bmp`, and home also on cable
+and with no network), to check that the Portuguese fits.
 
-## Tela, toque e luz
+## Screen, touch and light
 
-- O app desenha numa área de 456x180 e gira um quarto para a esquerda ao copiar para o framebuffer
-  (é o sentido das telas do U-Boot da GL.iNet, com o texto subindo).
-- O toque vem do driver `0008` do kernel ([kernel.md](kernel.md)), pelo nome do dispositivo
-  (`SPD2010 touchscreen`). O app procura de novo a cada 2 s se ele ainda não apareceu ou sumiu.
-- Sem toque por 30 s, volta para o relógio; depois do tempo escolhido em Tela (1 min de saída), apaga a
-  luz de fundo. A luz vai de 5 a 100% (80% de saída) e muda enquanto o dedo arrasta; o arquivo
-  (`brightness=`, `sleep=` em segundos, 0 para nunca) é gravado quando o dedo solta. Valor fora do que a
-  tela oferece volta ao de saída. O primeiro toque com a luz
-  apagada só acende, não aperta nada.
-- A tela apaga só pela luz de fundo. Desligar o painel (`blank`) reseta o toque, que é o mesmo chip, e
-  ele não acordaria com um toque. A regra antiga do udev que apagava a telinha no boot saiu.
+- The app draws on a 456x180 area and rotates a quarter turn to the left when copying to the framebuffer
+  (the direction of the GL.iNet U-Boot screens, with the text going up).
+- Touch comes from the kernel's `0008` driver ([kernel.md](kernel.md)), by device name
+  (`SPD2010 touchscreen`). The app looks again every 2 s if it has not shown up yet or has disappeared.
+- With no touch for 30 s, it goes back to the clock; after the time chosen in Display (1 min by default),
+  it turns the backlight off. The light goes from 5 to 100% (80% by default) and changes while the finger
+  drags; the file (`brightness=`, `sleep=` in seconds, 0 for never) is written when the finger lifts. A
+  value outside what the screen offers goes back to the default. The first touch with the light off only
+  turns it on, it presses nothing.
+- The screen turns off only through the backlight. Turning the panel off (`blank`) resets the touch, which
+  is the same chip, and it would not wake on a touch. The old udev rule that blanked the front screen at
+  boot is gone.
 
-## Permissões
+## Permissions
 
-Usuário próprio, `rm10-screen`, nos grupos `video` (framebuffer e luz de fundo, por uma regra de udev),
-`input` (toque), `kvmd` (chip HDMI) e `kvmd-selfauth` (o kvmd aceita pelo socket unix sem senha os
-membros desse grupo). O `sudo` libera só `systemctl reboot`, para a tela de erro.
+Own user, `rm10-screen`, in the groups `video` (framebuffer and backlight, through a udev rule), `input`
+(touch), `kvmd` (HDMI chip) and `kvmd-selfauth` (kvmd accepts members of this group on the unix socket
+without a password). `sudo` allows only `systemctl reboot`, for the error screen.
 
-Para configurar o Wi-Fi, a telinha fala com o extras por um socket só dela,
-`/run/rm10-extras/screen.sock` (grupo `rm10-screen`), que serve apenas as rotas de rede (com o fuso), a
-chave do console serial (`/api/extras/privacy/serial`, que a telinha só usa atrás do PIN) e o código da
-primeira senha (`/api/extras/setup/code`, que o socket da web não serve). O botão Acordar fala direto
-com o kvmd, pelo mesmo socket da prévia. O socket da web
-(`extras.sock`, grupo do nginx) continua com a API inteira, atrás do login; a telinha não alcança HDMI,
-USB, EDID nem senha de root.
+To configure Wi-Fi, the front screen talks to the extras through a socket of its own,
+`/run/rm10-extras/screen.sock` (group `rm10-screen`), which serves only the network routes (with the time
+zone), the serial console switch (`/api/extras/privacy/serial`, which the front screen only uses behind
+the PIN) and the first password code (`/api/extras/setup/code`, which the web socket does not serve). The
+Wake (Acordar) button talks straight to kvmd, through the same socket as the preview. The web socket
+(`extras.sock`, nginx group) keeps the whole API, behind the login; the front screen cannot reach HDMI,
+USB, EDID or the root password.
 
-## Conferir contra o canvas
+## Checking against the canvas
 
-`make sim` gera `build/screen-sim`, que desenha cada tela com dados de exemplo em BMP:
+`make sim` generates `build/screen-sim`, which draws each screen with sample data into BMP:
 
 ```
-make sim LVGL_DIR=<fonte do lvgl 9.6.0>
-. ../../config/marca.env
-SIM_NAME="$MARCA_NOME" SIM_HOST="$MARCA_HOST" build/screen-sim <pasta com space-grotesk/, jetbrains-mono/ e inter/> <pasta de saída>
+make sim LVGL_DIR=<lvgl 9.6.0 source>
+. ../../config/brand.env
+SIM_NAME="$BRAND_NAME" SIM_HOST="$BRAND_HOST" build/screen-sim <folder with space-grotesk/, jetbrains-mono/ and inter/> <output folder>
 ```
 
-`make test` roda os testes das funções puras (giro do toque e da imagem, formatos de texto). O
-Buildroot roda os testes antes de compilar o app.
+`make test` runs the tests of the pure functions (touch and image rotation, text formats). Buildroot runs
+the tests before building the app.
 
-## Fontes
+## Fonts
 
-Space Grotesk (bold), JetBrains Mono (medium e semibold) e Inter (regular, medium e semibold), todas
-SIL OFL, cada uma num pacote do Buildroot com download e hash fixos. O LVGL desenha direto dos TTF
-(Tiny TTF). O relógio do canvas usa Space Grotesk 600; o pacote estático só tem 500 e 700, e o app usa
-700.
+Space Grotesk (bold), JetBrains Mono (medium and semibold) and Inter (regular, medium and semibold), all
+SIL OFL, each in a Buildroot package with a fixed download and hash. LVGL draws straight from the TTFs
+(Tiny TTF). The canvas clock uses Space Grotesk 600; the static package only has 500 and 700, and the app
+uses 700.

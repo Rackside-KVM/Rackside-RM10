@@ -1,91 +1,93 @@
-# O que sai da imagem oficial, e por quê
+# What leaves the official image, and why
 
 Base: `glkvm-RM10-1.10.3-1122-1795347044.img`, sha256
 `6ef5d59f011440c3914713fa0bc0efee61ebd0d44567fc4eb157397876e889bd`.
 
-Estado: aplicado pelo build da fase 1 e conferido arquivo por arquivo contra a imagem oficial; ainda não testado no aparelho.
+Status: applied by the phase 1 build and checked file by file against the official image; not yet tested on the device.
 
-Critério: sai o que fala com a infraestrutura do fabricante sem o usuário escolher, ou o que não
-tem função para quem usa o KVM (testes de fábrica e de bancada). Fica tudo o que o próprio usuário
-liga por escolha, mesmo que use serviço externo, e tudo o que é padrão oficial do PiKVM.
+Criterion: what leaves is what talks to the manufacturer's infrastructure without the user choosing it, or
+what has no function for someone using the KVM (factory and bench tests). Everything the user turns on by
+choice stays, even if it uses an external service, and so does everything that is official PiKVM standard.
 
-## Acesso remoto pela nuvem
+## Remote access through the cloud
 
-| Componente | O que faz | Ação |
+| Component | What it does | Action |
 | :--- | :--- | :--- |
-| `S99gl-cloud`, `gl-cloud`, `check_cloud_status.sh`, módulos Lua `cloud/*` e `gl/cloud.so` | Agente da nuvem GoodCloud; os módulos só são carregados por ele | Remover; o script de inicialização vira um stub que não faz nada, porque a telinha o chama |
-| `gl_aw` | Monta o túnel `mptun` do AstroWarp com configuração vinda da nuvem | Remover |
-| `gl-p2p-daemon` | Conexão P2P iniciada pelo agente da nuvem | Remover |
-| `S99rtty`, `rtty`, `check_rtty_status.sh`, `/etc/glinet/rtty` | Terminal remoto por servidores da GL.iNet | Remover; stub no script, porque a telinha o chama |
-| `S99gl_kvm_monitor`, `gl_kvm_monitor` | Acompanha o vínculo com a nuvem | Remover |
+| `S99gl-cloud`, `gl-cloud`, `check_cloud_status.sh`, Lua modules `cloud/*` and `gl/cloud.so` | GoodCloud cloud agent; the modules are only loaded by it | Remove; the init script becomes a do-nothing stub, because the front screen calls it |
+| `gl_aw` | Sets up the AstroWarp `mptun` tunnel with configuration coming from the cloud | Remove |
+| `gl-p2p-daemon` | P2P connection started by the cloud agent | Remove |
+| `S99rtty`, `rtty`, `check_rtty_status.sh`, `/etc/glinet/rtty` | Remote terminal through GL.iNet servers | Remove; stub in the script, because the front screen calls it |
+| `S99gl_kvm_monitor`, `gl_kvm_monitor` | Watches the link to the cloud | Remove |
 
-Além disso, `/etc/glinet/gl-cloud.conf` passa a vir com `"enable": false` (o oficial vem com `true`),
-para a telinha mostrar a nuvem como desligada, e o build grava `/etc/firmware-build` com a origem da imagem.
+In addition, `/etc/glinet/gl-cloud.conf` now ships with `"enable": false` (the official one ships with
+`true`), so the front screen shows the cloud as off, and the build writes `/etc/firmware-build` with the
+origin of the image.
 
-**Limitação conhecida (testada no aparelho em 2026-12-06):** ao ligar a nuvem pelo menu da telinha, ela
-grava `"enable": true`, chama o stub e mostra "Checking cloud service status..." até dar timeout, porque
-pergunta o estado ao objeto `gl-cloud` do ubus, que era publicado pelo agente removido. Nada sai para a
-rede. Desligar pelo mesmo menu volta o arquivo a `false`. Na web (Settings → Cloud) acontece o mesmo: o
-interruptor grava `"enable": true`, o kvmd chama `S99gl-cloud restart` (o stub ignora) e a página mostra
-"Not Bound"; desligar em "More Settings" volta a `false`. A telinha própria da fase 5 não terá esse menu;
-quem quer a nuvem do fabricante usa o firmware oficial.
+**Known limitation (tested on the device on 2026-12-06):** when the cloud is turned on from the front
+screen menu, it writes `"enable": true`, calls the stub and shows "Checking cloud service status..." until
+it times out, because it asks the `gl-cloud` ubus object for the state, which was published by the removed
+agent. Nothing goes out to the network. Turning it off from the same menu sets the file back to `false`.
+On the web (Settings → Cloud) the same happens: the switch writes `"enable": true`, kvmd calls
+`S99gl-cloud restart` (the stub ignores it) and the page shows "Not Bound"; turning it off in "More
+Settings" sets it back to `false`. Our own front screen in phase 5 will not have this menu; whoever wants
+the manufacturer's cloud uses the official firmware.
 
-## Testes de fábrica
+## Factory tests
 
-Só sobem com o arquivo-gatilho `/etc/glinet/enable_testing`, mas não têm uso fora da fábrica.
+They only start with the trigger file `/etc/glinet/enable_testing`, but have no use outside the factory.
 
-| Componente | O que faz | Ação |
+| Component | What it does | Action |
 | :--- | :--- | :--- |
-| `S99test_cold_boot`, `test_cold_boot` | Envia MAC e IPs do aparelho a um webhook externo | Remover |
-| `S99test_mqtt`, `test_mqtt` | Fala com um servidor MQTT da rede interna do fabricante | Remover |
-| `S99test_plugin`, `test_plugin` | Teste de periféricos | Remover |
-| `gl_modetest`, `gl_btntest`, `gl_tptest` | Testes de tela, botão e toque | Remover |
+| `S99test_cold_boot`, `test_cold_boot` | Sends the device MAC and IPs to an external webhook | Remove |
+| `S99test_mqtt`, `test_mqtt` | Talks to an MQTT server on the manufacturer's internal network | Remove |
+| `S99test_plugin`, `test_plugin` | Peripheral test | Remove |
+| `gl_modetest`, `gl_btntest`, `gl_tptest` | Screen, button and touch tests | Remove |
 
-## Programas de teste e amostra da Rockchip
+## Rockchip test and sample programs
 
-O kit da Rockchip traz 87 arquivos de exemplo e teste (`sample_*`, `simple_*`, `rk_mpi_*_test`,
+The Rockchip kit ships 87 example and test files (`sample_*`, `simple_*`, `rk_mpi_*_test`,
 `mpi_*_test`, `mpp_info_test`, `rknn_common_test`, `rkaiq_tool_server`, `simple_cmd.txt`,
-`simple_test.sh`), cerca de 10 MB, feitos para quem desenvolve câmeras. Nenhum script, serviço ou
-programa do sistema os chama: os que aparecem citados só são citados uns pelos outros. Ficam as
-bibliotecas e os serviços que o sistema usa (`rkipc`, `rkaiq_3A_server`, `rknn_server`). A lista exata
-está em `config/remover.txt`.
+`simple_test.sh`), about 10 MB, made for people developing cameras. No script, service or system program
+calls them: the ones that appear mentioned are only mentioned by each other. The libraries and services
+the system uses stay (`rkipc`, `rkaiq_3A_server`, `rknn_server`). The exact list is in
+`transition/remove.txt`.
 
-Saem da imagem do usuário, mas não se perdem: os que não têm fonte publicado ficam guardados na camada
-OEM, categoria `desenvolvimento` (ver [oem.md](oem.md)), porque servem para testar tela, toque, vídeo e
-áudio direto no aparelho enquanto os aplicativos são refeitos. Os testes do MPP (`mpi_*_test` e
-`mpp_info_test`) têm fonte em `rockchip-linux/mpp` e são compilados quando precisarmos.
+They leave the user image, but are not lost: the ones with no published source are kept in the OEM layer,
+category `development` (see [oem-layer.md](oem-layer.md)), because they are useful to test screen, touch,
+video and audio directly on the device while the applications are rebuilt. The MPP tests (`mpi_*_test`
+and `mpp_info_test`) have source in `rockchip-linux/mpp` and are compiled when we need them.
 
-## Execução de código a partir da área gravável
+## Code execution from the writable area
 
-Sem o `rtty`, a nuvem auto-hospedada do fabricante (`glkvm-cloud`) não funciona neste firmware: quem
-quer a nuvem do fabricante usa o firmware oficial.
+Without `rtty`, the manufacturer's self-hosted cloud (`glkvm-cloud`) does not work on this firmware:
+whoever wants the manufacturer's cloud uses the official firmware.
 
-| Componente | O que faz | Ação |
+| Component | What it does | Action |
 | :--- | :--- | :--- |
-| `S99custom` | Executa como root, a cada boot, qualquer `S??*` em `/etc/kvmd/user/scripts/` | Remover; não é do PiKVM, nenhuma interface usa, e o único uso publicado é o instalador da nuvem auto-hospedada do fabricante, que sobe o `rtty` por ele |
-| `S99-auto-reboot` | Executa scripts de teste em `/userdata/rockchip-test/` se existirem | Remover; teste de bancada sem função para o usuário |
+| `S99custom` | Runs as root, on every boot, any `S??*` in `/etc/kvmd/user/scripts/` | Remove; it is not from PiKVM, no interface uses it, and the only published use is the manufacturer's self-hosted cloud installer, which brings up `rtty` through it |
+| `S99-auto-reboot` | Runs test scripts in `/userdata/rockchip-test/` if they exist | Remove; bench test with no function for the user |
 
-## Trocado por código aberto
+## Replaced by open source
 
-| Componente | Substituto | Por quê |
+| Component | Replacement | Why |
 | :--- | :--- | :--- |
-| `lt86102sxe_setup` | `lt86102d` ([src/lt86102d](../src/lt86102d)), compilado no build | O programa fechado controlava o divisor HDMI e escolhia 1080p a cada início por um erro de estado (rastreio #28). O nome antigo fica como link para o novo, porque o init, o kvmd e o `webrtc_client` o chamam e mandam sinais a ele por esse nome |
+| `lt86102sxe_setup` | `lt86102d` ([src/lt86102d](../../src/lt86102d)), compiled in the build | The closed program controlled the HDMI splitter and picked 1080p at every start because of a state bug (tracker #28). The old name stays as a link to the new one, because init, kvmd and `webrtc_client` call it and send signals to it by that name |
 
-## O que fica
+## What stays
 
-| Componente | Por quê |
+| Component | Why |
 | :--- | :--- |
-| `gl-pion` | Motor local de vídeo WebRTC e HID usado pela web (`/pion/ws`); fechado, sob observação |
-| `gl_kvm_gui` | Telinha; fechado, a ser substituído numa fase posterior |
-| `glweb` | Web; fechada, a ser substituída numa fase posterior |
-| `kvmd`, `janus`, `ustreamer`, `nginx` | Núcleo do KVM |
-| `repeater`, `glmwan` | Rede local (repetidor Wi-Fi, múltiplas WANs) |
-| `gl-route-monitor` | Escuta mudanças de rota (netlink) em `wlan0` e `wwan0` e atualiza gateway e DNS; não contacta nenhum endereço |
-| Tailscale, NetBird, ZeroTier, Cloudflare Tunnel | Só sobem se o usuário configurar pela web; os binários do fabricante serão trocados por builds do fonte oficial na fase de build completo |
+| `gl-pion` | Local WebRTC video and HID engine used by the web (`/pion/ws`); closed, under observation |
+| `gl_kvm_gui` | Front screen; closed, to be replaced in a later phase |
+| `glweb` | Web; closed, to be replaced in a later phase |
+| `kvmd`, `janus`, `ustreamer`, `nginx` | KVM core |
+| `repeater`, `glmwan` | Local network (Wi-Fi repeater, multiple WANs) |
+| `gl-route-monitor` | Listens for route changes (netlink) on `wlan0` and `wwan0` and updates gateway and DNS; it contacts no address |
+| Tailscale, NetBird, ZeroTier, Cloudflare Tunnel | Only start if the user configures them on the web; the manufacturer's binaries will be replaced by builds from the official source in the full build phase |
 
-## Saídas para a internet
+## Connections to the internet
 
-| Origem | Destino | Proposta |
+| Origin | Destination | Proposal |
 | :--- | :--- | :--- |
-| connman | Checagem de conectividade em servidor externo | Desligada (`EnableOnlineCheck = false`); nada no sistema lê esse estado e o connman não é do PiKVM. Teste obrigatório no aparelho: Wi-Fi sozinho, troca de Wi-Fi pela telinha e pela web, cabo e Wi-Fi juntos |
-| janus | STUN do Google, padrão do PiKVM, anunciado aos clientes WebRTC (web e app) | Mantém o padrão; documentar como desligar no `override.yaml` |
+| connman | Connectivity check on an external server | Turned off (`EnableOnlineCheck = false`); nothing in the system reads that state and connman is not from PiKVM. Mandatory test on the device: Wi-Fi alone, Wi-Fi switch from the front screen and from the web, cable and Wi-Fi together |
+| janus | Google STUN, PiKVM default, announced to WebRTC clients (web and app) | Keeps the default; document how to turn it off in `override.yaml` |

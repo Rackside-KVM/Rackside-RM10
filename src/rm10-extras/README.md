@@ -2,7 +2,7 @@
 
 Pages the PiKVM web does not have, as kvmd extras: each one shows in the PiKVM menu and sits behind the
 same login. One Python service (`rm10extras`, aiohttp, like kvmd) serves all of their APIs. Plan and
-order in [docs/fase4.md](../../docs/fase4.md).
+order in [docs/dev/phase4.md](../../docs/dev/phase4.md).
 
 | Folder | Installed at |
 | :--- | :--- |
