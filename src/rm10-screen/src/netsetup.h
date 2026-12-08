@@ -1,4 +1,4 @@
-/* Wi-Fi setup and the serial console switch through the extras API (its screen socket), on a thread of
+/* Wi-Fi setup and the SSH and serial console switches through the extras API (its screen socket), on a thread of
  * its own. */
 #pragma once
 
@@ -15,6 +15,8 @@ void netsetup_join_saved(int id, const char *ssid);
 void netsetup_phone(bool on);
 /* Turns the serial console on USB on or off (the caller checks the PIN). */
 void netsetup_serial(bool on);
+/* Turns SSH on or off (the caller checks the PIN; the extras check it again and need a key for on). */
+void netsetup_ssh(bool on);
 /* Asks for the list of time zones; zones_seq in the view changes when it arrives. */
 void netsetup_want_zones(void);
 /* Copies up to max zones; returns how many. */

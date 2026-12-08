@@ -16,7 +16,7 @@ in the KVM top bar and the System page say it happened, and the boot log is in *
 
 Erases the settings and keeps the firmware: the web password and two-factor key, Wi-Fi networks and
 network settings, device name and time zone, the front screen PIN, USB and screen identity, HDMI output
-privacy, the serial console, and the update settings and GitHub token. The HTTPS certificate, the logs
+privacy, SSH and its keys, the serial console, and the update settings and GitHub token. The HTTPS certificate, the logs
 and both system copies stay.
 
 - **From the web**: System, **Factory reset**.

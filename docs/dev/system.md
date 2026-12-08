@@ -12,7 +12,7 @@ The base of the system built from source with Buildroot, with no GL.iNet image u
 | Network | `systemd-networkd` (cable and Wi-Fi over DHCP), `systemd-resolved`, `wpa_supplicant` |
 | Wi-Fi | public driver and firmware from radxa-pkg/aic8800 (`patches/aic8800`), in `/lib/firmware/aic8800D80` |
 | HDMI splitter | `lt86102d` (`src/lt86102d`) |
-| Access | OpenSSH, key only |
+| Access | OpenSSH, key only, off until switched on (`sshd.service.d/10-rm10.conf`) |
 | Brand | `config/brand.env`: the device's network name, `os-release` and login message |
 
 It has no GL.iNet program: not `gl-hw-info`, not `repeater`, not their web interface or
@@ -42,7 +42,7 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
 - **Factory reset**: hold the reset button for 10 s (`reset-button`, `factory-reset`). It erases the web
   password, the TOTP, the IPMI and VNC passwords, kvmd's local settings, the HDMI output privacy, the
   serial console, the USB identity and EDID, the root password, the front screen's configuration and PIN,
-  the Wi-Fi networks, the cable, the name, the time zone and the authorized SSH keys. What stays is the
+  the Wi-Fi networks, the cable, the name, the time zone, the authorized SSH keys and SSH's switch. What stays is the
   system, the HTTPS certificate, the SSH host keys and the logs. Afterwards the web interface asks for a
   new password with the code from the front screen. The development image keeps the authorized SSH keys
   (`/usr/lib/rm10/factory-reset.conf`) and reboots into `recovery` (`reboot-self`), because there a normal

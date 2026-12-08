@@ -107,6 +107,10 @@ struct wifi_view {
 	struct {
 		bool known, on, forced, root_password, busy, failed;
 	} serial;
+	/* SSH over the network: on, forced on (development image), whether a key exists (added on the web). */
+	struct {
+		bool known, on, forced, has_keys, busy, failed;
+	} ssh;
 	/* The time zone in use; zones_seq changes when the list of zones arrives. */
 	bool tz_known, tz_busy;
 	char tz_zone[48];

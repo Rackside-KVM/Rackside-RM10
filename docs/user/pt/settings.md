@@ -25,8 +25,12 @@ Entre na página do aparelho. Ao lado de **KVM**, a página inicial tem as pági
   que quem está perto do rack não veja o seu trabalho) ou **Sempre fechada**.
 - **PIN da tela frontal**: mostra se a tela tem PIN e tem o **Remover PIN**, para quando
   alguém esqueceu.
+- **SSH**: para administradores. Uma linha de comando no aparelho pela rede. Vem desligado e só aceita as
+  chaves listadas ali, nunca senha: cole a sua chave pública (a linha de `~/.ssh/id_ed25519.pub`),
+  **Adicionar chave**, e depois ligue. Remover a última chave desliga o SSH.
 - **Console serial pelo USB**: para administradores. Acrescenta uma porta serial no mesmo cabo USB, para
-  alcançar o aparelho quando a rede falha. Vem desligado e precisa de uma senha de root definida por SSH.
+  alcançar o aparelho quando a rede falha. Vem desligado e precisa de uma senha de root: ligue o SSH,
+  entre e rode `passwd`.
 
 ## Identidade
 

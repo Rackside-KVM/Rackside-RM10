@@ -1,5 +1,5 @@
-"""Privacy and ports page: the HDMI loop-out mode (lt86102d reads it every 500 ms), the USB serial console and
-the front screen's PIN (removed from here when it is lost)."""
+"""Privacy and ports page: the HDMI loop-out mode (lt86102d reads it every 500 ms), SSH and its keys, the USB
+serial console and the front screen's PIN (removed from here when it is lost)."""
 
 import asyncio
 import json
@@ -90,6 +90,38 @@ def _watched() -> bool:
         return False
 
 
+async def _ssh() -> dict:
+    """SSH's state and keys. The keys file is root's (0600 in a 0700 folder): the helper reads it."""
+    proc = await asyncio.create_subprocess_exec(
+        "sudo", "-n", HELPER, "ssh", "status",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    (out, _) = await proc.communicate()
+    if proc.returncode != 0:
+        raise HelperError("Could not read the SSH settings")
+    state = json.loads(out)
+    return {**state, "has_keys": bool(state["keys"])}
+
+
+def _access_routes(routes: web.RouteTableDef, base: str, screen: bool = False) -> None:
+    """The switches the front screen has too (its Access screen): SSH and the serial console."""
+    @routes.get(f"{base}/ssh")
+    async def get_ssh(_: web.Request) -> web.Response:
+        return web.json_response(await _ssh())
+
+    @routes.post(f"{base}/ssh")
+    async def post_ssh(request: web.Request) -> web.Response:
+        on = (await body_of(request)).get("on")
+        if not isinstance(on, bool):
+            raise BadRequest("on must be true or false")
+        if screen and not await _screen_pin():
+            raise BadRequest("Set a PIN on the front screen first")
+        await run_helper(HELPER, "ssh", ("on" if on else "off"))
+        return web.json_response(await _ssh())
+
+    _serial_routes(routes, base, screen)
+
+
 def _serial_routes(routes: web.RouteTableDef, base: str, screen: bool = False) -> None:
     @routes.get(f"{base}/serial")
     async def get_serial(_: web.Request) -> web.Response:
@@ -107,10 +139,11 @@ def _serial_routes(routes: web.RouteTableDef, base: str, screen: bool = False) -
         return web.json_response({})
 
 
-def setup_serial(app: web.Application) -> None:
-    """Only the serial console routes: for the front screen, which lets them change only behind its PIN."""
+def setup_screen(app: web.Application) -> None:
+    """Only SSH on or off and the serial console: for the front screen, which changes them only behind its
+    PIN. Keys are added and removed on the web page only."""
     routes = web.RouteTableDef()
-    _serial_routes(routes, "/api/extras/privacy", screen=True)
+    _access_routes(routes, "/api/extras/privacy", screen=True)
     app.add_routes(routes)
 
 
@@ -150,6 +183,7 @@ def setup(app: web.Application) -> None:
         return web.json_response({
             "hdmi": {"mode": mode, "open": hdmi_open, "watched": watched},
             "serial": _serial(),
+            "ssh": await _ssh(),
             "usb": _usb(),
             "edid": _edid(),
         })
@@ -162,7 +196,20 @@ def setup(app: web.Application) -> None:
         await run_helper(HELPER, "privacy", str(mode))
         return web.json_response({})
 
-    _serial_routes(routes, base)
+    _access_routes(routes, base)
+
+    # Web only: a key is pasted, which the screen cannot do. One field: add a key, or remove one by its
+    # fingerprint.
+    @routes.post(f"{base}/ssh/keys")
+    async def post_ssh_keys(request: web.Request) -> web.Response:
+        body = await body_of(request)
+        if isinstance(body.get("add"), str):
+            await run_helper(HELPER, "ssh", "add", body["add"])
+        elif isinstance(body.get("remove"), str):
+            await run_helper(HELPER, "ssh", "remove", body["remove"])
+        else:
+            raise BadRequest('Send {"add": "<public key>"} or {"remove": "<fingerprint>"}')
+        return web.json_response(await _ssh())
 
     @routes.post(f"{base}/usb")
     async def post_usb(request: web.Request) -> web.Response:

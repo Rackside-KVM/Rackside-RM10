@@ -24,6 +24,7 @@ Todo o resto acontece na sua própria rede, entre o seu navegador e o aparelho.
 - **A tela frontal** pode ser bloqueada com um PIN ([A tela frontal](front-screen.md)).
 - **O Wi‑Fi de configuração** (**Pelo celular**) só liga pela tela frontal, usa uma senha nova a cada vez
   e fecha depois de 10 minutos.
+- **O SSH** fica desligado até um administrador adicionar uma chave e ligá-lo, e nunca aceita senha.
 - **O console serial** pelo USB fica desligado, a menos que um administrador o ligue.
 - **As atualizações são assinadas.** O aparelho confere a assinatura de cada versão nova antes de
   instalar, e avisa você sobre um arquivo que não é assinado pelo projeto. Mesmo assim, deixa você

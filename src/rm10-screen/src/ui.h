@@ -45,7 +45,7 @@ enum screen_id {
 	SCR_DISPLAY,
 	SCR_NETWORK,
 	SCR_LOCK,
-	SCR_SERIAL,
+	SCR_ACCESS,
 	SCR_TIMEZONE,
 	SCR_SETUP_CODE,
 	SCR_RESET,
@@ -159,13 +159,15 @@ void lock_build(void);
 void lock_engage(void);
 /* Asks for a new PIN twice, then goes to back_to. */
 void lock_new_pin(enum screen_id back_to);
-/* Serial console (serial.c): the switch works only with a PIN set (the screen is then locked when away). */
-struct ui_serial_ops {
-	void (*set)(bool on);
+/* Access (access.c): SSH and the serial console; the switches work only with a PIN set (the screen is then
+ * locked when away). */
+struct ui_access_ops {
+	void (*set_ssh)(bool on);
+	void (*set_serial)(bool on);
 };
-extern struct ui_serial_ops ui_serial_ops;
-void serial_build(void);
-void serial_update(const struct wifi_view *v);
+extern struct ui_access_ops ui_access_ops;
+void access_build(void);
+void access_update(const struct wifi_view *v);
 /* Time zone (timezone.c): the list comes from the extras, asked for when the screen opens. */
 struct ui_tz_ops {
 	void (*want_zones)(void);
@@ -199,7 +201,7 @@ void phone_open(enum screen_id back_to);
 void phone_leave(void);
 /* The Display screen's TIME ZONE row; zone NULL while unknown. */
 void display_tz(const char *zone, int offset);
-void panel_serial_led(bool on);
+void panel_access_led(bool on);
 /* Software update (update.c), the canvas board Update: Device's System cell opens it. Install is held 2 s;
  * the amber marks on Menu's Device tile and Device's System cell show a newer release. */
 struct ui_update_ops {

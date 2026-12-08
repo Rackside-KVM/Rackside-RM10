@@ -23,7 +23,7 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 | Network | in the design of No network (Sem rede): online or not, the name to open in the browser (`<name>.local`), how it is connected (network and signal), cable and Wi-Fi with the address or the reason there is none, and the Manual setup (Manual) buttons (network list, in amber) and By phone (Pelo celular), as in No network | `/state` of the extras (address per interface), `/proc/net/wireless` |
 | Lock | PIN keyboard: asks for the PIN on wake; also creates a new PIN, typed twice | `pin=` in `/userdata/system/screen/settings` |
 | Software update | this version, the newer release, Check and Install (held 2 s), download progress, signed or not, why a check failed | `/api/extras/update/screen/*` on the front screen socket (see [releases.md](releases.md)) |
-| Serial | serial console over USB, on or off, and the switch to change it (only with a PIN) | `/api/extras/privacy/serial` on the front screen socket |
+| Access (board Serial) | SSH and the serial console over USB, on or off, and their switches (only with a PIN; SSH only with a key) | `/api/extras/privacy/ssh` and `/api/extras/privacy/serial` on the front screen socket |
 | Offline | no network: cable and saved Wi-Fi, Manual setup (Manual) and By phone (Pelo celular) buttons | `/state` of the extras |
 | Wi-Fi | networks in range, signal, saved or open; the current one highlighted | `wifi/scan` and `/state` of the extras |
 | Keyboard | network password, with show and hide | typed on the screen; goes only in the connection request |
@@ -121,9 +121,11 @@ settings and restarts. The front screen shows the countdown over everything, the
 `reset-button.service` (root), which reads the same button; the front screen only reads the button state
 (`EVIOCGKEY`) to draw. What goes and what stays is in [system.md](system.md).
 
-## Serial console
+## Access: SSH and serial console
 
-The switch turns the USB root serial console on or off, through the extras. It only works with a PIN on
+Two switches, each a whole 62 px row. SSH turns the SSH server on or off; it also stays idle until a key
+exists, because keys are pasted on the web page only (the screen socket has no route to add one). The
+serial switch turns the USB root serial console on or off, through the extras. Both only work with a PIN on
 the screen: with no PIN, the screen shows the state and says to create one in Display (Tela). It also
 stays idle with no root password (the console does not turn on without it) and when the development image
 forces the console. Changing it reconnects the USB, and with it the controlled computer's keyboard and
@@ -192,8 +194,8 @@ without a password). `sudo` allows only `systemctl reboot`, for the error screen
 
 To configure Wi-Fi, the front screen talks to the extras through a socket of its own,
 `/run/rm10-extras/screen.sock` (group `rm10-screen`), which serves only the network routes (with the time
-zone), the serial console switch (`/api/extras/privacy/serial`, which the front screen only uses behind
-the PIN) and the first password code (`/api/extras/setup/code`, which the web socket does not serve). The
+zone), the SSH and serial console switches (`/api/extras/privacy/ssh` and `/serial`, which the front
+screen only uses behind the PIN) and the first password code (`/api/extras/setup/code`, which the web socket does not serve). The
 Wake (Acordar) button talks straight to kvmd, through the same socket as the preview. The web socket
 (`extras.sock`, nginx group) keeps the whole API, behind the login; the front screen cannot reach HDMI,
 USB, EDID or the root password.

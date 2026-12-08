@@ -233,7 +233,7 @@ static void update_main(const struct state *st)
 /* ---- Panel: the menu ---- */
 
 static struct {
-	lv_obj_t *network, *wifi, *hdmi, *serial, *device;
+	lv_obj_t *network, *wifi, *hdmi, *access, *device;
 } pn;
 
 static lv_obj_t *tile(lv_obj_t *grid, int col, int row, enum icon icon, const char *text, enum screen_id to,
@@ -276,7 +276,7 @@ static void build_panel(void)
 	pn.network = tile(scr, 1, 0, ICON_NETWORK, tx(T_NETWORK), SCR_NETWORK, true);
 	pn.wifi = tile(scr, 2, 0, ICON_WIFI, tx(T_WIFI), SCR_WIFI, true);
 	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, tx(T_HDMI_INPUT), SCR_HDMI, true);
-	pn.serial = tile(scr, 0, 1, ICON_SERIAL, tx(T_SERIAL), SCR_SERIAL, true);
+	pn.access = tile(scr, 0, 1, ICON_SERIAL, tx(T_ACCESS), SCR_ACCESS, true);
 	tile(scr, 1, 1, ICON_DISPLAY, tx(T_DISPLAY), SCR_DISPLAY, false);
 	pn.device = tile(scr, 2, 1, ICON_DEVICE, tx(T_DEVICE), SCR_DEVICE, true);
 	tile(scr, 3, 1, ICON_LOCK, tx(T_LOCK), SCR_LOCK, false);
@@ -290,9 +290,10 @@ static void update_panel(const struct state *st)
 	ui_led_set(pn.hdmi, st->hdmi_signal ? LED_GREEN : LED_OFF);
 }
 
-void panel_serial_led(bool on)
+/* Green while SSH or the serial console is on. */
+void panel_access_led(bool on)
 {
-	ui_led_set(pn.serial, on ? LED_GREEN : LED_OFF);
+	ui_led_set(pn.access, on ? LED_GREEN : LED_OFF);
 }
 
 /* Amber while a newer release is known; no light otherwise (the canvas board Menu, lever update). */
@@ -705,7 +706,7 @@ void ui_init(enum screen_id first)
 	display_build();
 	network_build();
 	lock_build();
-	serial_build();
+	access_build();
 	timezone_build();
 	setup_code_build();
 	reset_build();

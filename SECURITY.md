@@ -45,6 +45,9 @@ refused, since it was damaged or altered on the way.
   10.42.0.1 is refused, and one that fakes a 10.42.0.x source never sees the answers, so it cannot finish a
   TCP connection. The device has no firewall, so that address check is the barrier: keep the window short
   and do not run it on a network you do not trust.
+- SSH is off by default and takes keys only, never a password. Keys are added on the Privacy page (behind
+  the web login); it is switched on there or from the front screen behind its PIN, and a factory reset
+  turns it off and erases the keys.
 - The serial console over the KVM's USB cable is off by default. It is turned on from the Privacy page
   (behind the web login) or from the front screen, where the switch works only behind a PIN
   ([docs/dev/serial-console.md](docs/dev/serial-console.md)).

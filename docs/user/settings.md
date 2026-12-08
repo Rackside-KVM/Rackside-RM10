@@ -22,8 +22,12 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
   **Always on**, **Off while someone is watching** (it goes dark while someone uses the KVM, so people
   at the rack do not see your work), or **Always off**.
 - **Front screen PIN**: shows whether the screen has a PIN, and **Remove PIN** if someone forgot it.
+- **SSH**: for administrators. A command line on the device over the network. It is off at first and
+  accepts only the keys listed here, never a password: paste your public key (the one line in
+  `~/.ssh/id_ed25519.pub`), **Add key**, then turn it on. Removing the last key turns it off.
 - **Serial console over USB**: for administrators. It adds a serial port on the same USB cable, to
-  reach the device when the network fails. It is off at first and needs a root password set over SSH.
+  reach the device when the network fails. It is off at first and needs a root password: turn SSH on,
+  log in and run `passwd`.
 
 ## Identity
 

@@ -44,34 +44,52 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(paths, {
             ("GET", "/api/extras/privacy/state"), ("POST", "/api/extras/privacy/hdmi"),
             ("GET", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/serial"),
+            ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh"),
+            ("POST", "/api/extras/privacy/ssh/keys"),
             ("POST", "/api/extras/privacy/usb"), ("POST", "/api/extras/privacy/edid"),
             ("GET", "/api/extras/privacy/screen-pin"), ("POST", "/api/extras/privacy/screen-pin"),
         })
         get = [f for (m, p, f) in app.routes if p == "/api/extras/privacy/state"][0]
-        answer = asyncio.run(get(None))
+        ssh = {"on": False, "forced": False, "keys": [], "has_keys": False}
+
+        async def ssh_state() -> dict:  # The real one asks the root helper
+            return ssh
+        saved = ports._ssh
+        ports._ssh = ssh_state  # type: ignore[assignment]
+        try:
+            answer = asyncio.run(get(None))
+        finally:
+            ports._ssh = saved  # type: ignore[assignment]
         self.assertEqual(answer["status"], 200)
         data = answer["data"]
         self.assertEqual(data["hdmi"]["mode"], 0)  # No file on the build machine: the default
         self.assertEqual(data["serial"], {"on": False, "forced": False, "root_password": False})
+        self.assertEqual(data["ssh"], ssh)
         self.assertEqual(data["usb"]["manufacturer"], "PiKVM")
         self.assertFalse(data["usb"]["custom"])
         self.assertEqual(data["edid"]["name"], "Lontium semi")
         self.assertFalse(data["edid"]["custom"])
 
-    def test_screen_serial_only(self) -> None:
-        # The screen's socket gets the serial switch and nothing else of the ports: no HDMI, USB, EDID.
+    def test_screen_access_only(self) -> None:
+        # The screen's socket gets the SSH and serial switches and nothing else of the ports: no HDMI, USB,
+        # EDID, and no keys (pasted on the web only).
         app = _App()
-        ports.setup_serial(app)
+        ports.setup_screen(app)
         paths = {(m, p) for (m, p, _) in app.routes}
-        self.assertEqual(paths, {("GET", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/serial")})
-        get = [f for (m, _, f) in app.routes if m == "GET"][0]
+        self.assertEqual(paths, {("GET", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/serial"),
+                                 ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh")})
+        get = [f for (m, p, f) in app.routes if m == "GET" and p.endswith("/serial")][0]
         self.assertEqual(asyncio.run(get(None))["data"], {"on": False, "forced": False, "root_password": False})
 
-    def test_screen_serial_needs_its_pin(self) -> None:
+    def test_screen_switches_need_its_pin(self) -> None:
         # The screen asks for its PIN first; the extras check it too, so the screen's socket alone is not enough.
+        for (path, name) in (("/serial", "serial"), ("/ssh", "ssh")):
+            self._needs_pin(path, name)
+
+    def _needs_pin(self, path: str, name: str) -> None:
         app = _App()
-        ports.setup_serial(app)
-        post = [f for (m, _, f) in app.routes if m == "POST"][0]
+        ports.setup_screen(app)
+        post = [f for (m, p, f) in app.routes if m == "POST" and p.endswith(path)][0]
         calls: list = []
 
         async def body(_):  # type: ignore[no-untyped-def]
@@ -80,8 +98,11 @@ class PagesTest(unittest.TestCase):
         async def helper(*args: str) -> None:
             calls.append(args[1:])
 
-        saved = (ports.body_of, ports.run_helper, ports._screen_pin)
-        ports.body_of, ports.run_helper = body, helper  # type: ignore[assignment]
+        async def ssh_state() -> dict:
+            return {}
+
+        saved = (ports.body_of, ports.run_helper, ports._screen_pin, ports._ssh)
+        ports.body_of, ports.run_helper, ports._ssh = body, helper, ssh_state  # type: ignore[assignment]
         try:
             for (pin, refused) in ((False, True), (True, False)):
                 async def has_pin(pin: bool = pin) -> bool:
@@ -92,9 +113,9 @@ class PagesTest(unittest.TestCase):
                         asyncio.run(post(None))
                 else:
                     asyncio.run(post(None))
-            self.assertEqual(calls, [("serial", "on")])
+            self.assertEqual(calls, [(name, "on")])
         finally:
-            (ports.body_of, ports.run_helper, ports._screen_pin) = saved
+            (ports.body_of, ports.run_helper, ports._screen_pin, ports._ssh) = saved
 
     def test_network_routes(self) -> None:
         app = _App()

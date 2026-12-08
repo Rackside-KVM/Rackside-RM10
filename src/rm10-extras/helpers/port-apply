@@ -10,7 +10,14 @@ every value itself.
   port-apply edid reset        back to the capture chip's identity
   port-apply screen-pin status prints on or off: whether the front screen has a PIN
   port-apply screen-pin off    removes the front screen's PIN (the screen app rereads its settings)
+  port-apply ssh status        prints JSON: on, forced (development image) and the keys that can log in
+  port-apply ssh on|off        SSH over the network; on needs a key, and the server takes keys only
+  port-apply ssh add <key>     adds one public key (one line: type, key, optional comment)
+  port-apply ssh remove <fp>   removes the key with that SHA256 fingerprint; the last one turns SSH off
 """
+
+import base64
+import hashlib
 
 import json
 import os
@@ -278,6 +285,151 @@ def screen_pin(args: list[str]) -> None:
         raise Refused("usage: port-apply screen-pin status|off")
 
 
+SSH_DIR = "/userdata/system/ssh"  # 0700, root's; ssh-keys makes it, with the host keys
+SSH_KEYS = SSH_DIR + "/authorized_keys"  # sshd reads it (10-rm10.conf); a factory reset erases it
+SSH_FLAG = SSH_DIR + "/enabled"  # sshd starts only with it (sshd.service.d/10-rm10.conf); reset erases it
+SSH_DEV = "/usr/lib/systemd/system/sshd.service.d/90-dev.conf"  # Development image: always on
+SSH_TYPES = {
+    "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+    "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com",
+}
+SSH_MAX_KEYS = 32
+_B64 = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+
+
+def _key_blob_ok(kind: str, blob: bytes) -> bool:
+    """The base64 part is a run of length-prefixed fields (RFC 4253): the type again, then the key's own
+    numbers, of the sizes each type has. A key cut short or with something added fails here."""
+    fields = []
+    at = 0
+    while at < len(blob):
+        if at + 4 > len(blob):
+            return False
+        size = int.from_bytes(blob[at:at + 4], "big")
+        if at + 4 + size > len(blob):
+            return False
+        fields.append(blob[at + 4:at + 4 + size])
+        at += 4 + size
+    if not fields or fields[0] != kind.encode():
+        return False
+    if kind in ("ssh-ed25519", "sk-ssh-ed25519@openssh.com"):
+        return len(fields) == (2 if kind == "ssh-ed25519" else 3) and len(fields[1]) == 32
+    if kind.startswith(("ecdsa-", "sk-ecdsa-")):
+        curve = {"nistp256": 65, "nistp384": 97, "nistp521": 133}
+        name = fields[1].decode("ascii", "replace") if len(fields) > 1 else ""
+        return (len(fields) == (3 if kind.startswith("ecdsa-") else 4) and name in curve
+                and kind.endswith(name + ("@openssh.com" if kind.startswith("sk-") else ""))
+                and len(fields[2]) == curve[name])
+    # ssh-rsa: exponent and modulus; under 2048 bits is refused, as OpenSSH does.
+    return len(fields) == 3 and 0 < len(fields[1]) <= 8 and (len(fields[2].lstrip(b"\0")) * 8) >= 2048
+
+
+def parse_key(line: str) -> dict:
+    """One public key as ssh-keygen writes it: type, base64 key, optional comment. No options (command=
+    and the like): a key added here logs in as root with nothing else. The key's own type, inside the
+    base64, must be the one written in front of it."""
+    line = line.strip()
+    if not line or len(line) > 16384 or any(c in line for c in "\r\n\0"):
+        raise Refused("Paste one public key, on one line")
+    parts = line.split(None, 2)
+    if parts[0] not in SSH_TYPES:
+        raise Refused("Not a public key: it starts with its type, like ssh-ed25519 (the .pub file)")
+    if len(parts) < 2 or not _B64.fullmatch(parts[1]):
+        raise Refused("The key is cut or changed: paste the whole line")
+    try:
+        blob = base64.b64decode(parts[1], validate=True)
+    except ValueError as ex:
+        raise Refused("The key is cut or changed: paste the whole line") from ex
+    if not _key_blob_ok(parts[0], blob):
+        raise Refused("The key is cut or changed: paste the whole line"
+                      + (" (RSA keys need at least 2048 bits)" if parts[0] == "ssh-rsa" else ""))
+    comment = parts[2].strip() if len(parts) > 2 else ""
+    if comment and (len(comment) > 100 or not _TEXT.fullmatch(comment)):
+        raise Refused("The comment after the key: plain letters and digits, at most 100")
+    digest = base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+    return {"type": parts[0], "key": parts[1], "comment": comment, "fp": "SHA256:" + digest}
+
+
+def read_keys(path: str = "") -> list[dict]:
+    """The keys in the file. A line written some other way (by hand, with options) is listed as it can be
+    read: its key, if one of its words is a key type followed by a key."""
+    keys = []
+    try:
+        with open(path or SSH_KEYS) as file:
+            lines = file.read().splitlines()
+    except FileNotFoundError:
+        return keys
+    for line in lines:
+        words = line.split()
+        for (i, word) in enumerate(words):
+            if word in SSH_TYPES:
+                try:
+                    keys.append({**parse_key(" ".join(words[i:i + 2] + [" ".join(words[i + 2:])])), "line": line})
+                except Refused:
+                    pass
+                break
+    return keys
+
+
+def _write_keys(lines: list[str]) -> None:
+    os.makedirs(SSH_DIR, mode=0o700, exist_ok=True)
+    _write(SSH_KEYS, "".join(line + "\n" for line in lines), 0o600)
+
+
+def _ssh_server(on: bool) -> None:
+    if on:
+        _write(SSH_FLAG, "1\n", 0o600)
+        subprocess.run(["systemctl", "start", "sshd.service"], check=True)
+    else:
+        _remove(SSH_FLAG)
+        # Stopping the service also ends the sessions open now: off means nobody is in.
+        subprocess.run(["systemctl", "stop", "sshd.service"], check=False)
+
+
+def ssh_status() -> dict:
+    forced = os.path.exists(SSH_DEV)
+    keys = read_keys()
+    return {"on": forced or (os.path.exists(SSH_FLAG) and bool(keys)), "forced": forced,
+            "keys": [{k: key[k] for k in ("type", "comment", "fp")} for key in keys]}
+
+
+def ssh(args: list[str]) -> None:
+    if args == ["status"]:
+        print(json.dumps(ssh_status()))
+    elif args in (["on"], ["off"]):
+        if os.path.exists(SSH_DEV):
+            raise Refused("The development image keeps SSH on")
+        if args == ["on"] and not read_keys():
+            raise Refused("Add a key first: SSH takes keys only")
+        _ssh_server(args == ["on"])
+    elif len(args) == 2 and args[0] == "add":
+        key = parse_key(args[1])
+        keys = read_keys()
+        if any(k["fp"] == key["fp"] for k in keys):
+            raise Refused("This key is already there")
+        if len(keys) >= SSH_MAX_KEYS:
+            raise Refused(f"At most {SSH_MAX_KEYS} keys: remove one first")
+        line = " ".join(x for x in (key["type"], key["key"], key["comment"]) if x)
+        try:
+            with open(SSH_KEYS) as file:
+                old = file.read().splitlines()
+        except FileNotFoundError:
+            old = []
+        _write_keys(old + [line])
+    elif len(args) == 2 and args[0] == "remove":
+        keys = read_keys()
+        gone = [k for k in keys if k["fp"] == args[1]]
+        if not gone:
+            raise Refused("No key with that fingerprint")
+        with open(SSH_KEYS) as file:
+            old = file.read().splitlines()
+        _write_keys([line for line in old if line not in {k["line"] for k in gone}])
+        if not read_keys() and not os.path.exists(SSH_DEV):
+            _ssh_server(False)
+    else:
+        raise Refused("usage: port-apply ssh status | on | off | add <key> | remove <fingerprint>")
+
+
 def main() -> None:
     (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
     try:
@@ -291,8 +443,10 @@ def main() -> None:
             edid(args)
         elif cmd == "screen-pin":
             screen_pin(args)
+        elif cmd == "ssh":
+            ssh(args)
         else:
-            raise Refused("usage: port-apply privacy 0|2|3 | serial on|off | usb ... | edid ...")
+            raise Refused("usage: port-apply privacy 0|2|3 | serial on|off | usb ... | edid ... | screen-pin ... | ssh ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

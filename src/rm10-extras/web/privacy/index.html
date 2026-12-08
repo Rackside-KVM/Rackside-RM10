@@ -31,6 +31,29 @@
 			</fieldset>
 			<div class="net-small pv-now" id="hdmi-now" role="status"></div>
 
+			<h2 data-i18n="ssh-h">SSH</h2>
+			<p class="net-text" data-i18n="ssh-text">A command line on this device over the network, for people who know what to do with it. It accepts only the keys listed below, never a password.</p>
+			<div class="net-card pv-serial">
+				<div>
+					<div class="net-strong" id="ssh-title">&hellip;</div>
+					<div class="net-small" id="ssh-detail"></div>
+				</div>
+				<button type="button" class="pv-switch" id="ssh" role="switch" aria-checked="false" aria-label="SSH" data-i18n-attr="aria-label:ssh-h"><span></span></button>
+			</div>
+			<h3 class="pv-keys-h" data-i18n="keys-h">Keys that can log in</h3>
+			<div class="net-list">
+				<div id="ssh-keys"></div>
+				<form class="pv-add" id="ssh-add">
+					<label class="net-small" for="ssh-key" data-i18n="key-label">Public key (one line, as in ~/.ssh/id_ed25519.pub)</label>
+					<textarea id="ssh-key" rows="2" spellcheck="false" autocomplete="off" placeholder="ssh-ed25519 AAAA… you@laptop"></textarea>
+					<div class="pv-add-bar"><button type="submit" id="ssh-add-button" data-i18n="key-add">Add key</button></div>
+				</form>
+			</div>
+			<div class="net-warn">
+				<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
+				<span data-i18n="ssh-warn">Whoever holds one of these keys has full control of this device. Add only your own. Also on the front screen, in Access; a factory reset turns SSH off and erases the keys.</span>
+			</div>
+
 			<h2 data-i18n="serial-h">Serial console over USB</h2>
 			<p class="net-text" data-i18n="serial-text">A serial port on the same USB cable as the keyboard and mouse, to reach this device when the network fails. It asks for the root password.</p>
 			<div class="net-card pv-serial">

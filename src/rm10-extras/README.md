@@ -16,8 +16,8 @@ The service runs as `rm10-extras`. systemd makes its socket (`rm10-extras.socket
 `/run/rm10-extras/extras.sock`) readable only by nginx's user, and nginx checks the web login before
 proxying `/api/extras/...` to it. Changes must be JSON (a form on another site cannot send one) and come
 from the same origin. The front screen gets a second socket, `/run/rm10-extras/screen.sock`, with only
-the network routes, the serial console switch (`/api/extras/privacy/serial`) and the setup code
-(`/api/extras/setup/code`); the screen changes the serial console only behind its PIN. Anything that needs root goes through a small helper called with `sudo`, one rule
+the network routes, the SSH and serial console switches (`/api/extras/privacy/ssh` and `/serial`) and the
+setup code (`/api/extras/setup/code`); the screen changes them only behind its PIN, and cannot add keys. Anything that needs root goes through a small helper called with `sudo`, one rule
 each.
 
 ## Languages
@@ -90,6 +90,11 @@ network.
 - **HDMI output**: the loop-out mode (always on, off while someone watches, always off) in
   `/userdata/system/kvmd/privacy`, through `helpers/port-apply`; `lt86102d` applies it within 500 ms. The page
   shows whether the local monitor has the picture now. Tested on the device (2026-12-07).
+- **SSH**: the keys that can log in (`/userdata/system/ssh/authorized_keys`, root's) and the switch, through
+  `helpers/port-apply ssh`. A key is checked field by field (type, sizes; no options such as `command=`)
+  before it is written; on needs a key, and removing the last key turns SSH off. `sshd` starts only while
+  `/userdata/system/ssh/enabled` exists (`sshd.service.d/10-rm10.conf`); the development image clears that
+  condition (`overlay-dev`, `90-dev.conf`) and keeps SSH on.
 - **Serial console**: kvmd-otg's serial port with a root login prompt, through `helpers/port-apply`. It turns
   on only once root has a password (set over SSH with `passwd`, kept in `/userdata/system/root-passwd`);
   `kvmd-state` repeats it at boot. In the development image it is always on. Tested on the device.

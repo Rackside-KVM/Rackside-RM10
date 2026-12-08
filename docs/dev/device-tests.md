@@ -23,7 +23,11 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 - [ ] **Time zone (Fuso horário)**: Display, Time zone, pick region and city; the home clock changes.
 - [ ] **PIN**: create a PIN in Display, wait for the front screen to turn off, see the keyboard asking for
   the PIN on wake. The keyboard's back button while creating the PIN stays.
-- [ ] **Serial console on the front screen**: the switch only works with a PIN.
+- [ ] **Serial console on the front screen** (Access): the switch only works with a PIN.
+- [ ] **SSH switch** (release image): a new device has SSH off and nothing on port 22. On Privacy and
+  ports, add a key, turn SSH on, log in with that key; a password is refused. Turn it on and off from
+  Access on the front screen (with a PIN). Remove the last key: SSH turns off. A factory reset turns it off
+  and erases the keys.
 - [ ] **Wi-Fi from the front screen**: join a network with a password using the on-screen keyboard.
 - [ ] **First password code**: shows on the front screen when the web asks for it (only after a reset).
 

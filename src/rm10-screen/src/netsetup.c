@@ -11,6 +11,7 @@
 #define SOCK "/run/rm10-extras/screen.sock"
 #define BASE "/api/extras/network"
 #define SERIAL_PATH "/api/extras/privacy/serial"
+#define SSH_PATH "/api/extras/privacy/ssh"
 #define SETUP_PATH "/api/extras/setup/code"
 #define STATE_EVERY 5           /* seconds between state reads while idle */
 #define PHONE_EVERY 2           /* while the own Wi-Fi is on: a phone joining shows soon */
@@ -22,7 +23,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static struct wifi_view view;
 static struct {
-	bool scan, connect, join, serial, serial_on, zones, tz, phone, phone_on;
+	bool scan, connect, join, serial, serial_on, ssh, ssh_on, zones, tz, phone, phone_on;
 	bool up_check, up_apply, up_unsigned, up_cancel;
 	char ssid[33], password[64], tz_zone[48];
 	int id;
@@ -150,6 +151,22 @@ static void read_serial(struct wifi_view *v)
 	json_decref(root);
 }
 
+static void read_ssh(struct wifi_view *v)
+{
+	json_t *root;
+
+	if (http_unix(SOCK, "GET", SSH_PATH, NULL, body, sizeof(body)) != 200)
+		return;
+	root = json_loads(body, 0, NULL);
+	if (!root)
+		return;
+	v->ssh.known = true;
+	v->ssh.on = json_is_true(json_object_get(root, "on"));
+	v->ssh.forced = json_is_true(json_object_get(root, "forced"));
+	v->ssh.has_keys = json_is_true(json_object_get(root, "has_keys"));
+	json_decref(root);
+}
+
 static void read_setup(struct wifi_view *v)
 {
 	json_t *root;
@@ -268,6 +285,21 @@ static void set_serial(bool on)
 	pthread_mutex_unlock(&lock);
 }
 
+/* Starting or stopping the SSH server takes a moment; the answer carries the new state. */
+static void set_ssh(bool on)
+{
+	struct wifi_view v;
+	bool ok = http_unix_wait(SOCK, "POST", SSH_PATH, on ? "{\"on\":true}" : "{\"on\":false}", body,
+				 sizeof(body), 15) == 200;
+
+	memset(&v, 0, sizeof(v));
+	read_ssh(&v);
+	pthread_mutex_lock(&lock);
+	view.ssh = v.ssh;
+	view.ssh.failed = !ok;
+	pthread_mutex_unlock(&lock);
+}
+
 /* The zones to pick from, with their offsets: about 450, asked for when the time zone screen opens. */
 static void fetch_zones(void)
 {
@@ -364,7 +396,7 @@ static void *worker(void *arg)
 
 	for (;;) {
 		struct timespec until;
-		bool scan, connect, join, serial, serial_on, get_zones, tz, phone, phone_on;
+		bool scan, connect, join, serial, serial_on, ssh, ssh_on, get_zones, tz, phone, phone_on;
 		bool up_check, up_apply, up_unsigned, up_cancel;
 		char ssid[33], password[64], request[512], tz_zone[48];
 		int id;
@@ -373,21 +405,25 @@ static void *worker(void *arg)
 		pthread_mutex_lock(&lock);
 		clock_gettime(CLOCK_REALTIME, &until);
 		until.tv_sec += view.phone.on ? PHONE_EVERY : STATE_EVERY;
-		while (!want.scan && !want.connect && !want.join && !want.serial && !want.zones && !want.tz &&
+		while (!want.scan && !want.connect && !want.join && !want.serial && !want.ssh && !want.zones && !want.tz &&
 		       !want.phone && !want.up_check && !want.up_apply && !want.up_cancel)
 			if (pthread_cond_timedwait(&wake, &lock, &until))
 				break;
 		/* One request per pass, in the order they run below. The others stay pending for the next pass. */
-		scan = connect = join = serial = get_zones = tz = phone = false;
+		scan = connect = join = serial = ssh = get_zones = tz = phone = false;
 		up_check = up_apply = up_cancel = up_unsigned = false;
 		id = want.id;
 		serial_on = want.serial_on;
+		ssh_on = want.ssh_on;
 		phone_on = want.phone_on;
 		up_unsigned = want.up_unsigned;
 		snprintf(tz_zone, sizeof(tz_zone), "%s", want.tz_zone);
 		if (want.serial) {
 			serial = true;
 			want.serial = false;
+		} else if (want.ssh) {
+			ssh = true;
+			want.ssh = false;
 		} else if (want.phone) {
 			phone = true;
 			want.phone = false;
@@ -425,6 +461,10 @@ static void *worker(void *arg)
 			set_serial(serial_on);
 			continue;
 		}
+		if (ssh) {
+			set_ssh(ssh_on);
+			continue;
+		}
 		if (phone) {
 			set_phone(phone_on);
 			continue;
@@ -460,6 +500,7 @@ static void *worker(void *arg)
 
 		read_state(&v, saved, ids, &n_saved, current);
 		read_serial(&v);
+		read_ssh(&v);
 		read_setup(&v);
 		read_phone(&v);
 		read_update(&v);
@@ -486,6 +527,10 @@ static void *worker(void *arg)
 			v.serial.busy = true;
 			v.serial.failed = false;
 		}
+		if (want.ssh) {
+			v.ssh.busy = true;
+			v.ssh.failed = false;
+		}
 		/* The own Wi-Fi asked to start or stop meanwhile: that answer is still coming. */
 		if (want.phone || view.phone.busy)
 			v.phone = view.phone;
@@ -509,6 +554,17 @@ void netsetup_start(void)
 
 	pthread_create(&t, NULL, worker, NULL);
 	pthread_detach(t);
+}
+
+void netsetup_ssh(bool on)
+{
+	pthread_mutex_lock(&lock);
+	want.ssh = true;
+	want.ssh_on = on;
+	view.ssh.busy = true;
+	view.ssh.failed = false;
+	pthread_cond_signal(&wake);
+	pthread_mutex_unlock(&lock);
 }
 
 void netsetup_serial(bool on)

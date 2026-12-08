@@ -40,7 +40,8 @@ gone update
 for f in "$R"/network/*; do
 	[ -e "$f" ] && gone "network/${f##*/}"
 done
-[ "$KEEP_SSH_KEYS" = 1 ] || gone ssh/authorized_keys
+# SSH off, and the keys that could log in.
+[ "$KEEP_SSH_KEYS" = 1 ] || gone ssh/authorized_keys ssh/enabled
 
 [ "$DRY" = 1 ] && exit 0
 sync

@@ -88,7 +88,7 @@ async def _serve() -> None:
     phone.setup_web(web_app, by_phone)
     screen_app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
     network.setup(screen_app, net)
-    ports.setup_serial(screen_app)
+    ports.setup_screen(screen_app)
     setup.setup_screen(screen_app, first)
     phone.setup_screen(screen_app, by_phone)
     update.setup_screen(screen_app, updates)

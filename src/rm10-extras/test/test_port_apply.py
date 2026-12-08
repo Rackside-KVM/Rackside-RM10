@@ -128,3 +128,70 @@ class PortApplyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SshKeysTest(unittest.TestCase):
+    """SSH keys pasted on the page: what is taken, what is refused, and add and remove on a scratch folder."""
+
+    # A real ed25519 public key (made for this test, its private half thrown away) and its fingerprint as
+    # ssh-keygen -l prints it.
+    KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKpCCLJwpx/7silpSArlMeQE5JjXyfjT0eDpyox/wBVa"
+
+    def setUp(self) -> None:
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.saved = (port_apply.SSH_DIR, port_apply.SSH_KEYS, port_apply.SSH_FLAG, port_apply.SSH_DEV,
+                      port_apply.subprocess.run)
+        port_apply.SSH_DIR = self.dir
+        port_apply.SSH_KEYS = os.path.join(self.dir, "authorized_keys")
+        port_apply.SSH_FLAG = os.path.join(self.dir, "enabled")
+        port_apply.SSH_DEV = os.path.join(self.dir, "not-dev")
+        self.runs: list = []
+        port_apply.subprocess.run = lambda cmd, **_: self.runs.append(cmd)  # type: ignore[assignment]
+
+    def tearDown(self) -> None:
+        (port_apply.SSH_DIR, port_apply.SSH_KEYS, port_apply.SSH_FLAG, port_apply.SSH_DEV,
+         port_apply.subprocess.run) = self.saved
+
+    def test_parse(self) -> None:
+        key = port_apply.parse_key(self.KEY + " me@laptop\n")
+        self.assertEqual((key["type"], key["comment"]), ("ssh-ed25519", "me@laptop"))
+        self.assertTrue(key["fp"].startswith("SHA256:") and "=" not in key["fp"])
+        self.assertEqual(port_apply.parse_key(self.KEY)["comment"], "")
+
+    def test_refused(self) -> None:
+        (kind, blob) = self.KEY.split()
+        bad = [
+            "", "hello", blob, f"ssh-dss {blob}", f"ssh-rsa {blob}",  # the blob says ed25519, not rsa
+            f"{kind} {blob[:-8]}", f"{kind} {blob}!", f'command="sh" {self.KEY}',
+            f"{self.KEY} me\nssh-ed25519 {blob}", f"{self.KEY} café", f"{self.KEY} {'x' * 101}",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+        ]
+        for line in bad:
+            with self.assertRaises(port_apply.Refused, msg=repr(line)):
+                port_apply.parse_key(line)
+
+    def test_add_on_remove(self) -> None:
+        with self.assertRaises(port_apply.Refused):
+            port_apply.ssh(["on"])  # No key yet
+        port_apply.ssh(["add", self.KEY + " me@laptop"])
+        with self.assertRaises(port_apply.Refused):
+            port_apply.ssh(["add", self.KEY])  # The same key twice
+        self.assertEqual(os.stat(port_apply.SSH_KEYS).st_mode & 0o777, 0o600)
+        port_apply.ssh(["on"])
+        state = port_apply.ssh_status()
+        self.assertTrue(state["on"])
+        self.assertEqual([k["comment"] for k in state["keys"]], ["me@laptop"])
+        self.assertIn(["systemctl", "start", "sshd.service"], self.runs)
+        port_apply.ssh(["remove", state["keys"][0]["fp"]])  # The last key: SSH goes off with it
+        self.assertFalse(os.path.exists(port_apply.SSH_FLAG))
+        self.assertEqual(port_apply.ssh_status(), {"on": False, "forced": False, "keys": []})
+        self.assertIn(["systemctl", "stop", "sshd.service"], self.runs)
+
+    def test_lines_written_by_hand_stay(self) -> None:
+        with open(port_apply.SSH_KEYS, "w") as file:
+            file.write("# mine\n" + 'from="10.0.0.0/8" ' + self.KEY + " admin\n")
+        self.assertEqual([k["comment"] for k in port_apply.read_keys()], ["admin"])
+        port_apply.ssh(["remove", port_apply.read_keys()[0]["fp"]])
+        with open(port_apply.SSH_KEYS) as file:
+            self.assertEqual(file.read(), "# mine\n")

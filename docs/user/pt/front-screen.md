@@ -33,7 +33,7 @@ Toque no relógio para abrir o menu. Toda tela tem uma faixa **Voltar** na borda
 | **Rede** | Como o aparelho está conectado, o nome e o endereço dele, e botões para configurar o Wi‑Fi. |
 | **Wi‑Fi** | As redes por perto. Toque em uma para entrar; se tiver senha, abre um teclado. **Pelo celular** faz isso a partir do seu celular. |
 | **Entrada HDMI** | O sinal, quem está assistindo e a **Prévia**: a tela do computador, ao vivo, no aparelho. Sem sinal, o **Acordar** mexe o mouse e aperta Shift para acordar o computador. |
-| **Serial** | O console serial pelo USB, para quem administra o próprio aparelho. Pede um PIN. |
+| **Acesso** | Liga ou desliga o SSH e o console serial, para quem administra o próprio aparelho. Pede um PIN; o SSH também precisa de uma chave adicionada na página web. |
 | **Tela** | Luz, quando apaga, idioma, fuso horário e **Bloquear com PIN**. |
 | **Aparelho** | A versão, o número de série e o endereço web. Toque em **Sistema** (a versão) para a **Atualização**, e em **Créditos** para as partes de código aberto. |
 | **Bloquear** | Bloqueia a tela agora (ou cria um PIN). |

@@ -48,6 +48,7 @@ function render(state) {
 	}
 	$("hdmi-now").textContent = now;
 
+	renderSsh(state.ssh);
 	const serial = state.serial;
 	const sw = $("serial");
 	sw.setAttribute("aria-checked", String(serial.on));
@@ -61,6 +62,67 @@ function render(state) {
 		$("serial-detail").textContent = t("serial-as");
 	} else {
 		$("serial-detail").textContent = t("serial-none");
+	}
+}
+
+// SSH: the switch, and the keys list redrawn only when it changed (the page reads the state every 3 s).
+let shownKeys = "";
+function renderSsh(ssh) {
+	const sw = $("ssh");
+	sw.setAttribute("aria-checked", String(ssh.on));
+	sw.disabled = ssh.forced || (!ssh.on && !ssh.has_keys);
+	$("ssh-title").textContent = ssh.on ? t("on") : t("off");
+	$("ssh-detail").textContent = ssh.forced ? t("ssh-forced")
+		: (!ssh.has_keys ? t("ssh-need-key") : (ssh.on ? t("ssh-on") : t("ssh-off")));
+	const now = JSON.stringify(ssh.keys);
+	if (now === shownKeys) {
+		return;
+	}
+	shownKeys = now;
+	const list = $("ssh-keys");
+	list.replaceChildren();
+	if (!ssh.keys.length) {
+		const empty = document.createElement("div");
+		empty.className = "net-empty";
+		empty.textContent = t("keys-none");
+		list.append(empty);
+	}
+	for (const key of ssh.keys) {
+		const row = document.createElement("div");
+		row.className = "net-row pv-key";
+		const name = document.createElement("div");
+		name.className = "net-name";
+		const strong = document.createElement("div");
+		strong.className = "net-strong";
+		strong.textContent = key.comment || t("key-no-comment");
+		const small = document.createElement("div");
+		small.className = "net-small";
+		small.textContent = `${key.type} · ${key.fp}`;
+		name.append(strong, small);
+		const remove = document.createElement("button");
+		remove.type = "button";
+		remove.textContent = t("key-remove");
+		remove.setAttribute("aria-label", t("key-remove-label", key.comment || key.fp));
+		remove.addEventListener("click", () => sshKeys({remove: key.fp}, remove));
+		row.append(name, remove);
+		list.append(row);
+	}
+}
+
+async function sshKeys(body, button) {
+	busy = true;
+	button.disabled = true;
+	try {
+		showError(null);
+		renderSsh(await call("POST", "ssh/keys", body));
+		if (body.add !== undefined) {
+			$("ssh-key").value = "";
+		}
+	} catch (ex) {
+		showError(ex.message);
+	} finally {
+		button.disabled = false;
+		busy = false;
 	}
 }
 
@@ -121,6 +183,29 @@ document.addEventListener("DOMContentLoaded", () => {
 		} finally {
 			busy = false;
 			await refresh().catch(() => null);
+		}
+	});
+	$("ssh").addEventListener("click", async (ev) => {
+		const sw = ev.currentTarget;
+		const on = (sw.getAttribute("aria-checked") !== "true");
+		busy = true;
+		sw.disabled = true;
+		$("ssh-title").textContent = on ? t("turning-on") : t("turning-off");
+		try {
+			showError(null);
+			renderSsh(await call("POST", "ssh", {on: on}));
+		} catch (ex) {
+			showError(ex.message);
+		} finally {
+			busy = false;
+			await refresh().catch(() => null);
+		}
+	});
+	$("ssh-add").addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		const key = $("ssh-key").value.trim();
+		if (key) {
+			sshKeys({add: key}, $("ssh-add-button"));
 		}
 	});
 	$("pin-remove").addEventListener("click", async (ev) => {
