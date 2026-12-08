@@ -50,6 +50,7 @@ info=$(mktemp)
 brmake() { env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS make -s -C "$BASE_DIR" "$@"; }
 brmake show-info > "$info"
 BUILDROOT_DIR=$(brmake printvars VARS=TOPDIR RAW_VARS=1 | sed -n 's/^TOPDIR=//p') \
+BRAND_NAME="$BRAND_NAME" BRAND_URL="$BRAND_URL" OWN_LICENSE="$REPO/LICENSES/PolyForm-Shield-1.0.0.md" \
 "$HOST_DIR/bin/python3" "$BR2_EXTERNAL_RM10_PATH/board/rm10/credits.py" "$info" \
 	"$(brmake print-version)" \
 	"$(cat "$BUILD_DIR"/linux-custom/include/config/kernel.release)" "$BUILD_DIR" \

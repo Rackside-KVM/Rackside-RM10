@@ -7,6 +7,8 @@
 RM10_EXTRAS_VERSION = local
 RM10_EXTRAS_SITE = $(BR2_EXTERNAL_RM10_PATH)/../src/rm10-extras
 RM10_EXTRAS_SITE_METHOD = local
+RM10_EXTRAS_LICENSE = PolyForm-Shield-1.0.0
+RM10_EXTRAS_LICENSE_FILES = LICENSE.md
 RM10_EXTRAS_DEPENDENCIES = kvmd host-python3
 
 # Its own user; netdev may drive wpa_supplicant through its control socket (network-state sets it).

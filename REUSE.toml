@@ -1,0 +1,57 @@
+version = 1
+SPDX-PackageName = "Rackside OS"
+SPDX-PackageDownloadLocation = "https://github.com/Rackside-KVM/Rackside-RM10"
+
+# Default: our own code and documents.
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 the Rackside OS authors"
+SPDX-License-Identifier = "PolyForm-Shield-1.0.0"
+
+# Changes to the Linux kernel and kernel drivers: the kernel's licence.
+[[annotations]]
+path = ["patches/kernel/**", "patches/linux/**", "patches/aic8800/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 the Rackside OS authors and the upstream authors"
+SPDX-License-Identifier = "GPL-2.0-only"
+
+# Changes to PiKVM, and kvmd configuration that takes the place of PiKVM's own packages.
+[[annotations]]
+path = [
+  "patches/kvmd/**", "patches/ustreamer/**",
+  "os/board/rm10/rootfs-overlay/usr/lib/kvmd/**",
+  "os/board/rm10/rootfs-overlay/etc/kvmd/**",
+  "os/board/rm10/rootfs-overlay/etc/sudoers.d/kvmd",
+  "os/board/rm10/rootfs-overlay/usr/lib/udev/rules.d/99-kvmd.rules",
+  "os/board/rm10/overlay-dev/etc/kvmd/**",
+  "research/original-kvmd/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 the Rackside OS authors and the PiKVM authors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Buildroot infrastructure: package recipes, the external tree's glue and the defconfig.
+[[annotations]]
+path = [
+  "os/package/**/*.mk", "os/package/**/Config.in", "os/package/**/*.hash",
+  "os/Config.in", "os/external.mk", "os/external.desc", "os/configs/**",
+  "patches/buildroot/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 the Rackside OS authors and the Buildroot authors"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# Janus: GPL-3.0 (with an OpenSSL exception), version 3 only.
+[[annotations]]
+path = "patches/janus-gateway/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 the Rackside OS authors and the Janus authors"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+# Changes to Python packages under Apache-2.0 (yarl and propcache, used by aiohttp).
+[[annotations]]
+path = ["patches/python-propcache/**", "patches/python-yarl/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 the Rackside OS authors and the upstream authors"
+SPDX-License-Identifier = "Apache-2.0"

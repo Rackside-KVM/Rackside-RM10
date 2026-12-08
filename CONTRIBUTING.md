@@ -54,6 +54,12 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/), wit
 version and writes the release notes. The image is built from the tag and attached with
 `scripts/release-image.sh`, which signs it. Details in [docs/dev/releases.md](docs/dev/releases.md).
 
+## Licence of contributions
+
+Our own code is under PolyForm Shield 1.0.0 and the patches keep their upstream licences
+([LICENSE.md](LICENSE.md)). A contribution is accepted under the licence of the files it changes. New
+top-level folders or files with a different licence need an entry in [REUSE.toml](REUSE.toml).
+
 ## Rules the code keeps
 
 - The product name lives only in `config/brand.env`: packages, files, settings keys and identifiers use

@@ -89,6 +89,7 @@ a{{color:#F5A524}}
 <p>This system is built from free software: {count} packages, listed with their versions and licenses. Each
 license links to its full text, as shipped with the package's source; the source of each package is at the
 address given, and the changes made to it for this device are listed as patches.</p>
+{own}
 <table>
 <thead><tr><th>Package</th><th>Version</th><th>License</th><th>Source</th></tr></thead>
 <tbody>
@@ -99,6 +100,24 @@ address given, and the changes made to it for this device are listed as patches.
 </body>
 </html>
 """
+
+
+def own_notice(out_dir: str) -> str:
+    """The system's own programs: their licence text ships with the page, with the Required Notice the
+    licence asks for. Name and address come from config/brand.env (BRAND_NAME, BRAND_URL) and the text
+    from LICENSES/ in the repository (OWN_LICENSE); without them the paragraph is left out."""
+    name, url, text = os.environ.get("BRAND_NAME"), os.environ.get("BRAND_URL"), os.environ.get("OWN_LICENSE")
+    if not (name and url and text and os.path.isfile(text)):
+        return ""
+    with open(text, "rb") as file:
+        data = file.read()
+    with open(os.path.join(out_dir, "licenses", "own.txt"), "wb") as file:
+        file.write(data)
+    return (f'<p>{html.escape(name)}\u2019s own programs (the front screen app, the extras service and pages, the '
+            f'HDMI splitter controller and the boot scripts) are source-available under the '
+            f'<a href="licenses/own.txt">PolyForm Shield License 1.0.0</a>; their source is at '
+            f'<a href="{html.escape(url)}">{html.escape(url)}</a>.<br>'
+            f'Required Notice: Copyright 2026 the {html.escape(name)} authors ({html.escape(url)})</p>')
 
 
 def write_web(out_dir: str, rows: list[dict]) -> None:
@@ -126,7 +145,7 @@ def write_web(out_dir: str, rows: list[dict]) -> None:
             f'<td class="l">{html.escape(row["licenses"])}<br>{" ".join(links)}</td><td class="s">{source}</td></tr>'
         )
     with open(os.path.join(out_dir, "index.html"), "w") as file:
-        file.write(PAGE.format(count=len(rows), rows="\n".join(lines)))
+        file.write(PAGE.format(count=len(rows), rows="\n".join(lines), own=own_notice(out_dir)))
 
 
 def main() -> None:
