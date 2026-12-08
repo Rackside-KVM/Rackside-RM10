@@ -177,14 +177,9 @@ class PagesTest(unittest.TestCase):
         asyncio.run(s.make_code())  # Asked again: the same code stays
         self.assertEqual(s.shown()["code"], code)
         wrong = f"{(int(code) + 1) % 1000000:06d}"
-        for left in range(setup.TRIES - 1, 0, -1):
-            with self.assertRaisesRegex(BadRequest, f"{left} tries left"):
-                asyncio.run(s.create(wrong, "password1", ""))
-        with self.assertRaisesRegex(BadRequest, "too many"):
+        with self.assertRaisesRegex(BadRequest, "Wrong code"):
             asyncio.run(s.create(wrong, "password1", ""))
-        self.assertEqual(s.shown(), {"code": ""})
-        with self.assertRaisesRegex(BadRequest, "Wait"):  # A new code only after a minute
-            asyncio.run(s.make_code())
+        self.assertEqual(s.shown()["code"], code)  # A wrong guess does not burn the code
         s._Setup__needed = False  # type: ignore[attr-defined]  # pylint: disable=protected-access
         with self.assertRaises(setup.Refused):
             asyncio.run(s.make_code())

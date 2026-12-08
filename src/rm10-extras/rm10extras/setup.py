@@ -22,8 +22,15 @@ from .network import Network, body_of, str_of
 HELPER = "/usr/libexec/rm10-extras/auth-apply"
 BASE = "/api/extras/setup"
 CODE_SECONDS = 600
-TRIES = 5
-NEW_CODE_SECONDS = 60  # A new code at most this often: 5 tries a minute against a million codes
+NEW_CODE_SECONDS = 60  # A new code at most this often, and never while the one showing is still valid
+# Wrong guesses cost the guesser, never the code the owner is reading: the first FREE_TRIES wrong codes are
+# free, then each wrong one makes everybody wait, 30 s doubling up to MAX_WAIT_SECONDS, until the right
+# code is entered (or an hour passes with no wrong guess). A guess made during the wait is not even
+# compared, so the wait leaks nothing. Against a million codes that is a handful of guesses per code.
+FREE_TRIES = 5
+FIRST_WAIT_SECONDS = 30
+MAX_WAIT_SECONDS = 300
+FORGET_SECONDS = 3600
 
 
 class Refused(Exception):
@@ -38,7 +45,9 @@ class Setup:
         self.__code = ""
         self.__expires = 0.0
         self.__made = -NEW_CODE_SECONDS * 2.0
-        self.__tries = 0
+        self.__wrong = 0  # Wrong guesses in a row, for every client together
+        self.__wrong_at = 0.0
+        self.__wait_until = 0.0
 
     async def needed(self) -> bool:
         if self.__needed is None:
@@ -61,6 +70,18 @@ class Setup:
         self.__code = ""
         self.__expires = 0.0
 
+    def __wrong_guess(self, now: float) -> str:
+        if now - self.__wrong_at > FORGET_SECONDS:
+            self.__wrong = 0
+        self.__wrong += 1
+        self.__wrong_at = now
+        over = self.__wrong - FREE_TRIES
+        if over <= 0:
+            return f"Wrong code ({FREE_TRIES - self.__wrong} tries before a wait)"
+        wait = min(FIRST_WAIT_SECONDS * 2 ** (over - 1), MAX_WAIT_SECONDS)
+        self.__wait_until = now + wait
+        return f"Wrong code: wait {wait} s before the next try"
+
     async def make_code(self) -> dict:
         async with self.__lock:
             if not await self.needed():
@@ -72,7 +93,6 @@ class Setup:
                 self.__code = f"{secrets.randbelow(1000000):06d}"
                 self.__expires = now + CODE_SECONDS
                 self.__made = now
-                self.__tries = 0
             return {"expires_in": int(self.__expires - now)}
 
     async def create(self, code: str, password: str, zone: str) -> None:
@@ -80,15 +100,14 @@ class Setup:
             if not await self.needed():
                 raise Refused("The web already has a password: log in")
             code = "".join(ch for ch in code if ch.isdigit())
-            if not self.__code or self.__expires <= time.monotonic():
+            now = time.monotonic()
+            if now < self.__wait_until:
+                raise BadRequest(f"Too many wrong codes: wait {int(self.__wait_until - now) + 1} s and try again")
+            if not self.__code or self.__expires <= now:
                 self.__drop()
                 raise BadRequest("The code expired: ask for a new one")
             if not hmac.compare_digest(code.encode(), self.__code.encode()):
-                self.__tries += 1
-                if self.__tries >= TRIES:
-                    self.__drop()
-                    raise BadRequest("Wrong code, too many times: ask for a new one")
-                raise BadRequest(f"Wrong code ({TRIES - self.__tries} tries left)")
+                raise BadRequest(self.__wrong_guess(now))
             proc = await asyncio.create_subprocess_exec(
                 "sudo", "-n", HELPER, "first", "admin",
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
@@ -100,6 +119,8 @@ class Setup:
             if proc.returncode != 0:
                 raise HelperError(text[-1] if text else "Could not set the password")
             self.__needed = False
+            self.__wrong = 0
+            self.__wait_until = 0.0
             self.__drop()
         # The password is in; a zone that does not take is not worth failing the page for.
         if zone and self.__net is not None:
