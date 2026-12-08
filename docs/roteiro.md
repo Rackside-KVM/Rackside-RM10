@@ -84,6 +84,8 @@ sem a camada OEM, que cada pessoa completa a partir do próprio arquivo do fabri
 
 ## Pendências conhecidas
 
+- O que falta testar no aparelho, com o aparelho na mão: [testes.md](testes.md).
+
 - Fluxo para acompanhar as versões do PiKVM: onde os patches ficam, como são reaplicados e testados.
 - Vídeo, o maior risco da base PiKVM: o `ustreamer` do fabricante codifica pelo Rockit (`RK_MPI_*`:
   captura, VPSS e VENC; `librockit` é fechada e está na camada OEM). Para o `ustreamer` do PiKVM há dois
