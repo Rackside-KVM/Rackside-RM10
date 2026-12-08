@@ -1,0 +1,14 @@
+/* Wi-Fi setup through the extras API (its screen socket), on a thread of its own. */
+#pragma once
+
+#include "logic.h"
+
+void netsetup_start(void);
+/* Asks for a scan; the result shows in the view when it arrives. */
+void netsetup_scan(void);
+/* Joins a network with a password ("" when open). */
+void netsetup_connect(const char *ssid, const char *password);
+/* Joins a network saved before. */
+void netsetup_join_saved(int id, const char *ssid);
+/* Copies the latest view. */
+void netsetup_get(struct wifi_view *out);

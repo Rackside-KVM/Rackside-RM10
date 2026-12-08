@@ -15,7 +15,8 @@ order in [docs/fase4.md](../../docs/fase4.md).
 The service runs as `rm10-extras`. systemd makes its socket (`rm10-extras.socket`,
 `/run/rm10-extras/extras.sock`) readable only by nginx's user, and nginx checks the web login before
 proxying `/api/extras/...` to it. Changes must be JSON (a form on another site cannot send one) and come
-from the same origin. Anything that needs root goes through a small helper called with `sudo`, one rule
+from the same origin. The front screen gets a second socket, `/run/rm10-extras/screen.sock`, with only
+the network routes. Anything that needs root goes through a small helper called with `sudo`, one rule
 each.
 
 ## Network
@@ -24,7 +25,8 @@ each.
   and order the saved networks. Joining runs as a job the page follows: if the new network does not connect
   in 30 seconds, or the password is wrong, the device removes it and goes back to its saved networks. WPA2
   passwords are saved as the derived key (PBKDF2), not as typed; WPA3-only networks need the password itself.
-  Enterprise, WEP and OWE networks are not offered.
+  Enterprise, WEP and OWE networks are not offered. A saved network is joined again by its id
+  (`wifi/join`), with the key it was saved with; asking for the network already in use answers done.
 - **Cable and device name**: through the root helper `helpers/net-apply` (sudo). Settings go to
   `/userdata/system/network` and `network-state` loads them at boot, over the image's defaults in
   `/usr/lib/systemd/network`. A cable change undoes itself after 2 minutes unless the page, still able to

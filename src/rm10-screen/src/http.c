@@ -26,8 +26,14 @@ static int write_all(int fd, const char *buf, size_t len)
 
 int http_unix(const char *sock, const char *method, const char *path, const char *body, char *out, size_t out_len)
 {
+	return http_unix_wait(sock, method, path, body, out, out_len, 2);
+}
+
+int http_unix_wait(const char *sock, const char *method, const char *path, const char *body, char *out,
+		   size_t out_len, int seconds)
+{
 	struct sockaddr_un addr = { .sun_family = AF_UNIX };
-	struct timeval tv = { .tv_sec = 2 };
+	struct timeval tv = { .tv_sec = seconds };
 	char head[512], *resp = NULL, *p;
 	size_t len = 0, cap = 0, body_len = body ? strlen(body) : 0;
 	int fd, status = -1;

@@ -89,6 +89,22 @@ static void test_formats(void)
 	CHECK_STR(buf, "");
 	CHECK(signal_bars(-27) == 4 && signal_bars(-60) == 3 && signal_bars(-70) == 2 && signal_bars(-90) == 1);
 	CHECK(signal_bars(0) == 0);
+	CHECK(signal_bars_percent(82) == 4 && signal_bars_percent(55) == 3 && signal_bars_percent(40) == 2);
+	CHECK(signal_bars_percent(10) == 1);
+	CHECK(wifi_password_ok(SEC_OPEN, ""));
+	CHECK(!wifi_password_ok(SEC_OPEN, "x"));
+	CHECK(!wifi_password_ok(SEC_PSK, "1234567"));
+	CHECK(wifi_password_ok(SEC_PSK, "12345678"));
+	CHECK(wifi_password_ok(SEC_SAE, "a b~c{d}e"));
+	CHECK(!wifi_password_ok(SEC_PSK, "senha\x7fmuito"));
+	CHECK(!wifi_password_ok(SEC_PSK, "çãoçãoçã"));
+	CHECK(!wifi_password_ok(SEC_OTHER, "12345678"));
+	tail_copy(buf, sizeof(buf), "short", 18);
+	CHECK_STR(buf, "short");
+	tail_copy(buf, sizeof(buf), "abcdefghij", 5);
+	CHECK_STR(buf, "…ghij");
+	tail_copy(buf, sizeof(buf), "••••••", 4);
+	CHECK_STR(buf, "…•••");
 	{
 		enum lang lang = LANG_EN;
 

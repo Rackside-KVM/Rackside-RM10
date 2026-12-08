@@ -71,7 +71,19 @@ int main(int argc, char **argv)
 {
 	static const char *const names[SCR_COUNT] = {
 		[SCR_BOOTING] = "Booting", [SCR_MAIN] = "Main", [SCR_PANEL] = "Panel",
-		[SCR_DEVICE] = "Device", [SCR_ERROR] = "Error",
+		[SCR_DEVICE] = "Device", [SCR_ERROR] = "Error", [SCR_OFFLINE] = "Offline", [SCR_WIFI] = "Wifi",
+		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
+		[SCR_JOIN_FAILED] = "JoinFailed",
+	};
+	static struct wifi_view wv = {
+		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
+		.job_error = "Wrong password",
+		.nets = {
+			{ .ssid = "Home 5G", .signal = 82, .sec = SEC_PSK, .saved = true, .saved_id = 0, .current = true },
+			{ .ssid = "Home 2.4", .signal = 60, .sec = SEC_PSK, .saved = true, .saved_id = 1 },
+			{ .ssid = "Vizinho", .signal = 40, .sec = SEC_SAE, .saved_id = -1 },
+			{ .ssid = "Café aberto", .signal = 20, .sec = SEC_OPEN, .saved_id = -1 },
+		},
 	};
 	struct state st = {
 		.address = "192.168.1.187", .net = NET_WIFI, .ssid = "Home 5G", .signal_dbm = -60,
@@ -116,6 +128,9 @@ int main(int argc, char **argv)
 			st.net = NET_WIFI;
 			ui_update(&st);
 			ui_show((enum screen_id)i);
+			/* After the show: the Wi-Fi list resets to Searching when it opens. */
+			setup_choose(&wv.nets[0], "minhasenha");
+			ui_wifi_update(&wv);
 			settle();
 			snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], names[i], lang_code((enum lang)lang));
 			write_bmp(path);

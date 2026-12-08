@@ -59,7 +59,9 @@ class PagesTest(unittest.TestCase):
     def test_network_routes(self) -> None:
         app = _App()
         network.setup(app)
-        self.assertIn(("GET", "/api/extras/network/state"), {(m, p) for (m, p, _) in app.routes})
+        routes = {(m, p) for (m, p, _) in app.routes}
+        self.assertIn(("GET", "/api/extras/network/state"), routes)
+        self.assertIn(("POST", "/api/extras/network/wifi/join"), routes)
         self.assertEqual(network._cable_settings()["mode"], "dhcp")  # pylint: disable=protected-access
 
 

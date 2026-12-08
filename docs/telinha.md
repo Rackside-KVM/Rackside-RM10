@@ -14,9 +14,14 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | Panel | menu em 8 blocos, LED de rede e de HDMI | os mesmos dados |
 | Device | sistema e build, número de série, tempo ligado, endereço da web | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | Error | falha de hardware, segurar 1 s para reiniciar | texto pronto; ainda não há quem dispare a tela |
+| Offline | sem rede: cabo e Wi-Fi salvo, botões Manual e Pelo celular | `/state` do extras |
+| Wi-Fi | redes ao alcance, sinal, salva ou aberta; a atual em destaque | `wifi/scan` e `/state` do extras |
+| Keyboard | senha da rede, com mostrar e ocultar | digitado na tela; vai só no pedido de conexão |
+| Joining, JoinFailed, SetupDone | entrando, não entrou (senha errada, rede sem resposta), conectado com o endereço da web | o trabalho de conexão do extras |
 
-Faltam, nesta ordem: Network, Wi-Fi, HDMI input, Display (brilho, tempo para apagar, PIN), Serial e
-Lock. Os blocos delas no menu ainda não abrem nada.
+Faltam, nesta ordem: Network, HDMI input (com a prévia ao vivo), Display (idioma, brilho, tempo para
+apagar, PIN), Serial e Lock, e a configuração pelo celular. Os blocos delas no menu ainda não abrem
+nada.
 
 **Entrada HDMI.** Lida direto do chip de captura (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS` no subdispositivo
 do LT6911C, achado pelo nome). O chip responde mesmo sem ninguém assistindo, quando o kvmd está com o
@@ -39,6 +44,18 @@ privilégio, e sinal em dBm de `/proc/net/wireless`, em 1 a 4 barras); sem isso 
 `/sys/class/net/<interface>/speed`). Sem rota ou sem endereço, a home mostra a rede em vermelho e a
 faixa de baixo convida a configurar. A etiqueta âmbar é a primeira palavra do `NAME` do `os-release`,
 que vem do `config/marca.env`.
+
+## Sem rede
+
+Se o boot passa 30 s sem endereço, a telinha sai do Booting para Sem rede, que oferece sempre os dois
+caminhos: Manual (lista de Wi-Fi e teclado na própria tela) e Pelo celular. Ligar um cabo ou a rede salva
+voltar leva direto para a home. Tocar na home sem rede também abre Sem rede.
+
+A lista vem do extras pelo socket da telinha, numa thread à parte (a busca leva alguns segundos e a tela
+não trava). Rede salva entra com a chave já guardada (`wifi/join`); aberta entra direto; com senha abre
+o teclado. O teclado aceita o que o WPA aceita (8 a 63 caracteres ASCII) e só libera Entrar com a senha
+válida; a senha fica na memória só até o pedido sair. Enquanto a conexão roda (até 30 s), a tela não
+volta sozinha para a home. Se não entra, o extras volta para a rede de antes e a tela diz por quê.
 
 ## Idiomas
 

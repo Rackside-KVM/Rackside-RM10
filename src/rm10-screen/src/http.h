@@ -9,3 +9,6 @@
  * Returns the HTTP status, or -1 on a socket error.
  */
 int http_unix(const char *sock, const char *method, const char *path, const char *body, char *out, size_t out_len);
+/* The same, waiting up to seconds for each read and write (a Wi-Fi scan takes several). */
+int http_unix_wait(const char *sock, const char *method, const char *path, const char *body, char *out,
+		   size_t out_len, int seconds);

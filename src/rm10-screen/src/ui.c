@@ -79,8 +79,12 @@ bool ui_load_fonts(const char *dir)
 	fonts.body16 = font(dir, INTER_MEDIUM, 16);
 	fonts.body17 = font(dir, INTER_MEDIUM, 17);
 	fonts.button = font(dir, INTER_BOLD, 16);
+	fonts.action = font(dir, GROTESK, 17);
+	fonts.key = font(dir, MONO, 19);
+	fonts.mono20 = font(dir, MONO_BOLD, 20);
 	return fonts.clock && fonts.title && fonts.label && fonts.small && fonts.mono13 && fonts.mono14 &&
-	       fonts.mono16 && fonts.body14 && fonts.body15 && fonts.body16 && fonts.body17 && fonts.button;
+	       fonts.mono16 && fonts.body14 && fonts.body15 && fonts.body16 && fonts.body17 && fonts.button && fonts.action && fonts.key &&
+	       fonts.mono20;
 }
 
 lv_obj_t *ui_screen(void)

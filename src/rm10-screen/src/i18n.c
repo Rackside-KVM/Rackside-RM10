@@ -46,6 +46,49 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 		"The capture chip did not respond after 3 tries. The web page still works, without video.",
 		"O chip de captura não respondeu após 3 tentativas. A página web continua funcionando, sem vídeo.",
 	},
+
+	[T_OFFLINE] = { "OFFLINE", "OFFLINE" },
+	[T_NO_NETWORK] = { "No network", "Sem rede" },
+	[T_OFFLINE_HINT] = { "Plug in a cable, or pick a Wi\u2011Fi here or from your phone.",
+			     "Ligue um cabo, ou escolha um Wi\u2011Fi aqui ou pelo celular." },
+	[T_CABLE] = { "CABLE", "CABO" },
+	[T_UNPLUGGED] = { "UNPLUGGED", "DESLIGADO" },
+	[T_PLUGGED] = { "NO ADDRESS", "SEM ENDEREÇO" },
+	/* %s: the saved network's name, in capitals */
+	[T_NOT_FOUND] = { "%s NOT FOUND", "%s AUSENTE" },
+	[T_NOT_SET_UP] = { "NOT SET UP", "NÃO CONFIGURADO" },
+	[T_MANUAL] = { "Manual setup", "Manual" },
+	[T_BY_PHONE] = { "By phone", "Pelo celular" },
+
+	[T_WIFI_TITLE] = { "Wi-Fi", "Wi-Fi" },
+	[T_BY_PHONE_TAG] = { "BY PHONE", "CELULAR" },
+	[T_SEARCHING] = { "Searching…", "Procurando…" },
+	[T_SCAN_FAILED] = { "Could not search. Go back and try again.", "Não deu para procurar. Volte e tente de novo." },
+	[T_NONE_FOUND] = { "No networks found", "Nenhuma rede encontrada" },
+	[T_NOTE_CONNECTED] = { "Connected", "Conectado" },
+	[T_NOTE_SAVED] = { "Saved · tap to join", "Salva · toque para entrar" },
+	[T_NOTE_OPEN] = { "Open · tap to join", "Aberta · toque para entrar" },
+	[T_NOTE_PASSWORD] = { "Password · tap to type it", "Senha · toque para digitar" },
+	[T_NOTE_UNSUPPORTED] = { "Security not supported", "Segurança não suportada" },
+
+	[T_PASSWORD] = { "password", "senha" },
+	[T_JOIN] = { "Join", "Entrar" },
+
+	[T_JOINING_TAG] = { "JOINING", "ENTRANDO" },
+	/* %s: the network's name */
+	[T_JOINING_TITLE] = { "Joining %s", "Entrando em %s" },
+	[T_JOINING_TEXT] = { "This takes up to 30 seconds. The device keeps its old network if this one does not answer.",
+			     "Leva até 30 segundos. Se esta rede não responder, o aparelho fica na rede de antes." },
+	[T_NOT_JOINED] = { "NOT JOINED", "NÃO ENTROU" },
+	[T_FAILED_TITLE] = { "Could not join %s", "Não entrou em %s" },
+	[T_ERR_WRONG_PASSWORD] = { "Wrong password.", "Senha errada." },
+	[T_ERR_NO_ANSWER] = { "The network did not answer.", "A rede não respondeu." },
+	[T_TRY_AGAIN] = { "Try again", "Tentar de novo" },
+	[T_OTHER_NETWORK] = { "Other network", "Outra rede" },
+	[T_ONLINE] = { "ONLINE", "ONLINE" },
+	[T_CONNECTED_TO] = { "Connected to %s", "Conectado a %s" },
+	[T_DONE_TEXT] = { "Wi\u2011Fi setup closed. Open this address on any computer in the network:",
+			  "Configuração encerrada. Abra este endereço em qualquer computador da rede:" },
 };
 
 void i18n_set(enum lang lang)

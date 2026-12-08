@@ -59,6 +59,12 @@ static lv_obj_t *value(lv_obj_t *grid, int row, int span)
 	return v;
 }
 
+/* A tap on the home opens the menu, or the setup when there is no network. */
+static void tap_home(lv_event_t *e)
+{
+	ui_show(ui_home() == SCR_MAIN ? SCR_PANEL : SCR_OFFLINE);
+}
+
 static void build_main(void)
 {
 	static int32_t cols[] = { LV_GRID_CONTENT, LV_GRID_FR(1), LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
@@ -152,7 +158,8 @@ static void build_main(void)
 	lv_obj_set_flex_grow(ui_box(s), 1);
 	ui_label(s, fonts.label, C_AMBER, 0, tx(T_TAP_SETUP));
 
-	ui_go_on_click(scr, SCR_PANEL);
+	lv_obj_set_clickable(scr, true);
+	lv_obj_add_event_cb(scr, tap_home, LV_EVENT_CLICKED, NULL);
 	ui_register(SCR_MAIN, scr);
 }
 
@@ -268,7 +275,7 @@ static void build_panel(void)
 	/* Screens still to come (rastreio #26) open nothing yet. */
 	tile(scr, 0, 0, ICON_CLOCK, tx(T_CLOCK), SCR_MAIN, false);
 	pn.network = tile(scr, 1, 0, ICON_NETWORK, tx(T_NETWORK), SCR_COUNT, true);
-	pn.wifi = tile(scr, 2, 0, ICON_WIFI, tx(T_WIFI), SCR_COUNT, true);
+	pn.wifi = tile(scr, 2, 0, ICON_WIFI, tx(T_WIFI), SCR_WIFI, true);
 	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, tx(T_HDMI_INPUT), SCR_COUNT, true);
 	pn.serial = tile(scr, 0, 1, ICON_SERIAL, tx(T_SERIAL), SCR_COUNT, true);
 	tile(scr, 1, 1, ICON_DISPLAY, tx(T_DISPLAY), SCR_COUNT, false);
@@ -616,6 +623,7 @@ void ui_init(enum screen_id first)
 	build_panel();
 	build_device();
 	build_error();
+	setup_build();
 	ui_show(first);
 }
 
@@ -635,4 +643,5 @@ void ui_update(const struct state *st)
 	update_main(st);
 	update_panel(st);
 	update_device(st);
+	setup_update(st);
 }

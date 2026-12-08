@@ -31,6 +31,12 @@ enum screen_id {
 	SCR_PANEL,
 	SCR_DEVICE,
 	SCR_ERROR,
+	SCR_OFFLINE,
+	SCR_WIFI,
+	SCR_KEYBOARD,
+	SCR_JOINING,
+	SCR_JOINED,
+	SCR_JOIN_FAILED,
 	SCR_COUNT
 };
 
@@ -49,6 +55,9 @@ struct fonts {
 	lv_font_t *body16;     /* Inter 16 medium, tiles */
 	lv_font_t *body17;     /* Inter 17 medium, values */
 	lv_font_t *button;     /* Inter 16 semibold */
+	lv_font_t *action;     /* Space Grotesk 17, big buttons */
+	lv_font_t *key;        /* JetBrains Mono 19, keyboard */
+	lv_font_t *mono20;     /* JetBrains Mono 20 semibold, addresses */
 };
 
 extern struct fonts fonts;
@@ -65,6 +74,24 @@ enum screen_id ui_current(void);
 void ui_update(const struct state *st);
 /* Error screen text, for the hardware fault the system reports. */
 void ui_set_error(const char *part, const char *title, const char *text);
+
+/* Wi-Fi setup actions (device: the extras API; simulator: nothing). */
+struct ui_wifi_ops {
+	void (*scan)(void);
+	void (*connect)(const char *ssid, const char *password);
+	void (*join_saved)(int id, const char *ssid);
+};
+extern struct ui_wifi_ops ui_wifi_ops;
+/* Puts the Wi-Fi setup's state on its screens, and moves on when a join ends. */
+void ui_wifi_update(const struct wifi_view *v);
+/* The screen to go home to: the clock, or No network without one. */
+enum screen_id ui_home(void);
+
+/* The setup screens (setup.c), built and updated with the others. */
+void setup_build(void);
+void setup_update(const struct state *st);
+/* Simulator: as if the network n was picked and password typed. */
+void setup_choose(const struct wifi_net *n, const char *password);
 
 /* Asks the system to restart (device: set by main). */
 extern void (*ui_restart_cb)(void);

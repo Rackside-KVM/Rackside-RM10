@@ -80,6 +80,33 @@ class Network:
         self.job = {"kind": "wifi", "ssid": ssid, "state": "running"}
         asyncio.get_running_loop().create_task(self.__connect(raw, password, security, hidden))
 
+    def start_join_saved(self, nid: int) -> None:
+        """Joins a network saved before, with the password it was saved with."""
+        if self.job.get("state") == "running":
+            raise BadRequest("Another change is still running")
+        self.job = {"kind": "wifi", "ssid": None, "state": "running"}
+        asyncio.get_running_loop().create_task(self.__join_saved(nid))
+
+    async def __join_saved(self, nid: int) -> None:
+        async with self.__lock:
+            try:
+                saved = {n["id"]: n for n in await self.wpa.saved()}
+                if nid not in saved:
+                    error = "No such saved network"
+                elif (now := await self.wpa.status())["state"] == "COMPLETED" and now.get("id") == nid:
+                    self.job["ssid"] = saved[nid]["ssid"]
+                    error = None  # already on it: SELECT_NETWORK would not report a new connection
+                else:
+                    self.job["ssid"] = saved[nid]["ssid"]
+                    error = await self.__select(nid)
+                    # SELECT_NETWORK disabled the others for this attempt: give them back either way.
+                    await self.wpa.ok("ENABLE_NETWORK all")
+                    if error:
+                        await self.wpa.request("REASSOCIATE")
+            except WpaError as ex:
+                error = str(ex)
+            self.job = {**self.job, "state": ("failed" if error else "done"), "error": error}
+
     async def __connect(self, raw: bytes, password: str, security: str, hidden: bool) -> None:
         async with self.__lock:
             try:
@@ -260,6 +287,12 @@ def setup(app: web.Application, net: (Network | None) = None) -> Network:
             password=str_of(body, "password", ""),
             hidden=bool(body.get("hidden", False)),
         )
+        return web.json_response({"job": net.job}, status=202)
+
+    @routes.post(f"{base}/wifi/join")
+    async def post_join(request: web.Request) -> web.Response:
+        body = await body_of(request)
+        net.start_join_saved(_int(body.get("id")))
         return web.json_response({"job": net.job}, status=202)
 
     @routes.post(f"{base}/wifi/forget")

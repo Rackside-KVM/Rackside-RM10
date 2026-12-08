@@ -15,6 +15,8 @@ enum icon {
 	ICON_LOCK,
 	ICON_EYE,
 	ICON_CABLE,
+	ICON_PHONE,
+	ICON_CLOSE,
 	ICON_COUNT
 };
 

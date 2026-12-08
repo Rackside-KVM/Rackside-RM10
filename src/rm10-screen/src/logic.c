@@ -115,6 +115,53 @@ int signal_bars(int dbm)
 	return 1;
 }
 
+int signal_bars_percent(int percent)
+{
+	if (percent > 75)
+		return 4;
+	if (percent > 50)
+		return 3;
+	if (percent > 25)
+		return 2;
+	return 1;
+}
+
+bool wifi_password_ok(enum wifi_sec sec, const char *password)
+{
+	size_t n = strlen(password), i;
+
+	if (sec == SEC_OPEN)
+		return n == 0;
+	if (sec == SEC_OTHER || n < 8 || n > 63)
+		return false;
+	for (i = 0; i < n; i++)
+		if ((unsigned char)password[i] < 0x20 || (unsigned char)password[i] > 0x7e)
+			return false;
+	return true;
+}
+
+void tail_copy(char *dst, size_t len, const char *text, int max)
+{
+	const char *p = text + strlen(text);
+	int chars = 0;
+
+	/* Walk back over UTF-8 characters until max - 1 fit. */
+	while (p > text) {
+		const char *q = p - 1;
+
+		while (q > text && ((unsigned char)*q & 0xC0) == 0x80)
+			q--;
+		if (chars + 1 > max - 1 && q > text)
+			break;
+		p = q;
+		chars++;
+	}
+	if (p == text)
+		snprintf(dst, len, "%s", text);
+	else
+		snprintf(dst, len, "…%s", p);
+}
+
 static const char *const lang_codes[LANG_COUNT] = { "en", "pt" };
 
 const char *lang_code(enum lang lang)
