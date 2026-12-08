@@ -318,6 +318,8 @@ static void build_device(void)
 	lv_obj_t *scr, *content, *head, *dl, *web;
 
 	content = ui_back_screen(&scr, SCR_PANEL);
+	lv_obj_set_style_pad_ver(content, 8, 0);
+	ui_column(content, 6);
 
 	head = ui_box(content);
 	lv_obj_set_width(head, LV_PCT(100));
@@ -329,9 +331,9 @@ static void build_device(void)
 
 	dl = ui_card(content);
 	lv_obj_set_width(dl, LV_PCT(100));
-	lv_obj_set_style_pad_ver(dl, 6, 0);
+	lv_obj_set_style_pad_ver(dl, 5, 0);
 	lv_obj_set_style_pad_hor(dl, 12, 0);
-	lv_obj_set_style_pad_row(dl, 4, 0);
+	lv_obj_set_style_pad_row(dl, 2, 0);
 	lv_obj_set_style_pad_column(dl, 14, 0);
 	lv_obj_set_grid_dsc_array(dl, cols, rows);
 	lv_obj_set_layout(dl, LV_LAYOUT_GRID);
@@ -340,12 +342,19 @@ static void build_device(void)
 	dv.serial = field(dl, 0, 1, tx(T_SERIAL_NUMBER), fonts.mono16);
 	dv.uptime = field(dl, 1, 1, tx(T_UP_FOR), fonts.body17);
 
+	/* The web address in a card, as on the Wi-Fi joined screen. */
 	web = ui_box(content);
 	lv_obj_set_width(web, LV_PCT(100));
-	/* "WEB " in the design: the space, one mono character wide. */
-	ui_row(web, 8);
-	ui_label(web, fonts.mono14, C_MUTED, 0, tx(T_WEB));
-	dv.web = ui_label(web, fonts.mono14, C_AMBER, 0, "");
+	lv_obj_set_style_bg_color(web, lv_color_hex(C_CARD), 0);
+	lv_obj_set_style_bg_opa(web, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_color(web, lv_color_hex(C_LINE), 0);
+	lv_obj_set_style_border_width(web, 1, 0);
+	lv_obj_set_style_radius(web, 6, 0);
+	lv_obj_set_style_pad_ver(web, 6, 0);
+	lv_obj_set_style_pad_hor(web, 12, 0);
+	ui_row(web, 10);
+	ui_label(web, fonts.label, C_DIM, 2, tx(T_WEB));
+	dv.web = ui_label(web, fonts.mono20, C_INK, 0, "");
 	lv_obj_set_flex_grow(dv.web, 1);
 	lv_label_set_long_mode(dv.web, LV_LABEL_LONG_MODE_DOTS);
 

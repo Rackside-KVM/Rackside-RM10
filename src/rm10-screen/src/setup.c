@@ -334,7 +334,7 @@ static void update_wifi(void)
 enum layer { LAYER_ABC, LAYER_NUM, LAYER_SYM };
 
 static struct {
-	lv_obj_t *ssid, *text, *join, *join_label, *keys[KEYS], *key_labels[KEYS];
+	lv_obj_t *text, *join, *join_label, *keys[KEYS], *key_labels[KEYS];
 	char password[64];
 	enum layer layer;
 	bool shift, show;
@@ -370,7 +370,7 @@ static void kb_refresh(void)
 				strcat(masked, "•");
 			strncat(masked, kb.password + n - 1, 1);
 		}
-		tail_copy(shown, sizeof(shown), masked, 18);
+		tail_copy(shown, sizeof(shown), masked, 26);
 		lv_label_set_text(kb.text, shown);
 		lv_obj_set_style_text_color(kb.text, lv_color_hex(C_INK), 0);
 	}
@@ -493,14 +493,10 @@ static void join(lv_event_t *e)
 
 static void keyboard_shown(lv_event_t *e)
 {
-	char name[40];
-
 	memset(kb.password, 0, sizeof(kb.password));
 	kb.layer = LAYER_ABC;
 	kb.shift = false;
 	kb.show = false;
-	upper_copy(name, sizeof(name), chosen.ssid);
-	lv_label_set_text(kb.ssid, name);
 	kb_layout();
 	kb_refresh();
 }
@@ -543,9 +539,6 @@ static void build_keyboard(void)
 	lv_obj_set_style_pad_left(field, 10, 0);
 	lv_obj_set_style_pad_right(field, 4, 0);
 	ui_row(field, 8);
-	kb.ssid = ui_label(field, fonts.small, C_DIM, 1, "");
-	lv_obj_set_style_max_width(kb.ssid, 110, 0);
-	lv_label_set_long_mode(kb.ssid, LV_LABEL_LONG_MODE_DOTS);
 	kb.text = ui_label(field, fonts.mono16, C_INK, 0, "");
 	lv_obj_set_flex_grow(kb.text, 1);
 	lv_label_set_long_mode(kb.text, LV_LABEL_LONG_MODE_CLIP);
