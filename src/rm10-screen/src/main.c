@@ -22,7 +22,7 @@
 
 static struct state st;
 static struct settings set = { .lang = LANG_EN, .brightness = BRIGHTNESS_DEFAULT, .sleep_s = SLEEP_DEFAULT };
-static bool booted, asleep;
+static bool booted, asleep, code_shown;
 static uint32_t started;
 
 static uint32_t now_ms(void)
@@ -47,6 +47,7 @@ static void fast(lv_timer_t *timer)
 	sources_poll_fast(&st);
 	ui_update(&st);
 	netsetup_get(&v);
+	code_shown = v.setup_code[0];
 	/* A setup code lights the screen: someone at the web page needs to read it. */
 	if (v.setup_code[0] && asleep) {
 		asleep = false;
@@ -175,7 +176,7 @@ static void idle(lv_timer_t *timer)
 	if (idle_ms > HOME_AFTER_MS && cur != home && cur != SCR_ERROR && cur != SCR_JOINING)
 		ui_show(home);
 	if (!asleep && set.sleep_s && idle_ms > (uint32_t)set.sleep_s * 1000 && cur != SCR_SETUP_CODE &&
-	    cur != SCR_PHONE) {
+	    cur != SCR_PHONE && !code_shown) {
 		asleep = true;
 		/* With a PIN, the screen asks for it when it wakes. */
 		lock_engage();
