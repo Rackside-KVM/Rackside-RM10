@@ -20,6 +20,11 @@
  *   reboot before that, by hand, by the 10-minute guard, a kernel panic or the watchdog, boots the
  *   active image again and records the trial as failed. An image that does not mount is skipped for
  *   the other one, then for the development image.
+ *
+ *   Install image: flashed through the vendor's U-Boot web recovery, the system image arrives in the
+ *   rootfs partition (the vendor's system lived there). When that partition holds one of our images
+ *   (it mounts and has os-slot) not copied yet, it is copied into the slot that is not active and
+ *   becomes the active one: the owner chose it by flashing it. The vendor's own rootfs never qualifies.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -38,6 +43,10 @@
 #define IMAGE      "/userdata/system/rootfs.squashfs"
 #define OS_DIR     "/userdata/system/os"
 #define STATE      OS_DIR "/state"
+#define ROOTFS_DEV "/dev/mmcblk0p6"
+#define FROM_ROOTFS OS_DIR "/from-rootfs"   /* mkfs time and size of the last image copied from it */
+#define OURS       "/usr/libexec/rm10/os-slot"
+#define UPDATE_IMG "/userdata/update.img"   /* the file U-Boot stored for the vendor's recovery */
 
 static void say(const char *fmt, ...)
 {
@@ -128,6 +137,95 @@ static void state_write(const struct state *st)
 	}
 }
 
+static int lower_mount(const char *image, int quiet);
+
+/* Copies an image of ours found in the rootfs partition into a slot, once (see the top). */
+static void install_from_rootfs(void)
+{
+	unsigned char sb[96];
+	char id[48], seen[48] = "", dst[64], tmp[72], buf[1 << 16];
+	unsigned long long used, left;
+	unsigned mkfs;
+	struct state st;
+	int in, out, ours, fd;
+
+	in = open(ROOTFS_DEV, O_RDONLY | O_CLOEXEC);
+	if (in < 0)
+		return;
+	if (read(in, sb, sizeof(sb)) != (ssize_t)sizeof(sb) || memcmp(sb, "hsqs", 4)) {
+		close(in);
+		return;
+	}
+	memcpy(&mkfs, sb + 8, 4);
+	memcpy(&used, sb + 40, 8);
+	snprintf(id, sizeof(id), "%u-%llu", mkfs, used);
+	fd = open(FROM_ROOTFS, O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		ssize_t n = read(fd, seen, sizeof(seen) - 1);
+		seen[n > 0 ? n : 0] = '\0';
+		close(fd);
+		seen[strcspn(seen, "\n")] = '\0';
+	}
+	if (!strcmp(id, seen)) {
+		close(in);
+		return;
+	}
+	/* Ours only: it must mount and carry os-slot. The vendor's rootfs is noted, not checked again. */
+	ours = !lower_mount(ROOTFS_DEV, 1) && !access("/lower" OURS, X_OK);
+	umount("/lower");
+	mkdir("/userdata/system", 0755);
+	mkdir(OS_DIR, 0755);
+	if (!ours) {
+		fd = open(FROM_ROOTFS, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		if (fd >= 0) {
+			if (write(fd, id, strlen(id)) < 0 || fsync(fd)) { /* checked again next boot, harmless */ }
+			close(fd);
+		}
+		close(in);
+		return;
+	}
+	state_read(&st);
+	if (access(STATE, F_OK))
+		st.active = 'b';            /* first install: the copy goes to a */
+	st.active = st.active == 'a' ? 'b' : 'a';
+	snprintf(dst, sizeof(dst), OS_DIR "/%c.squashfs", st.active);
+	snprintf(tmp, sizeof(tmp), "%s.new", dst);
+	say("<5>init: installing the image from the rootfs partition into image %c\n", st.active);
+	out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (out < 0 || lseek(in, 0, SEEK_SET)) {
+		say("<3>init: cannot write %s: %s\n", tmp, strerror(errno));
+		goto done;
+	}
+	for (left = (used + 4095) & ~4095ULL; left; ) {
+		ssize_t n = read(in, buf, left < sizeof(buf) ? left : sizeof(buf));
+		if (n <= 0 || write(out, buf, (size_t)n) != n) {
+			say("<3>init: copying the rootfs partition failed: %s\n", strerror(errno));
+			unlink(tmp);
+			goto done;
+		}
+		left -= (unsigned long long)n;
+	}
+	if (fsync(out) || rename(tmp, dst)) {
+		say("<3>init: cannot write %s: %s\n", dst, strerror(errno));
+		goto done;
+	}
+	st.trial = 0;
+	st.tried = 0;
+	st.failed = 0;
+	state_write(&st);
+	fd = open(FROM_ROOTFS, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		if (write(fd, id, strlen(id)) < 0 || fsync(fd)) { /* copied again on the next boot, harmless */ }
+		close(fd);
+	}
+	unlink(UPDATE_IMG);
+	sync();
+done:
+	if (out >= 0)
+		close(out);
+	close(in);
+}
+
 /* The slot to boot now; a trial gets one boot. */
 static char slot_pick(void)
 {
@@ -152,7 +250,7 @@ static char slot_pick(void)
 #endif
 
 /* Attaches and mounts an image on /lower; -1 if it is missing or does not mount. */
-static int lower_mount(const char *image)
+static int lower_mount(const char *image, int quiet)
 {
 	struct loop_info64 li;
 	char lname[32];
@@ -167,13 +265,15 @@ static int lower_mount(const char *image)
 	}
 	snprintf(lname, sizeof(lname), "/dev/loop%u", li.lo_number);
 	if (mount(lname, "/lower", "squashfs", MS_RDONLY, NULL)) {
-		say("<3>init: %s does not mount: %s\n", image, strerror(errno));
+		if (!quiet)
+			say("<3>init: %s does not mount: %s\n", image, strerror(errno));
 		ioctl(lfd, LOOP_CLR_FD, 0);
 		close(lfd);
 		return -1;
 	}
 	close(lfd);
-	say("<6>init: system image %s\n", image);
+	if (!quiet)
+		say("<6>init: system image %s\n", image);
 	return 0;
 }
 
@@ -231,16 +331,17 @@ int main(void)
 
 	mkdir("/lower", 0755);
 #ifdef SLOTS
+	install_from_rootfs();
 	char slot = slot_pick();
 	char image[64];
 	snprintf(image, sizeof(image), OS_DIR "/%c.squashfs", slot);
-	if (lower_mount(image)) {
+	if (lower_mount(image, 0)) {
 		snprintf(image, sizeof(image), OS_DIR "/%c.squashfs", slot == 'a' ? 'b' : 'a');
-		if (lower_mount(image) && lower_mount(IMAGE))
+		if (lower_mount(image, 0) && lower_mount(IMAGE, 0))
 			fail("mount a system image");
 	}
 #else
-	if (lower_mount(IMAGE))
+	if (lower_mount(IMAGE, 0))
 		fail("mount " IMAGE);
 #endif
 

@@ -127,13 +127,29 @@ def cmd_pack(a):
     for item in a.replace:
         name, _, path = item.partition("=")
         replace[name] = open(path, "rb").read()
-    unknown = set(replace) - {p["name"] for p in base.parts}
+    drop = set(a.drop)
+    unknown = (set(replace) | drop) - {p["name"] for p in base.parts}
     if unknown:
         raise SystemExit(f"unknown parts: {sorted(unknown)}")
+    if drop & set(replace):
+        raise SystemExit(f"parts both replaced and dropped: {sorted(drop & set(replace))}")
+    parts = [p for p in base.parts if p["name"] not in drop]
+    # package-file lists the parts by name: a dropped part leaves the list too.
+    if drop and "package-file" not in replace and any(p["name"] == "package-file" for p in parts):
+        lines = base.part("package-file").decode("ascii").split("\n")
+        replace["package-file"] = "\n".join(
+            l for l in lines if not l.split() or l.split()[0] not in drop).encode("ascii")
 
+    # The parts table is rebuilt: the kept entries in order, the freed ones zeroed.
     first = min(p["pos"] for p in base.parts)
     rkaf = bytearray(base.rkaf[:first])
-    for i, p in enumerate(base.parts):
+    rkaf[RKAF_TABLE:RKAF_TABLE + len(base.parts) * ENTRY] = bytes(len(base.parts) * ENTRY)
+    for i, p in enumerate(parts):
+        j = base.parts.index(p)
+        rkaf[RKAF_TABLE + i * ENTRY:RKAF_TABLE + (i + 1) * ENTRY] = \
+            base.rkaf[RKAF_TABLE + j * ENTRY:RKAF_TABLE + (j + 1) * ENTRY]
+    struct.pack_into("<I", rkaf, 0x88, len(parts))
+    for i, p in enumerate(parts):
         data = replace.get(p["name"], base.rkaf[p["pos"]:p["pos"] + p["size"]])
         if p["nand_size"] and len(data) > p["nand_size"] * 512:
             raise SystemExit(f"{p['name']}: {len(data)} bytes do not fit in the partition of {p['nand_size'] * 512}")
@@ -157,7 +173,9 @@ def cmd_pack(a):
 
     built = Image(a.out)
     problems = built.check()
-    for p in base.parts:
+    if [p["name"] for p in built.parts] != [p["name"] for p in parts]:
+        problems.append("the parts table is not the expected one")
+    for p in parts:
         if p["name"] not in replace and built.part(p["name"]) != base.part(p["name"]):
             problems.append(f"{p['name']} changed without being requested")
     for name, data in replace.items():
@@ -165,7 +183,8 @@ def cmd_pack(a):
             problems.append(f"{name} does not match the requested file")
     if problems:
         raise SystemExit("built image has problems: " + "; ".join(problems))
-    print(f"{a.out}: {len(out)} bytes, md5 {out[-MD5_LEN:].decode()}, replaced: {', '.join(sorted(replace))}")
+    print(f"{a.out}: {len(out)} bytes, md5 {out[-MD5_LEN:].decode()}, replaced: {', '.join(sorted(replace))}"
+          + (f", dropped: {', '.join(sorted(drop))}" if drop else ""))
     return 0
 
 
@@ -183,6 +202,7 @@ def main():
     s = sub.add_parser("pack", help="build a new image from a base, replacing parts")
     s.add_argument("--base", required=True)
     s.add_argument("--replace", action="append", default=[], metavar="PART=FILE")
+    s.add_argument("--drop", action="append", default=[], metavar="PART", help="leave a part out of the package")
     s.add_argument("--out", required=True)
     s.set_defaults(fn=cmd_pack)
     a = ap.parse_args()
