@@ -53,7 +53,9 @@ password and starts `rm10-ap.service`) and shows it as a QR code. On that Wi-Fi 
 (`web/phone`) and `/api/extras/phone/` on 10.42.0.1:80, without the web login, and only to clients in 10.42.0.0/24 (`allow`/`deny` in the nginx
 server block; Linux accepts 10.42.0.1 on eth0 too); the logged-in server does not route those paths. The page scans, joins (the network page's own join job) and follows the job. Every page
 route answers 409 while the own Wi-Fi is off. It closes after 10 minutes, on the screen's X, or 30 s after
-a join from the page succeeds.
+a join from the page succeeds. The on flag is cleared only after `net-apply ap stop` succeeds (a failed stop
+keeps it on and the watcher retries), the service runs the same stop at startup, and `rm10-ap.service` has
+`PartOf=rm10-extras.service` and `RuntimeMaxSec=660`, so the own Wi-Fi never outlives its timer.
 
 ## Front screen PIN
 

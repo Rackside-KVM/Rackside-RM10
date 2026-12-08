@@ -17,6 +17,7 @@ logged-in server does not route them). Each answers 409 while the own Wi-Fi is o
 
 import asyncio
 import json
+import logging
 import time
 
 from aiohttp import web
@@ -31,6 +32,7 @@ PAGE = "http://10.42.0.1/"
 ON_SECONDS = 600
 AFTER_JOIN_SECONDS = 30
 WATCH_EVERY = 2.0
+RETRY_STOP_EVERY = 8.0
 
 
 class Refused(Exception):
@@ -83,15 +85,25 @@ class Phone:
         async with self.__lock:
             await self.__stop()
 
+    async def close_stale(self) -> None:
+        """At startup: an own Wi-Fi left up by a service that restarted is closed, since this one starts off."""
+        async with self.__lock:
+            try:
+                await _helper_out("ap", "stop", json_out=False)
+            except HelperError as ex:
+                logging.error("Could not close a leftover own Wi-Fi: %s", ex)
+
     async def __stop(self) -> None:
         if self.__on is None:
             return
+        # Still on until the helper says it is off: if it fails, the screen keeps showing it on and the
+        # watcher (or a touch on the X) tries again.
+        await _helper_out("ap", "stop", json_out=False)
         self.__on = None
         self.__phones = 0
         if self.__watch is not None and self.__watch is not asyncio.current_task():
             self.__watch.cancel()
         self.__watch = None
-        await _helper_out("ap", "stop", json_out=False)
 
     async def __watcher(self) -> None:
         while True:
@@ -105,8 +117,13 @@ class Phone:
             except WpaError:
                 pass
             if time.monotonic() >= self.__until:
-                async with self.__lock:
-                    await self.__stop()
+                try:
+                    async with self.__lock:
+                        await self.__stop()
+                except HelperError as ex:
+                    logging.error("Could not close the own Wi-Fi, trying again: %s", ex)
+                    await asyncio.sleep(RETRY_STOP_EVERY)
+                    continue
                 return
 
     async def __count_phones(self) -> int:

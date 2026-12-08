@@ -93,6 +93,7 @@ async def _serve() -> None:
     phone.setup_screen(screen_app, by_phone)
     update.setup_screen(screen_app, updates)
 
+    await by_phone.close_stale()  # Before the screen can ask: the own Wi-Fi starts off
     sockets = _systemd_sockets()
     # rm10-extras.socket: nginx's user only (kvmd-nginx group); rm10-extras-screen.socket: the screen's.
     await _site(web_app, sockets.get("web"), SOCKET)
