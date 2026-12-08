@@ -192,6 +192,69 @@ class UpdatesTest(unittest.TestCase):
         get = [f for (m, p, f) in app.routes if p == "/api/extras/update/state"][0]
         self.assertEqual(asyncio.run(get(None))["data"]["current"]["version"], "0.2.0")
 
+    def test_screen_state(self) -> None:
+        self.up._write_json("check.json", {"checked_at": 5, "error": "No release found (a private repository needs a token)"})
+        state = self.up.screen_state()
+        self.assertEqual((state["current"], state["needs_token"], state["available"]), ("0.2.0", True, None))
+        self.up.save_settings({"token": "github_pat_ABC"})
+        self.assertFalse(self.up.screen_state()["needs_token"])  # A token that does not reach it is another error
+        self.up._write_json("check.json", {"checked_at": 6, "latest": {
+            "version": "0.3.0", "signed": True, "image": {"name": "i.squashfs", "size": 52, "url": "u"}}})
+        self.assertEqual(self.up.screen_state()["available"], {"version": "0.3.0", "signed": True, "image": True, "size": 52})
+        self.assertNotIn("github_pat_ABC", json.dumps(self.up.screen_state()))  # The token never goes to the screen
+
+    def _apply(self, signed: bool, unsigned: bool, install_fails: bool = False) -> list:
+        calls: list = []
+
+        async def download() -> None:
+            calls.append("download")
+            self.up.job = {"state": "ready", "signed": signed, "version": "0.3.0", "source": "release"}
+
+        async def install(unsigned_ok: bool) -> None:
+            calls.append(("install", unsigned_ok))
+            if install_fails:
+                self.up.job = {"state": "error", "error": "The install failed; the running version stays"}
+                raise RuntimeError("helper")
+
+        async def helper(*args: str) -> None:
+            calls.append(args[1:])
+
+        self.up.download, self.up.install = download, install  # type: ignore[method-assign]
+        saved = update.run_helper
+        update.run_helper = helper  # type: ignore[assignment]
+        try:
+            asyncio.run(self.up.apply(unsigned))
+        finally:
+            update.run_helper = saved
+        return calls
+
+    def test_apply_signed_restarts(self) -> None:
+        self.assertEqual(self._apply(True, False), ["download", ("install", False), ("restart",)])
+        self.assertEqual(self.up.job["state"], "restarting")
+
+    def test_apply_unsigned_waits_for_a_second_yes(self) -> None:
+        self.assertEqual(self._apply(False, False), ["download"])
+        self.assertEqual((self.up.job["state"], self.up.job["signed"]), ("ready", False))
+        # The second hold: the image is ready, so no download again.
+        self.assertEqual(self._apply(False, True), [("install", True), ("restart",)])
+
+    def test_apply_install_failure_does_not_restart(self) -> None:
+        self.assertEqual(self._apply(True, False, install_fails=True), ["download", ("install", False)])
+        self.assertEqual(self.up.job["state"], "error")
+
+    def test_apply_ignores_a_file_sent_on_the_web(self) -> None:
+        self.up.job = {"state": "ready", "signed": False, "source": "file"}
+        self.assertEqual(self._apply(True, False)[0], "download")
+
+    def test_screen_routes(self) -> None:
+        app = _App()
+        update.setup_screen(app, self.up)
+        self.assertEqual({(m, p) for (m, p, _) in app.routes}, {
+            ("GET", "/api/extras/update/screen/state"), ("POST", "/api/extras/update/screen/check"),
+            ("POST", "/api/extras/update/screen/apply"), ("POST", "/api/extras/update/screen/cancel"),
+        })
+        self.assertEqual(app.on_startup, [])  # The daily check runs once, from the web's setup
+
 
 class NoticeTest(unittest.TestCase):
     def test_failed(self) -> None:

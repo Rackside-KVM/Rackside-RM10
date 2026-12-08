@@ -78,7 +78,8 @@ async def _serve() -> None:
     net = network.setup(web_app)
     ports.setup(web_app)
     system.setup(web_app)
-    notices.setup(web_app, update.setup(web_app))
+    updates = update.setup(web_app)
+    notices.setup(web_app, updates)
     first = setup.setup_web(web_app, net)
     by_phone = phone.Phone(net)
     phone.setup_web(web_app, by_phone)
@@ -87,6 +88,7 @@ async def _serve() -> None:
     ports.setup_serial(screen_app)
     setup.setup_screen(screen_app, first)
     phone.setup_screen(screen_app, by_phone)
+    update.setup_screen(screen_app, updates)
 
     sockets = _systemd_sockets()
     # rm10-extras.socket: nginx's user only (kvmd-nginx group); rm10-extras-screen.socket: the screen's.

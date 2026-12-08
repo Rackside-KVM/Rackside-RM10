@@ -14,6 +14,12 @@ Web socket only (behind the web login):
   POST /api/extras/update/install   {"unsigned": bool}  true is needed for an image that is not verified
   POST /api/extras/update/discard   {}
   POST /api/extras/update/settings  {"auto": bool} and/or {"token": "..."} ("" removes the token)
+
+Screen socket (the front screen, which keeps Install behind its PIN when it has one):
+  GET  /api/extras/update/screen/state   what the screen shows (no token, no notes)
+  POST /api/extras/update/screen/check   {}                 starts a check; state says checking
+  POST /api/extras/update/screen/apply   {"unsigned": bool} download, verify, install and restart
+  POST /api/extras/update/screen/cancel  {}                 stops a download
 """
 
 import asyncio
@@ -286,6 +292,10 @@ class Updates:
                             self.job["pct"] = int(got * 100 / size) if size else 0
             os.replace(part, self.path("image.squashfs"))
             await self._verify_staged(latest, required=True)
+        except asyncio.CancelledError:
+            self._clear()
+            self.job = {"state": "idle"}
+            raise
         except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError, OSError) as ex:
             self._clear()
             self.job = {"state": "error", "error": f"The download failed: {ex}", "version": latest["version"]}
@@ -354,6 +364,45 @@ class Updates:
                         "version": version}
             raise
         self.job = {"state": "installed", "version": version, "signed": signed}
+
+    async def apply(self, unsigned: bool) -> None:
+        """The front screen's single step: the latest release is downloaded and verified (unless its image
+        is already ready), installed when it is signed or unsigned is confirmed, and the device restarts.
+        An image that is not signed stops at ready, for a second confirmation; an image sent by hand on the
+        web is not the screen's to install."""
+        if not (self.job.get("state") == "ready" and self.job.get("source") == "release"):
+            await self.download()
+            if self.job.get("state") != "ready":
+                return
+        if not self.job.get("signed") and not unsigned:
+            return
+        try:
+            await self.install(unsigned)
+        except Exception:  # noqa: BLE001: install() leaves the error in the job
+            return
+        version = self.job.get("version", "")
+        self.job = {"state": "restarting", "version": version}
+        try:
+            await run_helper(SYS, "restart")
+        except Exception:  # noqa: BLE001
+            self.job = {"state": "error", "version": version,
+                        "error": "Installed, but the restart failed; restart it from the web"}
+
+    def screen_state(self) -> dict:
+        check = self.check_result()
+        error = check.get("error", "")
+        latest = self.available()
+        image = (latest or {}).get("image") or {}
+        return {
+            "current": self.current()["version"],
+            "checked_at": check.get("checked_at"),
+            "checking": self.lock.locked(),
+            "error": error,
+            "needs_token": error.startswith("No release found") and not self.token(),
+            "available": ({"version": latest.get("version", ""), "signed": bool(latest.get("signed")),
+                           "image": bool(image), "size": image.get("size", 0)} if latest else None),
+            "job": {k: self.job[k] for k in ("state", "pct", "version", "signed", "error", "source") if k in self.job},
+        }
 
     def discard(self) -> None:
         if self.job.get("state") in ("downloading", "uploading", "verifying", "installing"):
@@ -459,3 +508,51 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
     app.add_routes(routes)
     app.on_startup.append(start_daily)
     return up
+
+
+def setup_screen(app: web.Application, up: Updates) -> None:
+    """The front screen's routes, on its own socket, sharing the web's Updates."""
+    routes = web.RouteTableDef()
+    running: dict = {"check": None, "apply": None}
+
+    def _running(name: str) -> bool:
+        task = running[name]
+        return task is not None and not task.done()
+
+    async def _check() -> None:
+        async with up.lock:
+            await up.check()
+
+    @routes.get(f"{BASE}/screen/state")
+    async def get_state(_: web.Request) -> web.Response:
+        return web.json_response(up.screen_state())
+
+    @routes.post(f"{BASE}/screen/check")
+    async def post_check(request: web.Request) -> web.Response:
+        await body_of(request)
+        if not _running("check") and not up.lock.locked():
+            running["check"] = asyncio.ensure_future(_check())
+            await asyncio.sleep(0)  # The lock is taken before the answer, so it says checking
+        return web.json_response(up.screen_state())
+
+    @routes.post(f"{BASE}/screen/apply")
+    async def post_apply(request: web.Request) -> web.Response:
+        body = await body_of(request)
+        if _running("apply") or up.job.get("state") in ("downloading", "uploading", "verifying", "installing"):
+            raise BadRequest("Wait for the current step to end")
+        running["apply"] = asyncio.ensure_future(up.apply(body.get("unsigned") is True))
+        await asyncio.sleep(0)
+        return web.json_response(up.screen_state())
+
+    @routes.post(f"{BASE}/screen/cancel")
+    async def post_cancel(request: web.Request) -> web.Response:
+        await body_of(request)
+        if _running("apply") and up.job.get("state") == "downloading":
+            running["apply"].cancel()
+            try:
+                await running["apply"]
+            except asyncio.CancelledError:
+                pass
+        return web.json_response(up.screen_state())
+
+    app.add_routes(routes)
