@@ -181,19 +181,34 @@ static void test_texts(void)
 static void test_settings(void)
 {
 	char path[] = "/tmp/rm10-screen-test-XXXXXX";
-	struct settings s = { .lang = LANG_PT };
+	struct settings s = { .lang = LANG_PT, .brightness = 35, .sleep_s = 0 };
 	int fd = mkstemp(path);
+	FILE *f;
 
 	CHECK(fd >= 0);
 	close(fd);
 	CHECK(settings_save(path, &s));
 	s.lang = LANG_EN;
+	s.brightness = 1;
+	s.sleep_s = 1;
 	settings_load(path, &s);
-	CHECK(s.lang == LANG_PT);
+	CHECK(s.lang == LANG_PT && s.brightness == 35 && s.sleep_s == 0);
+	/* Values out of range, or a sleep time the screen does not offer, get the defaults. */
+	f = fopen(path, "w");
+	CHECK(f != NULL);
+	fputs("brightness=2\nsleep=45\n", f);
+	fclose(f);
+	settings_load(path, &s);
+	CHECK(s.brightness == BRIGHTNESS_DEFAULT && s.sleep_s == SLEEP_DEFAULT);
+	f = fopen(path, "w");
+	fputs("brightness=70x\nsleep=300\n", f);
+	fclose(f);
+	settings_load(path, &s);
+	CHECK(s.brightness == BRIGHTNESS_DEFAULT && s.sleep_s == 300);
 	unlink(path);
 	/* A missing file gives the defaults. */
 	settings_load(path, &s);
-	CHECK(s.lang == LANG_EN);
+	CHECK(s.lang == LANG_EN && s.brightness == BRIGHTNESS_DEFAULT && s.sleep_s == SLEEP_DEFAULT);
 }
 
 int main(void)

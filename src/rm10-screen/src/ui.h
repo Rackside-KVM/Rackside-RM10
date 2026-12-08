@@ -4,6 +4,7 @@
 #include "lvgl.h"
 #include "i18n.h"
 #include "logic.h"
+#include "settings.h"
 
 /* Design tokens */
 #define C_GROUND 0x121110
@@ -40,6 +41,7 @@ enum screen_id {
 	SCR_HDMI,
 	SCR_HDMI_PREVIEW,
 	SCR_CREDITS,
+	SCR_DISPLAY,
 	SCR_COUNT
 };
 
@@ -108,6 +110,15 @@ void hdmi_tick(void);
 void credits_build(const char *path);
 void credits_update(const struct state *st);
 extern const char *ui_credits_path;
+/* Display (display.c): light, sleep time and language. change runs as the person changes something;
+ * save is false while the light slider is still being dragged. */
+struct ui_display_ops {
+	void (*change)(const struct settings *s, bool save);
+};
+extern struct ui_display_ops ui_display_ops;
+void display_build(void);
+/* The settings in use, shown on the screen. */
+void display_set(const struct settings *s);
 
 /* The setup screens (setup.c), built and updated with the others. */
 void setup_build(void);

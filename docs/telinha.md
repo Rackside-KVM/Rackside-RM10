@@ -17,13 +17,14 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | HDMI input | sinal, resolução e Hz, quem assiste, saída HDMI, botão Prévia | chip HDMI (timings), kvmd, modo de privacidade em `/userdata/system/kvmd/privacy` |
 | HdmiPreview | a imagem da entrada em 320x180, cerca de 2 por segundo | streamer do kvmd (`/snapshot`) |
 | Credits | os principais pacotes da imagem, com versão e licença, e o total; aponta para a página /legal | `/usr/share/rm10-screen/credits.tsv`, gerado na montagem |
+| Display | luz, tempo para apagar (30 s, 1 min, 5 min, nunca) e idioma | `/userdata/system/screen/settings` |
 | Offline | sem rede: cabo e Wi-Fi salvo, botões Manual e Pelo celular | `/state` do extras |
 | Wi-Fi | redes ao alcance, sinal, salva ou aberta; a atual em destaque | `wifi/scan` e `/state` do extras |
 | Keyboard | senha da rede, com mostrar e ocultar | digitado na tela; vai só no pedido de conexão |
 | Joining, JoinFailed, SetupDone | entrando, não entrou (senha errada, rede sem resposta), conectado com o endereço da web | o trabalho de conexão do extras |
 
-Faltam, nesta ordem: Network, Display (idioma, brilho, tempo para
-apagar, PIN), Serial e Lock, e a configuração pelo celular. Os blocos delas no menu ainda não abrem
+Faltam, nesta ordem: Network, Serial e Lock (com a chave de PIN do quadro Display), e a configuração
+pelo celular. Os blocos delas no menu ainda não abrem
 nada.
 
 **Entrada HDMI.** Lida direto do chip de captura (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS` no subdispositivo
@@ -93,7 +94,7 @@ idioma; um teste confere que nenhum texto falta nas duas. Datas e dias da semana
 
 O idioma fica em `/userdata/system/screen/settings` (`lang=en` ou `lang=pt`), que sobrevive às
 atualizações. O app relê o arquivo a cada 3 s e, se o idioma mudou, monta as telas de novo na mesma
-tela em que estava. A escolha na própria telinha vem com a tela Display.
+tela em que estava. Na telinha, a escolha fica em Menu > Tela.
 
 O simulador desenha cada tela nos dois idiomas (`Main-en.bmp`, `Main-pt.bmp`, e a home também no cabo
 e sem rede), para conferir que o português cabe.
@@ -104,7 +105,10 @@ e sem rede), para conferir que o português cabe.
   (é o sentido das telas do U-Boot da GL.iNet, com o texto subindo).
 - O toque vem do driver `0008` do kernel ([kernel.md](kernel.md)), pelo nome do dispositivo
   (`SPD2010 touchscreen`). O app procura de novo a cada 2 s se ele ainda não apareceu ou sumiu.
-- Sem toque por 30 s, volta para o relógio; por 1 min, apaga a luz de fundo. O primeiro toque com a luz
+- Sem toque por 30 s, volta para o relógio; depois do tempo escolhido em Tela (1 min de saída), apaga a
+  luz de fundo. A luz vai de 5 a 100% (80% de saída) e muda enquanto o dedo arrasta; o arquivo
+  (`brightness=`, `sleep=` em segundos, 0 para nunca) é gravado quando o dedo solta. Valor fora do que a
+  tela oferece volta ao de saída. O primeiro toque com a luz
   apagada só acende, não aperta nada.
 - A tela apaga só pela luz de fundo. Desligar o painel (`blank`) reseta o toque, que é o mesmo chip, e
   ele não acordaria com um toque. A regra antiga do udev que apagava a telinha no boot saiu.

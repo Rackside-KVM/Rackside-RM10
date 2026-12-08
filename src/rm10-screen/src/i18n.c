@@ -108,6 +108,11 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 			      "Este sistema é feito de software livre. Obrigado a quem faz cada parte." },
 	[T_CREDITS_MORE] = { "Every package, its license text and where to get the source:",
 			     "Todos os pacotes, o texto de cada licença e onde baixar o código:" },
+
+	[T_LIGHT] = { "LIGHT", "LUZ" },
+	[T_TURN_OFF_AFTER] = { "TURN OFF AFTER", "APAGAR APÓS" },
+	[T_NEVER] = { "Never", "Nunca" },
+	[T_LANGUAGE] = { "LANGUAGE", "IDIOMA" },
 };
 
 void i18n_set(enum lang lang)

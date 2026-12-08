@@ -7,7 +7,7 @@
 #include "ui.h"
 
 static uint8_t frame[SCREEN_W * SCREEN_H * 4];
-static uint8_t draw_buf[SCREEN_W * SCREEN_H * 4];
+static uint8_t draw_buf[SCREEN_W * SCREEN_H * 4] __attribute__((aligned(64)));
 
 static void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
 {
@@ -103,7 +103,7 @@ int main(int argc, char **argv)
 		[SCR_DEVICE] = "Device", [SCR_ERROR] = "Error", [SCR_OFFLINE] = "Offline", [SCR_WIFI] = "Wifi",
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
-		[SCR_CREDITS] = "Credits",
+		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",

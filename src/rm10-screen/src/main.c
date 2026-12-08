@@ -16,12 +16,11 @@
 #endif
 
 #define SETTINGS "/userdata/system/screen/settings"
-#define BRIGHTNESS 80          /* percent */
-#define SLEEP_AFTER_MS 60000   /* backlight off after a minute without touches */
 #define HOME_AFTER_MS 30000    /* back to the clock after half a minute */
 #define OFFLINE_AFTER_MS 30000 /* No network, when the boot gets no address this long */
 
 static struct state st;
+static struct settings set = { .lang = LANG_EN, .brightness = BRIGHTNESS_DEFAULT, .sleep_s = SLEEP_DEFAULT };
 static bool booted, asleep;
 static uint32_t started;
 
@@ -53,19 +52,47 @@ static void fast(lv_timer_t *timer)
 		ui_show(SCR_MAIN);
 }
 
+static void rebuild(void *unused)
+{
+	ui_rebuild();
+	display_set(&set);
+}
+
+/* Takes new settings: light now (unless the screen sleeps), the sleep time from the next touch on, and the
+ * language by building the screens again. */
+static void use_settings(const struct settings *s)
+{
+	bool relang = s->lang != i18n_get();
+
+	set = *s;
+	if (!asleep)
+		panel_backlight(set.brightness);
+	display_set(&set);
+	if (relang) {
+		i18n_set(set.lang);
+		/* Not from inside the touch that asked for it: the rebuild deletes the screen being touched. */
+		if (ui_current() != SCR_COUNT)
+			lv_async_call(rebuild, NULL);
+	}
+}
+
+/* From the Display screen. The light follows the slider as it moves; the file is written on release. */
+static void display_change(const struct settings *s, bool save)
+{
+	use_settings(s);
+	if (save && !settings_save(SETTINGS, &set))
+		fprintf(stderr, "%s: could not save\n", SETTINGS);
+}
+
 /* The settings file may change from outside (the web page, a shell): follow it. */
 static void apply_settings(void)
 {
-	struct settings set;
+	struct settings s;
 
 	if (!settings_changed(SETTINGS))
 		return;
-	settings_load(SETTINGS, &set);
-	if (set.lang != i18n_get()) {
-		i18n_set(set.lang);
-		if (ui_current() != SCR_COUNT)
-			ui_rebuild();
-	}
+	settings_load(SETTINGS, &s);
+	use_settings(&s);
 }
 
 static void slow(lv_timer_t *timer)
@@ -92,7 +119,7 @@ static void idle(lv_timer_t *timer)
 
 	if (panel_woke()) {
 		asleep = false;
-		panel_backlight(BRIGHTNESS);
+		panel_backlight(set.brightness);
 	}
 	if (!booted)
 		return;
@@ -101,7 +128,7 @@ static void idle(lv_timer_t *timer)
 	/* Setup screens stay while a join runs or its result shows. */
 	if (idle_ms > HOME_AFTER_MS && cur != home && cur != SCR_ERROR && cur != SCR_JOINING)
 		ui_show(home);
-	if (!asleep && idle_ms > SLEEP_AFTER_MS) {
+	if (!asleep && set.sleep_s && idle_ms > (uint32_t)set.sleep_s * 1000) {
 		asleep = true;
 		panel_set_asleep(true);
 		panel_backlight(0);
@@ -126,13 +153,15 @@ int main(void)
 	ui_preview_ops.want = preview_want;
 	ui_preview_ops.take = preview_take;
 	preview_init();
+	ui_display_ops.change = display_change;
 
 	apply_settings();
 	sources_init(&st);
 	sources_poll_fast(&st);
 	ui_init(SCR_BOOTING);
+	display_set(&set);
 	slow(NULL);
-	panel_backlight(BRIGHTNESS);
+	panel_backlight(set.brightness);
 
 	lv_timer_create(fast, 1000, NULL);
 	lv_timer_create(slow, 3000, NULL);

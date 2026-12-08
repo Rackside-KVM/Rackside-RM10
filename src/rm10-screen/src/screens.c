@@ -278,7 +278,7 @@ static void build_panel(void)
 	pn.wifi = tile(scr, 2, 0, ICON_WIFI, tx(T_WIFI), SCR_WIFI, true);
 	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, tx(T_HDMI_INPUT), SCR_HDMI, true);
 	pn.serial = tile(scr, 0, 1, ICON_SERIAL, tx(T_SERIAL), SCR_COUNT, true);
-	tile(scr, 1, 1, ICON_DISPLAY, tx(T_DISPLAY), SCR_COUNT, false);
+	tile(scr, 1, 1, ICON_DISPLAY, tx(T_DISPLAY), SCR_DISPLAY, false);
 	tile(scr, 2, 1, ICON_DEVICE, tx(T_DEVICE), SCR_DEVICE, false);
 	tile(scr, 3, 1, ICON_LOCK, tx(T_LOCK), SCR_COUNT, false);
 	ui_register(SCR_PANEL, scr);
@@ -644,6 +644,7 @@ void ui_init(enum screen_id first)
 	build_panel();
 	build_device();
 	credits_build(ui_credits_path);
+	display_build();
 	build_error();
 	setup_build();
 	hdmi_build();
