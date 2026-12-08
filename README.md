@@ -1,66 +1,104 @@
-# Rackside OS
+<p align="center"><img src="docs/images/logo.png" width="112" height="112" alt="Rackside logo: a rack unit with an amber prompt and a green power light"></p>
 
-A cloud-free operating system for the GL.iNet Comet Pro (GL-RM10) KVM over IP, with its source available.
+<h1 align="center">Rackside OS</h1>
 
-Rackside OS replaces the vendor firmware with a system built from source: the original
-[PiKVM](https://github.com/pikvm/kvmd) for keyboard, video and mouse, our own kernel, a touchscreen app
-for the front panel and a few pages PiKVM does not have. Nothing on the device talks to a vendor cloud.
+<p align="center"><b>Your KVM. Your rack. No cloud.</b><br>
+New software for the GL.iNet Comet Pro (GL-RM10) that keeps it private, simple and yours.</p>
 
-> **Status: in development, not for production.** It runs every day on a development unit, but there is
-> no installer for owners yet (that is phase 6 of the [roadmap](docs/dev/roadmap.md)). Until then this
-> repository is for people who want to follow the work or build it themselves.
+<p align="center"><a href="https://rackside-kvm.github.io/">Website</a> · <a href="https://rackside-kvm.github.io/pt/">Em português</a> · <a href="docs/user/install.md">Install</a> · <a href="docs/user/recovery.md">Help, it does not start</a></p>
 
-## What you get
+<p align="center"><img src="docs/images/front-screen.png" width="456" height="180" alt="The device's front screen with Rackside OS: the time, Wi-Fi, temperature, the address and the HDMI input"></p>
 
-- **PiKVM, unchanged in spirit**: the PiKVM web interface, video in the browser (H.264 through Janus, up
-  to 4K30), keyboard and mouse, virtual media (ISO and disk images), HDMI loop-out privacy.
-- **Hardware video encoding** on Rockchip's open MPP library: 4K30 at 20 Mbps with 11% of the CPU.
-- **Front screen app**: clock, network status, Wi-Fi setup (on the screen or from your phone with a QR
-  code), HDMI input status with a live preview, display and PIN lock, English and Portuguese.
+> **In development.** It runs every day on a test unit and installs through the device's own recovery
+> mode. Try it if you are comfortable replacing a device's firmware: going back to the original is
+> always possible.
+
+## What is this?
+
+The Comet Pro is a **KVM over IP**: a small box that plugs into a computer like a monitor and a keyboard
+would, and lets you use that computer from a web browser. Because it works before the operating system
+starts, you can fix a server that does not boot, change its BIOS settings or install a new system
+without walking to it.
+
+Rackside OS is a replacement for the software the box comes with. It keeps everything the box is good
+at and takes away what you did not ask for.
+
+## Why switch?
+
+- **Nothing phones home.** No vendor account, no cloud tunnel, no remote terminal, no background
+  check-ins. The device talks only to what you point it at.
+- **The full PiKVM in your browser.** The screen of the other computer, up to 4K, with keyboard, mouse
+  and virtual USB drives, from the well-known open-source [PiKVM](https://pikvm.org) project.
+- **A front screen that helps.** The time, the network, Wi-Fi setup right on the screen or from your
+  phone with a QR code, and the HDMI input with a live preview. In English and Portuguese.
+- **Updates that cannot strand you.** The device keeps two copies of the system. A new version starts
+  once as a trial and stays only if it works; if not, the device goes back by itself and tells you.
+- **Signed, never locked.** Every release is signed. The device shows whether a file comes from the
+  project, and still lets you install your own after a warning: it is your device.
+- **Always reversible.** The device's factory recovery mode is never touched, so the original
+  firmware goes back the same way.
+
+## How do I install it?
+
+You need the device, a computer with a network port (or a USB network adapter), a network cable and a
+pin for the reset hole. It takes about five minutes:
+
+1. Download the install file from the [latest release](https://github.com/Rackside-KVM/Rackside-RM10/releases/latest).
+2. Turn the device off and connect your computer to it with the cable.
+3. Hold the reset pinhole and power the device on. Let go when its screen tells you to.
+4. Set your computer's address to `192.168.1.2`, open `http://192.168.1.1` and upload the file.
+5. Wait about three minutes. It restarts into Rackside OS and its screen shows a code to create your
+   password.
+
+The [install guide](docs/user/install.md) has every detail. After that, updates come from the device
+itself, on the web page or the front screen ([Update](docs/user/update.md)).
+
+## Questions
+
+**Can I go back to the original firmware?** Yes, with the same steps and GL.iNet's firmware file
+([Recovery](docs/user/recovery.md)).
+
+**Does it need the internet?** No. It works on your local network and only goes online to look for
+updates, which you can turn off.
+
+**Do my settings carry over from the original firmware?** No. It starts fresh, like after a factory
+reset.
+
+**What if an update goes wrong?** The device goes back to the version before on its own. If it does not
+start at all, the install steps above bring it back.
+
+**Is it free?** Free to use, at home or at work. The source is open to read, change and build; the
+licence only forbids selling it or making a competing product from it (see [Licence](#licence)).
+
+## For the technically curious
+
+- **Built from source**, in containers from pinned versions, so the same commit gives the same image:
+  our own Linux kernel for the Rockchip RV1126B, PiKVM's `kvmd`, Janus for H.264 in the browser,
+  Buildroot for the rest.
+- **Hardware video encoding** on Rockchip's open MPP library: 4K at 30 frames per second, 20 Mbps, with
+  11% of the CPU. The hardware is HDMI 1.4, so 4K30 is the ceiling on capture and on the loop-out.
 - **Extra pages** in the web interface: Wi-Fi and network, privacy and ports, USB and screen identity,
   and System (firmware, time servers, logs, restart, factory reset).
-- **Safe updates**: the device keeps two copies of the system. A new version boots once as a trial and
-  stays only if it starts; otherwise the device goes back on its own.
-- **Updates from the web or the front screen**: the device checks the project's releases, downloads,
-  verifies and installs; a bell in the top bar and an amber light on the screen tell you when there is
-  something new.
-- **No cloud, no phone-home**: no vendor agents, tunnels, remote terminals or connectivity checks.
+- **Trust**: each release has a manifest (version, build, SHA-256) with a post-quantum signature
+  (ML-DSA-65, NIST FIPS 204), checked against the project key built into the system. Details in
+  [SECURITY.md](SECURITY.md).
+- **Install path**: the install file is a Rockchip update image with only the `boot` and `rootfs`
+  partitions; the vendor's U-Boot recovery writes it, and the first start moves the system into one of
+  the two slots. See [docs/dev/system.md](docs/dev/system.md).
 
-The hardware is HDMI 1.4: 4K at 30 frames per second is the maximum, on the capture side and on the
-loop-out.
+### Building it
 
-## Trust, not lock-in
-
-Every release image comes with a manifest (version, build, SHA-256) and a post-quantum signature of it
-(ML-DSA-65, NIST FIPS 204). The device checks it against the project key built into the system and shows
-**Signed** or **Not signed**. An image that is not signed still installs after a clear warning: this is
-your device, and the firmware is unofficial. Details in [SECURITY.md](SECURITY.md).
-
-## Using it
-
-| Guide | |
-| :--- | :--- |
-| [Install](docs/user/install.md) | Where installation stands today |
-| [Update](docs/user/update.md) | Updates from the web, from a file, and going back |
-| [Recovery](docs/user/recovery.md) | Factory reset, the automatic fallback, and the vendor's recovery mode |
-
-## Building it
-
-Everything is built in containers from pinned sources, so the same commit gives the same image.
 The parts that cannot be rebuilt (the Wi-Fi chip firmware, Rockchip's media libraries, the U-Boot
-screens) are not in this repository: a build takes them from the vendor image you download yourself. The
-release images are complete systems, so they include those vendor files, credited to GL.iNet and
-Rockchip.
+screens) are not in this repository: a build takes them from the vendor image you download yourself.
+Release images are complete systems, so they include those files, credited to GL.iNet and Rockchip.
 
 ```sh
 scripts/extract-oem.sh glkvm-RM10-1.10.3-1122-1795347044.img oem/   # the vendor files we cannot rebuild
 scripts/build-os.sh oem/                                            # the OS image, with Buildroot
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers the repository layout, the build, tests, commits and releases.
-The engineering notes are in [docs/dev](docs/dev/README.md).
-
-## Repository layout
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the layout, the build, tests, commits and releases. The
+engineering notes are in [docs/dev](docs/dev/README.md).
 
 | Folder | What is in it |
 | :--- | :--- |
@@ -68,10 +106,10 @@ The engineering notes are in [docs/dev](docs/dev/README.md).
 | [src](src) | Our programs: the front screen app, the extras service and pages, the HDMI splitter controller |
 | [patches](patches) | Our changes to upstream projects (kernel, PiKVM, ustreamer, Janus, Buildroot) |
 | [config](config) | The brand, the vendor image we start from, the OEM file list, the release public key |
-| [scripts](scripts) | Build, OEM extraction, release signing |
+| [scripts](scripts) | Build, OEM extraction, install file, release signing |
 | [docs](docs) | Owner guides (docs/user) and engineering notes (docs/dev) |
 | [transition](transition) | Phase 1: the vendor firmware with the cloud removed, built from the vendor image |
-| [research](research) | Records of experiments on the device (ATX board, HDMI splitter protocol, first own kernel) |
+| [research](research) | Records of experiments on the device |
 
 ## Licence
 
@@ -85,6 +123,7 @@ Each release also publishes the source of every open-source package in the image
 
 ## Credits
 
-`kvmd` and `ustreamer` come from PiKVM under GPL-3.0; the Linux kernel and Buildroot are GPL-2.0. The kernel uses Rockchip's drivers, the Wi-Fi driver comes from
-AICSemi (as packaged by Radxa), and the board support and the OEM layer are credited to GL.iNet and
-Rockchip. This project is not affiliated with GL.iNet or PiKVM.
+`kvmd` and `ustreamer` come from PiKVM under GPL-3.0; the Linux kernel and Buildroot are GPL-2.0. The
+kernel uses Rockchip's drivers, the Wi-Fi driver comes from AICSemi (as packaged by Radxa), and the board
+support and the OEM layer are credited to GL.iNet and Rockchip. Rackside OS is an independent project,
+not affiliated with GL.iNet or PiKVM; product names are trademarks of their owners.
