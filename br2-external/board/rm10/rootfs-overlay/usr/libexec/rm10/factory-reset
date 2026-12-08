@@ -35,6 +35,8 @@ gone kvmd/override.yaml kvmd/privacy kvmd/serial-console kvmd/usb-identity.yaml 
 	kvmd/edid-identity
 # Root's password, the front screen's settings and PIN, Wi-Fi networks, cable settings, name, time zone.
 gone root-passwd screen/settings wifi/wpa_supplicant-wlan0.conf
+# Updates: the GitHub token, the last check, a downloaded image, dismissed notifications.
+gone update
 for f in "$R"/network/*; do
 	[ -e "$f" ] && gone "network/${f##*/}"
 done

@@ -1,0 +1,212 @@
+"""Updates and notifications: versions, the signature check with openssl, the notices, the routes."""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+
+class _Routes(list):
+    def get(self, path):  # type: ignore[no-untyped-def]
+        return lambda f: (self.append(("GET", path, f)), f)[1]
+
+    def post(self, path):  # type: ignore[no-untyped-def]
+        return lambda f: (self.append(("POST", path, f)), f)[1]
+
+
+class _App:
+    def __init__(self) -> None:
+        self.routes: list = []
+        self.on_startup: list = []
+
+    def add_routes(self, routes: list) -> None:
+        self.routes += routes
+
+
+if "aiohttp" not in sys.modules:
+    web = types.SimpleNamespace(
+        RouteTableDef=_Routes, Application=_App, Request=object, Response=dict,
+        json_response=(lambda data, status=200: {"status": status, "data": data}),
+    )
+    sys.modules["aiohttp"] = types.SimpleNamespace(web=web)  # type: ignore[assignment]
+
+from rm10extras import notices, update  # noqa: E402
+from rm10extras.errors import BadRequest  # noqa: E402
+
+
+ALG = "ML-DSA-65"  # The project key's algorithm (post-quantum, FIPS 204)
+
+
+def _has_mldsa() -> bool:
+    """OpenSSL 3.5 or newer. The device and the Buildroot container have it; an older CI runner may not."""
+    proc = subprocess.run(["openssl", "list", "-signature-algorithms"], capture_output=True, text=True)
+    return ALG in proc.stdout
+
+
+def _openssl(*args: str) -> None:
+    subprocess.run(["openssl", *args], check=True, capture_output=True)
+
+
+class VersionTest(unittest.TestCase):
+    def test_order(self) -> None:
+        self.assertTrue(update.is_newer("0.3.0", "0.2.9"))
+        self.assertTrue(update.is_newer("v1.0.0", "0.9.0"))
+        self.assertTrue(update.is_newer("0.2.0", "0.2.0-dev.4"))  # A release after its own dev builds
+        self.assertFalse(update.is_newer("0.2.0", "0.2.0"))
+        self.assertFalse(update.is_newer("0.1.9", "0.2.0"))
+        self.assertFalse(update.is_newer("garbage", "0.0.0-dev"))
+
+    def test_repo(self) -> None:
+        self.assertEqual(update.repo_of("https://github.com/Owner/Repo-1"), "Owner/Repo-1")
+        self.assertEqual(update.repo_of("https://github.com/Owner/Repo.git"), "Owner/Repo")
+        self.assertEqual(update.repo_of("https://example.com/Owner/Repo"), "")
+        self.assertEqual(update.repo_of("https://github.com/Owner"), "")
+
+    def test_notes(self) -> None:
+        body = ("## 0.3.0 (2026-12-10)\n\n### Features\n\n"
+                "* **screen:** flags on the languages ([abc1234](https://github.com/o/r/commit/abc1234))\n"
+                "* [web](https://x) notification center\n\nnot a bullet\n")
+        self.assertEqual(update.notes_of(body), ["screen: flags on the languages", "web notification center"])
+
+
+@unittest.skipUnless(_has_mldsa(), "this OpenSSL has no ML-DSA (needs 3.5 or newer)")
+class SignatureTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.tmp.name
+        self.key = os.path.join(d, "key.pem")
+        self.pub = os.path.join(d, "pub.pem")
+        _openssl("genpkey", "-algorithm", ALG, "-out", self.key)
+        _openssl("pkey", "-in", self.key, "-pubout", "-out", self.pub)
+        self.image = os.path.join(d, "image.squashfs")
+        with open(self.image, "wb") as file:
+            file.write(b"hsqs" + os.urandom(5000))
+        (digest, size) = update.sha256_of(self.image)
+        self.manifest = json.dumps({"version": "0.3.0", "build": "abc", "sha256": digest, "size": size}).encode()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def sign(self, data: bytes, key: str) -> bytes:
+        path = os.path.join(self.tmp.name, "m")
+        with open(path, "wb") as file:
+            file.write(data)
+        _openssl("pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", path, "-out", path + ".sig")
+        with open(path + ".sig", "rb") as file:
+            return file.read()
+
+    def test_good(self) -> None:
+        result = update.verify(self.manifest, self.sign(self.manifest, self.key), self.image, self.pub)
+        self.assertTrue(result["signed"], result)
+        self.assertEqual(result["manifest"]["version"], "0.3.0")
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), ["image.squashfs", "key.pem", "m", "m.sig", "pub.pem"])
+
+    def test_other_key(self) -> None:
+        other = os.path.join(self.tmp.name, "other.pem")
+        _openssl("genpkey", "-algorithm", ALG, "-out", other)
+        result = update.verify(self.manifest, self.sign(self.manifest, other), self.image, self.pub)
+        self.assertEqual(result, {"signed": False, "why": "The signature does not match the project key"})
+
+    def test_changed_image(self) -> None:
+        sig = self.sign(self.manifest, self.key)
+        with open(self.image, "ab") as file:
+            file.write(b"x")
+        result = update.verify(self.manifest, sig, self.image, self.pub)
+        self.assertEqual(result["why"], "The image does not match its signed manifest")
+
+    def test_no_key(self) -> None:
+        result = update.verify(self.manifest, b"x" * 64, self.image, "/nonexistent.pem")
+        self.assertFalse(result["signed"])
+
+
+class UpdatesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.up = update.Updates(self.tmp.name)
+        self.up.release = {"NAME": "Test OS", "VERSION_ID": "0.2.0", "BUILD_ID": "x",
+                           "HOME_URL": "https://github.com/o/r"}
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_available(self) -> None:
+        self.assertIsNone(self.up.available())
+        self.up._write_json("check.json", {"checked_at": 1, "latest": {"version": "0.3.0", "signed": True,
+                                                                        "notes": ["flags"]}})
+        self.assertEqual(self.up.available()["version"], "0.3.0")
+        n = notices.update_notice(self.up)
+        self.assertEqual((n["id"], n["title"], n["text"]), ("update-0.3.0", "Test OS 0.3.0 is available",
+                                                            "Signed. flags"))
+        self.up.release["VERSION_ID"] = "0.3.0"
+        self.assertIsNone(self.up.available())
+
+    def test_settings(self) -> None:
+        self.assertEqual(self.up.state()["auto"], True)
+        self.up.save_settings({"auto": False, "token": "github_pat_ABC_123"})
+        state = self.up.state()
+        self.assertEqual((state["auto"], state["token"], state["repo"]), (False, True, "o/r"))
+        self.assertEqual(os.stat(self.up.path("token")).st_mode & 0o777, 0o600)
+        self.up.save_settings({"token": ""})
+        self.assertFalse(self.up.state()["token"])
+        for bad in ({"auto": "yes"}, {"token": "a b"}, {"token": "x\ny"}):
+            with self.assertRaises(BadRequest):
+                self.up.save_settings(bad)
+
+    def test_install_needs_confirmation(self) -> None:
+        with open(self.up.path("image.squashfs"), "wb") as file:
+            file.write(b"hsqs")
+        self.up.job = {"state": "ready", "signed": False}
+        with self.assertRaises(BadRequest):
+            asyncio.run(self.up.install(False))
+        self.up.job = {"state": "idle"}
+        with self.assertRaises(BadRequest):
+            asyncio.run(self.up.install(True))
+        self.up.discard()
+        self.assertFalse(os.path.exists(self.up.path("image.squashfs")))
+
+    def test_dismiss(self) -> None:
+        n = notices.Notices(self.up)
+        n.dismiss(["a", "b"])
+        n.dismiss(["a"])
+        self.assertEqual(n._dismissed(), ["b", "a"])
+
+    def test_routes(self) -> None:
+        app = _App()
+        up = update.setup(app, self.up)
+        notices.setup(app, up)
+        self.assertEqual({(m, p) for (m, p, _) in app.routes}, {
+            ("GET", "/api/extras/update/state"), ("POST", "/api/extras/update/check"),
+            ("POST", "/api/extras/update/download"), ("POST", "/api/extras/update/upload"),
+            ("POST", "/api/extras/update/install"), ("POST", "/api/extras/update/discard"),
+            ("POST", "/api/extras/update/settings"),
+            ("GET", "/api/extras/notices"), ("POST", "/api/extras/notices/dismiss"),
+            ("POST", "/api/extras/notices/clear"),
+        })
+        self.assertEqual(len(app.on_startup), 1)
+        get = [f for (m, p, f) in app.routes if p == "/api/extras/update/state"][0]
+        self.assertEqual(asyncio.run(get(None))["data"]["current"]["version"], "0.2.0")
+
+
+class NoticeTest(unittest.TestCase):
+    def test_failed(self) -> None:
+        fw = {"booted": "a", "failed": "b", "slots": [{"slot": "a", "version": "0.2.0", "build": "x"},
+                                                      {"slot": "b", "version": "0.2.1", "build": "y"}]}
+        n = notices.failed_notice(fw)
+        self.assertEqual(n["id"], "failed-b-y")
+        self.assertIn("0.2.1 did not finish starting, so the device went back to 0.2.0", n["text"])
+        self.assertIsNone(notices.failed_notice({"booted": "a", "failed": ""}))
+
+    def test_clock(self) -> None:
+        self.assertIsNone(notices.clock_notice(True, 9999, "abc"))
+        self.assertIsNone(notices.clock_notice(False, 60, "abc"))
+        self.assertEqual(notices.clock_notice(False, 600, "abc")["id"], "clock-abc")
+
+
+if __name__ == "__main__":
+    unittest.main()

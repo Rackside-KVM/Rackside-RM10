@@ -18,7 +18,8 @@ endef
 define RM10_EXTRAS_BUILD_CMDS
 	cd $(@D) && $(HOST_DIR)/bin/python3 -B test/test_wpa.py && $(HOST_DIR)/bin/python3 -B test/test_net_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_port_apply.py && $(HOST_DIR)/bin/python3 -B test/test_auth_apply.py \
-		&& $(HOST_DIR)/bin/python3 -B test/test_pages.py && $(HOST_DIR)/bin/python3 -B test/test_sys_apply.py
+		&& $(HOST_DIR)/bin/python3 -B test/test_pages.py && $(HOST_DIR)/bin/python3 -B test/test_sys_apply.py \
+		&& $(HOST_DIR)/bin/python3 -B test/test_update.py
 endef
 
 define RM10_EXTRAS_INSTALL_TARGET_CMDS
@@ -30,6 +31,8 @@ define RM10_EXTRAS_INSTALL_TARGET_CMDS
 	cp -r $(@D)/web/. $(TARGET_DIR)/usr/share/kvmd/web/
 	$(INSTALL) -D -m 0755 -t $(TARGET_DIR)/usr/libexec/rm10-extras $(@D)/helpers/net-apply $(@D)/helpers/port-apply \
 		$(@D)/helpers/auth-apply $(@D)/helpers/sys-apply
+	$(INSTALL) -D -m 0644 $(BR2_EXTERNAL_RM10_PATH)/../config/release-key.pub.pem \
+		$(TARGET_DIR)/usr/share/rm10/release-key.pub.pem
 	$(INSTALL) -D -m 0440 $(RM10_EXTRAS_PKGDIR)/sudoers $(TARGET_DIR)/etc/sudoers.d/rm10-extras
 endef
 

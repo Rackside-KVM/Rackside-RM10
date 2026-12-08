@@ -23,4 +23,30 @@
 .net button.sy-erase:hover:not(:disabled) { background-color: #a0443c; }
 a.sy-button { text-decoration: none; display: inline-flex; align-items: center; height: 30px; padding: 0 1em; border-radius: 4px; font-size: 16px; color: var(--cs-control-default-fg); background: var(--cs-control-default-bg); }
 a.sy-button:hover { background: var(--cs-control-hovered-bg); color: white; }
+.sy-h3 { margin: 16px 0 6px; font-size: 14px; color: white; }
+.sy-up { flex-direction: column; align-items: stretch; gap: 10px; }
+.sy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#up-available { align-items: flex-start; }
+.sy-row-tight { display: flex; justify-content: space-between; font-size: 14px; }
+.sy-grow { flex: 1; min-width: 0; }
+.sy-badge { display: inline-flex; align-items: center; font-size: 12px; padding: 2px 8px; border-radius: 10px; margin-left: 6px; }
+.sy-badge.ok { background: #2f4a38; color: #8fcf9a; }
+.sy-badge.warn { background: #4d4330; color: #e2c08d; }
+.sy-notes { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.sy-link { display: inline-block; margin-top: 6px; font-size: 13px; }
+.sy-busy { display: flex; flex-direction: column; gap: 6px; }
+.sy-bar { height: 6px; border-radius: 3px; background: #2a2d31; overflow: hidden; }
+.sy-bar span { display: block; height: 100%; width: 0; background: #5b90bb; transition: width .3s; }
+.sy-unsigned { display: flex; flex-direction: column; gap: 8px; }
+.sy-warn { display: flex; gap: 10px; align-items: flex-start; color: #e2c08d; font-size: 13px; line-height: 1.45; }
+.sy-warn svg { flex: none; margin-top: 1px; }
+.sy-check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.sy-check input { accent-color: #5b90bb; }
+.sy-gap-top { margin-top: 8px; }
+.sy-red { color: #ffb4a8; }
+.sy-token { margin-top: 8px; font-size: 13px; }
+.sy-token summary { cursor: pointer; color: #9cc0de; }
+.sy-token p { margin: 6px 0; }
+.net .sy-token input { flex: 1; }
 .sy-gone { margin-top: 14px; padding: 10px 12px; border-radius: 6px; background: #3d5268; color: white; font-size: 14px; }
+.net button.primary:disabled { opacity: .5; cursor: default; }

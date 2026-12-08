@@ -1,0 +1,90 @@
+From c158916390be26ec0567fa66d3a106533981ef43 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:32:00 -0300
+Subject: [PATCH] Add a notification bell to the KVM top bar
+
+An empty menu at the right end, beside System, with a count; a script
+and a style that ship outside kvmd fill it.
+---
+ web/kvm/index.html         | 13 +++++++++++++
+ web/kvm/index.pug          |  2 ++
+ web/kvm/navbar-notices.pug | 10 ++++++++++
+ web/kvm/navbar.pug         |  1 +
+ 4 files changed, 26 insertions(+)
+ create mode 100644 web/kvm/navbar-notices.pug
+
+diff --git a/web/kvm/index.html b/web/kvm/index.html
+index 0c8be634..b52234bb 100644
+--- a/web/kvm/index.html
++++ b/web/kvm/index.html
+@@ -53,6 +53,8 @@
+     <link rel="stylesheet" href="../share/css/user.css">
+     <link rel="preload" href="../share/svg/stream-mouse-cursor.svg" as="image">
+     <link rel="preload" href="../share/pic/blank-stream.webp" as="image">
++    <link rel="stylesheet" href="../share/css/notices.css">
++    <script type="module" src="../share/js/notices.js"></script>
+     <script type="module">import {setRootPrefix} from "../share/js/vars.js";
+       setRootPrefix("../");
+       import {main} from "../share/js/kvm/main.js";
+@@ -163,6 +165,17 @@
+           </div>
+         </li>
+       </div>
++      <li class="right" id="notices-dropdown">
++        <div class="menu-item menu-button" href="#" aria-label="Notifications" title="Notifications"><img class="svg-gray" id="notices-bell" src="../share/svg/notices-bell.svg" alt=""><span class="hidden" id="notices-count"></span></div>
++        <div class="hidden menu" id="notices-menu">
++          <div class="notices-head"><b>Notifications</b>
++            <button class="hidden" id="notices-clear" data-wm-menu-focus>Clear all</button>
++          </div>
++          <div id="notices-list">
++            <div class="notices-empty">Nothing new.</div>
++          </div>
++        </div>
++      </li>
+       <li class="right" id="system-dropdown">
+         <div class="menu-item menu-button" href="#"><img class="led-gray" id="link-led" src="../share/svg/led-link.svg"><img class="led-gray" id="stream-led" src="../share/svg/led-video.svg"><img class="led-gray" id="hid-keyboard-led" src="../share/svg/led-hid-keyboard.svg"><img class="led-gray" id="hid-mouse-led" src="../share/svg/led-hid-mouse.svg"><span>System</span>
+         </div>
+diff --git a/web/kvm/index.pug b/web/kvm/index.pug
+index ecc89d00..5c2bf41c 100644
+--- a/web/kvm/index.pug
++++ b/web/kvm/index.pug
+@@ -18,6 +18,8 @@ append vars
+ block head
+ 	link(rel="preload" href=`${svg_dir}/stream-mouse-cursor.svg` as="image")
+ 	link(rel="preload" href=`${pic_dir}/blank-stream.webp` as="image")
++	link(rel="stylesheet" href=`${css_dir}/notices.css`)
++	script(type="module" src=`${share_dir}/js/notices.js`)
+ 
+ 
+ block body
+diff --git a/web/kvm/navbar-notices.pug b/web/kvm/navbar-notices.pug
+new file mode 100644
+index 00000000..17fcf5bc
+--- /dev/null
++++ b/web/kvm/navbar-notices.pug
+@@ -0,0 +1,10 @@
++li.right#notices-dropdown
++	.menu-item.menu-button(href="#" aria-label="Notifications" title="Notifications")
++		img.svg-gray#notices-bell(src=`${svg_dir}/notices-bell.svg` alt="")
++		span.hidden#notices-count
++	.hidden.menu#notices-menu
++		.notices-head
++			b Notifications
++			button.hidden#notices-clear(data-wm-menu-focus) Clear all
++		#notices-list
++			.notices-empty Nothing new.
+diff --git a/web/kvm/navbar.pug b/web/kvm/navbar.pug
+index f9591627..15db6c6d 100644
+--- a/web/kvm/navbar.pug
++++ b/web/kvm/navbar.pug
+@@ -95,6 +95,7 @@ ul#navbar
+ 				button(data-wm-navbar-close style="width: 50px; height: 30px;")
+ 				button(data-wm-normalize style="width: 30px; height: 30px;")
+ 
++	include navbar-notices.pug
+ 	include navbar-system.pug
+ 	include navbar-atx.pug
+ 	include navbar-msd.pug
+-- 
+2.54.0 (Apple Git-157)
+

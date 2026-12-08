@@ -6,6 +6,8 @@
   sys-apply rollback       the other image boots once at the next start (os-slot try), then restarts
   sys-apply restart        restarts the device
   sys-apply factory-reset  erases the settings and restarts (the reset button's 10 seconds)
+  sys-apply install-update installs /userdata/system/update/image.squashfs (put there by the extras service,
+                           which checked its signature or had the person confirm) in the other slot
   sys-apply logs           a .tar.gz of this boot's journal, the kernel log, the logs saved from earlier
                            boots and the system's state, on stdout
 """
@@ -22,6 +24,7 @@ import time
 OS_DIR = "/userdata/system/os"
 LOGS = "/userdata/system/logs"
 OS_SLOT = "/usr/libexec/rm10/os-slot"
+UPDATE_IMAGE = "/userdata/system/update/image.squashfs"
 REBOOT = "/usr/libexec/rm10/reboot-self"
 RESET = "/usr/libexec/rm10/factory-reset"
 LOG_MAX = 8 * 1024 * 1024  # Per saved log file
@@ -157,10 +160,19 @@ def main() -> None:
             os.execv(REBOOT, [REBOOT])
         elif args == ["factory-reset"]:
             os.execv(RESET, [RESET])
+        elif args == ["install-update"]:
+            if not os.path.isfile(UPDATE_IMAGE) or os.path.islink(UPDATE_IMAGE):
+                raise Refused("There is no image ready to install")
+            # The service wrote it; from here on it is root's, out of the service's reach.
+            os.chown(UPDATE_IMAGE, 0, 0)
+            os.chmod(UPDATE_IMAGE, 0o644)
+            proc = subprocess.run([OS_SLOT, "install", UPDATE_IMAGE], capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise Refused(proc.stderr.strip() or "Could not install the image")
         elif args == ["logs"]:
             sys.stdout.buffer.write(logs())
         else:
-            raise Refused("usage: sys-apply firmware|rollback|restart|factory-reset|logs")
+            raise Refused("usage: sys-apply firmware|rollback|restart|factory-reset|install-update|logs")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

@@ -4,6 +4,8 @@ config BR2_PACKAGE_RM10_EXTRAS
 	select BR2_PACKAGE_PYTHON_AIOHTTP
 	select BR2_PACKAGE_WPA_SUPPLICANT
 	select BR2_PACKAGE_IPROUTE2
+	select BR2_PACKAGE_CA_CERTIFICATES # Updates: HTTPS to GitHub
+	select BR2_PACKAGE_LIBOPENSSL_BIN # Updates: the release signature
 	help
 	  Pages the PiKVM web does not have, for the RM10 (src/rm10-extras
-	  in this repository): network, privacy and ports.
+	  in this repository): network, privacy and ports, system and updates.

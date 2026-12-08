@@ -15,7 +15,7 @@ import socket
 
 from aiohttp import web
 
-from . import network, phone, ports, setup, system
+from . import network, notices, phone, ports, setup, system, update
 from .errors import BadRequest, HelperError
 from .wpa import WpaError
 
@@ -28,7 +28,9 @@ async def guard(request: web.Request, handler):  # type: ignore[no-untyped-def]
     # nginx has already checked the login. A change must also come from this site's own pages: a JSON
     # body (a form on another site cannot send one) and, when the browser says, the same origin.
     if request.method not in ("GET", "HEAD"):
-        if request.content_type != "application/json":
+        # The update's image is the one raw body; a form on another site cannot send that type either.
+        raw = request.path == f"{update.BASE}/upload" and request.content_type == "application/octet-stream"
+        if request.content_type != "application/json" and not raw:
             return _error(415, "Expected a JSON body")
         origin = request.headers.get("Origin")
         if origin is not None and origin.split("://", 1)[-1] != request.headers.get("Host"):
@@ -76,6 +78,7 @@ async def _serve() -> None:
     net = network.setup(web_app)
     ports.setup(web_app)
     system.setup(web_app)
+    notices.setup(web_app, update.setup(web_app))
     first = setup.setup_web(web_app, net)
     by_phone = phone.Phone(net)
     phone.setup_web(web_app, by_phone)

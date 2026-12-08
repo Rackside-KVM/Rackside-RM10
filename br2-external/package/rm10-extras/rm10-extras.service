@@ -8,6 +8,8 @@ Sockets=rm10-extras.socket rm10-extras-screen.socket
 User=rm10-extras
 Group=rm10-extras
 Environment=PYTHONPATH=/usr/lib/rm10-extras PYTHONDONTWRITEBYTECODE=1
+# Updates: the check, the downloaded or uploaded image, the token (root runs this line).
+ExecStartPre=+/usr/bin/install -d -m 0700 -o rm10-extras -g rm10-extras /userdata/system/update
 ExecStart=/usr/bin/python3 -m rm10extras
 # Client sockets for wpa_supplicant's replies (the netdev group may talk to it).
 RuntimeDirectory=rm10-extras/wpa
