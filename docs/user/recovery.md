@@ -1,3 +1,8 @@
+---
+title: Recovery
+description: Factory reset, going back to the original firmware, and bringing back a device that does not start.
+---
+
 # Recovery
 
 From the gentlest to the strongest.
@@ -30,5 +35,5 @@ can always be flashed back: [How to unbrick KVM via U-Boot](https://docs.gl-inet
 ## A device that does not start at all
 
 The same recovery mode takes the Rackside OS install file: follow [Install](install.md). It rewrites the
-system and keeps the settings and both copies on the data partition; the installed version becomes the
+system and keeps your Rackside OS settings and both copies on the data partition; the installed version becomes the
 one that starts.

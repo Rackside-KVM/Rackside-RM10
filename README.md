@@ -5,7 +5,7 @@
 <p align="center"><b>Your KVM. Your rack. No cloud.</b><br>
 New software for the GL.iNet Comet Pro (GL-RM10) that keeps it private, simple and yours.</p>
 
-<p align="center"><a href="https://rackside-kvm.github.io/">Website</a> · <a href="https://rackside-kvm.github.io/pt/">Em português</a> · <a href="docs/user/install.md">Install</a> · <a href="docs/user/recovery.md">Help, it does not start</a></p>
+<p align="center"><a href="https://rackside-kvm.github.io/">Website</a> · <a href="https://rackside-kvm.github.io/pt/">Em português</a> · <a href="https://rackside-kvm.github.io/docs/">Guides</a> · <a href="docs/user/install.md">Install</a> · <a href="docs/user/recovery.md">Help, it does not start</a></p>
 
 <p align="center"><img src="docs/images/front-screen.png" width="456" height="180" alt="The device's front screen with Rackside OS: the time, Wi-Fi, temperature, the address and the HDMI input"></p>
 

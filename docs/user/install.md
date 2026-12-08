@@ -1,3 +1,8 @@
+---
+title: Install
+description: Put Rackside OS on the device through the vendor's own recovery mode, with a computer, a network cable and the install file.
+---
+
 # Install
 
 Rackside OS installs through the recovery mode built into the device by the vendor. You need a computer

@@ -55,7 +55,7 @@ server block; Linux accepts 10.42.0.1 on eth0 too); the logged-in server does no
 route answers 409 while the own Wi-Fi is off. It closes after 10 minutes, on the screen's X, or 30 s after
 a join from the page succeeds. The on flag is cleared only after `net-apply ap stop` succeeds (a failed stop
 keeps it on and the watcher retries), the service runs the same stop at startup, and `rm10-ap.service` has
-`PartOf=rm10-extras.service` and `RuntimeMaxSec=660`, so the own Wi-Fi never outlives its timer.
+`StopPropagatedFrom=rm10-extras.service` and `RuntimeMaxSec=660`, so the own Wi-Fi never outlives its timer.
 
 ## Front screen PIN
 

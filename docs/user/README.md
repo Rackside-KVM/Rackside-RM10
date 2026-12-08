@@ -1,0 +1,38 @@
+---
+title: Start here
+description: What Rackside OS is, what you need, and which guide to read for each job.
+---
+
+# Start here
+
+Rackside OS is new software for the GL.iNet Comet Pro (GL-RM10) KVM. The KVM plugs into a computer like
+a monitor and a keyboard would, and lets you use that computer from a web browser, even before its
+operating system starts. These guides are for people who use the device; nothing here needs a terminal.
+
+## Get started
+
+- [Install](install.md): put Rackside OS on the device, through its own recovery mode.
+- [First start](first-start.md): put it on your network, open its page and create your password.
+
+## Everyday
+
+- [Using the KVM](using-the-kvm.md): see and control the other computer from your browser.
+- [The front screen](front-screen.md): what the small touch screen shows and what it can do.
+- [Settings](settings.md): the Network, Privacy and ports, Identity and System pages.
+
+## Keep it running
+
+- [Updates](update.md): new versions, from the web page or the front screen.
+- [Something is wrong](troubleshooting.md): no picture, no keyboard, a forgotten password, and more.
+- [Recovery](recovery.md): factory reset, going back to the original firmware, a device that does not start.
+
+## About
+
+- [Privacy and security](privacy.md): who the device talks to, and what protects it.
+
+## What you need
+
+- The Comet Pro, its power supply, and the cables that came with it.
+- A computer, tablet or phone with a web browser on the same network as the device.
+- For the install only: a computer with a network port (or a USB network adapter), a network cable and
+  a pin for the reset hole.

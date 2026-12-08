@@ -1,8 +1,13 @@
-# Update
+---
+title: Updates
+description: How updates work, from the web page, the front screen or a file, with two system copies, a trial start and signatures.
+---
+
+# Updates
 
 The device keeps two copies of the system, A and B. An update always goes to the copy that is not
-running. At the next restart the new version starts once as a trial; it stays only when the KVM, the web
-and the extras service come up. If it does not start (or nothing confirms it within 10 minutes), the
+running. At the next restart the new version starts once as a trial; it stays only when the KVM and the web
+pages come up and keep running for a minute. If it does not start (or nothing confirms it within 10 minutes), the
 device goes back to the version before on its own, and tells you so.
 
 ## From the web

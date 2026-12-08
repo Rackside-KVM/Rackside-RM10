@@ -46,6 +46,20 @@ CI runs the same on every push and pull request. The Buildroot build also runs t
 The front screen has a simulator that renders each screen to a PNG: see `src/rm10-screen/Makefile`
 (`make sim`).
 
+## Guides
+
+The owner guides in `docs/user` are also the website's docs (rackside-kvm.github.io/docs), with a Markdown
+copy of each page and `llms.txt` for AI assistants. The site's `docs.py` renders them; nothing else feeds
+the site's guides.
+
+- Each guide starts with a `title` and a `description` (one sentence: the description is what
+  `llms.txt` shows). The menu is the lists of links in `README.md`, by group.
+- Portuguese lives in `docs/user/pt`, with the same file names. Change both languages in the same commit.
+- Plain words for people who are not technical. Buttons in bold, spelled as the screen or page shows
+  them; on the front screen, the Portuguese label from `src/rm10-screen/src/i18n.c`.
+- Pictures of the front screen come from the simulator (`make sim`), in both languages, in
+  `docs/user/images`.
+
 ## Commits and releases
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/), with the scopes `screen`,
