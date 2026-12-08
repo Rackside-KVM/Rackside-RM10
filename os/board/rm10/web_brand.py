@@ -4,14 +4,34 @@ PiKVM is a trademark of its authors: the pages keep crediting the PiKVM project 
 own products such as PiKVM Switch), but this device is not called PiKVM. Every string below must be found,
 so a kvmd update that changes one stops the build instead of leaving the old name on a page.
 
-Usage: web_brand.py <web folder>   (BRAND_NAME in the environment)
+The start page, the login and the KVM page's top bar show the system's mark (brand-mark.svg, next to
+this file) where PiKVM's logo was; the start page credits PiKVM in its title line and keeps PiKVM's
+copyright line. PiKVM's own About window keeps PiKVM's logo.
+
+Usage: web_brand.py <web folder>   (BRAND_NAME and BRAND_URL in the environment)
 """
 import os
+import shutil
 import sys
 
-# (file, text in kvmd, text here); {b} is the system's name.
+MARK = "share/svg/brand-mark.svg"
+
+# (file, text in kvmd, text here); {b} is the system's name, {u} its address.
 SWAPS = [
     ("index.html", "<title>PiKVM Index</title>", "<title>{b} Index</title>"),
+    ("index.html",
+     '<a href="https://pikvm.org" target="_blank"><img class="svg-gray" src="./share/svg/logo.svg" alt="PiKVM" height="40"></a>',
+     '<a href="{u}" target="_blank"><img src="./' + MARK + '" alt="{b}" height="40"></a>'),
+    ("index.html",
+     '<td class="title" colspan="2">The Open Source KVM over IP</td>',
+     '<td class="title" colspan="2"><b>{b}</b> &middot; based on PiKVM, the Open Source KVM over IP</td>'),
+    ("login/index.html",
+     '<td><img class="svg-gray" id="login-logo" src="../share/svg/logo.svg" alt="&amp;pi;-kvm"></td>\n              <td></td>',
+     '<td colspan="2"><img id="login-logo" src="../' + MARK + '" alt="" style="vertical-align: middle;">'
+     '<b style="vertical-align: middle; margin-left: 10px;">{b}</b></td>'),
+    ("kvm/index.html",
+     '<img class="svg-gray" src="../share/svg/logo.svg" alt="&amp;pi;-kvm" style="height: 25px;">',
+     '<img src="../' + MARK + '" alt="{b}" style="height: 25px;">'),
     ("login/index.html", "<title>PiKVM Login</title>", "<title>{b} Login</title>"),
     ("kvm/index.html", "<title>PiKVM Session</title>", "<title>{b} Session</title>"),
     ("ipmi/index.html", "<title>PiKVM IPMI Info</title>", "<title>{b} IPMI Info</title>"),
@@ -42,6 +62,9 @@ SWAPS = [
 def main() -> None:
     web = sys.argv[1]
     brand = os.environ["BRAND_NAME"]
+    url = os.environ["BRAND_URL"]
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand-mark.svg"),
+                    os.path.join(web, MARK))
     missing = []
     for name, old, new in SWAPS:
         path = os.path.join(web, name)
@@ -49,11 +72,11 @@ def main() -> None:
             text = f.read()
         if old not in text:
             # An incremental build keeps the pages of the last one: already renamed is fine.
-            if new.format(b=brand) not in text:
+            if new.format(b=brand, u=url) not in text:
                 missing.append(f"{name}: {old}")
             continue
         with open(path, "w", encoding="utf-8") as f:
-            f.write(text.replace(old, new.format(b=brand)))
+            f.write(text.replace(old, new.format(b=brand, u=url)))
     if missing:
         sys.exit("web_brand: not found (kvmd changed?):\n  " + "\n  ".join(missing))
 

@@ -58,5 +58,5 @@ BRAND_NAME="$BRAND_NAME" BRAND_URL="$BRAND_URL" OWN_LICENSE="$REPO/LICENSES/Poly
 rm -f "$info"
 
 # PiKVM's pages name the device after the system, not after PiKVM (a trademark of its authors).
-BRAND_NAME="$BRAND_NAME" "$HOST_DIR/bin/python3" "$BR2_EXTERNAL_RM10_PATH/board/rm10/web_brand.py" \
+BRAND_NAME="$BRAND_NAME" BRAND_URL="$BRAND_URL" "$HOST_DIR/bin/python3" "$BR2_EXTERNAL_RM10_PATH/board/rm10/web_brand.py" \
 	"$TARGET/usr/share/kvmd/web"
