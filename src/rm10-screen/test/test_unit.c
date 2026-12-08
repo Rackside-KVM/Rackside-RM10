@@ -2,7 +2,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <stdlib.h>
+#include <unistd.h>
+
+#include "i18n.h"
 #include "logic.h"
+#include "settings.h"
 
 static int failures;
 
@@ -47,35 +52,91 @@ static void test_formats(void)
 	struct state st = { .hdmi_signal = true, .hdmi_width = 3840, .hdmi_height = 2160 };
 	char buf[64];
 
-	format_date(buf, sizeof(buf), &tm);
-	CHECK_STR(buf, "MON 07 DEC 2026");
+	format_date(buf, sizeof(buf), &tm, LANG_EN);
+	CHECK_STR(buf, "MON 07 DEC");
+	format_date(buf, sizeof(buf), &tm, LANG_PT);
+	CHECK_STR(buf, "SEG 07 DEZ");
 	format_time(buf, sizeof(buf), &tm);
 	CHECK_STR(buf, "07:05");
-	format_uptime(buf, sizeof(buf), 3 * 86400 + 4 * 3600 + 59);
+	format_uptime(buf, sizeof(buf), 3 * 86400 + 4 * 3600 + 59, LANG_EN);
 	CHECK_STR(buf, "3 days 4 h");
-	format_uptime(buf, sizeof(buf), 86400);
+	format_uptime(buf, sizeof(buf), 3 * 86400 + 4 * 3600 + 59, LANG_PT);
+	CHECK_STR(buf, "3 dias 4 h");
+	format_uptime(buf, sizeof(buf), 86400, LANG_EN);
 	CHECK_STR(buf, "1 day 0 h");
-	format_uptime(buf, sizeof(buf), 5 * 3600 + 12 * 60);
+	format_uptime(buf, sizeof(buf), 5 * 3600 + 12 * 60, LANG_EN);
 	CHECK_STR(buf, "5 h 12 min");
-	format_uptime(buf, sizeof(buf), 59);
+	format_uptime(buf, sizeof(buf), 59, LANG_EN);
 	CHECK_STR(buf, "0 min");
-	format_hdmi(buf, sizeof(buf), &st);
+	format_uptime_short(buf, sizeof(buf), 3 * 86400 + 4 * 3600 + 59);
+	CHECK_STR(buf, "3 d 4 h");
+	format_uptime_short(buf, sizeof(buf), 5 * 3600 + 12 * 60);
+	CHECK_STR(buf, "5 h 12 min");
+	format_hdmi(buf, sizeof(buf), &st, LANG_PT);
 	CHECK_STR(buf, "HDMI 3840×2160");
 	st.hdmi_signal = false;
-	format_hdmi(buf, sizeof(buf), &st);
+	format_hdmi(buf, sizeof(buf), &st, LANG_EN);
 	CHECK_STR(buf, "NO SIGNAL");
-	format_watching(buf, sizeof(buf), 2);
-	CHECK_STR(buf, "2 WATCHING");
-	format_watching(buf, sizeof(buf), -1);
+	format_hdmi(buf, sizeof(buf), &st, LANG_PT);
+	CHECK_STR(buf, "SEM SINAL");
+	format_link(buf, sizeof(buf), 1000);
+	CHECK_STR(buf, "1 Gb/s");
+	format_link(buf, sizeof(buf), 100);
+	CHECK_STR(buf, "100 Mb/s");
+	format_link(buf, sizeof(buf), 2500);
+	CHECK_STR(buf, "2.5 Gb/s");
+	format_link(buf, sizeof(buf), -1);
 	CHECK_STR(buf, "");
+	CHECK(signal_bars(-27) == 4 && signal_bars(-60) == 3 && signal_bars(-70) == 2 && signal_bars(-90) == 1);
+	CHECK(signal_bars(0) == 0);
+	{
+		enum lang lang = LANG_EN;
+
+		CHECK(lang_parse("pt", &lang) && lang == LANG_PT);
+		CHECK(!lang_parse("xx", &lang) && lang == LANG_PT);
+		CHECK_STR(lang_code(LANG_EN), "en");
+	}
 	upper_copy(buf, 5, "example");
 	CHECK_STR(buf, "EXAM");
 	CHECK(!clock_is_set(0));
 	CHECK(clock_is_set(1796688000));
 }
 
+/* Every text has both languages. */
+static void test_texts(void)
+{
+	int id, lang;
+
+	for (lang = 0; lang < LANG_COUNT; lang++) {
+		i18n_set((enum lang)lang);
+		for (id = 0; id < T_COUNT; id++)
+			CHECK(tx((enum text)id) && tx((enum text)id)[0]);
+	}
+	i18n_set(LANG_EN);
+}
+
+static void test_settings(void)
+{
+	char path[] = "/tmp/rm10-screen-test-XXXXXX";
+	struct settings s = { .lang = LANG_PT };
+	int fd = mkstemp(path);
+
+	CHECK(fd >= 0);
+	close(fd);
+	CHECK(settings_save(path, &s));
+	s.lang = LANG_EN;
+	settings_load(path, &s);
+	CHECK(s.lang == LANG_PT);
+	unlink(path);
+	/* A missing file gives the defaults. */
+	settings_load(path, &s);
+	CHECK(s.lang == LANG_EN);
+}
+
 int main(void)
 {
+	test_texts();
+	test_settings();
 	test_touch();
 	test_fb();
 	test_formats();

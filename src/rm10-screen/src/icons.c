@@ -47,11 +47,22 @@ static const struct part lock[] = {
 	{ RECT, 4, 11, 16, 10, 2 }, { LINE, 8, 11, 8, 7 }, { ARC, 12, 7, 4, 180, 360 }, { LINE, 16, 7, 16, 11 },
 	{ END }
 };
+/* M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z: two arcs through both corners, and the pupil */
+static const struct part eye[] = {
+	{ ARC, 12, 15.64f, 10.64f, 200, 340 }, { ARC, 12, 8.36f, 10.64f, 20, 160 }, { CIRCLE, 12, 12, 3 }, { END }
+};
+/* M4 6h16v10h-4v3H8v-3H4z, and four contacts */
+static const struct part cable[] = {
+	{ LINE, 4, 6, 20, 6 }, { LINE, 20, 6, 20, 16 }, { LINE, 20, 16, 16, 16 }, { LINE, 16, 16, 16, 19 },
+	{ LINE, 16, 19, 8, 19 }, { LINE, 8, 19, 8, 16 }, { LINE, 8, 16, 4, 16 }, { LINE, 4, 16, 4, 6 },
+	{ LINE, 8, 10, 8, 12 }, { LINE, 11, 10, 11, 12 }, { LINE, 14, 10, 14, 12 }, { LINE, 17, 10, 17, 12 },
+	{ END }
+};
 
 static const struct part *const icons[ICON_COUNT] = {
 	[ICON_BACK] = back, [ICON_CLOCK] = clock, [ICON_NETWORK] = network, [ICON_WIFI] = wifi,
 	[ICON_HDMI] = hdmi, [ICON_SERIAL] = serial, [ICON_DISPLAY] = display, [ICON_DEVICE] = device,
-	[ICON_LOCK] = lock,
+	[ICON_LOCK] = lock, [ICON_EYE] = eye, [ICON_CABLE] = cable,
 };
 
 struct icon_data {

@@ -5,81 +5,222 @@
 #include "icons.h"
 #include "ui.h"
 
-/* ---- Main: clock, host, network, video ---- */
+/* ---- Main: a rack unit with the clock, the network, the processor and the video ---- */
 
 static struct {
-	lv_obj_t *host, *date, *time, *ip_led, *ip, *hdmi_led, *hdmi, *watch_item, *watching;
+	lv_obj_t *brand, *date, *time;
+	lv_obj_t *net_key, *net_value, *bars, *bar[4], *cable, *net_led, *temp, *up;
+	lv_obj_t *strip_on, *ip, *hdmi_led, *hdmi, *watch, *watching;
+	lv_obj_t *strip_off, *hdmi_led_off, *hdmi_off;
 } m;
 
-static lv_obj_t *led_item(lv_obj_t *parent, lv_obj_t **led, lv_obj_t **label, enum led state)
+static lv_obj_t *led_item(lv_obj_t *parent, lv_obj_t **led, lv_obj_t **label, enum led state, const char *text)
 {
-	lv_obj_t *item = ui_box(parent);
+	lv_obj_t *item = ui_box(parent), *l;
 
 	ui_row(item, 7);
-	*led = ui_led(item, state);
-	*label = ui_label(item, fonts.mono14, C_SOFT, 1, "");
+	l = ui_led(item, state);
+	if (led)
+		*led = l;
+	*label = ui_label(item, fonts.mono13, C_SOFT, 0, text);
 	return item;
+}
+
+/* The status strip at the bottom of the unit: 34 px, a line on top. */
+static lv_obj_t *strip(lv_obj_t *parent)
+{
+	lv_obj_t *s = ui_box(parent);
+
+	lv_obj_set_size(s, LV_PCT(100), 34);
+	lv_obj_set_style_bg_color(s, lv_color_hex(C_STRIP), 0);
+	lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_color(s, lv_color_hex(C_LINE), 0);
+	lv_obj_set_style_border_width(s, 1, 0);
+	lv_obj_set_style_border_side(s, LV_BORDER_SIDE_TOP, 0);
+	lv_obj_set_style_pad_hor(s, 14, 0);
+	ui_row(s, 14);
+	return s;
+}
+
+static lv_obj_t *key(lv_obj_t *grid, int row, const char *text)
+{
+	lv_obj_t *k = ui_label(grid, fonts.label, C_DIM, 2, text);
+
+	lv_obj_set_grid_cell(k, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_CENTER, row, 1);
+	return k;
+}
+
+static lv_obj_t *value(lv_obj_t *grid, int row, int span)
+{
+	lv_obj_t *v = ui_label(grid, fonts.mono14, C_INK, 0, "");
+
+	lv_obj_set_grid_cell(v, LV_GRID_ALIGN_STRETCH, 1, span, LV_GRID_ALIGN_CENTER, row, 1);
+	lv_label_set_long_mode(v, LV_LABEL_LONG_MODE_DOTS);
+	return v;
 }
 
 static void build_main(void)
 {
-	lv_obj_t *scr = ui_screen(), *row;
-	int32_t tape_h, clock_lh;
+	static int32_t cols[] = { LV_GRID_CONTENT, LV_GRID_FR(1), LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
+	static int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
+	static const int bar_h[4] = { 5, 8, 11, 14 };
+	lv_obj_t *scr = ui_screen(), *unit, *top, *head, *mid, *card, *mark, *s;
+	int i;
 
-	m.host = ui_tape(scr, fonts.label, "");
-	lv_obj_align(m.host, LV_ALIGN_TOP_LEFT, 16, 12);
-	lv_obj_update_layout(m.host);
-	tape_h = lv_font_get_line_height(fonts.label) + 4;
+	ui_row(scr, 0);
+	lv_obj_set_flex_align(scr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	ui_ear(scr, LV_BORDER_SIDE_RIGHT);
+	unit = ui_box(scr);
+	lv_obj_set_height(unit, SCREEN_H);
+	lv_obj_set_flex_grow(unit, 1);
+	ui_column(unit, 0);
+	ui_ear(scr, LV_BORDER_SIDE_LEFT);
 
-	m.date = ui_label(scr, fonts.mono14, C_MUTED, 1, "");
-	lv_obj_align(m.date, LV_ALIGN_TOP_RIGHT, -16, 12 + (tape_h - lv_font_get_line_height(fonts.mono14)) / 2);
+	top = ui_box(unit);
+	lv_obj_set_width(top, LV_PCT(100));
+	lv_obj_set_flex_grow(top, 1);
+	lv_obj_set_style_pad_top(top, 10, 0);
+	lv_obj_set_style_pad_hor(top, 14, 0);
+	ui_column(top, 0);
 
-	/* The design sets the clock in a 96 px line box (line-height 1): centre the font's line in it. */
-	clock_lh = lv_font_get_line_height(fonts.clock);
-	m.time = ui_label(scr, fonts.clock, C_INK, -3, "");
-	lv_obj_align(m.time, LV_ALIGN_TOP_LEFT, 16, 12 + tape_h + 4 + (96 - clock_lh) / 2);
+	head = ui_box(top);
+	lv_obj_set_width(head, LV_PCT(100));
+	ui_row(head, 8);
+	m.brand = ui_tape(head, fonts.label, "");
+	lv_obj_set_style_bg_color(m.brand, lv_color_hex(C_AMBER), 0);
+	lv_obj_set_style_text_color(m.brand, lv_color_hex(C_ON_AMBER), 0);
+	lv_obj_set_flex_grow(ui_box(head), 1);
+	m.date = ui_label(head, fonts.mono13, C_MUTED, 1, "");
 
-	row = ui_box(scr);
-	ui_row(row, 16);
-	lv_obj_align(row, LV_ALIGN_BOTTOM_LEFT, 16, -12);
-	led_item(row, &m.ip_led, &m.ip, LED_GREEN);
-	led_item(row, &m.hdmi_led, &m.hdmi, LED_GREEN);
-	m.watch_item = led_item(row, &(lv_obj_t *){ NULL }, &m.watching, LED_AMBER);
+	mid = ui_box(top);
+	lv_obj_set_width(mid, LV_PCT(100));
+	lv_obj_set_flex_grow(mid, 1);
+	ui_row(mid, 14);
+	m.time = ui_label(mid, fonts.clock, C_INK, -2, "");
+
+	card = ui_box(mid);
+	lv_obj_set_height(card, LV_SIZE_CONTENT);
+	lv_obj_set_flex_grow(card, 1);
+	lv_obj_set_style_bg_color(card, lv_color_hex(C_CARD), 0);
+	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_color(card, lv_color_hex(C_LINE), 0);
+	lv_obj_set_style_border_width(card, 1, 0);
+	lv_obj_set_style_radius(card, 6, 0);
+	lv_obj_set_style_pad_ver(card, 8, 0);
+	lv_obj_set_style_pad_hor(card, 10, 0);
+	lv_obj_set_style_pad_row(card, 5, 0);
+	lv_obj_set_style_pad_column(card, 10, 0);
+	lv_obj_set_grid_dsc_array(card, cols, rows);
+	lv_obj_set_layout(card, LV_LAYOUT_GRID);
+
+	m.net_key = key(card, 0, "");
+	m.net_value = value(card, 0, 1);
+	mark = ui_box(card);
+	lv_obj_set_grid_cell(mark, LV_GRID_ALIGN_END, 2, 1, LV_GRID_ALIGN_CENTER, 0, 1);
+	m.bars = ui_box(mark);
+	lv_obj_set_height(m.bars, 14);
+	ui_row(m.bars, 2);
+	lv_obj_set_flex_align(m.bars, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+	for (i = 0; i < 4; i++) {
+		m.bar[i] = ui_box(m.bars);
+		lv_obj_set_size(m.bar[i], 4, bar_h[i]);
+		lv_obj_set_style_radius(m.bar[i], 1, 0);
+		lv_obj_set_style_bg_opa(m.bar[i], LV_OPA_COVER, 0);
+	}
+	m.cable = icon_create(mark, ICON_CABLE, 16, C_AMBER, 2);
+	m.net_led = ui_led(mark, LED_RED);
+
+	key(card, 1, tx(T_TEMP));
+	m.temp = value(card, 1, 2);
+	key(card, 2, tx(T_UP));
+	m.up = value(card, 2, 2);
+
+	/* Online strip: address, HDMI, viewers. */
+	m.strip_on = s = strip(unit);
+	led_item(s, NULL, &m.ip, LED_GREEN, "");
+	led_item(s, &m.hdmi_led, &m.hdmi, LED_GREEN, "");
+	lv_obj_set_flex_grow(ui_box(s), 1);
+	m.watch = ui_box(s);
+	ui_row(m.watch, 7);
+	icon_create(m.watch, ICON_EYE, 18, C_AMBER, 2.2f);
+	m.watching = ui_label(m.watch, fonts.mono13, C_SOFT, 0, "");
+
+	/* Offline strip: no address, HDMI, the way to set up the network. */
+	m.strip_off = s = strip(unit);
+	led_item(s, NULL, &(lv_obj_t *){ NULL }, LED_RED, tx(T_NO_ADDRESS));
+	led_item(s, &m.hdmi_led_off, &m.hdmi_off, LED_GREEN, "");
+	lv_obj_set_flex_grow(ui_box(s), 1);
+	ui_label(s, fonts.label, C_AMBER, 0, tx(T_TAP_SETUP));
 
 	ui_go_on_click(scr, SCR_PANEL);
 	ui_register(SCR_MAIN, scr);
+}
+
+/* First word of the system's name, in capitals: the brand on the amber tape. */
+static void brand_of(char *buf, size_t len, const char *os_name)
+{
+	upper_copy(buf, len, os_name);
+	buf[strcspn(buf, " ")] = '\0';
 }
 
 static void update_main(const struct state *st)
 {
 	char buf[64];
 	struct tm tm;
+	int bars = signal_bars(st->signal_dbm), i;
+	bool online = st->net != NET_NONE && st->address[0];
 
-	upper_copy(buf, sizeof(buf), st->host);
-	lv_label_set_text(m.host, buf);
+	brand_of(buf, sizeof(buf), st->os_name);
+	lv_label_set_text(m.brand, buf);
 	if (clock_is_set(st->now)) {
 		localtime_r(&st->now, &tm);
-		format_date(buf, sizeof(buf), &tm);
+		format_date(buf, sizeof(buf), &tm, i18n_get());
 		lv_label_set_text(m.date, buf);
 		format_time(buf, sizeof(buf), &tm);
 		lv_label_set_text(m.time, buf);
 	} else {
-		lv_label_set_text(m.date, "CLOCK NOT SET");
+		lv_label_set_text(m.date, tx(T_CLOCK_NOT_SET));
 		lv_label_set_text(m.time, "--:--");
 	}
 
-	ui_led_set(m.ip_led, st->address[0] ? LED_GREEN : LED_OFF);
-	lv_label_set_text(m.ip, st->address[0] ? st->address : "NO NETWORK");
-	ui_led_set(m.hdmi_led, st->hdmi_signal ? LED_GREEN : LED_OFF);
-	format_hdmi(buf, sizeof(buf), st);
-	lv_label_set_text(m.hdmi, buf);
-	if (st->watching > 0) {
-		format_watching(buf, sizeof(buf), st->watching);
-		lv_label_set_text(m.watching, buf);
-		lv_obj_set_hidden(m.watch_item, false);
+	lv_obj_set_hidden(m.bars, !online || st->net != NET_WIFI);
+	lv_obj_set_hidden(m.cable, !online || st->net != NET_CABLE);
+	lv_obj_set_hidden(m.net_led, online);
+	lv_obj_set_style_text_color(m.net_value, lv_color_hex(online ? C_INK : C_RED), 0);
+	if (!online) {
+		lv_label_set_text(m.net_key, tx(T_NET));
+		lv_label_set_text(m.net_value, tx(T_NONE));
+	} else if (st->net == NET_WIFI) {
+		lv_label_set_text(m.net_key, "WI-FI");
+		lv_label_set_text(m.net_value, st->ssid);
+		for (i = 0; i < 4; i++)
+			lv_obj_set_style_bg_color(m.bar[i], lv_color_hex(i < bars ? C_AMBER : C_OFF), 0);
 	} else {
-		lv_obj_set_hidden(m.watch_item, true);
+		lv_label_set_text(m.net_key, tx(T_LAN));
+		format_link(buf, sizeof(buf), st->link_mbps);
+		lv_label_set_text(m.net_value, buf);
 	}
+	if (st->temp_known)
+		snprintf(buf, sizeof(buf), "%d °C", st->temp_c);
+	else
+		snprintf(buf, sizeof(buf), "–");
+	lv_label_set_text(m.temp, buf);
+	format_uptime_short(buf, sizeof(buf), st->uptime_s);
+	lv_label_set_text(m.up, buf);
+
+	lv_obj_set_hidden(m.strip_on, !online);
+	lv_obj_set_hidden(m.strip_off, online);
+	format_hdmi(buf, sizeof(buf), st, i18n_get());
+	lv_label_set_text(m.hdmi, buf);
+	lv_label_set_text(m.hdmi_off, buf);
+	ui_led_set(m.hdmi_led, st->hdmi_signal ? LED_GREEN : LED_OFF);
+	ui_led_set(m.hdmi_led_off, st->hdmi_signal ? LED_GREEN : LED_OFF);
+	lv_label_set_text(m.ip, st->address);
+	if (st->watching > 0) {
+		snprintf(buf, sizeof(buf), "%d", st->watching);
+		lv_label_set_text(m.watching, buf);
+	}
+	lv_obj_set_hidden(m.watch, st->watching <= 0);
 }
 
 /* ---- Panel: the menu ---- */
@@ -125,21 +266,21 @@ static void build_panel(void)
 	lv_obj_set_layout(scr, LV_LAYOUT_GRID);
 
 	/* Screens still to come (rastreio #26) open nothing yet. */
-	tile(scr, 0, 0, ICON_CLOCK, "Clock", SCR_MAIN, false);
-	pn.network = tile(scr, 1, 0, ICON_NETWORK, "Network", SCR_COUNT, true);
-	pn.wifi = tile(scr, 2, 0, ICON_WIFI, "Wi-Fi", SCR_COUNT, true);
-	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, "HDMI input", SCR_COUNT, true);
-	pn.serial = tile(scr, 0, 1, ICON_SERIAL, "Serial", SCR_COUNT, true);
-	tile(scr, 1, 1, ICON_DISPLAY, "Display", SCR_COUNT, false);
-	tile(scr, 2, 1, ICON_DEVICE, "Device", SCR_DEVICE, false);
-	tile(scr, 3, 1, ICON_LOCK, "Lock", SCR_COUNT, false);
+	tile(scr, 0, 0, ICON_CLOCK, tx(T_CLOCK), SCR_MAIN, false);
+	pn.network = tile(scr, 1, 0, ICON_NETWORK, tx(T_NETWORK), SCR_COUNT, true);
+	pn.wifi = tile(scr, 2, 0, ICON_WIFI, tx(T_WIFI), SCR_COUNT, true);
+	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, tx(T_HDMI_INPUT), SCR_COUNT, true);
+	pn.serial = tile(scr, 0, 1, ICON_SERIAL, tx(T_SERIAL), SCR_COUNT, true);
+	tile(scr, 1, 1, ICON_DISPLAY, tx(T_DISPLAY), SCR_COUNT, false);
+	tile(scr, 2, 1, ICON_DEVICE, tx(T_DEVICE), SCR_DEVICE, false);
+	tile(scr, 3, 1, ICON_LOCK, tx(T_LOCK), SCR_COUNT, false);
 	ui_register(SCR_PANEL, scr);
 }
 
 static void update_panel(const struct state *st)
 {
 	ui_led_set(pn.network, st->address[0] ? LED_GREEN : LED_OFF);
-	ui_led_set(pn.wifi, LED_OFF);
+	ui_led_set(pn.wifi, st->net == NET_WIFI && st->address[0] ? LED_GREEN : LED_OFF);
 	ui_led_set(pn.hdmi, st->hdmi_signal ? LED_GREEN : LED_OFF);
 	ui_led_set(pn.serial, LED_OFF);
 }
@@ -175,7 +316,7 @@ static void build_device(void)
 	lv_obj_set_width(head, LV_PCT(100));
 	ui_row(head, 10);
 	lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	ui_label(head, fonts.title, C_INK, 0, "Device");
+	ui_label(head, fonts.title, C_INK, 0, tx(T_DEVICE));
 	dv.model = ui_tape(head, fonts.small, "");
 	lv_obj_set_style_pad_hor(dv.model, 6, 0);
 
@@ -187,16 +328,16 @@ static void build_device(void)
 	lv_obj_set_style_pad_column(dl, 14, 0);
 	lv_obj_set_grid_dsc_array(dl, cols, rows);
 	lv_obj_set_layout(dl, LV_LAYOUT_GRID);
-	dv.system = field(dl, 0, 0, "SYSTEM", fonts.body17);
-	dv.build = field(dl, 1, 0, "BUILD", fonts.mono16);
-	dv.serial = field(dl, 0, 1, "SERIAL", fonts.mono16);
-	dv.uptime = field(dl, 1, 1, "UP FOR", fonts.body17);
+	dv.system = field(dl, 0, 0, tx(T_SYSTEM), fonts.body17);
+	dv.build = field(dl, 1, 0, tx(T_BUILD), fonts.mono16);
+	dv.serial = field(dl, 0, 1, tx(T_SERIAL_NUMBER), fonts.mono16);
+	dv.uptime = field(dl, 1, 1, tx(T_UP_FOR), fonts.body17);
 
 	web = ui_box(content);
 	lv_obj_set_width(web, LV_PCT(100));
 	/* "WEB " in the design: the space, one mono character wide. */
 	ui_row(web, 8);
-	ui_label(web, fonts.mono14, C_MUTED, 0, "WEB");
+	ui_label(web, fonts.mono14, C_MUTED, 0, tx(T_WEB));
 	dv.web = ui_label(web, fonts.mono14, C_AMBER, 0, "");
 	lv_obj_set_flex_grow(dv.web, 1);
 	lv_label_set_long_mode(dv.web, LV_LABEL_LONG_MODE_DOTS);
@@ -214,12 +355,12 @@ static void update_device(const struct state *st)
 	lv_label_set_text(dv.system, buf);
 	lv_label_set_text(dv.build, st->build);
 	lv_label_set_text(dv.serial, st->serial);
-	format_uptime(buf, sizeof(buf), st->uptime_s);
+	format_uptime(buf, sizeof(buf), st->uptime_s, i18n_get());
 	lv_label_set_text(dv.uptime, buf);
 	if (st->address[0])
 		snprintf(buf, sizeof(buf), "https://%s", st->address);
 	else
-		snprintf(buf, sizeof(buf), "no network");
+		snprintf(buf, sizeof(buf), "%s", tx(T_NO_NETWORK_LOWER));
 	lv_label_set_text(dv.web, buf);
 }
 
@@ -260,24 +401,8 @@ static void draw_vents(lv_event_t *e)
 	}
 }
 
-static lv_obj_t *screw(lv_obj_t *parent)
-{
-	lv_obj_t *s = ui_box(parent);
-
-	lv_obj_set_size(s, 8, 8);
-	lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(s, lv_color_hex(C_EDGE), 0);
-	lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_color(s, lv_color_hex(C_SCREW), 0);
-	lv_obj_set_style_border_width(s, 1, 0);
-	return s;
-}
-
-static const char *const step_names[STEPS] = { "SYSTEM", "NETWORK", "VIDEO", "WEB" };
-static const char *const step_messages[STEPS] = {
-	"Starting the system…", "Waiting for the network…", "Starting the video capture…",
-	"Starting the web page…"
-};
+static const enum text step_names[STEPS] = { T_STEP_SYSTEM, T_STEP_NETWORK, T_STEP_VIDEO, T_STEP_WEB };
+static const enum text step_messages[STEPS] = { T_MSG_SYSTEM, T_MSG_NETWORK, T_MSG_VIDEO, T_MSG_WEB };
 
 static void build_booting(void)
 {
@@ -299,7 +424,7 @@ static void build_booting(void)
 	lv_obj_set_style_radius(rack, 4, 0);
 	lv_obj_set_style_pad_hor(rack, 12, 0);
 	ui_row(rack, 12);
-	screw(rack);
+	ui_screw(rack, 8);
 	bt.name = ui_tape(rack, fonts.label, "");
 	lv_obj_set_style_pad_hor(bt.name, 8, 0);
 	lv_obj_set_style_pad_ver(bt.name, 3, 0);
@@ -310,7 +435,7 @@ static void build_booting(void)
 	ui_led(rack, LED_GREEN);
 	bt.rack_amber = ui_led(rack, LED_AMBER);
 	blinking[STEPS] = bt.rack_amber;
-	screw(rack);
+	ui_screw(rack, 8);
 
 	steps = ui_box(scr);
 	lv_obj_set_width(steps, LV_PCT(100));
@@ -323,7 +448,7 @@ static void build_booting(void)
 		lv_obj_set_grid_cell(item, LV_GRID_ALIGN_START, i, 1, LV_GRID_ALIGN_CENTER, 0, 1);
 		ui_row(item, 7);
 		bt.leds[i] = ui_led(item, LED_OFF);
-		bt.labels[i] = ui_label(item, fonts.label, C_DIM, 1, step_names[i]);
+		bt.labels[i] = ui_label(item, fonts.label, C_DIM, 1, tx(step_names[i]));
 	}
 
 	foot = ui_box(scr);
@@ -371,7 +496,7 @@ static void update_booting(const struct state *st)
 			lv_obj_set_style_text_color(bt.labels[i], lv_color_hex(C_DIM), 0);
 		}
 	}
-	lv_label_set_text(bt.message, step < STEPS ? step_messages[step] : "Ready");
+	lv_label_set_text(bt.message, tx(step < STEPS ? step_messages[step] : T_READY));
 	if (st->os_version[0])
 		snprintf(buf, sizeof(buf), "%s · %s", st->os_version, st->build);
 	else
@@ -394,7 +519,7 @@ static void fill_width(void *obj, int32_t v)
 static void hold_done(lv_anim_t *a)
 {
 	er.done = true;
-	lv_label_set_text(er.label, "Restarting…");
+	lv_label_set_text(er.label, tx(T_RESTARTING));
 	if (ui_restart_cb)
 		ui_restart_cb();
 }
@@ -459,14 +584,19 @@ static void build_error(void)
 	lv_obj_set_pos(er.fill, -22, 0);
 	lv_obj_set_style_bg_color(er.fill, lv_color_hex(C_ON_AMBER), 0);
 	lv_obj_set_style_bg_opa(er.fill, 56, 0);
-	er.label = ui_label(er.button, fonts.button, C_ON_AMBER, 0, "Hold to restart");
+	er.label = ui_label(er.button, fonts.button, C_ON_AMBER, 0, tx(T_HOLD_RESTART));
 	lv_obj_add_event_cb(er.button, hold, LV_EVENT_PRESSED, NULL);
 	lv_obj_add_event_cb(er.button, hold, LV_EVENT_RELEASED, NULL);
 	lv_obj_add_event_cb(er.button, hold, LV_EVENT_PRESS_LOST, NULL);
-	ui_label(bottom, fonts.body14, C_MUTED, 0, "Hold 1 s, like the power button");
+	{
+		lv_obj_t *hint = ui_label(bottom, fonts.body14, C_MUTED, 0, tx(T_HOLD_HINT));
 
-	ui_set_error("HARDWARE · LT6911C", "Video capture is not answering",
-		     "The capture chip did not respond after 3 tries. The web page still works, without video.");
+		/* Portuguese runs longer: the hint wraps beside the button. */
+		lv_obj_set_flex_grow(hint, 1);
+		lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
+	}
+
+	ui_set_error("HARDWARE · LT6911C", tx(T_ERR_CAPTURE_TITLE), tx(T_ERR_CAPTURE_TEXT));
 	ui_register(SCR_ERROR, scr);
 }
 
@@ -487,6 +617,16 @@ void ui_init(enum screen_id first)
 	build_device();
 	build_error();
 	ui_show(first);
+}
+
+void ui_rebuild(void)
+{
+	enum screen_id shown = ui_current();
+
+	ui_forget_screens();
+	memset(blinking, 0, sizeof(blinking));
+	er.done = false;
+	ui_init(shown == SCR_COUNT ? SCR_MAIN : shown);
 }
 
 void ui_update(const struct state *st)

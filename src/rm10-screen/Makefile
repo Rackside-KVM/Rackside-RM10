@@ -11,8 +11,8 @@ LVGL_CFLAGS = $(CFLAGS) $(COMMON_CFLAGS) -w
 
 LVGL_SRCS = $(shell find $(LVGL_DIR)/src -name '*.c')
 LVGL_OBJS = $(patsubst $(LVGL_DIR)/%.c,$(BUILD)/lvgl/%.o,$(LVGL_SRCS))
-UI_OBJS := $(addprefix $(BUILD)/app/,ui.o screens.o icons.o logic.o)
-DEVICE_OBJS := $(addprefix $(BUILD)/app/,main.o panel.o sources.o http.o)
+UI_OBJS := $(addprefix $(BUILD)/app/,ui.o screens.o icons.o logic.o i18n.o)
+DEVICE_OBJS := $(addprefix $(BUILD)/app/,main.o panel.o sources.o http.o settings.o)
 
 .PHONY: all sim test clean
 all: $(BUILD)/rm10-screen
@@ -36,9 +36,9 @@ $(BUILD)/lvgl/%.o: $(LVGL_DIR)/%.c lv_conf.h
 test: $(BUILD)/test-unit
 	$(BUILD)/test-unit
 
-$(BUILD)/test-unit: test/test_unit.c src/logic.c src/logic.h
+$(BUILD)/test-unit: test/test_unit.c src/logic.c src/logic.h src/i18n.c src/i18n.h src/settings.c src/settings.h
 	@mkdir -p $(dir $@)
-	$(CC) $(APP_CFLAGS) -o $@ test/test_unit.c src/logic.c
+	$(CC) $(APP_CFLAGS) -o $@ test/test_unit.c src/logic.c src/i18n.c src/settings.c
 
 clean:
 	rm -rf $(BUILD)

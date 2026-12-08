@@ -27,14 +27,18 @@ size_t screen_to_fb(int x, int y, size_t stride)
 	return (size_t)fy * stride + (size_t)fx * 4;
 }
 
-static const char *const days[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
-static const char *const months[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-				       "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
+static const char *const days[LANG_COUNT][7] = {
+	{ "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" },
+	{ "DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB" },
+};
+static const char *const months[LANG_COUNT][12] = {
+	{ "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" },
+	{ "JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ" },
+};
 
-void format_date(char *buf, size_t len, const struct tm *tm)
+void format_date(char *buf, size_t len, const struct tm *tm, enum lang lang)
 {
-	snprintf(buf, len, "%s %02d %s %04d", days[tm->tm_wday % 7], tm->tm_mday,
-		 months[tm->tm_mon % 12], tm->tm_year + 1900);
+	snprintf(buf, len, "%s %02d %s", days[lang][tm->tm_wday % 7], tm->tm_mday, months[lang][tm->tm_mon % 12]);
 }
 
 void format_time(char *buf, size_t len, const struct tm *tm)
@@ -42,12 +46,25 @@ void format_time(char *buf, size_t len, const struct tm *tm)
 	snprintf(buf, len, "%02d:%02d", tm->tm_hour, tm->tm_min);
 }
 
-void format_uptime(char *buf, size_t len, long seconds)
+void format_uptime(char *buf, size_t len, long seconds, enum lang lang)
+{
+	long days_up = seconds / 86400, hours = seconds % 86400 / 3600, minutes = seconds % 3600 / 60;
+	static const char *const day[LANG_COUNT][2] = { { "day", "days" }, { "dia", "dias" } };
+
+	if (days_up > 0)
+		snprintf(buf, len, "%ld %s %ld h", days_up, day[lang][days_up != 1], hours);
+	else if (hours > 0)
+		snprintf(buf, len, "%ld h %ld min", hours, minutes);
+	else
+		snprintf(buf, len, "%ld min", minutes);
+}
+
+void format_uptime_short(char *buf, size_t len, long seconds)
 {
 	long days_up = seconds / 86400, hours = seconds % 86400 / 3600, minutes = seconds % 3600 / 60;
 
 	if (days_up > 0)
-		snprintf(buf, len, "%ld %s %ld h", days_up, days_up == 1 ? "day" : "days", hours);
+		snprintf(buf, len, "%ld d %ld h", days_up, hours);
 	else if (hours > 0)
 		snprintf(buf, len, "%ld h %ld min", hours, minutes);
 	else
@@ -65,20 +82,56 @@ void upper_copy(char *dst, size_t len, const char *src)
 	dst[i] = '\0';
 }
 
-void format_hdmi(char *buf, size_t len, const struct state *st)
+void format_hdmi(char *buf, size_t len, const struct state *st, enum lang lang)
 {
 	if (st->hdmi_signal && st->hdmi_width > 0 && st->hdmi_height > 0)
 		snprintf(buf, len, "HDMI %d×%d", st->hdmi_width, st->hdmi_height);
 	else
-		snprintf(buf, len, "NO SIGNAL");
+		snprintf(buf, len, "%s", lang == LANG_PT ? "SEM SINAL" : "NO SIGNAL");
 }
 
-void format_watching(char *buf, size_t len, int watching)
+void format_link(char *buf, size_t len, int mbps)
 {
-	if (watching < 0)
+	if (mbps <= 0)
 		snprintf(buf, len, "%s", "");
+	else if (mbps < 1000)
+		snprintf(buf, len, "%d Mb/s", mbps);
+	else if (mbps % 1000)
+		snprintf(buf, len, "%d.%d Gb/s", mbps / 1000, mbps % 1000 / 100);
 	else
-		snprintf(buf, len, "%d WATCHING", watching);
+		snprintf(buf, len, "%d Gb/s", mbps / 1000);
+}
+
+int signal_bars(int dbm)
+{
+	if (dbm >= 0)
+		return 0;
+	if (dbm >= -55)
+		return 4;
+	if (dbm >= -65)
+		return 3;
+	if (dbm >= -75)
+		return 2;
+	return 1;
+}
+
+static const char *const lang_codes[LANG_COUNT] = { "en", "pt" };
+
+const char *lang_code(enum lang lang)
+{
+	return lang_codes[lang];
+}
+
+bool lang_parse(const char *code, enum lang *lang)
+{
+	int i;
+
+	for (i = 0; i < LANG_COUNT; i++)
+		if (!strcmp(code, lang_codes[i])) {
+			*lang = (enum lang)i;
+			return true;
+		}
+	return false;
 }
 
 bool clock_is_set(time_t now)

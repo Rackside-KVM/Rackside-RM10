@@ -67,7 +67,7 @@ static const char INTER_BOLD[] = "inter/Inter-SemiBold.ttf";
 
 bool ui_load_fonts(const char *dir)
 {
-	fonts.clock = font(dir, GROTESK, 96);
+	fonts.clock = font(dir, GROTESK, 80);
 	fonts.title = font(dir, GROTESK, 22);
 	fonts.label = font(dir, MONO_BOLD, 13);
 	fonts.small = font(dir, MONO_BOLD, 12);
@@ -165,6 +165,37 @@ lv_obj_t *ui_card(lv_obj_t *parent)
 	return card;
 }
 
+lv_obj_t *ui_screw(lv_obj_t *parent, int size)
+{
+	lv_obj_t *s = ui_box(parent);
+
+	lv_obj_set_size(s, size, size);
+	lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(s, lv_color_hex(C_EDGE), 0);
+	lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_color(s, lv_color_hex(C_SCREW), 0);
+	lv_obj_set_style_border_width(s, 1, 0);
+	return s;
+}
+
+lv_obj_t *ui_ear(lv_obj_t *parent, lv_border_side_t edge)
+{
+	lv_obj_t *ear = ui_box(parent);
+
+	lv_obj_set_size(ear, 14, SCREEN_H);
+	lv_obj_set_style_bg_color(ear, lv_color_hex(C_RACK), 0);
+	lv_obj_set_style_bg_opa(ear, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_color(ear, lv_color_hex(C_LINE), 0);
+	lv_obj_set_style_border_width(ear, 1, 0);
+	lv_obj_set_style_border_side(ear, edge, 0);
+	lv_obj_set_style_pad_ver(ear, 10, 0);
+	ui_column(ear, 0);
+	lv_obj_set_flex_align(ear, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	ui_screw(ear, 7);
+	ui_screw(ear, 7);
+	return ear;
+}
+
 void ui_row(lv_obj_t *obj, int gap)
 {
 	lv_obj_set_flex_flow(obj, LV_FLEX_FLOW_ROW);
@@ -232,6 +263,22 @@ lv_obj_t *ui_back_screen(lv_obj_t **screen, enum screen_id back_to)
 void ui_register(enum screen_id id, lv_obj_t *scr)
 {
 	screens[id] = scr;
+}
+
+void ui_forget_screens(void)
+{
+	lv_obj_t *blank = ui_screen();
+	int i;
+
+	/* LVGL will not delete the screen on display: show a blank one meanwhile. */
+	lv_screen_load(blank);
+	for (i = 0; i < SCR_COUNT; i++) {
+		if (screens[i])
+			lv_obj_delete(screens[i]);
+		screens[i] = NULL;
+	}
+	current = SCR_COUNT;
+	lv_obj_delete_delayed(blank, 0);
 }
 
 void ui_show(enum screen_id id)

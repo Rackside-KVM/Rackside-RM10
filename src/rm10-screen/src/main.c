@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include "panel.h"
+#include "settings.h"
 #include "sources.h"
 #include "ui.h"
 
@@ -12,6 +13,7 @@
 #define FONT_DIR "/usr/share/fonts"
 #endif
 
+#define SETTINGS "/userdata/system/screen/settings"
 #define BRIGHTNESS 80          /* percent */
 #define SLEEP_AFTER_MS 60000   /* backlight off after a minute without touches */
 #define HOME_AFTER_MS 30000    /* back to the clock after half a minute */
@@ -40,8 +42,24 @@ static void fast(lv_timer_t *timer)
 	ui_update(&st);
 }
 
+/* The settings file may change from outside (the web page, a shell): follow it. */
+static void apply_settings(void)
+{
+	struct settings set;
+
+	if (!settings_changed(SETTINGS))
+		return;
+	settings_load(SETTINGS, &set);
+	if (set.lang != i18n_get()) {
+		i18n_set(set.lang);
+		if (ui_current() != SCR_COUNT)
+			ui_rebuild();
+	}
+}
+
 static void slow(lv_timer_t *timer)
 {
+	apply_settings();
 	sources_poll_slow(&st);
 	ui_update(&st);
 	if (!booted && st.address[0] && st.video_ready && st.web_ready) {
@@ -81,6 +99,7 @@ int main(void)
 		return 1;
 	ui_restart_cb = restart;
 
+	apply_settings();
 	sources_init(&st);
 	sources_poll_fast(&st);
 	ui_init(SCR_BOOTING);

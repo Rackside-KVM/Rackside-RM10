@@ -74,15 +74,20 @@ int main(int argc, char **argv)
 		[SCR_DEVICE] = "Device", [SCR_ERROR] = "Error",
 	};
 	struct state st = {
-		.address = "192.168.1.187", .hdmi_signal = true,
-		.hdmi_width = 1920, .hdmi_height = 1080, .watching = 1,
+		.address = "192.168.1.187", .net = NET_WIFI, .ssid = "Home 5G", .signal_dbm = -60,
+		.temp_c = 57, .temp_known = true, .hdmi_signal = true,
+		.hdmi_width = 3840, .hdmi_height = 2160, .watching = 1,
 		.os_version = "0.1", .build = "e17328d", .serial = "RM10-0042",
 		.model = "GL-RM10", .video_ready = false, .web_ready = false, .uptime_s = 3 * 86400 + 4 * 3600,
 	};
+	static const struct {
+		const char *name;
+		enum net_kind net;
+	} homes[] = { { "Main", NET_WIFI }, { "MainCable", NET_CABLE }, { "MainOffline", NET_NONE } };
 	struct tm tm = { .tm_year = 126, .tm_mon = 11, .tm_mday = 7, .tm_hour = 17, .tm_min = 39, .tm_isdst = -1 };
 	lv_display_t *disp;
 	char path[512];
-	int i;
+	int i, lang;
 
 	if (argc != 3) {
 		fprintf(stderr, "usage: %s FONT_DIR OUT_DIR\n", argv[0]);
@@ -102,13 +107,30 @@ int main(int argc, char **argv)
 	if (!ui_load_fonts(argv[1]))
 		return 1;
 	ui_init(SCR_MAIN);
-	ui_update(&st);
 
-	for (i = 0; i < SCR_COUNT; i++) {
-		ui_show((enum screen_id)i);
-		settle();
-		snprintf(path, sizeof(path), "%s/%s.bmp", argv[2], names[i]);
-		write_bmp(path);
+	/* Every screen in every language: names end in -en, -pt. */
+	for (lang = 0; lang < LANG_COUNT; lang++) {
+		i18n_set((enum lang)lang);
+		ui_rebuild();
+		for (i = 0; i < SCR_COUNT; i++) {
+			st.net = NET_WIFI;
+			ui_update(&st);
+			ui_show((enum screen_id)i);
+			settle();
+			snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], names[i], lang_code((enum lang)lang));
+			write_bmp(path);
+		}
+		ui_show(SCR_MAIN);
+		for (i = 1; i < (int)(sizeof(homes) / sizeof(homes[0])); i++) {
+			st.net = homes[i].net;
+			st.link_mbps = 1000;
+			snprintf(st.address, sizeof(st.address), "%s", st.net == NET_NONE ? "" : "192.168.1.187");
+			ui_update(&st);
+			settle();
+			snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], homes[i].name, lang_code((enum lang)lang));
+			write_bmp(path);
+		}
+		snprintf(st.address, sizeof(st.address), "192.168.1.187");
 	}
 	return 0;
 }

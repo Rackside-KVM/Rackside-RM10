@@ -10,7 +10,7 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | Tela | Mostra | De onde vem |
 | :--- | :--- | :--- |
 | Booting | etapas do boot: sistema, rede, vídeo, web | rota padrão com endereço, kvmd respondendo, porta 443 aberta |
-| Main | host, data, hora, endereço, entrada HDMI, quem assiste | `gethostname`, relógio, `/proc/net/route`, chip HDMI, kvmd |
+| Main | marca, data, hora; rede (Wi-Fi com nome e sinal, cabo com velocidade, ou nenhuma), temperatura, tempo ativo; endereço, entrada HDMI, quem assiste | `os-release`, relógio, `/proc/net/route`, extensões sem fio, `/proc/net/wireless`, `/sys/class/net`, `/sys/class/thermal`, chip HDMI, kvmd |
 | Panel | menu em 8 blocos, LED de rede e de HDMI | os mesmos dados |
 | Device | sistema e build, número de série, tempo ligado, endereço da web | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | Error | falha de hardware, segurar 1 s para reiniciar | texto pronto; ainda não há quem dispare a tela |
@@ -33,6 +33,26 @@ a tela mostra UTC.
 (com `+` quando havia mudança não commitada). O sistema ainda não tem número de versão
 (`VERSION_ID`); a tela mostra só o build até ele existir.
 
+**Home em três estados.** A interface da rota padrão diz como o aparelho está na rede: com
+`/sys/class/net/<interface>/wireless` é Wi-Fi (nome da rede pelas extensões sem fio, que não pedem
+privilégio, e sinal em dBm de `/proc/net/wireless`, em 1 a 4 barras); sem isso é cabo (velocidade de
+`/sys/class/net/<interface>/speed`). Sem rota ou sem endereço, a home mostra a rede em vermelho e a
+faixa de baixo convida a configurar. A etiqueta âmbar é a primeira palavra do `NAME` do `os-release`,
+que vem do `config/marca.env`.
+
+## Idiomas
+
+Inglês e português do Brasil. Os textos das telas ficam numa tabela só (`src/i18n.c`), uma coluna por
+idioma; um teste confere que nenhum texto falta nas duas. Datas e dias da semana seguem o idioma
+(`SEG 07 DEZ`); números, unidades, nomes de rede e endereços não se traduzem.
+
+O idioma fica em `/userdata/system/screen/settings` (`lang=en` ou `lang=pt`), que sobrevive às
+atualizações. O app relê o arquivo a cada 3 s e, se o idioma mudou, monta as telas de novo na mesma
+tela em que estava. A escolha na própria telinha vem com a tela Display.
+
+O simulador desenha cada tela nos dois idiomas (`Main-en.bmp`, `Main-pt.bmp`, e a home também no cabo
+e sem rede), para conferir que o português cabe.
+
 ## Tela, toque e luz
 
 - O app desenha numa área de 456x180 e gira um quarto para a esquerda ao copiar para o framebuffer
@@ -49,6 +69,11 @@ a tela mostra UTC.
 Usuário próprio, `rm10-screen`, nos grupos `video` (framebuffer e luz de fundo, por uma regra de udev),
 `input` (toque), `kvmd` (chip HDMI) e `kvmd-selfauth` (o kvmd aceita pelo socket unix sem senha os
 membros desse grupo). O `sudo` libera só `systemctl reboot`, para a tela de erro.
+
+Para configurar o Wi-Fi, a telinha fala com o extras por um socket só dela,
+`/run/rm10-extras/screen.sock` (grupo `rm10-screen`), que serve apenas as rotas de rede. O socket da
+web (`extras.sock`, grupo do nginx) continua com a API inteira, atrás do login; a telinha não alcança
+portas, privacidade nem senha de root.
 
 ## Conferir contra o canvas
 

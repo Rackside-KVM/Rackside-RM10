@@ -4,6 +4,8 @@ Description=Front screen app
 [Service]
 User=rm10-screen
 Group=rm10-screen
+# Settings (language) survive updates on the data partition.
+ExecStartPre=+/usr/bin/install -d -o rm10-screen -g rm10-screen -m 0755 /userdata/system/screen
 ExecStart=/usr/bin/rm10-screen
 Restart=always
 RestartSec=2

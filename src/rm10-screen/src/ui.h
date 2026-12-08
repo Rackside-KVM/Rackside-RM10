@@ -2,6 +2,7 @@
 #pragma once
 
 #include "lvgl.h"
+#include "i18n.h"
 #include "logic.h"
 
 /* Design tokens */
@@ -21,6 +22,8 @@
 #define C_GREEN 0x5BD68A
 #define C_RED 0xFF8A7D
 #define C_OFF 0x3A3631
+#define C_LINE 0x2F2C28      /* rack ears and the status strip */
+#define C_STRIP 0x171614
 
 enum screen_id {
 	SCR_BOOTING,
@@ -34,7 +37,7 @@ enum screen_id {
 enum led { LED_OFF, LED_GREEN, LED_AMBER, LED_RED };
 
 struct fonts {
-	lv_font_t *clock;      /* Space Grotesk 96 */
+	lv_font_t *clock;      /* Space Grotesk 80 */
 	lv_font_t *title;      /* Space Grotesk 22 */
 	lv_font_t *label;      /* JetBrains Mono 13 semibold, capital labels and tapes */
 	lv_font_t *small;      /* JetBrains Mono 12 semibold */
@@ -54,6 +57,8 @@ extern struct fonts fonts;
 bool ui_load_fonts(const char *dir);
 /* Builds every screen and shows first. */
 void ui_init(enum screen_id first);
+/* Builds every screen again in the language set, staying on the same one. */
+void ui_rebuild(void);
 void ui_show(enum screen_id id);
 enum screen_id ui_current(void);
 /* Puts st on the screens. */
@@ -69,12 +74,18 @@ lv_obj_t *ui_screen(void);
 /* Plain container: no style, not clickable, sized to its content. */
 lv_obj_t *ui_box(lv_obj_t *parent);
 void ui_register(enum screen_id id, lv_obj_t *scr);
+/* Deletes every screen (before building them again). */
+void ui_forget_screens(void);
 void ui_pressable(lv_obj_t *obj);
 lv_obj_t *ui_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int letter_space, const char *text);
 lv_obj_t *ui_tape(lv_obj_t *parent, const lv_font_t *font, const char *text);
 lv_obj_t *ui_led(lv_obj_t *parent, enum led led);
 void ui_led_set(lv_obj_t *led, enum led state);
 lv_obj_t *ui_card(lv_obj_t *parent);
+/* A screw head of the rack ears. */
+lv_obj_t *ui_screw(lv_obj_t *parent, int size);
+/* Rack ear, 14 px wide, full height, with a screw at each end; edge is the side facing the content. */
+lv_obj_t *ui_ear(lv_obj_t *parent, lv_border_side_t edge);
 /* Screen with the Back strip on the left; returns the content column. */
 lv_obj_t *ui_back_screen(lv_obj_t **screen, enum screen_id back_to);
 void ui_go_on_click(lv_obj_t *obj, enum screen_id to);

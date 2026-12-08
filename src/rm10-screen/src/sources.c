@@ -9,6 +9,8 @@
 #include <jansson.h>
 #include <linux/v4l2-subdev.h>
 #include <net/if.h>
+/* After net/if.h: its linux/if.h then skips what net/if.h already declared. */
+#include <linux/wireless.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,13 +99,12 @@ static bool default_iface(char *name, size_t len)
 	return best >= 0;
 }
 
-static void read_address(struct state *st)
+static void read_address(struct state *st, const char *iface)
 {
 	struct ifaddrs *list, *ifa;
-	char iface[IF_NAMESIZE];
 
 	st->address[0] = '\0';
-	if (!default_iface(iface, sizeof(iface)) || getifaddrs(&list))
+	if (getifaddrs(&list))
 		return;
 	for (ifa = list; ifa; ifa = ifa->ifa_next) {
 		if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET || strcmp(ifa->ifa_name, iface))
@@ -113,6 +114,98 @@ static void read_address(struct state *st)
 		break;
 	}
 	freeifaddrs(list);
+}
+
+/* Network name of a Wi-Fi interface, from the wireless extensions (no privileges needed). */
+static void read_ssid(struct state *st, const char *iface)
+{
+	struct iwreq req = { 0 };
+	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+
+	st->ssid[0] = '\0';
+	if (fd < 0)
+		return;
+	snprintf(req.ifr_name, sizeof(req.ifr_name), "%s", iface);
+	req.u.essid.pointer = st->ssid;
+	req.u.essid.length = sizeof(st->ssid) - 1;
+	if (!ioctl(fd, SIOCGIWESSID, &req))
+		st->ssid[req.u.essid.length < sizeof(st->ssid) ? req.u.essid.length : sizeof(st->ssid) - 1] = '\0';
+	else
+		st->ssid[0] = '\0';
+	close(fd);
+}
+
+/* Signal level in dBm, from /proc/net/wireless: "wlan0: 0000   70.  -27.  -256 ..." */
+static void read_signal(struct state *st, const char *iface)
+{
+	FILE *f = fopen("/proc/net/wireless", "r");
+	char line[256], name[IF_NAMESIZE + 1];
+	float level;
+
+	st->signal_dbm = 0;
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		if (sscanf(line, " %16[^:]: %*x %*f %f", name, &level) == 2 && !strcmp(name, iface)) {
+			st->signal_dbm = (int)level;
+			break;
+		}
+	}
+	fclose(f);
+}
+
+static void read_network(struct state *st)
+{
+	char iface[IF_NAMESIZE], path[300], buf[32];
+
+	st->net = NET_NONE;
+	st->ssid[0] = '\0';
+	st->signal_dbm = 0;
+	st->link_mbps = 0;
+	if (!default_iface(iface, sizeof(iface))) {
+		st->address[0] = '\0';
+		return;
+	}
+	read_address(st, iface);
+	if (!st->address[0])
+		return;
+	snprintf(path, sizeof(path), "/sys/class/net/%s/wireless", iface);
+	if (!access(path, F_OK)) {
+		st->net = NET_WIFI;
+		read_ssid(st, iface);
+		read_signal(st, iface);
+	} else {
+		st->net = NET_CABLE;
+		snprintf(path, sizeof(path), "/sys/class/net/%s/speed", iface);
+		read_line(path, buf, sizeof(buf));
+		st->link_mbps = atoi(buf);
+	}
+}
+
+/* The processor's temperature zone (cpu-thermal), or the first one. */
+static void read_temp(struct state *st)
+{
+	static char path[300];
+	char buf[32];
+
+	if (!path[0]) {
+		int i;
+
+		snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone0/temp");
+		for (i = 0; i < 8; i++) {
+			char type_path[300];
+
+			snprintf(type_path, sizeof(type_path), "/sys/class/thermal/thermal_zone%d/type", i);
+			read_line(type_path, buf, sizeof(buf));
+			if (!strcmp(buf, "cpu-thermal")) {
+				snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/temp", i);
+				break;
+			}
+		}
+	}
+	read_line(path, buf, sizeof(buf));
+	st->temp_known = buf[0] != '\0';
+	st->temp_c = (atoi(buf) + 500) / 1000;
 }
 
 void sources_poll_fast(struct state *st)
@@ -125,7 +218,8 @@ void sources_poll_fast(struct state *st)
 	if (gethostname(st->host, sizeof(st->host)))
 		st->host[0] = '\0';
 	st->host[sizeof(st->host) - 1] = '\0';
-	read_address(st);
+	read_network(st);
+	read_temp(st);
 }
 
 /* The HDMI capture chip's subdevice, found by name (its number depends on probe order). */

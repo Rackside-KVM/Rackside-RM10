@@ -11,9 +11,20 @@
 #define PANEL_W 180
 #define PANEL_H 456
 
+enum lang { LANG_EN, LANG_PT, LANG_COUNT };
+
+/* How the device reaches the network: the interface of the default route. */
+enum net_kind { NET_NONE, NET_WIFI, NET_CABLE };
+
 struct state {
 	char host[64];          /* host name, as set */
 	char address[48];       /* IPv4 address of the default route, "" without one */
+	enum net_kind net;
+	char ssid[33];          /* Wi-Fi network, when net is NET_WIFI */
+	int signal_dbm;         /* Wi-Fi signal level, 0 when unknown */
+	int link_mbps;          /* cable speed, 0 when unknown */
+	int temp_c;             /* processor temperature */
+	bool temp_known;
 	bool hdmi_signal;
 	int hdmi_width, hdmi_height;
 	int watching;           /* video clients, -1 when unknown */
@@ -33,17 +44,25 @@ void touch_to_screen(int tx, int ty, int max_x, int max_y, int *x, int *y);
 /* Byte offset in the panel framebuffer of screen point x, y. */
 size_t screen_to_fb(int x, int y, size_t stride);
 
-/* "MON 07 DEC 2026" */
-void format_date(char *buf, size_t len, const struct tm *tm);
+/* "MON 07 DEC", "SEG 07 DEZ" */
+void format_date(char *buf, size_t len, const struct tm *tm, enum lang lang);
 /* "17:39" */
 void format_time(char *buf, size_t len, const struct tm *tm);
-/* "3 days 4 h", "1 day 0 h", "5 h 12 min", "12 min" */
-void format_uptime(char *buf, size_t len, long seconds);
+/* "3 days 4 h", "1 day 0 h", "5 h 12 min", "12 min"; "3 dias 4 h" in Portuguese */
+void format_uptime(char *buf, size_t len, long seconds, enum lang lang);
+/* "3 d 4 h", "5 h 12 min", "12 min": the same in both languages */
+void format_uptime_short(char *buf, size_t len, long seconds);
 /* Copy in capitals. */
 void upper_copy(char *dst, size_t len, const char *src);
-/* "HDMI 1920×1080" or "NO SIGNAL" */
-void format_hdmi(char *buf, size_t len, const struct state *st);
-/* "1 WATCHING"; "" when unknown */
-void format_watching(char *buf, size_t len, int watching);
+/* "HDMI 1920×1080", or "NO SIGNAL" / "SEM SINAL" */
+void format_hdmi(char *buf, size_t len, const struct state *st, enum lang lang);
+/* "1 Gb/s", "100 Mb/s", "2.5 Gb/s"; "" when unknown */
+void format_link(char *buf, size_t len, int mbps);
+/* Wi-Fi bars, 1 to 4, from the signal level in dBm; 0 when unknown */
+int signal_bars(int dbm);
+/* "en", "pt" */
+const char *lang_code(enum lang lang);
+/* Language from its code; false when unknown. */
+bool lang_parse(const char *code, enum lang *lang);
 /* A clock before 2025 was not set by the network yet. */
 bool clock_is_set(time_t now);
