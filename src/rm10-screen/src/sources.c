@@ -9,6 +9,7 @@
 #include <jansson.h>
 #include <linux/v4l2-subdev.h>
 #include <net/if.h>
+#include <pthread.h>
 /* After net/if.h: its linux/if.h then skips what net/if.h already declared. */
 #include <linux/wireless.h>
 #include <netinet/in.h>
@@ -330,42 +331,89 @@ static void read_hdmi_out(struct state *st)
 	st->hdmi_out_open = hdmi_out_open(mode, streamer_running());
 }
 
+/* What the kvmd thread last read. The UI thread only copies it, under the lock. */
+static struct {
+	bool started, video_ready;
+	int watching;
+	char model[24];
+} kvmd = { .watching = -1 };
+static pthread_mutex_t kvmd_lock = PTHREAD_MUTEX_INITIALIZER;
+
 /*
  * Viewers, from kvmd's streamer state: MJPEG clients, plus one when the H.264 sink (WebRTC through
  * Janus) has any. kvmd does not count WebRTC viewers one by one.
  */
-static void read_kvmd(struct state *st)
+static void read_kvmd(void)
 {
 	static char body[65536];
 	json_t *root, *streamer, *v;
-	int status = http_unix(KVMD_SOCK, "GET", "/streamer", NULL, body, sizeof(body));
+	bool have_model;
+	int watching = 0, status = http_unix(KVMD_SOCK, "GET", "/streamer", NULL, body, sizeof(body));
 
-	st->video_ready = status == 200;
-	if (status != 200) {
-		st->watching = -1;
+	pthread_mutex_lock(&kvmd_lock);
+	kvmd.video_ready = status == 200;
+	if (status != 200)
+		kvmd.watching = -1;
+	have_model = kvmd.model[0];
+	pthread_mutex_unlock(&kvmd_lock);
+	if (status != 200)
 		return;
-	}
 	root = json_loads(body, 0, NULL);
 	streamer = json_object_get(json_object_get(root, "result"), "streamer");
-	st->watching = 0;
 	if (json_is_object(streamer)) {
 		v = json_object_get(json_object_get(streamer, "stream"), "clients");
 		if (json_is_integer(v))
-			st->watching = (int)json_integer_value(v);
+			watching = (int)json_integer_value(v);
 		v = json_object_get(json_object_get(json_object_get(streamer, "sinks"), "h264"), "has_clients");
 		if (json_is_true(v))
-			st->watching++;
+			watching++;
 	}
 	json_decref(root);
+	pthread_mutex_lock(&kvmd_lock);
+	kvmd.watching = watching;
+	pthread_mutex_unlock(&kvmd_lock);
 
-	if (!st->model[0] && http_unix(KVMD_SOCK, "GET", "/info?fields=system", NULL, body, sizeof(body)) == 200) {
+	if (!have_model && http_unix(KVMD_SOCK, "GET", "/info?fields=system", NULL, body, sizeof(body)) == 200) {
 		root = json_loads(body, 0, NULL);
 		v = json_object_get(json_object_get(json_object_get(json_object_get(root, "result"), "system"),
 						    "platform"), "model");
-		if (json_is_string(v))
-			snprintf(st->model, sizeof(st->model), "%s", json_string_value(v));
+		if (json_is_string(v)) {
+			pthread_mutex_lock(&kvmd_lock);
+			snprintf(kvmd.model, sizeof(kvmd.model), "%s", json_string_value(v));
+			pthread_mutex_unlock(&kvmd_lock);
+		}
 		json_decref(root);
 	}
+}
+
+/* kvmd can answer slowly and its calls block, so they run here and never on the UI thread. */
+static void *kvmd_worker(void *arg)
+{
+	for (;;) {
+		read_kvmd();
+		sleep(3);
+	}
+	return NULL;
+}
+
+/* Starts the kvmd thread once, and takes what it has read so far. */
+static void take_kvmd(struct state *st)
+{
+	pthread_t t;
+
+	if (!kvmd.started) {
+		kvmd.started = true;
+		if (pthread_create(&t, NULL, kvmd_worker, NULL) == 0)
+			pthread_detach(t);
+		else
+			fprintf(stderr, "kvmd thread failed\n");
+	}
+	pthread_mutex_lock(&kvmd_lock);
+	st->video_ready = kvmd.video_ready;
+	st->watching = kvmd.watching;
+	if (kvmd.model[0])
+		snprintf(st->model, sizeof(st->model), "%s", kvmd.model);
+	pthread_mutex_unlock(&kvmd_lock);
 }
 
 static bool port_listens(int port)
@@ -386,7 +434,7 @@ void sources_poll_slow(struct state *st)
 {
 	read_hdmi(st);
 	read_hdmi_out(st);
-	read_kvmd(st);
+	take_kvmd(st);
 	if (!st->web_ready)
 		st->web_ready = port_listens(443);
 }
