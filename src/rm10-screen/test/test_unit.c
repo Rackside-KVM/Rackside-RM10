@@ -187,15 +187,50 @@ static void test_formats(void)
 	CHECK(clock_is_set(1796688000));
 }
 
-/* Every text has both languages. */
+/* The printf conversions of a text, in order ("%d%s"); "%%" is not one. */
+static void conversions(const char *t, char *out, size_t size)
+{
+	size_t n = 0;
+
+	for (; *t; t++) {
+		if (*t != '%')
+			continue;
+		if (t[1] == '%') {
+			t++;
+			continue;
+		}
+		while (*++t && !strchr("diouxXcspfgeEG", *t))
+			if (n + 1 < size)
+				out[n++] = *t;
+		if (*t && n + 1 < size)
+			out[n++] = *t;
+		if (!*t)
+			break;
+	}
+	out[n] = '\0';
+}
+
+/* Every text has both languages, with the same printf conversions (a wrong one is undefined behaviour). */
 static void test_texts(void)
 {
+	char en[32], other[32];
 	int id, lang;
 
 	for (lang = 0; lang < LANG_COUNT; lang++) {
 		i18n_set((enum lang)lang);
 		for (id = 0; id < T_COUNT; id++)
 			CHECK(tx((enum text)id) && tx((enum text)id)[0]);
+	}
+	for (id = 0; id < T_COUNT; id++) {
+		i18n_set(LANG_EN);
+		conversions(tx((enum text)id), en, sizeof(en));
+		for (lang = 0; lang < LANG_COUNT; lang++) {
+			i18n_set((enum lang)lang);
+			conversions(tx((enum text)id), other, sizeof(other));
+			if (strcmp(en, other))
+				fprintf(stderr, "text %d: \"%s\" against \"%s\"\n", id, en, other);
+			CHECK(!strcmp(en, other));
+		}
 	}
 	i18n_set(LANG_EN);
 }

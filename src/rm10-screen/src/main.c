@@ -89,11 +89,14 @@ static void use_settings(const struct settings *s)
 }
 
 /* From the Display screen. The light follows the slider as it moves; the file is written on release. */
-static void display_change(const struct settings *s, bool save)
+static bool display_change(const struct settings *s, bool save)
 {
 	use_settings(s);
-	if (save && !settings_save(SETTINGS, &set))
+	if (save && !settings_save(SETTINGS, &set)) {
 		fprintf(stderr, "%s: could not save\n", SETTINGS);
+		return false;
+	}
+	return true;
 }
 
 /* The settings file may change from outside (the web page, a shell): follow it. */

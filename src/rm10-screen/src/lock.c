@@ -7,13 +7,15 @@
 #include "ui.h"
 
 #define TRIES 5            /* wrong PINs before a wait */
-#define WAIT_MS 30000
+#define WAIT_MS 30000      /* the first wait; each one after doubles, up to WAIT_MAX_MS */
+#define WAIT_MAX_MS (16 * 60 * 1000)
 
 static enum { M_UNLOCK, M_NEW, M_REPEAT } mode;
 static bool setting;       /* setting a new PIN, not unlocking */
 static enum screen_id back;
 static char typed[PIN_LEN + 1], first[PIN_LEN + 1];
 static int wrong;
+static int waits;          /* waits since the last right PIN */
 static uint32_t wait_until;
 static enum text note;     /* T_COUNT: the mode's title */
 
@@ -67,7 +69,7 @@ static void finish_setting(enum screen_id to)
 
 static void ok(void)
 {
-	struct settings s;
+	struct settings s, old;
 
 	if (strlen(typed) != PIN_LEN || waiting())
 		return;
@@ -75,6 +77,7 @@ static void ok(void)
 	case M_UNLOCK:
 		if (settings_pin_ok(ui_settings(), typed)) {
 			wrong = 0;
+			waits = 0;
 			wait_until = 0;
 			clear(typed);
 			ui_lock(false);
@@ -83,8 +86,11 @@ static void ok(void)
 		}
 		note = T_WRONG_PIN;
 		if (++wrong >= TRIES) {
+			uint32_t ms = waits >= 5 ? WAIT_MAX_MS : (uint32_t)WAIT_MS << waits;
+
 			wrong = 0;
-			wait_until = lv_tick_get() + WAIT_MS;
+			waits++;
+			wait_until = lv_tick_get() + (ms > WAIT_MAX_MS ? WAIT_MAX_MS : ms);
 			if (!wait_until)
 				wait_until = 1;
 		}
@@ -99,9 +105,15 @@ static void ok(void)
 			mode = M_NEW;
 			break;
 		}
-		s = *ui_settings();
-		if (settings_set_pin(&s, typed))
-			ui_settings_change(&s, true);
+		old = *ui_settings();
+		s = old;
+		/* A PIN that is not on disk would be gone at the next start: say so, and keep the state before. */
+		if (!settings_set_pin(&s, typed) || !ui_settings_change(&s, true)) {
+			ui_settings_change(&old, false);
+			note = T_PIN_NOT_SAVED;
+			mode = M_NEW;
+			break;
+		}
 		finish_setting(back);
 		return;
 	}

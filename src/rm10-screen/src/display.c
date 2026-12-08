@@ -24,16 +24,15 @@ const struct settings *ui_settings(void)
 	return &cur;
 }
 
-static void change(bool save)
+static bool change(bool save)
 {
-	if (ui_display_ops.change)
-		ui_display_ops.change(&cur, save);
+	return !ui_display_ops.change || ui_display_ops.change(&cur, save);
 }
 
-void ui_settings_change(const struct settings *s, bool save)
+bool ui_settings_change(const struct settings *s, bool save)
 {
 	cur = *s;
-	change(save);
+	return change(save);
 }
 
 /* A choice button: selected has the amber edge (canvas: 1.5px, here 2). */

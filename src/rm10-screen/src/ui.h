@@ -131,7 +131,8 @@ extern const char *ui_credits_path;
 /* Display (display.c): light, sleep time and language. change runs as the person changes something;
  * save is false while the light slider is still being dragged. */
 struct ui_display_ops {
-	void (*change)(const struct settings *s, bool save);
+	/* False when save was asked and the file could not be written. */
+	bool (*change)(const struct settings *s, bool save);
 };
 extern struct ui_display_ops ui_display_ops;
 void display_build(void);
@@ -149,7 +150,7 @@ void setup_open_wifi(enum screen_id back);
 /* The settings in use, shown on the screen. */
 void display_set(const struct settings *s);
 const struct settings *ui_settings(void);
-void ui_settings_change(const struct settings *s, bool save);
+bool ui_settings_change(const struct settings *s, bool save);
 /* Lock (lock.c). Locked, ui_show only shows the PIN pad (and Booting, Error). */
 void ui_lock(bool on);
 bool ui_locked(void);

@@ -223,7 +223,7 @@ static bool decode(const unsigned char *jpeg, size_t len, uint32_t *out)
 {
 	struct jpeg_decompress_struct cinfo;
 	struct jerr err;
-	unsigned char *pix = NULL;
+	unsigned char *volatile pix = NULL; /* assigned after setjmp: volatile, or the longjmp may lose it */
 	int x, y, fx, fy, fw, fh;
 	volatile bool ok = false;
 

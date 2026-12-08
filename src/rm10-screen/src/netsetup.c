@@ -431,6 +431,8 @@ static void *worker(void *arg)
 			char *text = json_dumps(req, JSON_COMPACT);
 
 			snprintf(request, sizeof(request), "%s", text ? text : "{}");
+			if (text)
+				memset(text, 0, strlen(text)); /* it holds the Wi-Fi password */
 			free(text);
 			json_decref(req);
 			memset(password, 0, sizeof(password));

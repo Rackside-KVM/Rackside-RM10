@@ -140,6 +140,7 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_NEW_PIN] = { "New PIN", "Novo PIN" },
 	[T_REPEAT_PIN] = { "Repeat PIN", "Repita o PIN" },
 	[T_PIN_MISMATCH] = { "Didn't match", "Não confere" },
+	[T_PIN_NOT_SAVED] = { "Could not save", "Não foi salvo" },
 	/* %d: seconds */
 	[T_WAIT_S] = { "Wait %d s", "Aguarde %d s" },
 	[T_LOCK_WITH_PIN] = { "Lock with PIN", "Bloquear com PIN" },

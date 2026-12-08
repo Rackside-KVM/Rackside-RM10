@@ -454,6 +454,7 @@ static struct {
 	lv_obj_t *name, *leds[STEPS], *labels[STEPS], *message, *version, *rack_amber;
 } bt;
 static lv_obj_t *blinking[STEPS + 1];
+static lv_timer_t *blinker;
 
 static void blink(lv_timer_t *t)
 {
@@ -541,7 +542,9 @@ static void build_booting(void)
 	bt.message = ui_label(foot, fonts.body15, C_MUTED, 0, "");
 	bt.version = ui_label(foot, fonts.mono13, C_MUTED, 0, "");
 
-	lv_timer_create(blink, 550, NULL);
+	/* Built again at each language change: one timer only, or an even count of them cancels the blink. */
+	if (!blinker)
+		blinker = lv_timer_create(blink, 550, NULL);
 	ui_register(SCR_BOOTING, scr);
 }
 
