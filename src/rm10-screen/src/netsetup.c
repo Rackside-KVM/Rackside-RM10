@@ -377,30 +377,46 @@ static void *worker(void *arg)
 		       !want.phone && !want.up_check && !want.up_apply && !want.up_cancel)
 			if (pthread_cond_timedwait(&wake, &lock, &until))
 				break;
-		scan = want.scan;
-		connect = want.connect;
-		join = want.join;
+		/* One request per pass, in the order they run below. The others stay pending for the next pass. */
+		scan = connect = join = serial = get_zones = tz = phone = false;
+		up_check = up_apply = up_cancel = up_unsigned = false;
 		snprintf(ssid, sizeof(ssid), "%s", want.ssid);
 		snprintf(password, sizeof(password), "%s", want.password);
 		id = want.id;
-		serial = want.serial;
 		serial_on = want.serial_on;
-		get_zones = want.zones;
-		tz = want.tz;
-		phone = want.phone;
 		phone_on = want.phone_on;
-		want.phone = false;
-		up_check = want.up_check;
-		up_apply = want.up_apply;
 		up_unsigned = want.up_unsigned;
-		up_cancel = want.up_cancel;
-		want.up_check = want.up_apply = want.up_unsigned = want.up_cancel = false;
 		snprintf(tz_zone, sizeof(tz_zone), "%s", want.tz_zone);
-		want.zones = want.tz = false;
-		memset(want.password, 0, sizeof(want.password));
-		want.scan = want.connect = want.join = want.serial = false;
-		if (scan)
+		if (want.serial) {
+			serial = true;
+			want.serial = false;
+		} else if (want.phone) {
+			phone = true;
+			want.phone = false;
+		} else if (want.up_check || want.up_apply || want.up_cancel) {
+			up_check = want.up_check;
+			up_apply = want.up_apply;
+			up_cancel = want.up_cancel;
+			want.up_check = want.up_apply = want.up_unsigned = want.up_cancel = false;
+		} else if (want.tz) {
+			tz = true;
+			want.tz = false;
+		} else if (want.zones) {
+			get_zones = true;
+			want.zones = false;
+		} else if (want.connect || want.join) {
+			connect = want.connect;
+			join = !connect;
+			if (connect)
+				want.connect = false;
+			else
+				want.join = false;
+			memset(want.password, 0, sizeof(want.password));
+		} else if (want.scan) {
+			scan = true;
+			want.scan = false;
 			view.scanning = true;
+		}
 		v = view;
 		pthread_mutex_unlock(&lock);
 
