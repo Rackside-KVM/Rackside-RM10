@@ -25,6 +25,9 @@ path = [
   "os/board/rm10/rootfs-overlay/etc/sudoers.d/kvmd",
   "os/board/rm10/rootfs-overlay/usr/lib/udev/rules.d/99-kvmd.rules",
   "os/board/rm10/overlay-dev/etc/kvmd/**",
+  # Rewrites PiKVM's web pages in the image: its text is part of that GPL work's source. The mark it
+  # copies (brand-mark.svg) is a separate file next to the pages and keeps the project's licence.
+  "os/board/rm10/web_brand.py",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 the Rackside OS authors and the PiKVM authors"
