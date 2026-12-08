@@ -35,12 +35,8 @@ grep -q ' /var/lib/kvmd/msd ' "$TARGET/etc/fstab" ||
 # sudoers.d files must not be writable by group or others; git keeps only the exec bit.
 chmod 0440 "$TARGET/etc/sudoers.d/kvmd"
 
-: "${OEM_DIR:?set OEM_DIR to the output of scripts/extract-oem.sh (it holds the Wi-Fi firmware)}"
-fw=$OEM_DIR/rootfs/vendor/etc/firmware
-[ -f "$fw/fmacfw_8800d80_u02.bin" ] || { echo "Wi-Fi firmware not found in $fw" >&2; exit 1; }
-rm -rf "$TARGET/lib/firmware/aic8800D80"
-mkdir -p "$TARGET/lib/firmware/aic8800D80"
-cp -p "$fw"/* "$TARGET/lib/firmware/aic8800D80/"
+# The Wi-Fi chip's firmware comes with the aic8800 package (radxa-pkg/aic8800), not from the vendor image.
+[ -f "$TARGET/lib/firmware/aic8800D80/fmacfw_8800d80_u02.bin" ] || { echo "the aic8800 package installed no Wi-Fi firmware" >&2; exit 1; }
 
 # Credits for the front screen and the web page /legal: every third-party package of the image with its
 # version, license texts and source, from Buildroot's own data (show-info reads the configuration, it builds
