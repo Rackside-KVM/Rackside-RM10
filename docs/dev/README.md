@@ -85,8 +85,8 @@ name as a link so the init script, `kvmd` and `webrtc_client` keep finding it.
 The vendor's AIC8800 driver is an older copy of the chip maker's public driver plus one change: reading
 the MAC address from a file created by its `gl-hw-info` module. We use the public driver (same version
 6.4.3.0, newer revision) with a one-line build fix, and a boot script that reads the MAC from the
-factory partition. `gl-hw-info` stays until phase 2, because the vendor's network manager (`repeater`,
-which stores Wi-Fi passwords) depends on it; it leaves together with that program.
+factory partition. Neither `gl-hw-info` nor the vendor's network manager (`repeater`) is in the image:
+the extras keep the Wi-Fi networks, and the device tree has no `gl_hw` node or token nodes.
 
 ### Video
 

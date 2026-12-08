@@ -95,8 +95,9 @@ It is not the final kernel yet:
 - For this test, these stayed as on the device: the Wi-Fi from the GL.iNet copy, `gl-hw-info` and the
   `*_token` device tree nodes. Later (2026-12-06 and 07) the Wi-Fi moved to the public source, with the MAC
   read from the factory partition, and the five token nodes left the device tree: no program in the image
-  reads `/proc/gl-hw-info/*_token` (they were the cloud identity). `gl-hw-info` stays until phase 2
-  (tracker #30), with `device_cert`, which GL.iNet's `S40aic8800` only checks for existence.
+  reads `/proc/gl-hw-info/*_token` (they were the cloud identity). On 2026-12-08 the `gl_hw` node (the
+  map of the factory partition for `gl-hw-info`: MAC, serial, DDNS name, certificate) and the
+  `CONFIG_GL_*` options left too: nothing in the image reads them.
 - `kmwan` does not build without the routing patches (left for phase 4).
 
 **Found along the way.** On the GL.iNet kernel, opening `/dev/video0` with `v4l2-ctl` without going

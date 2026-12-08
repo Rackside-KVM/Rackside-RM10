@@ -390,7 +390,7 @@ new file mode 100644
 index 000000000..c7e02ad20
 --- /dev/null
 +++ b/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dts
-@@ -0,0 +1,630 @@
+@@ -0,0 +1,611 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2025 Rockchip Electronics Co., Ltd.
@@ -404,25 +404,6 @@ index 000000000..c7e02ad20
 +/ {
 +	model = "Rockchip RV1126B-P EVB V14 Board";
 +	compatible = "rockchip,rv1126bp-evb-v14", "rockchip,rv1126b";
-+
-+	gl_hw {
-+		compatible = "gl-hw-info";
-+		model = "rm10";
-+		hdmipatch = "1-002b";//对应HDMI的寄存器地址,默认都是i2c1,只是从设备地址不同
-+		usb_pid = "3";
-+		#address-cells = <1>;
-+		#size-cells = <1>;
-+		wan = "eth0";
-+		flash_size = <8192>;
-+		factory_data {
-+			device_mac = "/dev/mmcblk0p9", "0x0a";
-+			device_ddns = "/dev/mmcblk0p9", "0x10";
-+			device_sn_bak = "/dev/mmcblk0p9", "0x20";
-+			device_sn = "/dev/mmcblk0p9", "0x30";
-+			country_code = "/dev/mmcblk0p9", "0x88";
-+			device_cert = "/dev/mmcblk0p9", "0x1000";
-+		};
-+	};
 +
 +	hdmiin_sound: hdmiin-sound {
 +		status = "okay";
@@ -1642,7 +1623,7 @@ new file mode 100644
 index 000000000..1e3d94cb1
 --- /dev/null
 +++ b/arch/arm64/configs/rv1126bp_gl_rm10_defconfig
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,422 @@
 +# CONFIG_LOCALVERSION_AUTO is not set
 +CONFIG_DEFAULT_HOSTNAME="localhost"
 +CONFIG_SYSVIPC=y
@@ -2021,9 +2002,6 @@ index 000000000..1e3d94cb1
 +CONFIG_ROCKCHIP_RKNPU=y
 +CONFIG_ROCKCHIP_RKNPU_PROC_FS=y
 +CONFIG_ROCKCHIP_RKNPU_DMA_HEAP=y
-+CONFIG_GL_HW_INFO=m
-+CONFIG_GL_KMWAN=m
-+CONFIG_GL_FAN_DRV=y
 +CONFIG_EXT4_FS=y
 +# CONFIG_DNOTIFY is not set
 +CONFIG_AUTOFS4_FS=y
