@@ -1,0 +1,95 @@
+#!/bin/sh
+# The two system images of the boot partition's /init: /userdata/system/os/a.squashfs and b.squashfs,
+# and the state file it reads (active, trial, tried, failed; described in its source).
+#   os-slot status          booted=<a|b|dev> active= trial= tried= failed=
+#   os-slot install <file>  moves a new image into the slot that is not running and marks it to be
+#                           tried once at the next boot; the running image stays active
+#   os-slot commit          the trial booted and the system is up: it becomes active (os-commit.service)
+#   os-slot guard           a trial boot that is not confirmed in 10 minutes reboots into the active
+#                           image (os-trial-guard.service)
+set -eu
+D="${OS_ROOT:-}/userdata/system/os"
+STATE=$D/state
+GUARD_SECONDS=${GUARD_SECONDS:-600}
+
+# The image under /: the loop device's backing file. "dev" is the development image (recovery).
+booted() {
+	for f in /sys/block/loop*/loop/backing_file; do
+		[ -r "$f" ] || continue
+		case "$(cat "$f")" in
+		*/userdata/system/os/a.squashfs) echo a; return ;;
+		*/userdata/system/os/b.squashfs) echo b; return ;;
+		*/userdata/system/rootfs.squashfs) echo dev; return ;;
+		esac
+	done
+	echo unknown
+}
+
+get() {
+	[ -r "$STATE" ] && sed -n "s/^$1=\([ab01]\)\$/\1/p" "$STATE" | head -n 1
+	return 0
+}
+
+# put <active> <trial> <tried> <failed>: written beside, then renamed, as /init does.
+put() {
+	{
+		echo "active=$1"
+		[ -n "$2" ] && printf 'trial=%s\ntried=%s\n' "$2" "$3"
+		[ -n "$4" ] && echo "failed=$4"
+	} > "$STATE.new"
+	sync "$STATE.new"
+	mv "$STATE.new" "$STATE"
+	sync "$D"
+}
+
+active=$(get active); active=${active:-a}
+trial=$(get trial)
+tried=$(get tried); tried=${tried:-0}
+failed=$(get failed)
+
+case "${1:-}" in
+status)
+	echo "booted=$(booted) active=$active trial=$trial tried=$tried failed=$failed"
+	;;
+install)
+	src=${2:?usage: os-slot install <image.squashfs>}
+	[ "$(head -c 4 "$src")" = hsqs ] || { echo "os-slot: $src is not a squashfs image" >&2; exit 1; }
+	now=$(booted)
+	case "$now" in a|b) ;; *) now=$active ;; esac
+	[ "$now" = a ] && to=b || to=a
+	mkdir -p "$D"
+	# Same partition: a rename. From elsewhere: a copy beside the slot first.
+	if ! mv "$src" "$D/$to.squashfs.new" 2>/dev/null; then
+		cp "$src" "$D/$to.squashfs.new"
+	fi
+	sync "$D/$to.squashfs.new"
+	mv "$D/$to.squashfs.new" "$D/$to.squashfs"
+	put "$now" "$to" 0 ""
+	echo "image $to installed; it is tried at the next boot, image $now stays active"
+	;;
+commit)
+	now=$(booted)
+	if [ -n "$trial" ] && [ "$trial" = "$now" ]; then
+		put "$now" "" 0 ""
+		echo "image $now confirmed"
+	elif [ -n "$trial" ] && [ "$tried" = 1 ]; then
+		# The trial's one boot went to the other image (it did not mount): it failed.
+		put "$active" "" 0 "$trial"
+		echo "image $trial did not boot; image $active stays"
+	fi
+	;;
+guard)
+	[ -n "$trial" ] && [ "$trial" = "$(booted)" ] || exit 0
+	sleep "$GUARD_SECONDS"
+	[ "$(get trial)" = "$trial" ] || exit 0
+	echo "image $trial was not confirmed in $GUARD_SECONDS s; rebooting into image $active" >&2
+	mkdir -p /userdata/system/logs
+	journalctl -b --no-pager > /userdata/system/logs/trial-failed.log 2>&1 || true
+	sync
+	systemctl reboot
+	;;
+*)
+	echo "usage: os-slot status|install <file>|commit|guard" >&2
+	exit 2
+	;;
+esac

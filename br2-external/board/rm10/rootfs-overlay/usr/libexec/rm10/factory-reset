@@ -1,6 +1,6 @@
 #!/bin/sh
 # Factory reset: erases this device's settings and restarts. Run by reset-button after the reset button
-# is held 10 s. The firmware stays (rootfs.squashfs, boot-dev.img), and so do the HTTPS certificate, the SSH
+# is held 10 s. The firmware stays (os/, rootfs.squashfs, boot-dev.img), and so do the HTTPS certificate, the SSH
 # host keys and the logs: they identify the device, not its owner. After the restart there is no web
 # password, and the web asks for one with a code from the front screen.
 #   factory-reset           erase and restart

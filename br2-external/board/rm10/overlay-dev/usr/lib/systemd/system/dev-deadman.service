@@ -1,5 +1,5 @@
-# Development only: without /run/boot-ok, saves the boot log and reboots after 10 minutes.
-# A plain reboot boots the vendor system again, so a broken test boot always recovers by itself.
+# Development path only (recovery partition): without /run/boot-ok, saves the boot log and reboots after
+# 10 minutes. A plain reboot leaves that path, so a broken test boot always recovers by itself.
 [Unit]
 Description=Development boot safety reboot
 After=multi-user.target

@@ -33,6 +33,13 @@ que viu; o rastreio (frente `rackside-os`) fecha cada parte com o seu sim.
   pede senha nova com o código da telinha. No aparelho de desenvolvimento as chaves SSH ficam. Depois
   disso o Wi-Fi precisa ser configurado de novo (pela telinha ou Pelo celular).
 
+## Boot
+
+- [ ] **Telas do U-Boot**: com o aparelho desligado, segurar o reset e ligar. A tela mostra o guia do
+  botão de recuperação como antes (as imagens agora vêm do nosso `boot.img`; os logotipos da GL.iNet não
+  aparecem mais no boot). Soltar sem chegar ao modo de recuperação.
+- [ ] **Reinício pela telinha ou pela web**: volta ao Rackside OS, não ao sistema da GL.iNet.
+
 ## Web
 
 - [ ] **Remover PIN** na página Privacy and ports, com a telinha travada no teclado de PIN: ela destrava em

@@ -1,0 +1,14 @@
+# A new system image boots once as a trial (os-slot). Once the KVM, the web and the extras service are
+# up, it becomes the active image; if any of them fails, nothing is confirmed and os-trial-guard
+# reboots into the previous image.
+[Unit]
+Description=Confirm the system image that booted
+Requires=kvmd.service kvmd-nginx.service rm10-extras.service
+After=kvmd.service kvmd-nginx.service rm10-extras.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rm10/os-slot commit
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+# A trial boot that is not confirmed in 10 minutes reboots into the active image.
+[Unit]
+Description=Fall back from an unconfirmed system image
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/rm10/os-slot guard
+
+[Install]
+WantedBy=multi-user.target

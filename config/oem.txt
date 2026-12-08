@@ -12,6 +12,7 @@
 permanente  parte:bootloader
 permanente  parte:parameter
 permanente  parte:uboot
+# boot: só as telas do U-Boot (uboot_*.bmp) entram no nosso boot.img; o resto é transitório.
 transitorio parte:boot
 transitorio parte:recovery
 

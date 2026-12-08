@@ -1,4 +1,7 @@
 #!/bin/sh
-# Development boot: this system lives in the recovery partition, and a plain reboot goes back to the
-# vendor system. Restart into recovery once more.
-exec systemctl reboot --reboot-argument=recovery
+# Development image: booted from the recovery partition (the development path), a plain reboot goes to
+# the boot partition, so restart into recovery once more. Booted from a slot, a plain reboot.
+if [ "$(/usr/libexec/rm10/os-slot status | sed 's/^booted=\([^ ]*\).*/\1/')" = dev ]; then
+	exec systemctl reboot --reboot-argument=recovery
+fi
+exec systemctl reboot

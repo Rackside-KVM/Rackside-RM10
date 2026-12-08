@@ -59,18 +59,43 @@ deles. O KVM (kvmd, vídeo, web) entra na fase 3.
   em `/usr/lib/systemd/network/<interface>.network.d`), então o aparelho atende por `<nome>.local`, com o
   nome da página Network. LLMNR continua desligado.
 
-## Boot de desenvolvimento
+## Boot
 
-Enquanto a base é testada, nada do sistema da GL.iNet é sobrescrito:
+Desde 2026-12-08, no Comet de desenvolvimento, a partição `boot` é nossa e o sistema da GL.iNet não liga
+mais (a partição `rootfs` dele continua lá, sem uso; o U-Boot e a recuperação web dele não mudaram).
 
-1. A imagem de boot (`boot-dev.img`: kernel, device tree, um `resource` só com o device tree e um
-   initramfs) vai para a partição `recovery`, como nos testes do kernel.
-2. O sistema (`rootfs.squashfs`) vai para `/userdata/system/rootfs.squashfs`.
-3. O `/init` do initramfs (`br2-external/package/initramfs-init`) monta a partição `userdata`, monta a
-   imagem por loop com uma camada gravável na memória, e passa para o systemd. Em qualquer falha, reinicia.
-4. Reinício para a `recovery`, uma vez só (o mesmo comando dos testes do kernel). Um reinício normal, uma
-   pane do kernel (`CONFIG_PANIC_TIMEOUT=10`) ou o temporizador de 10 minutos (`dev-deadman`, desligado
-   criando `/run/boot-ok`) voltam ao sistema da GL.iNet.
+- **`boot.img`** (partição `boot`): kernel, device tree, um `resource` com o device tree e as telas do
+  U-Boot (`uboot_*.bmp`, `resetting.bmp`, `upgrading.bmp`, tiradas da camada OEM; os logotipos da GL.iNet
+  ficam de fora) e um initramfs.
+- **Duas cópias do sistema** em `/userdata/system/os`: `a.squashfs` e `b.squashfs`. O `/init` do
+  initramfs (`br2-external/package/initramfs-init`, compilado com `SLOTS`) lê `os/state`, monta a imagem
+  escolhida por loop com uma camada gravável na memória, e passa para o systemd.
+- **Atualização**: `os-slot install <imagem>` põe a imagem nova na cópia que não está rodando e marca
+  como teste. No reinício seguinte ela liga uma vez; quando kvmd, nginx e extras sobem, o
+  `os-commit.service` a confirma. Qualquer reinício antes disso (à mão, pelo `os-trial-guard` depois de
+  10 minutos sem confirmação, por pane do kernel com `panic=10` ou pelo watchdog do chip, 30 s) volta à
+  anterior e grava `failed=` no estado. Imagem que não monta é pulada na hora.
+- **Watchdog**: o systemd alimenta o watchdog de hardware (`RuntimeWatchdogSec=30s`); kernel ou systemd
+  travados reiniciam sozinhos.
+
+Testado no aparelho em 2026-12-08: atualização normal (teste e confirmação), imagem que não monta, teste
+que não confirmou (`tried=1`) e o guarda (com 3 s no lugar de 10 min, grava
+`/userdata/system/logs/trial-failed.log` e reinicia); nos três casos o aparelho voltou à cópia anterior.
+
+**Para instalar uma imagem nova no desenvolvimento**: copiar para `/userdata/system/next.squashfs`,
+`os-slot install /userdata/system/next.squashfs` e reiniciar. Nunca gravar por cima da imagem que está
+rodando (`os-slot status` diz qual é): o sistema em uso passa a ler a imagem nova no meio e quebra até
+reiniciar. Aconteceu uma vez com o `rootfs.squashfs` do caminho de desenvolvimento.
+
+## Boot de desenvolvimento (recovery)
+
+O caminho anterior continua na partição `recovery`, como rede de segurança:
+
+1. `boot-dev.img` (kernel, device tree, um `resource` só com o device tree e o initramfs sem slots).
+2. O sistema em `/userdata/system/rootfs.squashfs`.
+3. Reinício para a `recovery`, uma vez só (`systemctl reboot --reboot-argument=recovery`). Um reinício
+   normal volta à partição `boot`; o temporizador de 10 minutos (`dev-deadman`, desligado criando
+   `/run/boot-ok`) só vale neste caminho.
 
 Também só no boot de desenvolvimento, o `dev-journal-save` grava o journal de cada boot em
 `/userdata/system/logs/shutdown-NNNNNN.log` ao desligar (os 10 últimos), para uma falha rara sobreviver ao

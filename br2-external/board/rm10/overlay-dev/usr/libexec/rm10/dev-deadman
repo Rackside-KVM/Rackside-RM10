@@ -1,4 +1,7 @@
 #!/bin/sh
+# Only on the development path (recovery partition): a plain reboot leaves it. Slot boots have
+# os-trial-guard instead.
+[ "$(/usr/libexec/rm10/os-slot status | sed 's/^booted=\([^ ]*\).*/\1/')" = dev ] || exit 0
 sleep 600
 [ -e /run/boot-ok ] && exit 0
 mkdir -p /userdata/system/logs

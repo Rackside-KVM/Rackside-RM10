@@ -25,7 +25,7 @@ nginx. A web do PiKVM lista os extras no menu, e o nginx protege tudo com o logi
 | # | Extra | Base |
 | :--- | :--- | :--- |
 | 1 | Wi-Fi e rede: buscar e salvar redes, cabo com DHCP ou IP fixo, nome do aparelho | `wpa_supplicant` e `systemd-networkd`, que já estão na imagem |
-| 2 | Atualização | Depende da gravação definitiva (partições `boot` e `rootfs`) e da chave do projeto (fase 6) |
+| 2 | Atualização | Base pronta: duas cópias do sistema com volta automática (`os-slot`, [sistema.md](sistema.md)); falta a página e a assinatura com a chave do projeto (fase 6) |
 | 3 | Identidade USB e EDID | O kvmd já aceita fabricante, produto, VID, PID e série em `override.yaml`; falta a página |
 | 4 | Chaves de privacidade da saída HDMI e do console serial | Arquivos que o `lt86102d` e o `kvmd-otg` já leem |
 | 5 | VPNs: Tailscale, ZeroTier, NetBird, Cloudflare Tunnel | Fica para depois (decisão do usuário, 2026-12-07) |
