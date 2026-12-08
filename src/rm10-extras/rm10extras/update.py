@@ -4,7 +4,7 @@ file, check its signature, and install it in the other slot (sys-apply install-u
 The signature is for trust, not lock-in: the firmware is unofficial, so an image without a valid signature
 still installs, after the page warns and the person confirms. A release carries the image, manifest.json
 (name, version, build, sha256, size, image) and manifest.json.sig, an ML-DSA-65 signature (post-quantum,
-FIPS 204) of the manifest by the project key (scripts/release-imagem.sh); the public key is in the image.
+FIPS 204) of the manifest by the project key (scripts/release-image.sh); the public key is in the image.
 
 Web socket only (behind the web login):
   GET  /api/extras/update/state

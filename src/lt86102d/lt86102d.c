@@ -5,7 +5,7 @@
  * chip) and TX3 (the HDMI loop-out for a local monitor). This program initialises the chip, gives
  * the computer an EDID, tunes the receiver equaliser when the input clock changes, and switches the
  * outputs on and off. It replaces the vendor's closed lt86102sxe_setup; the register sequences were
- * taken from traces of that program and are documented in teste/divisor-hdmi/README.md.
+ * taken from traces of that program and are documented in research/hdmi-splitter/README.md.
  *
  * EDID policy: the computer gets the capture chip's own EDID. 4K30 stays in it when no monitor is
  * on the loop-out or when the monitor accepts 4K30; otherwise the EDID is limited to 1080p, so the

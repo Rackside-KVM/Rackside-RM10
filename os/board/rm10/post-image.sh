@@ -7,10 +7,10 @@
 set -eu
 B=$BINARIES_DIR
 H=$BR2_EXTERNAL_RM10_PATH/board/rm10
-: "${OEM_DIR:?set OEM_DIR to the output of ./build.sh oem (it holds the U-Boot screens)}"
+: "${OEM_DIR:?set OEM_DIR to the output of scripts/extract-oem.sh (it holds the U-Boot screens)}"
 cd "$B"
 python3 -I "$H/mkboot.py" resource rv1126bp-gl-rm10.dtb resource-dev.img
-python3 -I "$H/mkboot.py" resource rv1126bp-gl-rm10.dtb resource.img "$OEM_DIR/particoes/boot.img"
+python3 -I "$H/mkboot.py" resource rv1126bp-gl-rm10.dtb resource.img "$OEM_DIR/partitions/boot.img"
 python3 -I "$H/mkboot.py" cpio initramfs initramfs.cpio
 python3 -I "$H/mkboot.py" cpio initramfs-slots initramfs-slots.cpio
 sed -e 's/"resource.img"/"resource-dev.img"/' "$H/boot.its" > boot-dev.its

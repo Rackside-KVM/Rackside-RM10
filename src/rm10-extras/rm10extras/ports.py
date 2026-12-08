@@ -18,7 +18,7 @@ DEV_YAML = "/etc/kvmd/override.d/90-dev-serial.yaml"
 ROOT_PASSWD = "/userdata/system/root-passwd"
 USB_VALUES = "/userdata/system/kvmd/usb-identity.json"  # Written by port-apply with the override
 EDID_FILE = "/userdata/system/kvmd/edid-identity"  # Read by lt86102d, written by port-apply
-EDID_DEFAULT = {  # The capture chip's own, from its EDID (src/lt86102d/test/edid-captura.hex)
+EDID_DEFAULT = {  # The capture chip's own, from its EDID (src/lt86102d/test/edid-capture.hex)
     "vendor": "LTM",
     "product": "3132",
     "serial": "2290649088",

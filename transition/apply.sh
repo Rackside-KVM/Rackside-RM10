@@ -1,89 +1,89 @@
 #!/bin/sh
-# Aplica as mudanças sobre um rootfs já desempacotado.
-# Uso: aplicar.sh <raiz-do-rootfs> <pasta-do-repositorio>
-# Para no primeiro problema: caminho ausente, texto que não bate, chave já presente.
+# Applies the changes to an already unpacked rootfs.
+# Usage: apply.sh <rootfs-root> <repository-dir>
+# Stops at the first problem: missing path, text that does not match, key already present.
 set -eu
 
 ROOT=$1
 REPO=$2
-. "$REPO/config/marca.env"
+. "$REPO/config/brand.env"
 . "$REPO/config/base.env"
-: "${SOURCE_DATE_EPOCH:?defina SOURCE_DATE_EPOCH para o build ser reproduzível}"
+: "${SOURCE_DATE_EPOCH:?set SOURCE_DATE_EPOCH so the build is reproducible}"
 
-tocados=""
-marcar() { tocados="$tocados $1"; }
+touched=""
+mark() { touched="$touched $1"; }
 
-# 1. Remoções da lista.
-grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$REPO/config/remover.txt" | while read -r p; do
-    case "$p" in /*|*..*) echo "caminho inválido na lista: $p" >&2; exit 1;; esac
+# 1. Removals from the list.
+grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$REPO/transition/remove.txt" | while read -r p; do
+    case "$p" in /*|*..*) echo "invalid path in the list: $p" >&2; exit 1;; esac
     if [ ! -e "$ROOT/$p" ] && [ ! -L "$ROOT/$p" ]; then
-        echo "não existe na imagem base: $p" >&2
+        echo "not present in the base image: $p" >&2
         exit 1
     fi
     rm -rf "$ROOT/$p"
-    echo "removido: $p"
+    echo "removed: $p"
 done
-for p in $(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$REPO/config/remover.txt"); do
-    marcar "$(dirname "$p")"
+for p in $(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$REPO/transition/remove.txt"); do
+    mark "$(dirname "$p")"
 done
 
-# 2. Scripts de inicialização que outros programas chamam viram stubs.
-#    A telinha executa S99gl-cloud start|stop|restart e S99rtty stop.
-for servico in S99gl-cloud S99rtty; do
-    alvo="$ROOT/etc/init.d/$servico"
-    [ -f "$alvo" ] || { echo "não existe: etc/init.d/$servico" >&2; exit 1; }
-    cat > "$alvo" <<EOF
+# 2. Init scripts that other programs call become stubs.
+#    The front screen runs S99gl-cloud start|stop|restart e S99rtty stop.
+for service in S99gl-cloud S99rtty; do
+    target="$ROOT/etc/init.d/$service"
+    [ -f "$target" ] || { echo "not present: etc/init.d/$service" >&2; exit 1; }
+    cat > "$target" <<EOF
 #!/bin/sh
-# $servico foi removido deste firmware ($MARCA_NOME, $MARCA_URL).
-# O script continua aqui, sem efeito, porque outros programas do sistema o chamam.
-logger -t firmware "$servico \$1 ignorado: serviço removido" 2>/dev/null || true
+# $service was removed from this firmware ($BRAND_NAME, $BRAND_URL).
+# The script stays here, with no effect, because other programs on the system call it.
+logger -t firmware "$service \$1 ignored: service removed" 2>/dev/null || true
 exit 0
 EOF
-    chmod 0755 "$alvo"
-    marcar "etc/init.d/$servico"
+    chmod 0755 "$target"
+    mark "etc/init.d/$service"
 done
 
-# 3. Nuvem desligada no padrão de fábrica, para a telinha mostrar o estado certo.
+# 3. Cloud off by default, so the front screen shows the right state.
 conf="$ROOT/etc/glinet/gl-cloud.conf"
-[ "$(grep -c '"enable": true' "$conf")" = 1 ] || { echo "gl-cloud.conf não tem o formato esperado" >&2; exit 1; }
+[ "$(grep -c '"enable": true' "$conf")" = 1 ] || { echo "gl-cloud.conf does not have the expected format" >&2; exit 1; }
 sed -i 's/"enable": true/"enable": false/' "$conf"
-marcar etc/glinet/gl-cloud.conf
+mark etc/glinet/gl-cloud.conf
 
-# 4. connman sem checagem de conectividade em servidor externo.
+# 4. connman without a connectivity check against an external server.
 mc="$ROOT/etc/connman/main.conf"
-grep -q '^\[General\]$' "$mc" || { echo "main.conf sem [General]" >&2; exit 1; }
-if grep -q 'EnableOnlineCheck' "$mc"; then echo "main.conf já define EnableOnlineCheck" >&2; exit 1; fi
+grep -q '^\[General\]$' "$mc" || { echo "main.conf has no [General]" >&2; exit 1; }
+if grep -q 'EnableOnlineCheck' "$mc"; then echo "main.conf already defines EnableOnlineCheck" >&2; exit 1; fi
 sed -i 's/^\[General\]$/[General]\nEnableOnlineCheck = false/' "$mc"
-marcar etc/connman/main.conf
+mark etc/connman/main.conf
 
-# 5. Divisor HDMI: o programa aberto (src/lt86102d, compilado por compilar.sh em /obj) no lugar do
-#    lt86102sxe_setup fechado. O nome antigo fica como link, porque o init (S52lt86102_setup), o kvmd
-#    (main.yaml) e o webrtc_client chamam o programa e mandam sinais a ele por esse nome.
+# 5. HDMI splitter: the open program (src/lt86102d, built by compile.sh into /obj) in place of the
+#    closed lt86102sxe_setup. The old name stays as a link, because init (S52lt86102_setup), kvmd
+#    (main.yaml) and webrtc_client call the program and send signals to it by that name.
 bin=${OBJ:-/obj}/lt86102d
-[ -x "$bin" ] || { echo "não achei $bin (o build.sh compila antes)" >&2; exit 1; }
-[ -f "$ROOT/usr/sbin/lt86102sxe_setup" ] || { echo "não existe: usr/sbin/lt86102sxe_setup" >&2; exit 1; }
+[ -x "$bin" ] || { echo "$bin not found (build.sh compiles it first)" >&2; exit 1; }
+[ -f "$ROOT/usr/sbin/lt86102sxe_setup" ] || { echo "not present: usr/sbin/lt86102sxe_setup" >&2; exit 1; }
 install -o 0 -g 0 -m 0755 "$bin" "$ROOT/usr/sbin/lt86102d"
 rm "$ROOT/usr/sbin/lt86102sxe_setup"
 ln -s lt86102d "$ROOT/usr/sbin/lt86102sxe_setup"
-marcar usr/sbin/lt86102d
-marcar usr/sbin/lt86102sxe_setup
+mark usr/sbin/lt86102d
+mark usr/sbin/lt86102sxe_setup
 
-# 6. Identificação do build no aparelho.
+# 6. Build identification on the device.
 cat > "$ROOT/etc/firmware-build" <<EOF
-NOME=$MARCA_NOME
-URL=$MARCA_URL
-BASE=$BASE_ARQUIVO
+NAME=$BRAND_NAME
+URL=$BRAND_URL
+BASE=$BASE_FILE
 BASE_SHA256=$BASE_SHA256
 EOF
 chmod 0644 "$ROOT/etc/firmware-build"
-marcar etc/firmware-build
+mark etc/firmware-build
 
-# 7. Datas fixas em tudo o que foi criado ou mexido, para o resultado ser reproduzível.
-for p in $tocados; do
+# 7. Fixed timestamps on everything created or touched, so the result is reproducible.
+for p in $touched; do
     while [ -n "$p" ] && [ "$p" != "." ]; do
         [ -e "$ROOT/$p" ] && touch -h -d "@$SOURCE_DATE_EPOCH" "$ROOT/$p"
         p=$(dirname "$p")
     done
 done
 touch -h -d "@$SOURCE_DATE_EPOCH" "$ROOT"
-echo "mudanças aplicadas"
+echo "changes applied"

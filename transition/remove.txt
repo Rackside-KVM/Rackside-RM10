@@ -1,27 +1,27 @@
-# Caminhos removidos do rootfs, relativos à raiz. O motivo de cada grupo está em
-# docs/removidos.md. O build falha se algum caminho não existir na imagem base:
-# assim uma mudança do fabricante não passa despercebida.
+# Paths removed from the rootfs, relative to the root. The reason for each group is in
+# docs/dev/removed.md. The build fails if any path does not exist in the base image,
+# so a vendor change does not go unnoticed.
 
-# Nuvem GoodCloud (os scripts S99gl-cloud e S99rtty viram stubs, ver aplicar.sh)
+# GoodCloud (the S99gl-cloud and S99rtty scripts become stubs, see apply.sh)
 usr/bin/gl-cloud
 usr/bin/check_cloud_status.sh
 usr/lib/lua/5.4/cloud
 usr/lib/lua/5.4/gl/cloud.so
 
-# AstroWarp e P2P
+# AstroWarp and P2P
 usr/bin/gl_aw
 usr/bin/gl-p2p-daemon
 
-# Terminal remoto
+# Remote terminal
 usr/bin/rtty
 usr/bin/check_rtty_status.sh
 etc/glinet/rtty
 
-# Monitor do vínculo com a nuvem
+# Cloud link monitor
 etc/init.d/S99gl_kvm_monitor
 usr/bin/gl_kvm_monitor
 
-# Testes de fábrica
+# Factory tests
 etc/init.d/S99test_cold_boot
 usr/bin/test_cold_boot
 etc/init.d/S99test_mqtt
@@ -29,12 +29,12 @@ usr/bin/test_mqtt
 etc/init.d/S99test_plugin
 usr/bin/test_plugin
 
-# Execução de código a partir da área gravável
+# Running code from the writable area
 etc/init.d/S99custom
 etc/init.d/S99-auto-reboot
 
-# Programas de teste e amostra do kit da Rockchip e testes de fábrica do fabricante.
-# Nada no sistema os chama; os que aparecem citados só são citados uns pelos outros.
+# Test and sample programs from Rockchip's kit and the vendor's factory tests.
+# Nothing in the system calls them; the ones that appear mentioned are only mentioned by each other.
 usr/bin/mpi_dec_mt_test
 usr/bin/mpi_dec_multi_test
 usr/bin/mpi_dec_nt_test

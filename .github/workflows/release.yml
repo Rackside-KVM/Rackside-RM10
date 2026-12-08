@@ -2,7 +2,7 @@ name: Release
 
 # semantic-release reads the Conventional Commits since the last tag (feat: minor, fix: patch, a breaking
 # change: major), then makes the tag and the GitHub release with the notes. It runs after CI passes on main.
-# The image is attached to the release by hand (scripts/release-imagem.sh) while Buildroot does not run here.
+# The image is attached to the release by hand (scripts/release-image.sh) while Buildroot does not run here.
 on:
   workflow_run:
     workflows: [CI]

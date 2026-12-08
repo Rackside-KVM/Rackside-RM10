@@ -177,7 +177,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: %s FONT_DIR OUT_DIR\n", argv[0]);
 		return 2;
 	}
-	/* Name and host from config/marca.env (SIM_NAME, SIM_HOST): the name stays out of the code. */
+	/* Name and host from config/brand.env (SIM_NAME, SIM_HOST): the name stays out of the code. */
 	snprintf(st.os_name, sizeof(st.os_name), "%s", getenv("SIM_NAME") ? getenv("SIM_NAME") : "OS");
 	snprintf(st.host, sizeof(st.host), "%s", getenv("SIM_HOST") ? getenv("SIM_HOST") : "host");
 	setenv("TZ", "UTC", 1);

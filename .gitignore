@@ -1,4 +1,4 @@
-# Nada de imagem, partição ou binário do fabricante entra no repositório.
+# No vendor image, partition or binary goes into the repository.
 *.img
 *.bin
 *.sparseimage

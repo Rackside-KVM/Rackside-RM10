@@ -31,7 +31,7 @@ static void dump(const char *name, const uint8_t *e)
 int main(int argc, char **argv)
 {
 	uint8_t cap[256], mon[256], ref[256], out[256];
-	if (argc != 4) { puts("usage: edid_test captura.hex monitor.hex esperado.hex"); return 2; }
+	if (argc != 4) { puts("usage: edid_test capture.hex monitor.hex expected.hex"); return 2; }
 	if (load(argv[1], cap) != 256 || load(argv[2], mon) != 256 || load(argv[3], ref) != 256) { puts("load"); return 1; }
 	int fails = 0;
 	printf("capture chip takes 4K30: %d\n", sink_takes_4k30(cap, 2));

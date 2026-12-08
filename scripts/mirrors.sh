@@ -1,54 +1,55 @@
 #!/bin/bash
-# Sincroniza os espelhos de config/espelhos.txt sem nunca apagar nada.
-#   - branch ou tag novo na origem: copiado;
-#   - branch que andou para a frente: atualizado;
-#   - branch reescrito ou tag movida na origem: a versão antiga é guardada em
-#     preservado/<data>/<nome> antes de atualizar;
-#   - branch ou tag apagado na origem: continua no espelho.
-# Uso: ESPELHOS_TOKEN=... ORG=<organização> scripts/espelhos.sh
+# Syncs the mirrors listed in config/mirrors.txt without ever deleting anything.
+#   - new branch or tag at the source: copied;
+#   - branch that moved forward: updated;
+#   - rewritten branch or moved tag at the source: the old version is kept in
+#     preservado/<date>/<name> before updating (the folder name "preservado" is
+#     kept for compatibility with the mirrors that already exist);
+#   - branch or tag deleted at the source: stays in the mirror.
+# Usage: MIRRORS_TOKEN=... ORG=<organization> scripts/mirrors.sh
 set -euo pipefail
-: "${ESPELHOS_TOKEN:?defina ESPELHOS_TOKEN}" "${ORG:?defina ORG}"
-raiz=$(cd "$(dirname "$0")/.." && pwd)
-data=$(date -u +%Y-%m-%d)
-resumo=${GITHUB_STEP_SUMMARY:-/dev/stdout}
-trabalho=$(mktemp -d)
-trap 'rm -rf "$trabalho"' EXIT
-# DESTINO_BASE existe para o teste local (scripts/espelhos-teste.sh); em produção fica vazio.
-destino_url() { echo "${DESTINO_BASE:-https://x-access-token:${ESPELHOS_TOKEN}@github.com/${ORG}}/$1.git"; }
+: "${MIRRORS_TOKEN:?set MIRRORS_TOKEN}" "${ORG:?set ORG}"
+root=$(cd "$(dirname "$0")/.." && pwd)
+today=$(date -u +%Y-%m-%d)
+summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+workdir=$(mktemp -d)
+trap 'rm -rf "$workdir"' EXIT
+# DEST_BASE exists for the local test (scripts/mirrors-test.sh); in production it is empty.
+dest_url() { echo "${DEST_BASE:-https://x-access-token:${MIRRORS_TOKEN}@github.com/${ORG}}/$1.git"; }
 
-echo "## Espelhos ($data)" >> "$resumo"
-grep -v -e '^\s*#' -e '^\s*$' "$raiz/config/espelhos.txt" | while read -r origem espelho; do
-    g="$trabalho/$espelho.git"
+echo "## Mirrors ($today)" >> "$summary"
+grep -v -e '^\s*#' -e '^\s*$' "$root/config/mirrors.txt" | while read -r source mirror; do
+    g="$workdir/$mirror.git"
     git init -q --bare "$g"
-    git -C "$g" fetch -q "$(destino_url "$espelho")" '+refs/heads/*:refs/espelho/heads/*' '+refs/tags/*:refs/espelho/tags/*'
-    git -C "$g" fetch -q "$origem" '+refs/heads/*:refs/origem/heads/*' '+refs/tags/*:refs/origem/tags/*'
-    novos=0; atualizados=0; preservados=0; sumiram=0; refspecs=()
+    git -C "$g" fetch -q "$(dest_url "$mirror")" '+refs/heads/*:refs/mirror/heads/*' '+refs/tags/*:refs/mirror/tags/*'
+    git -C "$g" fetch -q "$source" '+refs/heads/*:refs/source/heads/*' '+refs/tags/*:refs/source/tags/*'
+    added=0; updated=0; preserved=0; vanished=0; refspecs=()
     while read -r sha ref; do
-        nome=${ref#refs/origem/}                 # heads/main ou tags/v1
-        antigo=$(git -C "$g" rev-parse -q --verify "refs/espelho/$nome" || true)
-        if [ -z "$antigo" ]; then
-            refspecs+=("$sha:refs/$nome"); novos=$((novos + 1))
-        elif [ "$antigo" != "$sha" ]; then
-            if [ "${nome%%/*}" = heads ] && git -C "$g" merge-base --is-ancestor "$antigo" "$sha"; then
-                atualizados=$((atualizados + 1))
+        name=${ref#refs/source/}                 # heads/main or tags/v1
+        old=$(git -C "$g" rev-parse -q --verify "refs/mirror/$name" || true)
+        if [ -z "$old" ]; then
+            refspecs+=("$sha:refs/$name"); added=$((added + 1))
+        elif [ "$old" != "$sha" ]; then
+            if [ "${name%%/*}" = heads ] && git -C "$g" merge-base --is-ancestor "$old" "$sha"; then
+                updated=$((updated + 1))
             else
-                refspecs+=("$antigo:refs/${nome%%/*}/preservado/$data/${nome#*/}"); preservados=$((preservados + 1))
+                refspecs+=("$old:refs/${name%%/*}/preservado/$today/${name#*/}"); preserved=$((preserved + 1))
             fi
-            refspecs+=("+$sha:refs/$nome")
+            refspecs+=("+$sha:refs/$name")
         fi
-    done < <(git -C "$g" for-each-ref --format='%(objectname) %(refname)' refs/origem/)
+    done < <(git -C "$g" for-each-ref --format='%(objectname) %(refname)' refs/source/)
     while read -r ref; do
-        nome=${ref#refs/espelho/}
-        case "$nome" in */preservado/*) continue ;; esac
-        git -C "$g" rev-parse -q --verify "refs/origem/$nome" >/dev/null || sumiram=$((sumiram + 1))
-    done < <(git -C "$g" for-each-ref --format='%(refname)' refs/espelho/)
+        name=${ref#refs/mirror/}
+        case "$name" in */preservado/*) continue ;; esac
+        git -C "$g" rev-parse -q --verify "refs/source/$name" >/dev/null || vanished=$((vanished + 1))
+    done < <(git -C "$g" for-each-ref --format='%(refname)' refs/mirror/)
     if [ ${#refspecs[@]} -gt 0 ]; then
-        git -C "$g" push -q "$(destino_url "$espelho")" "${refspecs[@]}"
+        git -C "$g" push -q "$(dest_url "$mirror")" "${refspecs[@]}"
     fi
-    linha="- \`$espelho\`: $novos novos, $atualizados atualizados, $preservados preservados (origem reescrita), $sumiram que sumiram da origem e continuam aqui"
-    echo "$linha" >> "$resumo"
-    echo "$linha"
-    if [ "$preservados" -gt 0 ] || [ "$sumiram" -gt 0 ]; then
-        echo "::warning title=$espelho::a origem reescreveu ou apagou refs; ver o resumo do run"
+    line="- \`$mirror\`: $added new, $updated updated, $preserved preserved (source rewritten), $vanished gone from the source and kept here"
+    echo "$line" >> "$summary"
+    echo "$line"
+    if [ "$preserved" -gt 0 ] || [ "$vanished" -gt 0 ]; then
+        echo "::warning title=$mirror::the source rewrote or deleted refs; see the run summary"
     fi
 done

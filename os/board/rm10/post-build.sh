@@ -1,26 +1,26 @@
 #!/bin/sh
-# Buildroot post-build: brand from config/marca.env and the OEM layer (Wi-Fi firmware).
-# $1 = target directory. OEM_DIR = output of ./build.sh oem (the vendor image each person downloads).
+# Buildroot post-build: brand from config/brand.env and the OEM layer (Wi-Fi firmware).
+# $1 = target directory. OEM_DIR = output of scripts/extract-oem.sh (from the vendor image each person downloads).
 set -eu
 TARGET=$1
 REPO=$BR2_EXTERNAL_RM10_PATH/..
-. "$REPO/config/marca.env"
+. "$REPO/config/brand.env"
 
-echo "$MARCA_HOST" > "$TARGET/etc/hostname"
+echo "$BRAND_HOST" > "$TARGET/etc/hostname"
 cat > "$TARGET/usr/lib/os-release" <<OS
-NAME="$MARCA_NOME"
-PRETTY_NAME="$MARCA_NOME ${SISTEMA_VERSAO:-0.0.0-dev}"
-ID=$MARCA_HOST
-VERSION="${SISTEMA_VERSAO:-0.0.0-dev}"
-VERSION_ID=${SISTEMA_VERSAO:-0.0.0-dev}
+NAME="$BRAND_NAME"
+PRETTY_NAME="$BRAND_NAME ${OS_VERSION:-0.0.0-dev}"
+ID=$BRAND_HOST
+VERSION="${OS_VERSION:-0.0.0-dev}"
+VERSION_ID=${OS_VERSION:-0.0.0-dev}
 ID_LIKE=buildroot
-HOME_URL="$MARCA_URL"
-BUILD_ID=${SISTEMA_BUILD:-unknown}
+HOME_URL="$BRAND_URL"
+BUILD_ID=${OS_BUILD:-unknown}
 OS
 ln -sf ../usr/lib/os-release "$TARGET/etc/os-release"
-printf '%s, %s\n' "$MARCA_NOME" "$MARCA_URL" > "$TARGET/etc/motd"
+printf '%s, %s\n' "$BRAND_NAME" "$BRAND_URL" > "$TARGET/etc/motd"
 # Login prompt of the consoles (agetty): name, hostname (\n) and the console's own name (\l).
-printf '%s \\n (\\l)\n\n' "$MARCA_NOME" > "$TARGET/etc/issue"
+printf '%s \\n (\\l)\n\n' "$BRAND_NAME" > "$TARGET/etc/issue"
 
 # OpenSSH from Buildroot does not read sshd_config.d: our settings (keys only, keys on userdata) live there.
 grep -q '^Include /etc/ssh/sshd_config.d/\*.conf' "$TARGET/etc/ssh/sshd_config" ||
@@ -34,7 +34,7 @@ grep -q ' /var/lib/kvmd/msd ' "$TARGET/etc/fstab" ||
 # sudoers.d files must not be writable by group or others; git keeps only the exec bit.
 chmod 0440 "$TARGET/etc/sudoers.d/kvmd"
 
-: "${OEM_DIR:?set OEM_DIR to the output of ./build.sh oem (it holds the Wi-Fi firmware)}"
+: "${OEM_DIR:?set OEM_DIR to the output of scripts/extract-oem.sh (it holds the Wi-Fi firmware)}"
 fw=$OEM_DIR/rootfs/vendor/etc/firmware
 [ -f "$fw/fmacfw_8800d80_u02.bin" ] || { echo "Wi-Fi firmware not found in $fw" >&2; exit 1; }
 rm -rf "$TARGET/lib/firmware/aic8800D80"

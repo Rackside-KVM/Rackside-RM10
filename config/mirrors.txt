@@ -1,5 +1,5 @@
-# Espelhos privados do fonte publicado pelo fabricante. Formato: <origem> <repositório-espelho>
-# O espelho fica na mesma organização deste repositório. A sincronização só acrescenta: nada é apagado.
+# Private mirrors of the source published by the vendor. Format: <source> <mirror-repository>
+# The mirror lives in the same organization as this repository. Syncing only adds: nothing is deleted.
 https://github.com/gl-inet/glkvm.git          gl-inet-glkvm
 https://github.com/gl-inet/buildroot-2024.git gl-inet-buildroot-2024
 https://github.com/gl-inet/kernel-6.1.git     gl-inet-kernel-6.1

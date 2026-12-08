@@ -1,6 +1,6 @@
 # GL.iNet Comet Pro (GL-RM10): base system (phase 2), development boot.
-# Build: make BR2_EXTERNAL=<repo>/br2-external rm10_defconfig && make
-# The OEM layer (Wi-Fi firmware) comes from OEM_DIR, the output of ./build.sh oem.
+# Build: scripts/build-os.sh, or make BR2_EXTERNAL=<repo>/os rm10_defconfig && make
+# The OEM layer (Wi-Fi firmware) comes from OEM_DIR, the output of scripts/extract-oem.sh.
 
 # Rockchip RV1126B-P: four Cortex-A53
 BR2_aarch64=y

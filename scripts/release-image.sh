@@ -1,60 +1,60 @@
 #!/bin/sh
-# Assina uma imagem montada e a anexa à release da sua versão no GitHub.
-# Uso: scripts/release-imagem.sh <rootfs.squashfs> [--sem-enviar]
-#   Lê nome, versão e build do os-release de dentro da imagem; a versão tem de ser de release (X.Y.Z, sem
-#   -dev) e a tag vX.Y.Z tem de existir no GitHub. Gera, ao lado da imagem:
-#     <arquivo>-X.Y.Z.squashfs  a imagem com o nome da versão
-#     manifest.json             name, version, build, image, size, sha256
-#     manifest.json.sig         assinatura ML-DSA-65 (pós-quântica, FIPS 204) do manifest, pela chave do projeto
-#   e envia os três para a release (gh release upload, substituindo os que já estiverem lá).
-#   --sem-enviar  só gera e confere, para testar.
-# Chave privada: RELEASE_KEY ou ~/.config/rackside/release-key-ml-dsa-65.pem. A pública, que o aparelho usa para
-# conferir, é config/release-key.pub.pem; a assinatura é conferida com ela antes de enviar.
+# Signs a built image and attaches it to the GitHub release of its version.
+# Usage: scripts/release-image.sh <rootfs.squashfs> [--no-upload]
+#   Reads the name, version and build from the os-release inside the image; the version must be a release
+#   one (X.Y.Z, no -dev) and the tag vX.Y.Z must exist on GitHub. Writes, next to the image:
+#     <file>-X.Y.Z.squashfs  the image, named after its version
+#     manifest.json          name, version, build, image, size, sha256
+#     manifest.json.sig      ML-DSA-65 signature (post-quantum, FIPS 204) of the manifest by the project key
+#   and uploads the three to the release (gh release upload, replacing any already there).
+#   --no-upload  only writes and checks them, for a test.
+# Private key: RELEASE_KEY, or ~/.config/rackside/release-key-ml-dsa-65.pem. The public key the device checks
+# with is config/release-key.pub.pem; the signature is checked against it before the upload.
 set -eu
 
-[ $# -ge 1 ] || { echo "uso: $0 <rootfs.squashfs> [--sem-enviar]" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 <rootfs.squashfs> [--no-upload]" >&2; exit 2; }
 repo=$(cd "$(dirname "$0")/.." && pwd)
-imagem=$1
-enviar=1
-[ "${2:-}" = "--sem-enviar" ] && enviar=0
-chave=${RELEASE_KEY:-$HOME/.config/rackside/release-key-ml-dsa-65.pem}
-publica=$repo/config/release-key.pub.pem
-. "$repo/config/marca.env"
+image=$1
+upload=1
+[ "${2:-}" = "--no-upload" ] && upload=0
+key=${RELEASE_KEY:-$HOME/.config/rackside/release-key-ml-dsa-65.pem}
+public=$repo/config/release-key.pub.pem
+. "$repo/config/brand.env"
 
-[ -r "$imagem" ] || { echo "sem imagem: $imagem" >&2; exit 1; }
-[ "$(head -c 4 "$imagem")" = hsqs ] || { echo "$imagem não é squashfs" >&2; exit 1; }
-[ -r "$chave" ] || { echo "sem chave privada: $chave" >&2; exit 1; }
+[ -r "$image" ] || { echo "no image: $image" >&2; exit 1; }
+[ "$(head -c 4 "$image")" = hsqs ] || { echo "$image is not squashfs" >&2; exit 1; }
+[ -r "$key" ] || { echo "no private key: $key" >&2; exit 1; }
 
-campo() { unsquashfs -cat "$imagem" usr/lib/os-release | sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p"; }
-nome=$(campo NAME)
-versao=$(campo VERSION_ID)
-build=$(campo BUILD_ID)
-case "$versao" in
-	*-*|'') echo "a imagem é $versao, não uma versão de release: monte no commit da tag" >&2; exit 1 ;;
+field() { unsquashfs -cat "$image" usr/lib/os-release | sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p"; }
+name=$(field NAME)
+version=$(field VERSION_ID)
+build=$(field BUILD_ID)
+case "$version" in
+	*-*|'') echo "the image is $version, not a release version: build it on the tag's commit" >&2; exit 1 ;;
 esac
 case "$build" in
-	*+) echo "a imagem foi montada com mudança não commitada ($build)" >&2; exit 1 ;;
+	*+) echo "the image was built with uncommitted changes ($build)" >&2; exit 1 ;;
 esac
 
-saida=$(dirname "$imagem")
-arquivo="$MARCA_ARQUIVO-$versao.squashfs"
-cp "$imagem" "$saida/$arquivo"
-tamanho=$(wc -c < "$saida/$arquivo" | tr -d ' ')
-soma=$(shasum -a 256 "$saida/$arquivo" | cut -d' ' -f1)
+dir=$(dirname "$image")
+file="$BRAND_FILE-$version.squashfs"
+cp "$image" "$dir/$file"
+size=$(wc -c < "$dir/$file" | tr -d ' ')
+sum=$(shasum -a 256 "$dir/$file" | cut -d' ' -f1)
 python3 -c 'import json, sys; print(json.dumps(dict(zip(
 	["name", "version", "build", "image", "size", "sha256"],
 	sys.argv[1:4] + [sys.argv[4], int(sys.argv[5]), sys.argv[6]])), indent=1))' \
-	"$nome" "$versao" "$build" "$arquivo" "$tamanho" "$soma" > "$saida/manifest.json"
-openssl pkeyutl -sign -inkey "$chave" -rawin -in "$saida/manifest.json" -out "$saida/manifest.json.sig"
-openssl pkeyutl -verify -pubin -inkey "$publica" -rawin -in "$saida/manifest.json" \
-	-sigfile "$saida/manifest.json.sig" > /dev/null \
-	|| { echo "a assinatura não confere com $publica: chave errada?" >&2; exit 1; }
-echo "$nome $versao ($build): $arquivo, $tamanho bytes, assinado"
+	"$name" "$version" "$build" "$file" "$size" "$sum" > "$dir/manifest.json"
+openssl pkeyutl -sign -inkey "$key" -rawin -in "$dir/manifest.json" -out "$dir/manifest.json.sig"
+openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$dir/manifest.json" \
+	-sigfile "$dir/manifest.json.sig" > /dev/null \
+	|| { echo "the signature does not match $public: wrong key?" >&2; exit 1; }
+echo "$name $version ($build): $file, $size bytes, signed"
 
-[ "$enviar" = 1 ] || exit 0
-slug=$(echo "$MARCA_URL" | sed -n 's#^https://github.com/##p')
-gh release view "v$versao" --repo "$slug" > /dev/null \
-	|| { echo "não há release v$versao em $slug" >&2; exit 1; }
-gh release upload "v$versao" --repo "$slug" --clobber \
-	"$saida/$arquivo" "$saida/manifest.json" "$saida/manifest.json.sig"
-echo "enviado para a release v$versao"
+[ "$upload" = 1 ] || exit 0
+slug=$(echo "$BRAND_URL" | sed -n 's#^https://github.com/##p')
+gh release view "v$version" --repo "$slug" > /dev/null \
+	|| { echo "there is no release v$version in $slug" >&2; exit 1; }
+gh release upload "v$version" --repo "$slug" --clobber \
+	"$dir/$file" "$dir/manifest.json" "$dir/manifest.json.sig"
+echo "uploaded to release v$version"

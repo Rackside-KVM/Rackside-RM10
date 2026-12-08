@@ -1,25 +1,25 @@
-name: Espelhos do fonte do fabricante
+name: Vendor source mirrors
 
 on:
   schedule:
-    - cron: "17 6 * * 1"   # segunda-feira, 06:17 UTC
+    - cron: "17 6 * * 1"   # Monday, 06:17 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: espelhos
+  group: mirrors
   cancel-in-progress: false
 
 jobs:
-  sincronizar:
+  sync:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Sincronizar (só acrescenta, nunca apaga)
+      - name: Sync (only adds, never deletes)
         env:
-          ESPELHOS_TOKEN: ${{ secrets.ESPELHOS_TOKEN }}
+          MIRRORS_TOKEN: ${{ secrets.MIRRORS_TOKEN }}
           ORG: ${{ github.repository_owner }}
-        run: scripts/espelhos.sh
+        run: scripts/mirrors.sh

@@ -1,5 +1,5 @@
 # Development image only: serial port over the KVM's USB (PiKVM's otg serial function), so the dev unit
-# stays reachable without network. In the product this is opt-in and off (docs/console-serial.md).
+# stays reachable without network. In the product this is opt-in and off (docs/dev/serial-console.md).
 otg:
     devices:
         serial:
