@@ -1,6 +1,6 @@
 /* Network, as the canvas board Network draws it: the layout of No network (setup.c) with a back strip.
  * Online or not, the name to open in a browser, a line on how the device is connected, the cable and
- * Wi-Fi rows, and the Wi-Fi list and By phone buttons (Wi-Fi in amber while offline). */
+ * Wi-Fi rows, and the Manual setup (the Wi-Fi list) and By phone buttons, as on No network. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -8,7 +8,7 @@
 #include "ui.h"
 
 static struct {
-	lv_obj_t *tag_led, *tag, *title, *text, *cable_led, *cable, *wifi_led, *wifi, *wifi_btn;
+	lv_obj_t *tag_led, *tag, *title, *text, *cable_led, *cable, *wifi_led, *wifi;
 	struct wifi_view v;
 	char host[64];
 	int wifi_dbm;
@@ -25,20 +25,6 @@ static void open_phone(lv_event_t *e)
 {
 	(void)e;
 	phone_open(SCR_NETWORK);
-}
-
-/* The Wi-Fi button is primary (amber) only while there is no network, as on No network. */
-static void wifi_button_style(bool primary)
-{
-	uint32_t ink = primary ? C_ON_AMBER : C_INK;
-
-	lv_obj_set_style_bg_color(nw.wifi_btn, lv_color_hex(primary ? C_AMBER : C_CARD), 0);
-	lv_obj_set_style_bg_color(nw.wifi_btn, lv_color_hex(primary ? 0xFFC35C : 0x22201E), LV_STATE_PRESSED);
-	lv_obj_set_style_border_width(nw.wifi_btn, primary ? 0 : 1, 0);
-	lv_obj_set_style_border_color(nw.wifi_btn, lv_color_hex(C_LINE), 0);
-	/* net_button's children: the icon, then the label. */
-	icon_set_color(lv_obj_get_child(nw.wifi_btn, 0), ink);
-	lv_obj_set_style_text_color(lv_obj_get_child(nw.wifi_btn, 1), lv_color_hex(ink), 0);
 }
 
 static void refresh(void)
@@ -83,7 +69,6 @@ static void refresh(void)
 		ui_led_set(nw.wifi_led, LED_OFF);
 		lv_label_set_text(nw.wifi, tx(T_NOT_SET_UP));
 	}
-	wifi_button_style(!online);
 }
 
 static lv_obj_t *row(lv_obj_t *grid, int r, const char *key, lv_obj_t **led, lv_obj_t **value)
@@ -127,6 +112,9 @@ void network_build(void)
 	lv_obj_set_width(nw.title, LV_PCT(100));
 	lv_label_set_long_mode(nw.title, LV_LABEL_LONG_MODE_DOTS);
 	nw.text = net_paragraph(left, "");
+	/* Two lines at most: a long network name ends in dots instead of pushing the rows down. */
+	lv_obj_set_height(nw.text, 2 * lv_font_get_line_height(fonts.body15));
+	lv_label_set_long_mode(nw.text, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_flex_grow(ui_box(left), 1);
 	grid = ui_box(left);
 	lv_obj_set_width(grid, LV_PCT(100));
@@ -138,10 +126,9 @@ void network_build(void)
 	row(grid, 1, "WI-FI", &nw.wifi_led, &nw.wifi);
 
 	right = ui_box(content);
-	lv_obj_set_size(right, 118, LV_PCT(100));
+	lv_obj_set_size(right, 132, LV_PCT(100));
 	ui_column(right, 6);
-	/* A plain hyphen: the buttons' font (Space Grotesk) has no U+2011, which T_WIFI uses. */
-	nw.wifi_btn = b = net_button(right, false, ICON_WIFI, 24, "Wi-Fi");
+	b = net_button(right, true, ICON_WIFI, 24, tx(T_MANUAL));
 	lv_obj_set_width(b, LV_PCT(100));
 	lv_obj_set_flex_grow(b, 1);
 	lv_obj_add_event_cb(b, open_wifi, LV_EVENT_CLICKED, NULL);

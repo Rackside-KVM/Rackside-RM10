@@ -256,6 +256,21 @@ int main(int argc, char **argv)
 		snprintf(path, sizeof(path), "%s/PhoneStep2-%s.bmp", argv[2], lang_code((enum lang)lang));
 		write_bmp(path);
 		wv.phone.phones = 0;
+		/* By phone, step 1 while the device's Wi-Fi starts, and when it failed. */
+		wv.phone.on = false;
+		ui_wifi_update(&wv);
+		ui_show(SCR_PHONE);
+		settle();
+		snprintf(path, sizeof(path), "%s/PhoneStarting-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		wv.phone.failed = true;
+		ui_wifi_update(&wv);
+		ui_show(SCR_PHONE);
+		settle();
+		snprintf(path, sizeof(path), "%s/PhoneFailed-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		wv.phone.failed = false;
+		wv.phone.on = true;
 		ui_wifi_update(&wv);
 		/* Network with the cable out. */
 		wv.cable_carrier = false;

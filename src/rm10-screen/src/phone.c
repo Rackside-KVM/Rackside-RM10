@@ -14,7 +14,7 @@
 struct ui_phone_ops ui_phone_ops;
 
 static struct {
-	lv_obj_t *qr, *led, *step, *title, *text, *keys, *name, *pass, *page_row, *page;
+	lv_obj_t *box, *qr, *spin, *fail, *led, *step, *title, *text, *keys, *name, *pass, *page_row, *page;
 	char shown[160];         /* the QR code's text now, to redraw only on a change */
 	enum screen_id back_to;
 	bool was_on;
@@ -46,8 +46,17 @@ void phone_open(enum screen_id back_to)
 	ui_show(SCR_PHONE);
 }
 
+/* With no code to show (the device's Wi-Fi still starting, or it failed), the box goes dark, as on the board
+ * SetupWifi: a white square with nothing in it looked broken. */
+static void box_light(bool light)
+{
+	lv_obj_set_style_bg_color(ph.box, lv_color_hex(light ? C_INK : C_CARD), 0);
+	lv_obj_set_style_border_width(ph.box, light ? 0 : 1, 0);
+}
+
 static void qr_show(const char *text)
 {
+	box_light(text[0] != '\0');
 	if (!strcmp(text, ph.shown))
 		return;
 	snprintf(ph.shown, sizeof(ph.shown), "%s", text);
@@ -95,11 +104,29 @@ void phone_build(void)
 	lv_obj_set_style_bg_color(box, lv_color_hex(C_INK), 0);
 	lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
 	lv_obj_set_style_radius(box, 4, 0);
+	lv_obj_set_style_border_color(box, lv_color_hex(C_LINE), 0);
+	ph.box = box;
 	ph.qr = lv_qrcode_create(box);
 	lv_qrcode_set_size(ph.qr, QR_SIZE);
 	lv_qrcode_set_dark_color(ph.qr, lv_color_hex(C_GROUND));
 	lv_qrcode_set_light_color(ph.qr, lv_color_hex(C_INK));
 	lv_obj_set_hidden(ph.qr, true);
+	/* Starting: an amber spinner. Failed: the Wi-Fi icon in red. Both sit over the hidden code. */
+	ph.spin = lv_spinner_create(box);
+	lv_spinner_set_anim_params(ph.spin, 1000, 90);
+	lv_obj_set_size(ph.spin, 36, 36);
+	lv_obj_set_floating(ph.spin, true);
+	lv_obj_center(ph.spin);
+	lv_obj_set_style_arc_width(ph.spin, 4, LV_PART_MAIN);
+	lv_obj_set_style_arc_color(ph.spin, lv_color_hex(C_LINE), LV_PART_MAIN);
+	lv_obj_set_style_arc_width(ph.spin, 4, LV_PART_INDICATOR);
+	lv_obj_set_style_arc_color(ph.spin, lv_color_hex(C_AMBER), LV_PART_INDICATOR);
+	lv_obj_set_style_arc_rounded(ph.spin, false, LV_PART_INDICATOR);
+	ph.fail = icon_create(box, ICON_WIFI, 40, C_RED, 2.0f);
+	lv_obj_set_floating(ph.fail, true);
+	lv_obj_center(ph.fail);
+	lv_obj_set_hidden(ph.fail, true);
+	box_light(false);
 
 	col = ui_box(content);
 	lv_obj_set_flex_grow(col, 1);
@@ -154,16 +181,22 @@ void phone_update(const struct wifi_view *v)
 	if (!v->phone.on) {
 		lv_label_set_text(ph.text, tx(v->phone.failed ? T_PHONE_FAILED : T_PHONE_STARTING));
 		qr_show("");
+		lv_obj_set_hidden(ph.spin, v->phone.failed);
+		lv_obj_set_hidden(ph.fail, !v->phone.failed);
 	} else if (step2) {
 		/* "http://10.42.0.1/" in the code; the address alone on the screen, which a browser takes as is. */
 		snprintf(page, sizeof(page), "%s", strncmp(v->phone.page, "http://", 7) ? v->phone.page : v->phone.page + 7);
 		n = strlen(page);
 		if (n > 1 && page[n - 1] == '/')
 			page[n - 1] = '\0';
+		lv_obj_set_hidden(ph.spin, true);
+		lv_obj_set_hidden(ph.fail, true);
 		lv_label_set_text(ph.text, tx(T_PHONE_JOINED));
 		lv_label_set_text(ph.page, page);
 		qr_show(v->phone.page);
 	} else {
+		lv_obj_set_hidden(ph.spin, true);
+		lv_obj_set_hidden(ph.fail, true);
 		lv_label_set_text(ph.text, tx(T_PHONE_SCAN));
 		lv_label_set_text(ph.name, v->phone.ssid);
 		lv_label_set_text(ph.pass, v->phone.password);
