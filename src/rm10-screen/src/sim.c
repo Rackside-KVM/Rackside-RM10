@@ -265,6 +265,19 @@ int main(int argc, char **argv)
 		settle();
 		snprintf(path, sizeof(path), "%s/NetworkNoCable-%s.bmp", argv[2], lang_code((enum lang)lang));
 		write_bmp(path);
+		/* Network with no address at all: the cable plugged without one, the saved Wi-Fi not found. */
+		{
+			struct wifi_view off = wv;
+
+			off.cable_carrier = true;
+			off.wifi_ip[0] = 0;
+			off.wifi_ssid[0] = 0;
+			network_wifi_update(&off);
+			ui_show(SCR_NETWORK);
+			settle();
+			snprintf(path, sizeof(path), "%s/NetworkOffline-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
+		}
 		wv.cable_carrier = true;
 		snprintf(wv.cable_ip, sizeof(wv.cable_ip), "192.168.1.50");
 		ui_wifi_update(&wv);

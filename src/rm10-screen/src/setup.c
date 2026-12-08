@@ -37,7 +37,7 @@ static lv_obj_t *rack_screen(lv_obj_t **content)
 	return scr;
 }
 
-static lv_obj_t *tag_row(lv_obj_t *parent, enum led led, const char *text, lv_obj_t **led_out)
+lv_obj_t *net_tag_row(lv_obj_t *parent, enum led led, const char *text, lv_obj_t **led_out)
 {
 	lv_obj_t *row = ui_box(parent), *l;
 
@@ -49,7 +49,7 @@ static lv_obj_t *tag_row(lv_obj_t *parent, enum led led, const char *text, lv_ob
 	return row;
 }
 
-static lv_obj_t *paragraph(lv_obj_t *parent, const char *text)
+lv_obj_t *net_paragraph(lv_obj_t *parent, const char *text)
 {
 	lv_obj_t *p = ui_label(parent, fonts.body15, C_MUTED, 0, text);
 
@@ -58,7 +58,7 @@ static lv_obj_t *paragraph(lv_obj_t *parent, const char *text)
 	return p;
 }
 
-static lv_obj_t *button(lv_obj_t *parent, bool primary, enum icon icon, int icon_size, const char *text)
+lv_obj_t *net_button(lv_obj_t *parent, bool primary, enum icon icon, int icon_size, const char *text)
 {
 	lv_obj_t *b = ui_box(parent);
 	uint32_t ink = primary ? C_ON_AMBER : C_INK;
@@ -112,9 +112,9 @@ static void build_offline(void)
 	lv_obj_set_height(left, LV_PCT(100));
 	lv_obj_set_flex_grow(left, 1);
 	ui_column(left, 6);
-	tag_row(left, LED_RED, tx(T_OFFLINE), NULL);
+	net_tag_row(left, LED_RED, tx(T_OFFLINE), NULL);
 	ui_label(left, fonts.title, C_INK, 0, tx(T_NO_NETWORK));
-	paragraph(left, tx(T_OFFLINE_HINT));
+	net_paragraph(left, tx(T_OFFLINE_HINT));
 	lv_obj_set_flex_grow(ui_box(left), 1);
 	grid = ui_box(left);
 	lv_obj_set_width(grid, LV_PCT(100));
@@ -142,11 +142,11 @@ static void build_offline(void)
 	right = ui_box(content);
 	lv_obj_set_size(right, 132, LV_PCT(100));
 	ui_column(right, 6);
-	b = button(right, true, ICON_WIFI, 24, tx(T_MANUAL));
+	b = net_button(right, true, ICON_WIFI, 24, tx(T_MANUAL));
 	lv_obj_set_width(b, LV_PCT(100));
 	lv_obj_set_flex_grow(b, 1);
 	ui_go_on_click(b, SCR_WIFI);
-	b = button(right, false, ICON_PHONE, 22, tx(T_BY_PHONE));
+	b = net_button(right, false, ICON_PHONE, 22, tx(T_BY_PHONE));
 	lv_obj_set_width(b, LV_PCT(100));
 	lv_obj_set_flex_grow(b, 1);
 	lv_obj_add_event_cb(b, open_phone, LV_EVENT_CLICKED, (void *)(intptr_t)SCR_OFFLINE);
@@ -180,10 +180,24 @@ static struct {
 	bool shown_scanned;
 } wl;
 
-/* Back goes to the menu, or to No network when the device has none. */
+/* Back goes to the screen that opened the list (Network), else to the menu, or to No network when the
+ * device has none. */
+static enum screen_id wifi_back = SCR_COUNT;
+
+void setup_open_wifi(enum screen_id back)
+{
+	wifi_back = back;
+	ui_show(SCR_WIFI);
+}
+
 static void back_from_wifi(lv_event_t *e)
 {
-	ui_show(last.address[0] ? SCR_PANEL : SCR_OFFLINE);
+	enum screen_id to = wifi_back;
+
+	wifi_back = SCR_COUNT;
+	if (!last.address[0])
+		to = SCR_OFFLINE;
+	ui_show(to != SCR_COUNT ? to : SCR_PANEL);
 }
 
 static lv_obj_t *bars_icon(lv_obj_t *parent, int bars)
@@ -635,29 +649,29 @@ static void build_joining(void)
 	lv_obj_t *c, *scr = rack_screen(&c), *buttons, *b, *web;
 
 	ui_column(c, 6);
-	tag_row(c, LED_AMBER, tx(T_JOINING_TAG), &jn.join_led);
+	net_tag_row(c, LED_AMBER, tx(T_JOINING_TAG), &jn.join_led);
 	jn.join_title = ui_label(c, fonts.title, C_INK, 0, "");
 	lv_obj_set_width(jn.join_title, LV_PCT(100));
 	lv_label_set_long_mode(jn.join_title, LV_LABEL_LONG_MODE_DOTS);
-	paragraph(c, tx(T_JOINING_TEXT));
+	net_paragraph(c, tx(T_JOINING_TEXT));
 	ui_register(SCR_JOINING, scr);
 
 	scr = rack_screen(&c);
 	ui_column(c, 6);
-	tag_row(c, LED_RED, tx(T_NOT_JOINED), NULL);
+	net_tag_row(c, LED_RED, tx(T_NOT_JOINED), NULL);
 	jn.fail_title = ui_label(c, fonts.title, C_INK, 0, "");
 	lv_obj_set_width(jn.fail_title, LV_PCT(100));
 	lv_label_set_long_mode(jn.fail_title, LV_LABEL_LONG_MODE_DOTS);
-	jn.fail_text = paragraph(c, "");
+	jn.fail_text = net_paragraph(c, "");
 	lv_obj_set_flex_grow(ui_box(c), 1);
 	buttons = ui_box(c);
 	lv_obj_set_width(buttons, LV_PCT(100));
 	ui_row(buttons, 8);
-	b = button(buttons, true, ICON_COUNT, 0, tx(T_TRY_AGAIN));
+	b = net_button(buttons, true, ICON_COUNT, 0, tx(T_TRY_AGAIN));
 	lv_obj_set_height(b, 52);
 	lv_obj_set_flex_grow(b, 1);
 	lv_obj_add_event_cb(b, try_again, LV_EVENT_CLICKED, NULL);
-	b = button(buttons, false, ICON_COUNT, 0, tx(T_OTHER_NETWORK));
+	b = net_button(buttons, false, ICON_COUNT, 0, tx(T_OTHER_NETWORK));
 	lv_obj_set_height(b, 52);
 	lv_obj_set_flex_grow(b, 1);
 	ui_go_on_click(b, SCR_WIFI);
@@ -665,11 +679,11 @@ static void build_joining(void)
 
 	scr = rack_screen(&c);
 	ui_column(c, 6);
-	tag_row(c, LED_GREEN, tx(T_ONLINE), NULL);
+	net_tag_row(c, LED_GREEN, tx(T_ONLINE), NULL);
 	jn.done_title = ui_label(c, fonts.title, C_INK, 0, "");
 	lv_obj_set_width(jn.done_title, LV_PCT(100));
 	lv_label_set_long_mode(jn.done_title, LV_LABEL_LONG_MODE_DOTS);
-	paragraph(c, tx(T_DONE_TEXT));
+	net_paragraph(c, tx(T_DONE_TEXT));
 	lv_obj_set_flex_grow(ui_box(c), 1);
 	web = ui_box(c);
 	lv_obj_set_width(web, LV_PCT(100));

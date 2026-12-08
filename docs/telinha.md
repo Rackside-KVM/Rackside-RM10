@@ -20,7 +20,7 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | Display | luz, tempo para apagar (30 s, 1 min, 5 min, nunca), idioma, fuso horário e PIN | `/userdata/system/screen/settings`; o fuso pelo extras |
 | TimeZone | região, depois cidade, com a diferença para UTC; a atual em destaque | `network/timezones` do extras (a `zone.tab` do sistema) |
 | SetupCode | o código da primeira senha da web e quanto falta para vencer | `setup/code` no socket da telinha |
-| Network | nome do aparelho; cabo (DHCP ou fixo) e Wi-Fi (rede e sinal), cada um com o endereço ou o motivo de não ter | `/state` do extras (endereço por interface, modo do cabo), `/proc/net/wireless` |
+| Network | no desenho da Sem rede: online ou não, o nome para abrir no navegador (`<nome>.local`), por onde está conectado (rede e sinal), cabo e Wi-Fi com o endereço ou o motivo de não ter, e os botões Wi-Fi (lista de redes; em âmbar sem rede) e Pelo celular | `/state` do extras (endereço por interface), `/proc/net/wireless` |
 | Lock | teclado de PIN: pede o PIN ao acordar; também cria um PIN novo, digitado duas vezes | `pin=` em `/userdata/system/screen/settings` |
 | Serial | console serial no USB, ligado ou não, e a chave para mudar (só com PIN) | `/api/extras/privacy/serial` no socket da telinha |
 | Offline | sem rede: cabo e Wi-Fi salvo, botões Manual e Pelo celular | `/state` do extras |

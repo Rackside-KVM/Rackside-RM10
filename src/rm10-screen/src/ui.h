@@ -3,6 +3,7 @@
 
 #include "lvgl.h"
 #include "i18n.h"
+#include "icons.h"
 #include "logic.h"
 #include "settings.h"
 
@@ -133,10 +134,17 @@ struct ui_display_ops {
 };
 extern struct ui_display_ops ui_display_ops;
 void display_build(void);
-/* Network (network.c): cable and Wi-Fi, each with its address. */
+/* Network (network.c): online or not, the name to open, cable and Wi-Fi rows, and the Wi-Fi and By phone
+ * buttons, in the layout of No network. */
 void network_build(void);
 void network_update(const struct state *st);
 void network_wifi_update(const struct wifi_view *v);
+/* Pieces of No network (setup.c) that Network shares: the LED and caps tag row, the wrapped muted text,
+ * the big button (primary: amber), and the Wi-Fi list opened from a screen its back returns to. */
+lv_obj_t *net_tag_row(lv_obj_t *parent, enum led led, const char *text, lv_obj_t **led_out);
+lv_obj_t *net_paragraph(lv_obj_t *parent, const char *text);
+lv_obj_t *net_button(lv_obj_t *parent, bool primary, enum icon icon, int icon_size, const char *text);
+void setup_open_wifi(enum screen_id back);
 /* The settings in use, shown on the screen. */
 void display_set(const struct settings *s);
 const struct settings *ui_settings(void);

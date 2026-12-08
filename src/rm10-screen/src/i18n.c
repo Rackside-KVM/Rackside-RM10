@@ -54,8 +54,10 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_CABLE] = { "CABLE", "CABO" },
 	[T_UNPLUGGED] = { "UNPLUGGED", "DESLIGADO" },
 	[T_PLUGGED] = { "NO ADDRESS", "SEM ENDEREÇO" },
-	[T_NET_UNPLUGGED] = { "Unplugged", "Desconectado" },
-	[T_NET_NO_ADDRESS] = { "No address", "Sem endereço" },
+	[T_NET_ON_WIFI_SIG] = { "On %s, signal %d%%.", "No %s, sinal %d%%." },
+	[T_NET_ON_WIFI] = { "On %s.", "No %s." },
+	[T_NET_ON_CABLE] = { "On the cable.", "No cabo." },
+	[T_NET_OPEN] = { "Open the name above in a browser.", "Abra o nome acima num navegador." },
 	/* %s: the saved network's name, in capitals */
 	[T_NOT_FOUND] = { "%s NOT FOUND", "%s AUSENTE" },
 	[T_NOT_SET_UP] = { "NOT SET UP", "NÃO CONFIGURADO" },
