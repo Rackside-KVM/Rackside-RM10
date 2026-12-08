@@ -57,12 +57,15 @@ static void write_bmp(const char *path)
 }
 
 static bool sim_black;  /* the computer's screen is off: an all-black picture */
+static bool sim_none;   /* no frame has come yet */
 
 /* A stand-in for the HDMI picture: a desktop with a dark window and a light one. */
 static bool sim_take(uint32_t *dst, unsigned *seq)
 {
 	int x, y;
 
+	if (sim_none)
+		return false;
 	if (sim_black) {
 		for (y = 0; y < 320 * 180; y++)
 			dst[y] = 0xFF0C0C0C;
@@ -306,6 +309,42 @@ int main(int argc, char **argv)
 		settle();
 		snprintf(path, sizeof(path), "%s/ResetErasing-%s.bmp", argv[2], lang_code((enum lang)lang));
 		write_bmp(path);
+		/* Waiting states: the Wi-Fi list searching, the serial switch reading and changing, the preview
+		 * before its first frame. */
+		{
+			struct wifi_view w = wv;
+
+			ui_show(SCR_WIFI);
+			w.scanned = false;
+			ui_wifi_update(&w);
+			settle();
+			snprintf(path, sizeof(path), "%s/WifiSearching-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
+			ui_show(SCR_SERIAL);
+			w = wv;
+			w.serial.known = false;
+			ui_wifi_update(&w);
+			settle();
+			snprintf(path, sizeof(path), "%s/SerialReading-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
+			w.serial.known = true;
+			w.serial.busy = true;
+			ui_wifi_update(&w);
+			settle();
+			snprintf(path, sizeof(path), "%s/SerialChanging-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
+			ui_wifi_update(&wv);
+			sim_none = true;
+			st.hdmi_signal = true;
+			ui_update(&st);
+			ui_show(SCR_MAIN);
+			ui_show(SCR_HDMI_PREVIEW);
+			for (i = 0; i < 3; i++)
+				settle();
+			snprintf(path, sizeof(path), "%s/PreviewWaiting-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
+			sim_none = false;
+		}
 		/* Preview with an all-black picture: the screen is off. */
 		sim_black = true;
 		ui_show(SCR_MAIN);

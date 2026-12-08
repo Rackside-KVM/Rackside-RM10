@@ -31,6 +31,7 @@ static struct {
 static struct {
 	lv_obj_t *img, *led, *rate, *w, *h, *hz;
 	lv_obj_t *off, *off_line, *off_button, *off_label, *off_icon;  /* the screen is off */
+	lv_obj_t *wait;  /* before the first frame */
 	struct blank blank;
 	uint32_t luma_at, sent_at;
 	lv_image_dsc_t dsc;
@@ -277,6 +278,7 @@ static void preview_shown(lv_event_t *e)
 	pv.count = 0;
 	pv.since = lv_tick_get();
 	pv.seq = 0;
+	lv_obj_set_hidden(pv.wait, false);
 	ui_led_set(pv.led, LED_OFF);
 	lv_label_set_text(pv.rate, "");
 	if (ui_preview_ops.want)
@@ -370,6 +372,18 @@ static void build_preview(void)
 	pv.h = ui_label(side, fonts.mono14, C_INK, 0, "");
 	pv.hz = ui_label(side, fonts.mono14, C_MUTED, 0, "");
 
+	/* Before the first frame: a spinner over black, above the rest (canvas board HdmiPreview, waiting). */
+	pv.wait = ui_box(pic);
+	lv_obj_set_size(pv.wait, PREVIEW_W, PREVIEW_H);
+	lv_obj_set_floating(pv.wait, true);
+	lv_obj_set_pos(pv.wait, 0, 0);
+	lv_obj_set_style_bg_color(pv.wait, lv_color_hex(0x000000), 0);
+	lv_obj_set_style_bg_opa(pv.wait, LV_OPA_COVER, 0);
+	ui_column(pv.wait, 10);
+	lv_obj_set_flex_align(pv.wait, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	ui_spinner(pv.wait, 36, 4);
+	ui_label(pv.wait, fonts.body15, C_MUTED, 0, tx(T_WAIT_IMAGE));
+
 	lv_obj_add_event_cb(scr, preview_shown, LV_EVENT_SCREEN_LOAD_START, NULL);
 	lv_obj_add_event_cb(scr, preview_hidden, LV_EVENT_SCREEN_UNLOAD_START, NULL);
 	ui_register(SCR_HDMI_PREVIEW, scr);
@@ -384,6 +398,7 @@ void hdmi_tick(void)
 		return;
 	now = lv_tick_get();
 	if (ui_preview_ops.take(picture, &pv.seq)) {
+		lv_obj_set_hidden(pv.wait, true);
 		lv_image_cache_drop(&pv.dsc);
 		lv_obj_invalidate(pv.img);
 		ui_led_set(pv.led, LED_GREEN);

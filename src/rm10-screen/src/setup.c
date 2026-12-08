@@ -249,9 +249,20 @@ static void fill_list(void)
 
 	lv_obj_clean(wl.list);
 	wl.message = NULL;
-	if (!wv.scanned || wv.scan_failed || wv.count == 0) {
+	if (!wv.scanned) {
+		/* Searching: a spinner and the word in the middle of the empty list (canvas board Wifi, searching). */
+		lv_obj_t *box = ui_box(wl.list);
+
+		lv_obj_set_size(box, LV_PCT(100), LV_PCT(100));
+		ui_column(box, 8);
+		lv_obj_set_flex_align(box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		ui_spinner(box, 28, 3);
+		wl.message = ui_label(box, fonts.body15, C_MUTED, 0, tx(T_SEARCHING));
+		return;
+	}
+	if (wv.scan_failed || wv.count == 0) {
 		wl.message = ui_label(wl.list, fonts.body15, C_MUTED, 0,
-				      tx(!wv.scanned ? T_SEARCHING : wv.scan_failed ? T_SCAN_FAILED : T_NONE_FOUND));
+				      tx(wv.scan_failed ? T_SCAN_FAILED : T_NONE_FOUND));
 		lv_obj_set_width(wl.message, LV_PCT(100));
 		lv_label_set_long_mode(wl.message, LV_LABEL_LONG_MODE_WRAP);
 		return;

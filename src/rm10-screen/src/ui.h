@@ -220,6 +220,8 @@ lv_obj_t *ui_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int 
 lv_obj_t *ui_tape(lv_obj_t *parent, const lv_font_t *font, const char *text);
 lv_obj_t *ui_led(lv_obj_t *parent, enum led led);
 void ui_led_set(lv_obj_t *led, enum led state);
+/* Waiting: an amber arc turning on a dark ring (the boards' .spin), size and ring width in px. */
+lv_obj_t *ui_spinner(lv_obj_t *parent, int32_t size, int32_t width);
 lv_obj_t *ui_card(lv_obj_t *parent);
 /* A screw head of the rack ears. */
 lv_obj_t *ui_screw(lv_obj_t *parent, int size);

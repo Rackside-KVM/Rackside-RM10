@@ -169,6 +169,20 @@ lv_obj_t *ui_led(lv_obj_t *parent, enum led state)
 	return led;
 }
 
+lv_obj_t *ui_spinner(lv_obj_t *parent, int32_t size, int32_t width)
+{
+	lv_obj_t *s = lv_spinner_create(parent);
+
+	lv_spinner_set_anim_params(s, 1000, 90);
+	lv_obj_set_size(s, size, size);
+	lv_obj_set_style_arc_width(s, width, LV_PART_MAIN);
+	lv_obj_set_style_arc_color(s, lv_color_hex(C_LINE), LV_PART_MAIN);
+	lv_obj_set_style_arc_width(s, width, LV_PART_INDICATOR);
+	lv_obj_set_style_arc_color(s, lv_color_hex(C_AMBER), LV_PART_INDICATOR);
+	lv_obj_set_style_arc_rounded(s, false, LV_PART_INDICATOR);
+	return s;
+}
+
 lv_obj_t *ui_card(lv_obj_t *parent)
 {
 	lv_obj_t *card = ui_box(parent);

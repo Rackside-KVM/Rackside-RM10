@@ -112,16 +112,9 @@ void phone_build(void)
 	lv_qrcode_set_light_color(ph.qr, lv_color_hex(C_INK));
 	lv_obj_set_hidden(ph.qr, true);
 	/* Starting: an amber spinner. Failed: the Wi-Fi icon in red. Both sit over the hidden code. */
-	ph.spin = lv_spinner_create(box);
-	lv_spinner_set_anim_params(ph.spin, 1000, 90);
-	lv_obj_set_size(ph.spin, 36, 36);
+	ph.spin = ui_spinner(box, 36, 4);
 	lv_obj_set_floating(ph.spin, true);
 	lv_obj_center(ph.spin);
-	lv_obj_set_style_arc_width(ph.spin, 4, LV_PART_MAIN);
-	lv_obj_set_style_arc_color(ph.spin, lv_color_hex(C_LINE), LV_PART_MAIN);
-	lv_obj_set_style_arc_width(ph.spin, 4, LV_PART_INDICATOR);
-	lv_obj_set_style_arc_color(ph.spin, lv_color_hex(C_AMBER), LV_PART_INDICATOR);
-	lv_obj_set_style_arc_rounded(ph.spin, false, LV_PART_INDICATOR);
 	ph.fail = icon_create(box, ICON_WIFI, 40, C_RED, 2.0f);
 	lv_obj_set_floating(ph.fail, true);
 	lv_obj_center(ph.fail);

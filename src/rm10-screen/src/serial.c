@@ -6,7 +6,7 @@
 struct ui_serial_ops ui_serial_ops;
 
 static struct {
-	lv_obj_t *led, *title, *detail, *track, *knob;
+	lv_obj_t *head, *led, *title, *detail, *track, *knob, *spin;
 	struct wifi_view v;
 	bool have;
 } sr;
@@ -20,6 +20,7 @@ static bool can_change(void)
 static void refresh(void)
 {
 	bool on = sr.have && sr.v.serial.on;
+	bool known = sr.have && sr.v.serial.known, waiting = !known || sr.v.serial.busy;
 	enum text detail;
 
 	if (!sr.title)
@@ -43,6 +44,11 @@ static void refresh(void)
 	lv_obj_set_style_bg_color(sr.knob, lv_color_hex(on ? 0xFFFFFF : C_INK), 0);
 	lv_obj_align(sr.knob, on ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, on ? -3 : 3, 0);
 	lv_obj_set_style_opa(sr.track, can_change() ? LV_OPA_COVER : LV_OPA_50, 0);
+	/* Reading: no ON or OFF before the state is known. Reading or changing: a spinner holds the switch's place
+	 * (canvas board Serial, wait reading and changing). */
+	lv_obj_set_hidden(sr.head, !known);
+	lv_obj_set_hidden(sr.track, waiting);
+	lv_obj_set_hidden(sr.spin, !waiting);
 	panel_serial_led(on);
 }
 
@@ -73,7 +79,7 @@ void serial_build(void)
 	text = ui_box(card);
 	lv_obj_set_flex_grow(text, 1);
 	ui_column(text, 0);
-	row = ui_box(text);
+	row = sr.head = ui_box(text);
 	ui_row(row, 8);
 	sr.led = ui_led(row, LED_OFF);
 	sr.title = ui_label(row, fonts.label, C_INK, 2, "");
@@ -89,6 +95,9 @@ void serial_build(void)
 	lv_obj_set_ext_click_area(sr.track, 8);
 	lv_obj_set_clickable(sr.track, true);
 	lv_obj_add_event_cb(sr.track, toggled, LV_EVENT_CLICKED, NULL);
+	sr.spin = ui_spinner(card, 24, 3);
+	lv_obj_set_style_margin_hor(sr.spin, 14, 0);
+	lv_obj_set_hidden(sr.spin, true);
 	sr.knob = ui_box(sr.track);
 	lv_obj_set_size(sr.knob, 26, 26);
 	lv_obj_set_style_radius(sr.knob, 13, 0);
