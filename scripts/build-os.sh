@@ -1,7 +1,10 @@
 #!/bin/sh
 # Builds the OS with Buildroot, in an arm64 container.
-# Usage: scripts/build-os.sh <oem-folder> [make targets]
+# Usage: [DEV=1] scripts/build-os.sh <oem-folder> [make targets]
 #   <oem-folder>  output of scripts/extract-oem.sh (Wi-Fi firmware, U-Boot screens)
+#   DEV=1         the development image: adds os/board/rm10/overlay-dev (root shell on the USB serial
+#                 port with no password, SSH keys kept by a factory reset, journal saved at shutdown).
+#                 os-release says VARIANT_ID=dev, and scripts/release-image.sh refuses it.
 # Buildroot, downloads and output live in the podman volume rs-br (/b/buildroot, /b/dl, /b/out).
 # Buildroot gets the patches in patches/buildroot before it builds.
 # OUT_DIR=/b/<folder> builds in another folder of the volume (to compare two builds from scratch).
@@ -41,6 +44,7 @@ exec podman run --rm --arch arm64 \
     -e FORCE_UNSAFE_CONFIGURE=1 \
     -e OS_BUILD="$build" \
     -e OS_VERSION="$version" \
+    -e OS_VARIANT="${DEV:+dev}" \
     "$CONTAINER" \
     bash -c "set -e
         apt-get -qq update && apt-get -qq install -y --no-install-recommends $PACKAGES >/dev/null
@@ -52,6 +56,11 @@ exec podman run --rm --arch arm64 \
         for p in /repo/patches/buildroot/*.patch; do git apply \"\$p\"; done
         # Always from the repository's defconfig: a change to it applies at the next build.
         make -s O=$out BR2_EXTERNAL=/repo/os rm10_defconfig
+        if [ \"${DEV:-}\" ]; then
+            sed -i 's#^BR2_ROOTFS_OVERLAY=\"\\(.*\\)\"\$#BR2_ROOTFS_OVERLAY=\"\\1 \$(BR2_EXTERNAL_RM10_PATH)/board/rm10/overlay-dev\"#' $out/.config
+            grep -q 'board/rm10/overlay-dev\"\$' $out/.config || { echo 'could not add overlay-dev' >&2; exit 1; }
+            make -s O=$out olddefconfig
+        fi
         make O=$out $targets
         # legal-info leaves Buildroot itself out when it comes from git; the GPL also asks for the scripts that
         # control the build. So: Buildroot's source at this version, our patches to it and our external tree.

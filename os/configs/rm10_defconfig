@@ -1,5 +1,6 @@
-# GL.iNet Comet Pro (GL-RM10): base system (phase 2), development boot.
+# GL.iNet Comet Pro (GL-RM10): the system image, as released.
 # Build: scripts/build-os.sh, or make BR2_EXTERNAL=<repo>/os rm10_defconfig && make
+# The development image adds board/rm10/overlay-dev (DEV=1 scripts/build-os.sh): never in a release.
 # The OEM layer (Wi-Fi firmware) comes from OEM_DIR, the output of scripts/extract-oem.sh.
 
 # Rockchip RV1126B-P: four Cortex-A53
@@ -25,7 +26,7 @@ BR2_TARGET_GENERIC_GETTY_PORT="ttyFIQ0"
 # BR2_TARGET_ENABLE_ROOT_LOGIN is not set
 BR2_ENABLE_LOCALE_WHITELIST="C en_US"
 BR2_GENERATE_LOCALE="en_US.UTF-8"
-BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_RM10_PATH)/board/rm10/rootfs-overlay $(BR2_EXTERNAL_RM10_PATH)/board/rm10/overlay-dev"
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_RM10_PATH)/board/rm10/rootfs-overlay"
 BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_RM10_PATH)/board/rm10/post-build.sh"
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_RM10_PATH)/board/rm10/post-image.sh"
 

@@ -16,6 +16,7 @@ VERSION_ID=${OS_VERSION:-0.0.0-dev}
 ID_LIKE=buildroot
 HOME_URL="$BRAND_URL"
 BUILD_ID=${OS_BUILD:-unknown}
+${OS_VARIANT:+VARIANT_ID=$OS_VARIANT}
 OS
 ln -sf ../usr/lib/os-release "$TARGET/etc/os-release"
 printf '%s, %s\n' "$BRAND_NAME" "$BRAND_URL" > "$TARGET/etc/motd"

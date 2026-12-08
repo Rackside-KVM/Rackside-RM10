@@ -45,7 +45,9 @@ The transition image uses GL.iNet's kernel and USB gadget and does not offer the
 The development image of the own system (`os/board/rm10/overlay-dev`) turns on both steps the PiKVM way,
 so the development Comet is reachable without a network: the port through
 `/etc/kvmd/override.d/90-dev-serial.yaml` and `kvmd-otg-getty@ttyGS0` with automatic root login, no
-password. This only exists in that image; the product image does not carry `overlay-dev`.
+password. This only exists in that image, built with `DEV=1 scripts/build-os.sh` (its os-release says
+`VARIANT_ID=dev`). The release image does not carry `overlay-dev`, and `scripts/release-image.sh` refuses
+an image that does.
 
 The own-kernel test (`research/own-kernel/deadman.sh`) did the same with a serial-only gadget, only in the
 test kernel.

@@ -119,7 +119,8 @@ reboot that clears it. The name is numbered because the board has no clock batte
 before NTP sets the time.
 
 Only on this boot, so the development device is reachable without a network, there is a root terminal on
-the serial port over the KVM's USB (`overlay-dev`, through the serial function of `kvmd-otg`). In the
+the serial port over the KVM's USB (`overlay-dev`, through the serial function of `kvmd-otg`). Only the
+development image has it: `DEV=1 scripts/build-os.sh`. In the
 product this port is optional and comes off ([serial-console.md](serial-console.md)).
 
 GL.iNet's `resource` also carries the U-Boot screens (`uboot_*.bmp`, the recovery button guide). When this
@@ -235,7 +236,8 @@ Needs `podman`. The OEM layer comes from the official image that each person dow
 
 ```sh
 scripts/extract-oem.sh glkvm-RM10-1.10.3-1122-1795347044.img oem/
-scripts/build-os.sh oem/
+scripts/build-os.sh oem/          # the release image
+DEV=1 scripts/build-os.sh oem/    # the development image (overlay-dev); never released
 ```
 
 Buildroot, the downloads and the output live in the podman volume `rs-br`; the images in `/b/out/images`.

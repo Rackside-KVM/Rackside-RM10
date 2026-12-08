@@ -40,6 +40,12 @@ esac
 case "$build" in
 	*+) echo "the image was built with uncommitted changes ($build)" >&2; exit 1 ;;
 esac
+# Never the development image (DEV=1 scripts/build-os.sh): a root shell with no password on the USB serial
+# port, and SSH keys that survive a factory reset. Checked by its marker and by its files.
+[ "$(field VARIANT_ID)" != dev ] || { echo "this is the development image (VARIANT_ID=dev)" >&2; exit 1; }
+if unsquashfs -l "$image" | grep -qE '/(usr/lib/rm10/factory-reset\.conf|etc/kvmd/override\.d/90-dev-serial\.yaml|usr/libexec/rm10/dev-deadman)$'; then
+	echo "the image carries files of overlay-dev: build it without DEV=1" >&2; exit 1
+fi
 
 dir=$(dirname "$image")
 file="$BRAND_FILE-$version.squashfs"
