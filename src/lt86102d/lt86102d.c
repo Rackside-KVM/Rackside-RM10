@@ -167,11 +167,15 @@ static int wr(uint8_t reg, uint8_t val)
 	return i2c_xfer(&m, 1);
 }
 
+/* Set when a read fails (rd then returns 0xff): a caller that would act on the value checks it. */
+static bool rd_failed;
+
 static uint8_t rd(uint8_t reg)
 {
 	uint8_t v = 0xff;
 	struct i2c_msg m[2] = { { CHIP_ADDR, 0, 1, &reg }, { CHIP_ADDR, I2C_M_RD, 1, &v } };
-	i2c_xfer(m, 2);
+	if (i2c_xfer(m, 2))
+		rd_failed = true;
 	return v;
 }
 
@@ -261,6 +265,8 @@ static void chip_setup(void)
 	wr(0x83, 0x02);
 }
 
+static unsigned chip_missing; /* resets in a row that found no chip */
+
 static int chip_reset_and_setup(void)
 {
 	gpio_set(GPIO_RESET, 0);
@@ -270,11 +276,14 @@ static int chip_reset_and_setup(void)
 	bank(0x60);
 	uint8_t id0 = rd(0x00), id1 = rd(0x01);
 	if (id0 != 0x61 || id1 != 0x04) {
-		logmsg(LOG_ERR, "unexpected chip id %02x %02x", id0, id1);
+		/* Said once: an absent chip would fill the log every few seconds. */
+		logmsg(chip_missing ? LOG_DEBUG : LOG_ERR, "unexpected chip id %02x %02x", id0, id1);
+		chip_missing++;
 		return -1;
 	}
 	chip_setup();
-	logmsg(LOG_INFO, "chip ready");
+	logmsg(LOG_INFO, chip_missing ? "chip ready, after %u tries" : "chip ready", chip_missing);
+	chip_missing = 0;
 	return 0;
 }
 
@@ -582,10 +591,12 @@ static int svd_vic(uint8_t svd)
 	return (svd >= 129 && svd <= 192) ? (svd & 0x7f) : svd;
 }
 
-/* Video formats above 165 MHz: 1080p100/120 and every 4K or larger format. */
+/* Video formats above 165 MHz (CTA-861): 1080p100/120 (63, 64, 77, 78), 1680x720p120 (85),
+ * 2560x1080p50 and faster (89 to 92), and every 4K or larger format (93 on). */
 static bool vic_above_165mhz(int vic)
 {
-	return vic == 63 || vic == 64 || vic == 76 || vic == 77 || vic >= 93;
+	return vic == 63 || vic == 64 || vic == 77 || vic == 78 || vic == 85 || (vic >= 89 && vic <= 92) ||
+	       vic >= 93;
 }
 
 static bool vic_is_4k30(int vic)
@@ -950,12 +961,16 @@ static int source_connected(void)
 	return !strncmp(b, "connected", 9);
 }
 
-/* TX hot-plug: bit 6 of 0x4a is TX1, bit 4 is TX3. Returns a mask with bit n for port n. */
-static unsigned tx_mask(void)
+/* TX hot-plug: bit 6 of 0x4a is TX1, bit 4 is TX3. A mask with bit n for port n, or -1 when the read
+ * failed (its 0xff would say both outputs are connected). */
+static int tx_mask(void)
 {
+	rd_failed = false;
 	bank(0x60);
 	uint8_t v = rd(0x4a);
-	return (v & 0x40 ? 1u << PORT_CAPTURE : 0) | (v & 0x10 ? 1u << PORT_MONITOR : 0);
+	if (rd_failed)
+		return -1;
+	return (v & 0x40 ? 1 << PORT_CAPTURE : 0) | (v & 0x10 ? 1 << PORT_MONITOR : 0);
 }
 
 struct state {
@@ -1042,10 +1057,16 @@ static int run(void)
 	while (!stop_requested) {
 		struct state s = { 0 };
 		if (chip_reset_and_setup()) {
+			/* 1 s, then longer while the chip stays absent, up to a minute. */
+			msleep(chip_missing < 6 ? 1000u << (chip_missing - 1) : 60000);
+			continue;
+		}
+		int first = tx_mask();
+		if (first < 0) {
 			msleep(1000);
 			continue;
 		}
-		s.mask = tx_mask();
+		s.mask = (unsigned)first;
 		notify_hdmi_out(s.mask & (1u << PORT_MONITOR));
 		reload_identity();
 		refresh_edid(&s, true);
@@ -1083,7 +1104,8 @@ static int run(void)
 					break;               /* reinitialise the chip, as after power-up */
 				}
 			}
-			unsigned m = tx_mask();
+			int read = tx_mask();
+			unsigned m = read < 0 ? s.mask : (unsigned)read; /* a failed read changes nothing */
 			if (m != s.mask) {
 				logmsg(LOG_INFO, "outputs connected: TX1 %s, TX3 %s",
 				       m & (1u << PORT_CAPTURE) ? "yes" : "no", m & (1u << PORT_MONITOR) ? "yes" : "no");
