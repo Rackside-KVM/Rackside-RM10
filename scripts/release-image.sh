@@ -1,10 +1,12 @@
 #!/bin/sh
 # Signs a built image and attaches it to the GitHub release of its version.
-# Usage: scripts/release-image.sh <rootfs.squashfs> <legal-info-folder> [--no-upload]
+# Usage: scripts/release-image.sh <rootfs.squashfs> <boot.img> <legal-info-folder> [--no-upload]
 #   Reads the name, version and build from the os-release inside the image; the version must be a release
 #   one (X.Y.Z, no -dev) and the tag vX.Y.Z must exist on GitHub. Writes, next to the image:
 #     <file>-X.Y.Z.squashfs  the image, named after its version
-#     manifest.json          name, version, build, image, size, sha256
+#     <file>-X.Y.Z-boot.img  the boot image of the same build (kernel, device tree, /init), which the
+#                            installer for GL.iNet's firmware writes (scripts/installer)
+#     manifest.json          name, version, build, image, size, sha256, and boot: file, size, sha256
 #     manifest.json.sig      ML-DSA-65 signature (post-quantum, FIPS 204) of the manifest by the project key
 #     <file>-X.Y.Z-sources.tar  Buildroot's legal-info of the same build (the source, patches and licence
 #                               of every package in the image) and this repository at the tag
@@ -15,18 +17,21 @@
 # with is config/release-key.pub.pem; the signature is checked against it before the upload.
 set -eu
 
-[ $# -ge 2 ] || { echo "usage: $0 <rootfs.squashfs> <legal-info-folder> [--no-upload]" >&2; exit 2; }
+[ $# -ge 3 ] || { echo "usage: $0 <rootfs.squashfs> <boot.img> <legal-info-folder> [--no-upload]" >&2; exit 2; }
 repo=$(cd "$(dirname "$0")/.." && pwd)
 image=$1
-legal=$2
+bootimg=$2
+legal=$3
 upload=1
-[ "${3:-}" = "--no-upload" ] && upload=0
+[ "${4:-}" = "--no-upload" ] && upload=0
 key=${RELEASE_KEY:-$HOME/.config/rackside/release-key-ml-dsa-65.pem}
 public=$repo/config/release-key.pub.pem
 . "$repo/config/brand.env"
 
 [ -r "$image" ] || { echo "no image: $image" >&2; exit 1; }
 [ "$(head -c 4 "$image")" = hsqs ] || { echo "$image is not squashfs" >&2; exit 1; }
+# boot.img is a FIT image (a device tree container): it starts with the device tree magic, d00dfeed.
+[ "$(head -c 4 "$bootimg" | od -An -tx1 | tr -d ' \n')" = d00dfeed ] || { echo "$bootimg is not a FIT boot image" >&2; exit 1; }
 [ -r "$key" ] || { echo "no private key: $key" >&2; exit 1; }
 [ -f "$legal/manifest.csv" ] || { echo "$legal is not a Buildroot legal-info folder" >&2; exit 1; }
 
@@ -52,10 +57,14 @@ file="$BRAND_FILE-$version.squashfs"
 cp "$image" "$dir/$file"
 size=$(wc -c < "$dir/$file" | tr -d ' ')
 sum=$(shasum -a 256 "$dir/$file" | cut -d' ' -f1)
-python3 -c 'import json, sys; print(json.dumps(dict(zip(
-	["name", "version", "build", "image", "size", "sha256"],
-	sys.argv[1:4] + [sys.argv[4], int(sys.argv[5]), sys.argv[6]])), indent=1))' \
-	"$name" "$version" "$build" "$file" "$size" "$sum" > "$dir/manifest.json"
+boot="$BRAND_FILE-$version-boot.img"
+cp "$bootimg" "$dir/$boot"
+boot_size=$(wc -c < "$dir/$boot" | tr -d ' ')
+boot_sum=$(shasum -a 256 "$dir/$boot" | cut -d' ' -f1)
+python3 -c 'import json, sys; a = sys.argv; print(json.dumps({
+	"name": a[1], "version": a[2], "build": a[3], "image": a[4], "size": int(a[5]), "sha256": a[6],
+	"boot": {"file": a[7], "size": int(a[8]), "sha256": a[9]}}, indent=1))' \
+	"$name" "$version" "$build" "$file" "$size" "$sum" "$boot" "$boot_size" "$boot_sum" > "$dir/manifest.json"
 openssl pkeyutl -sign -inkey "$key" -rawin -in "$dir/manifest.json" -out "$dir/manifest.json.sig"
 openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$dir/manifest.json" \
 	-sigfile "$dir/manifest.json.sig" > /dev/null \
@@ -108,5 +117,5 @@ slug=$(echo "$BRAND_URL" | sed -n 's#^https://github.com/##p')
 gh release view "v$version" --repo "$slug" > /dev/null \
 	|| { echo "there is no release v$version in $slug" >&2; exit 1; }
 gh release upload "v$version" --repo "$slug" --clobber \
-	"$dir/$file" "$dir/manifest.json" "$dir/manifest.json.sig" "$dir/$sources"
+	"$dir/$file" "$dir/$boot" "$dir/manifest.json" "$dir/manifest.json.sig" "$dir/$sources"
 echo "uploaded to release v$version"

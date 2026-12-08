@@ -35,6 +35,7 @@ be flashed back: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en
 
 ## A device that does not start at all
 
-The same recovery mode takes the Rackside OS install file: follow [Install](install.md). It rewrites the
-system and keeps your Rackside OS settings and both copies on the data partition; the installed version becomes the
-one that starts.
+A new version that does not come up is undone by itself: the device goes back to the previous copy. If
+neither copy starts, put GL.iNet's firmware back with its recovery mode (above), then install Rackside OS
+again ([Install](install.md)). GL.iNet's firmware file may erase the data partition, and with it the
+Rackside OS settings.

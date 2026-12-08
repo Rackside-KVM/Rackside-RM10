@@ -72,8 +72,13 @@ works as on a stock device.
 - **Two copies of the system** in `/userdata/system/os`: `a.squashfs` and `b.squashfs`. The initramfs
   `/init` (`os/package/initramfs-init`, built with `SLOTS`) reads `os/state`, mounts the chosen image by
   loop with a writable layer in memory, and hands over to systemd.
-- **Install** (from the vendor firmware, or over a device that does not start): the install file
-  (`scripts/install-image.sh`) goes through the vendor's U-Boot web recovery, which stores it in
+- **Install** from the vendor firmware: `install.sh` (`scripts/installer`), run as root over SSH on
+  GL.iNet's system, checks the model (`RK_MODEL=RM10` in `/etc/version`), the partition names, the
+  release's signature and each file's SHA-256, then writes `a.squashfs` and `state` (`active=a`) in
+  `/userdata/system/os` and our `boot.img` to `boot` (last, read back), and restarts. It writes nothing
+  else: the vendor's `rootfs` stays, and `/init` never boots it.
+- **Install file** (for your own device only, not published): `scripts/install-image.sh` goes through the
+  vendor's U-Boot web recovery, which stores it in
   `/userdata/update.img`, writes the recovery command in `misc` (offset 16 KiB) and starts the vendor's
   `recovery` partition; its `updateEngine` writes our `boot.img` to `boot` and our system image to
   `rootfs`. On the next start, the initramfs finds one of our images there (it mounts and has `os-slot`)
@@ -85,7 +90,7 @@ works as on a stock device.
   wrote both partitions and the first start installed and booted the image, byte for byte.
 - **Update**: `os-slot install <image>` puts the new image on the copy that is not running and marks it as
   trial. It refuses an image built for another kernel (its modules must match `uname -r`: the kernel is
-  in the boot partition, which only the install file writes) and refuses to install while the running
+  in the boot partition, which only the installer writes) and refuses to install while the running
   system is itself an unconfirmed trial. On the next reboot the trial starts once; when kvmd, nginx and
   extras are active, answer on their sockets and stay up a minute without a restart (`os-health`),
   `os-commit.service` confirms it. If the trial mark cannot be saved, `/init` boots the active image. Any reboot before that (by hand, by `os-trial-guard` after 10 minutes without

@@ -7,9 +7,9 @@ Each release carries:
 | File | Contents |
 | :--- | :--- |
 | `<name>-X.Y.Z.squashfs` | The system image |
-| `manifest.json` | Name, version, build (commit), image file name, size and SHA-256 |
+| `<name>-X.Y.Z-boot.img` | The boot partition of the same build (kernel, device tree, the start of the system), which the installer writes |
+| `manifest.json` | Name, version, build (commit), image file name, size and SHA-256, and the boot image's name, size and SHA-256 |
 | `manifest.json.sig` | ML-DSA-65 signature of `manifest.json` (post-quantum, NIST FIPS 204) |
-| `<name>-X.Y.Z-install.img` | The first install over the vendor firmware, through U-Boot: our `boot` and the image above, with the vendor's loader and partition table unchanged. It is not in the signed manifest; check it against the release page, or build it yourself from the image with `scripts/install-image.sh` |
 | `<name>-X.Y.Z-sources.tar` | Source, patches and licences of every open-source package in the image (Buildroot legal-info), and this repository at the tag |
 
 The device verifies the signature with the project's public key, built into every image at

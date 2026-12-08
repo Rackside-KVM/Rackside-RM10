@@ -28,24 +28,21 @@
   build of the tag's commit:
 
   ```sh
-  scripts/build-os.sh all legal-info
-  podman run --rm -v rs-br:/b:z -v "$PWD/out:/o" debian:trixie-slim cp -a /b/out/legal-info /b/out/images/rootfs.squashfs /o/
-  scripts/release-image.sh out/rootfs.squashfs out/legal-info
+  OUT_DIR=/b/rel scripts/build-os.sh all legal-info
+  podman run --rm -v rs-br:/b:z -v "$PWD/out:/o" debian:trixie-slim cp -a /b/rel/legal-info /b/rel/images/rootfs.squashfs /b/rel/images/boot.img /o/
+  scripts/release-image.sh out/rootfs.squashfs out/boot.img out/legal-info
   ```
-- **Install file**: `scripts/install-image.sh <boot.img> <rootfs.squashfs> <vendor-firmware.img>`
-  builds `<file>-X.Y.Z-install.img`, the file owners flash through the vendor's U-Boot web recovery
-  ([docs/user/install.md](../user/install.md)); it goes in the release with the image. It is a Rockchip
-  update image with our `boot` and `rootfs`, and three vendor pieces kept byte for byte from the official
-  image: the package's loader (in its header), the partition table (`parameter`) and the `bootloader`
-  part. They are closed Rockchip and GL.iNet binaries, the same the device already runs; whether the
-  recovery accepts a package without them is still to test on the device. The vendor's recovery writes
-  each part to the device partition of the same name and skips the ones the package does not carry, so
-  U-Boot and recovery are never written. U-Boot checks only the format and the model (`rm10`), not a signature; the vendor's web
-  update page does check GL.iNet's signature, so it cannot install it. On the first start the initramfs
-  copies the image from the `rootfs` partition into a slot ([system.md](system.md)).
-- **Signature**: the release carries the image, `manifest.json` (name, version, build, file, size,
-  SHA-256) and `manifest.json.sig`, an ML-DSA-65 signature of the manifest (post-quantum, FIPS 204;
-  OpenSSL 3.5 or newer). `scripts/release-image.sh <rootfs.squashfs> <legal-info>` generates them from the image
+- **Installer**: owners install from GL.iNet's firmware over SSH ([docs/user/install.md](../user/install.md))
+  with `install.sh`, which the website publishes from `scripts/installer/make.sh` (the template
+  `install-from-stock.sh.in` filled with `config/brand.env` and the release key). It needs the release's
+  `<file>-X.Y.Z-boot.img` and the signed manifest that names it. No release carries a vendor-format
+  install file: that file needs the vendor's loader, whose SPL is a GL.iNet build of GPL U-Boot without
+  published source, so the project cannot redistribute it. `scripts/install-image.sh` stays for building
+  one for your own device from your own copy of the vendor firmware.
+- **Signature**: the release carries the image, the boot image, `manifest.json` (name, version, build,
+  file, size, SHA-256, and `boot`: file, size, SHA-256) and `manifest.json.sig`, an ML-DSA-65 signature of
+  the manifest (post-quantum, FIPS 204; OpenSSL 3.5 or newer).
+  `scripts/release-image.sh <rootfs.squashfs> <boot.img> <legal-info>` generates them from the image
   built at the tag's commit and attaches them to the release. The private key is held offline by the
   maintainer (by default `~/.config/rackside/release-key-ml-dsa-65.pem`, outside the repository). The public one, `config/release-key.pub.pem`, goes in every image
   (`/usr/share/rm10/release-key.pub.pem`).

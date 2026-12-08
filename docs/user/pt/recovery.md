@@ -36,6 +36,7 @@ sempre para gravar o firmware oficial de volta: [How to unbrick KVM via U-Boot](
 
 ## Um aparelho que não liga de jeito nenhum
 
-O mesmo modo de recuperação aceita o arquivo de instalação do Rackside OS: siga a [Instalação](install.md).
-Ele reescreve o sistema e mantém as suas configurações do Rackside OS e as duas cópias na partição de dados; a versão
-instalada passa a ser a que inicia.
+Uma versão nova que não sobe se desfaz sozinha: o aparelho volta para a cópia anterior. Se nenhuma das
+duas cópias inicia, grave o firmware da GL.iNet de volta pelo modo de recuperação dela (acima) e instale o
+Rackside OS de novo ([Instalação](install.md)). O arquivo de firmware da GL.iNet pode apagar a partição
+de dados, e com ela as configurações do Rackside OS.

@@ -41,24 +41,24 @@ at and takes away what you did not ask for.
 
 ## How do I install it?
 
-You need the device, a computer with a network port (or a USB network adapter), a network cable and a
-pin for the reset hole. It takes about five minutes:
+With one command, from the firmware the device comes with. You need the device on GL.iNet's firmware,
+online, and a computer on the same network:
 
-1. Download the install file (`…-install.img`) from the newest [release](https://github.com/Rackside-KVM/Rackside-RM10/releases)
-   that has one.
-2. Turn the device off and connect your computer to it with the cable.
-3. Hold the reset pinhole and power the device on. Let go when its screen tells you to.
-4. Set your computer's address to `192.168.1.2`, open `http://192.168.1.1` and upload the file.
-5. Wait about three minutes. It restarts into Rackside OS and its screen shows a code to create your
-   password.
+```sh
+ssh -t root@<device address> 'curl -fsSLo /tmp/install.sh https://rackside-kvm.github.io/install.sh && sh /tmp/install.sh'
+```
+
+The password is the one of GL.iNet's web page. The installer checks the newest
+[release](https://github.com/Rackside-KVM/Rackside-RM10/releases)'s signature, asks you to confirm,
+installs it and restarts; the front screen then shows a code to create your password.
 
 The [install guide](docs/user/install.md) has every detail. After that, updates come from the device
 itself, on the web page or the front screen ([Update](docs/user/update.md)).
 
 ## Questions
 
-**Can I go back to the original firmware?** Yes, with the same steps and GL.iNet's firmware file
-([Recovery](docs/user/recovery.md)).
+**Can I go back to the original firmware?** Yes, through GL.iNet's own recovery mode and GL.iNet's
+firmware file ([Recovery](docs/user/recovery.md)).
 
 **Does it need the internet?** No. It works on your local network. When it has internet, it goes
 online for the time, to look for updates (which you can turn off), and to ask Google's STUN server its
@@ -85,16 +85,16 @@ licence only forbids selling it or making a competing product from it (see [Lice
 - **Trust**: each release has a manifest (version, build, SHA-256) with a post-quantum signature
   (ML-DSA-65, NIST FIPS 204), checked against the project key built into the system. Details in
   [SECURITY.md](SECURITY.md).
-- **Install path**: the install file is a Rockchip update image with our `boot` and `rootfs`,
-  plus the vendor's loader and partition table unchanged (closed binaries, the same the device runs); the
-  vendor's U-Boot recovery writes it, and the first start moves the system into one of
-  the two slots. See [docs/dev/system.md](docs/dev/system.md).
+- **Install path**: a shell installer run over SSH on GL.iNet's firmware
+  ([scripts/installer](scripts/installer)) checks the release's signature, puts the system image in a
+  slot on the data partition and writes our `boot` partition; nothing of the vendor's is shipped. See
+  [docs/dev/system.md](docs/dev/system.md).
 
 ### Building it
 
 A build needs nothing from the vendor image: every package comes from its public source, the Wi-Fi
 chip's firmware as Radxa publishes it, and the screens U-Boot shows while the reset button is held are
-our own. Only the install file reuses the vendor's loader and partition table, unchanged.
+our own.
 
 ```sh
 scripts/build-os.sh            # the OS image, with Buildroot
@@ -109,7 +109,7 @@ engineering notes are in [docs/dev](docs/dev/README.md).
 | [src](src) | Our programs: the front screen app, the extras service and pages, the HDMI splitter controller |
 | [patches](patches) | Our changes to upstream projects (kernel, PiKVM, ustreamer, Janus, Buildroot) |
 | [config](config) | The brand, the vendor image we start from, the OEM file list, the release public key |
-| [scripts](scripts) | Build, OEM extraction, install file, release signing |
+| [scripts](scripts) | Build, OEM extraction, the installer, release signing |
 | [docs](docs) | Owner guides (docs/user) and engineering notes (docs/dev) |
 | [transition](transition) | Phase 1: the vendor firmware with the cloud removed, built from the vendor image |
 | [research](research) | Records of experiments on the device |
@@ -128,6 +128,5 @@ Each release also publishes the source of every open-source package in the image
 
 `kvmd` and `ustreamer` come from PiKVM under GPL-3.0; the Linux kernel and Buildroot are GPL-2.0. The
 kernel uses Rockchip's drivers, the Wi-Fi driver and the chip's firmware come from AICSemi (as packaged
-by Radxa), and the board support is credited to GL.iNet and Rockchip. The install file carries the
-vendor's Rockchip loader and partition table unchanged. Rackside OS is an independent project,
+by Radxa), and the board support is credited to GL.iNet and Rockchip. Rackside OS is an independent project,
 not affiliated with GL.iNet or PiKVM; product names are trademarks of their owners.

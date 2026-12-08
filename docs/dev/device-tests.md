@@ -43,13 +43,10 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 - [ ] **U-Boot screens**: with the device off, hold reset and power on. The screen shows the recovery
   button guide, now our own screens (in English and Portuguese, a timeline of the hold) the right way up,
   and the countdown steps through. Release without reaching recovery mode.
-- [ ] **Install through U-Boot recovery**: with the device off, hold reset, power on, let go when the screen
-  says so; from a computer at `192.168.1.2`, upload `rackside-os-rm10-X.Y.Z-install.img` at
-  `http://192.168.1.1`. It restarts in about 3 minutes into Rackside OS, with the settings kept
-  ([docs/user/install.md](../user/install.md)).
-- [ ] **Install file without vendor pieces**: the same, with an install file built without the `bootloader`
-  and `parameter` parts (`--drop bootloader --drop parameter` in `scripts/install-image.sh`). If the
-  recovery takes it and the device starts, those parts leave the release's install file.
+- [ ] **Installer from GL.iNet's firmware**: put GL.iNet's firmware back through its U-Boot recovery, then
+  run the command of [docs/user/install.md](../user/install.md). It refuses without `yes`; with it, the
+  device restarts into Rackside OS and the front screen shows the setup code. Also: a manifest or file
+  changed by hand is refused with nothing written.
 - [ ] **Restart from the front screen or from the web**: it comes back to Rackside OS, not to the GL.iNet
   system.
 

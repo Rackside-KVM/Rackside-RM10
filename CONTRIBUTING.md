@@ -10,7 +10,7 @@
 | `src/lt86102d/` | HDMI splitter controller (C) |
 | `patches/` | Changes to upstream projects; each folder is applied by the build ([patches/README.md](patches/README.md)) |
 | `config/` | `brand.env` (the only place with the product name), `base.env` (the vendor image), `oem.txt`, `release-key.pub.pem` |
-| `scripts/` | `build-os.sh`, `release-image.sh`, `install-image.sh`, `rkfw.py` (Rockchip image tool), `extract-oem.sh` (for the transition image and research only) |
+| `scripts/` | `build-os.sh`, `release-image.sh`, `installer/` (`install.sh` from the vendor firmware), `install-image.sh`, `rkfw.py` (Rockchip image tool), `extract-oem.sh` (for the transition image and research only) |
 | `transition/` | Phase 1 image: the vendor firmware without the cloud (`transition/build.sh`) |
 | `research/` | Records of experiments on the device; not part of the build |
 | `docs/user/`, `docs/dev/` | Owner guides and engineering notes |

@@ -1,45 +1,40 @@
 ---
 title: Instalação
-description: Instale o Rackside OS pelo modo de recuperação do próprio fabricante, com um computador, um cabo de rede e o arquivo de instalação.
+description: Instale o Rackside OS num aparelho com o firmware da GL.iNet, com um comando por SSH de um computador na mesma rede.
 ---
 
 # Instalação
 
-O Rackside OS é instalado pelo modo de recuperação que o fabricante já colocou no aparelho. Você precisa
-de um computador com um cabo de rede ligado ao aparelho e do arquivo de instalação
-`rackside-os-rm10-X.Y.Z-install.img`, que fica nas versões publicadas do projeto. Os mesmos passos
-recuperam um aparelho que não liga.
+O Rackside OS é instalado a partir do firmware que vem no aparelho. Você precisa do aparelho com o
+firmware da GL.iNet, ligado a uma rede com internet, e de um computador na mesma rede com um terminal
+(macOS, Linux, ou Windows com o `ssh` que já vem nele). Leva uns cinco minutos.
 
-1. Desligue o aparelho e conecte o computador direto na porta de rede dele, com um cabo (um adaptador de
-   rede USB serve se o computador não tiver porta).
-2. Segure o botão de reset (o furinho) e ligue o aparelho na tomada. Continue segurando por cerca de 5
-   segundos, até a tela frontal mandar você soltar.
-3. Configure a rede cabeada do computador à mão: endereço `192.168.1.2`, máscara `255.255.255.0`,
-   roteador `192.168.1.1`.
-4. Abra `http://192.168.1.1` (desligue VPN ou proxy se a página não carregar). A página de atualização
-   de firmware do fabricante vai abrir.
-5. Escolha o arquivo de instalação e clique em **Update firmware** (atualizar firmware). O aparelho grava
-   o arquivo e reinicia sozinho em cerca de 3 minutos. Não desligue nesse tempo.
-6. Volte a rede do computador para automática e ligue o aparelho na sua rede.
-7. No primeiro uso, o Rackside OS se copia para o lugar certo e inicia. Depois disso, a tela frontal
-   mostra o código para criar a senha web.
+1. Descubra o endereço do aparelho: a tela frontal e a página web da GL.iNet mostram.
+2. No computador, rode (com o endereço do aparelho no lugar de `<endereço>`):
 
-Estes são os passos de recuperação do próprio fabricante ([GL.iNet: How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)),
-com o arquivo de instalação do Rackside OS no lugar do firmware do fabricante.
+   ```sh
+   ssh -t root@<endereço> 'curl -fsSLo /tmp/install.sh https://rackside-kvm.github.io/install.sh && sh /tmp/install.sh'
+   ```
+
+   A senha é a da página web da GL.iNet.
+3. O instalador confere que está num Comet Pro (RM10) com o firmware da GL.iNet, acha a versão mais nova
+   e confere a assinatura dela. Depois diz o que vai mudar e espera você digitar `yes`.
+4. Ele baixa a versão (uns 45 MB), grava e reinicia o aparelho. Não desligue o aparelho enquanto isso.
+5. A tela frontal mostra então o código para criar a senha da web ([Primeiro uso](first-start.md)).
 
 O que muda e o que fica:
 
-- São gravadas as partições `boot` e `rootfs` do aparelho, mais o carregador e a tabela de partições
-  do próprio fabricante, os mesmos bytes que o aparelho já tem. O U-Boot e o modo de recuperação dele
-  nunca mudam, então dá sempre para gravar o firmware oficial de volta do mesmo jeito
-  ([Recuperação](recovery.md)). Só mudam as imagens que o U-Boot mostra enquanto você segura o reset:
-  elas vêm da partição `boot`, que agora é nossa.
-- As configurações do firmware do fabricante não são aproveitadas: o Rackside OS começa como depois de
-  uma restauração de fábrica.
-- O arquivo de instalação não é assinado pelo fabricante; o modo de recuperação do fabricante não exige
-  isso. Já a página web de atualização do fabricante recusa qualquer arquivo que ele não tenha
-  assinado, então ela não serve para instalar o Rackside OS.
-- Depois do primeiro uso, as atualizações vêm do próprio Rackside OS ([Atualizações](update.md)).
+- Ele grava duas coisas: a imagem do sistema, como um arquivo na partição de dados do aparelho, e a
+  partição `boot` do Rackside OS (o kernel e o início do sistema). Ele nunca grava o U-Boot, o modo de
+  recuperação dele, o loader, a tabela de partições nem a partição onde fica o sistema da GL.iNet.
+- Antes de gravar qualquer coisa, ele confere a assinatura pós-quântica da versão (ML-DSA-65) com a chave
+  do projeto, que vem dentro do instalador, e o SHA-256 de cada arquivo. Se algo não bate, ele para, e o
+  aparelho continua com o firmware da GL.iNet.
+- As configurações do firmware da GL.iNet não são trazidas: o Rackside OS começa como depois de uma
+  restauração de fábrica.
+- Para ler o instalador antes de ele rodar, baixe primeiro (`curl -fsSLO https://rackside-kvm.github.io/install.sh`),
+  leia, depois copie para o aparelho e rode com `sh`. É um script de shell curto.
+- Depois do primeiro início, as atualizações vêm do próprio Rackside OS ([Atualizações](update.md)).
 
-O sistema fica em duas cópias na partição de dados; o primeiro início de uma cópia nova é um teste, e o
-aparelho volta para a anterior se ela não subir.
+Para voltar ao firmware da GL.iNet, use o modo de recuperação da própria GL.iNet com o arquivo de firmware
+da GL.iNet ([Recuperação](recovery.md)).

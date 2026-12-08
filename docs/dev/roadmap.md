@@ -24,8 +24,7 @@ Some of the manufacturer's files cannot be rebuilt from published source. They f
 ([config/oem.txt](../../config/oem.txt)), which the transition image and the research still use. The
 system image takes nothing from it: the Wi-Fi chip's firmware comes as Radxa publishes it, the screens
 U-Boot shows are our own, and the video goes through Rockchip's open MPP instead of the closed Rockit
-library. Only the install file reuses three vendor pieces unchanged (the package loader, the partition
-table and the `bootloader` part), so U-Boot's recovery accepts it.
+library. The installer runs on the vendor's firmware and ships nothing of it.
 
 Each phase ends with something that runs on the device and does not remove any function that the previous
 one delivered. Known exception: the virtual webcam leaves with `gl-pion` when our own system comes in, and
