@@ -6,9 +6,11 @@ so a kvmd update that changes one stops the build instead of leaving the old nam
 
 The start page, the login and the KVM page's top bar show the system's mark (brand-mark.svg, next to
 this file) where PiKVM's logo was; the start page and the login credit PiKVM next to the name, and the
-start page keeps PiKVM's copyright line. PiKVM's own About window keeps PiKVM's logo.
+start page keeps PiKVM's copyright line. At the bottom of the start page, the system's own links (its
+site, the guides, the source, the releases) go above PiKVM's credits line, which stays as it is. PiKVM's
+own About window keeps PiKVM's logo.
 
-Usage: web_brand.py <web folder> [<kvmd's own web folder>]   (BRAND_NAME and BRAND_URL in the environment)
+Usage: web_brand.py <web folder> [<kvmd's own web folder>]   (BRAND_NAME, BRAND_URL and BRAND_SITE in the environment)
   With kvmd's own folder (its build tree), each file is first copied back from it: an incremental build
   keeps the pages of the last one, already changed, so the swaps always start from kvmd's text.
 """
@@ -18,7 +20,7 @@ import sys
 
 MARK = "share/svg/brand-mark.svg"
 
-# (file, text in kvmd, text here); {b} is the system's name, {u} its address.
+# (file, text in kvmd, text here); {b} is the system's name, {u} its source repository, {s} its website.
 SWAPS = [
     ("index.html", "<title>PiKVM Index</title>", "<title>{b} Index</title>"),
     ("index.html",
@@ -35,6 +37,11 @@ SWAPS = [
     ("kvm/index.html",
      '<img class="svg-gray" src="../share/svg/logo.svg" alt="&amp;pi;-kvm" style="height: 25px;">',
      '<img src="../' + MARK + '" alt="{b}" style="height: 25px;">'),
+    ("index.html",
+     '<p class="text credits"><a target="_blank" href="https://pikvm.org">PiKVM Project</a>',
+     '<p class="text credits"><a target="_blank" href="{s}">{b}</a>&nbsp; | &nbsp;<a target="_blank" href="{s}docs/">Guides</a>'
+     '&nbsp; | &nbsp;<a target="_blank" href="{u}">Source</a>&nbsp; | &nbsp;<a target="_blank" href="{u}/releases">Releases</a></p>\n'
+     '        <p class="text credits"><a target="_blank" href="https://pikvm.org">PiKVM Project</a>'),
     ("login/index.html", "<title>PiKVM Login</title>", "<title>{b} Login</title>"),
     ("kvm/index.html", "<title>PiKVM Session</title>", "<title>{b} Session</title>"),
     ("ipmi/index.html", "<title>PiKVM IPMI Info</title>", "<title>{b} IPMI Info</title>"),
@@ -67,6 +74,7 @@ def main() -> None:
     pristine = sys.argv[2] if len(sys.argv) > 2 else None
     brand = os.environ["BRAND_NAME"]
     url = os.environ["BRAND_URL"]
+    site = os.environ["BRAND_SITE"]
     shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand-mark.svg"),
                     os.path.join(web, MARK))
     missing = []
@@ -77,13 +85,16 @@ def main() -> None:
         path = os.path.join(web, name)
         with open(path, encoding="utf-8") as f:
             text = f.read()
+        done = new.format(b=brand, u=url, s=site)
+        # An incremental build keeps the pages of the last one: already changed is fine (and a swap that
+        # keeps kvmd's text, like the credits line, must not be made twice).
+        if done in text:
+            continue
         if old not in text:
-            # An incremental build keeps the pages of the last one: already renamed is fine.
-            if new.format(b=brand, u=url) not in text:
-                missing.append(f"{name}: {old}")
+            missing.append(f"{name}: {old}")
             continue
         with open(path, "w", encoding="utf-8") as f:
-            f.write(text.replace(old, new.format(b=brand, u=url)))
+            f.write(text.replace(old, done))
     if missing:
         sys.exit("web_brand: not found (kvmd changed?):\n  " + "\n  ".join(missing))
 
