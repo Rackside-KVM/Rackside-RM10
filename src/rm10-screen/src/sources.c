@@ -156,10 +156,29 @@ static void read_signal(struct state *st, const char *iface)
 	fclose(f);
 }
 
+/* The Wi-Fi signal whatever carries the default route: the first interface /proc/net/wireless lists. */
+static void read_wifi_signal(struct state *st)
+{
+	FILE *f = fopen("/proc/net/wireless", "r");
+	char line[256], name[IF_NAMESIZE + 1];
+	float level;
+
+	st->wifi_dbm = 0;
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f))
+		if (sscanf(line, " %16[^:]: %*x %*f %f", name, &level) == 2) {
+			st->wifi_dbm = (int)level;
+			break;
+		}
+	fclose(f);
+}
+
 static void read_network(struct state *st)
 {
 	char iface[IF_NAMESIZE], path[300], buf[32];
 
+	read_wifi_signal(st);
 	st->net = NET_NONE;
 	st->ssid[0] = '\0';
 	st->signal_dbm = 0;

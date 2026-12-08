@@ -723,6 +723,7 @@ void setup_update(const struct state *st)
 void ui_wifi_update(const struct wifi_view *v)
 {
 	wv = *v;
+	network_wifi_update(v);
 	update_offline();
 	update_wifi();
 	update_joining();

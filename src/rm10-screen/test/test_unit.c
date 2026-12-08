@@ -100,6 +100,9 @@ static void test_formats(void)
 		CHECK(credit_parse(rest, &c) && !c.main && !c.version[0]);
 		CHECK(!credit_parse(bad, &c));
 	}
+	CHECK(signal_percent(-41) == 100);
+	CHECK(signal_percent(-59) == 82);
+	CHECK(signal_percent(-100) == 0 && signal_percent(-120) == 0 && signal_percent(0) == 0);
 	CHECK(refresh_hz(148500000ULL, 2200, 1125) == 60);
 	CHECK(refresh_hz(594000000ULL, 4400, 2250) == 60);
 	CHECK(refresh_hz(0, 2200, 1125) == 0 && refresh_hz(148500000ULL, 0, 1125) == 0);

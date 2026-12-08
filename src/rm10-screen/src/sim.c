@@ -103,11 +103,12 @@ int main(int argc, char **argv)
 		[SCR_DEVICE] = "Device", [SCR_ERROR] = "Error", [SCR_OFFLINE] = "Offline", [SCR_WIFI] = "Wifi",
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
-		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display",
+		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
-		.job_error = "Wrong password",
+		.job_error = "Wrong password", .cable_carrier = true, .cable_ip = "192.168.1.50",
+		.wifi_ip = "192.168.1.187", .wifi_ssid = "Home 5G",
 		.nets = {
 			{ .ssid = "Home 5G", .signal = 82, .sec = SEC_PSK, .saved = true, .saved_id = 0, .current = true },
 			{ .ssid = "Home 2.4", .signal = 60, .sec = SEC_PSK, .saved = true, .saved_id = 1 },
@@ -116,7 +117,7 @@ int main(int argc, char **argv)
 		},
 	};
 	struct state st = {
-		.address = "192.168.1.187", .net = NET_WIFI, .ssid = "Home 5G", .signal_dbm = -60,
+		.address = "192.168.1.187", .net = NET_WIFI, .ssid = "Home 5G", .signal_dbm = -60, .wifi_dbm = -59,
 		.temp_c = 57, .temp_known = true, .hdmi_signal = true,
 		.hdmi_width = 3840, .hdmi_height = 2160, .watching = 1,
 		.os_version = "0.1", .build = "e17328d", .serial = "RM10-0042",

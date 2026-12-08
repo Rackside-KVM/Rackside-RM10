@@ -274,7 +274,7 @@ static void build_panel(void)
 
 	/* Screens still to come (rastreio #26) open nothing yet. */
 	tile(scr, 0, 0, ICON_CLOCK, tx(T_CLOCK), SCR_MAIN, false);
-	pn.network = tile(scr, 1, 0, ICON_NETWORK, tx(T_NETWORK), SCR_COUNT, true);
+	pn.network = tile(scr, 1, 0, ICON_NETWORK, tx(T_NETWORK), SCR_NETWORK, true);
 	pn.wifi = tile(scr, 2, 0, ICON_WIFI, tx(T_WIFI), SCR_WIFI, true);
 	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, tx(T_HDMI_INPUT), SCR_HDMI, true);
 	pn.serial = tile(scr, 0, 1, ICON_SERIAL, tx(T_SERIAL), SCR_COUNT, true);
@@ -645,6 +645,7 @@ void ui_init(enum screen_id first)
 	build_device();
 	credits_build(ui_credits_path);
 	display_build();
+	network_build();
 	build_error();
 	setup_build();
 	hdmi_build();
@@ -668,6 +669,7 @@ void ui_update(const struct state *st)
 	update_panel(st);
 	update_device(st);
 	credits_update(st);
+	network_update(st);
 	setup_update(st);
 	hdmi_update(st);
 }

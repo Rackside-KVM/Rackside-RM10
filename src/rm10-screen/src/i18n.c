@@ -113,6 +113,10 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_TURN_OFF_AFTER] = { "TURN OFF AFTER", "APAGAR APÓS" },
 	[T_NEVER] = { "Never", "Nunca" },
 	[T_LANGUAGE] = { "LANGUAGE", "IDIOMA" },
+
+	[T_DHCP] = { "DHCP", "DHCP" },
+	[T_STATIC] = { "STATIC", "FIXO" },
+	[T_NOT_CONNECTED] = { "Not connected", "Não conectado" },
 };
 
 void i18n_set(enum lang lang)

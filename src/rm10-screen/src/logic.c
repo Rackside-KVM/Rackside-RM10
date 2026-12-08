@@ -115,6 +115,17 @@ int signal_bars(int dbm)
 	return 1;
 }
 
+int signal_percent(int dbm)
+{
+	if (dbm >= 0)
+		return 0;
+	if (dbm <= -100)
+		return 0;
+	if (dbm >= -50)
+		return 100;
+	return 2 * (dbm + 100);
+}
+
 int signal_bars_percent(int percent)
 {
 	if (percent > 75)

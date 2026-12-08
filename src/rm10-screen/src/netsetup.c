@@ -68,6 +68,12 @@ static void read_state(struct wifi_view *v, char saved[][33], int *saved_ids, in
 	}
 	snprintf(v->first_saved, sizeof(v->first_saved), "%s", *n_saved ? saved[0] : "");
 	v->cable_carrier = json_is_true(json_object_get(json_object_get(root, "cable"), "carrier"));
+	v->cable_static = !strcmp(str(json_object_get(root, "cable"), "mode"), "static");
+	snprintf(v->cable_ip, sizeof(v->cable_ip), "%s",
+		 str(json_array_get(json_object_get(json_object_get(root, "cable"), "ip"), 0), "address"));
+	snprintf(v->wifi_ip, sizeof(v->wifi_ip), "%s",
+		 str(json_array_get(json_object_get(wifi, "ip"), 0), "address"));
+	snprintf(v->wifi_ssid, sizeof(v->wifi_ssid), "%s", current);
 	job = json_object_get(root, "job");
 	if (json_object_size(job)) {
 		const char *st = str(job, "state");

@@ -18,12 +18,13 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | HdmiPreview | a imagem da entrada em 320x180, cerca de 2 por segundo | streamer do kvmd (`/snapshot`) |
 | Credits | os principais pacotes da imagem, com versão e licença, e o total; aponta para a página /legal | `/usr/share/rm10-screen/credits.tsv`, gerado na montagem |
 | Display | luz, tempo para apagar (30 s, 1 min, 5 min, nunca) e idioma | `/userdata/system/screen/settings` |
+| Network | nome do aparelho; cabo (DHCP ou fixo) e Wi-Fi (rede e sinal), cada um com o endereço ou o motivo de não ter | `/state` do extras (endereço por interface, modo do cabo), `/proc/net/wireless` |
 | Offline | sem rede: cabo e Wi-Fi salvo, botões Manual e Pelo celular | `/state` do extras |
 | Wi-Fi | redes ao alcance, sinal, salva ou aberta; a atual em destaque | `wifi/scan` e `/state` do extras |
 | Keyboard | senha da rede, com mostrar e ocultar | digitado na tela; vai só no pedido de conexão |
 | Joining, JoinFailed, SetupDone | entrando, não entrou (senha errada, rede sem resposta), conectado com o endereço da web | o trabalho de conexão do extras |
 
-Faltam, nesta ordem: Network, Serial e Lock (com a chave de PIN do quadro Display), e a configuração
+Faltam, nesta ordem: Serial e Lock (com a chave de PIN do quadro Display), e a configuração
 pelo celular. Os blocos delas no menu ainda não abrem
 nada.
 

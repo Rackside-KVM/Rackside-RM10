@@ -42,6 +42,7 @@ enum screen_id {
 	SCR_HDMI_PREVIEW,
 	SCR_CREDITS,
 	SCR_DISPLAY,
+	SCR_NETWORK,
 	SCR_COUNT
 };
 
@@ -67,6 +68,7 @@ struct fonts {
 	lv_font_t *tiny;       /* JetBrains Mono 11 semibold, the LIVE label */
 	lv_font_t *mono12;
 	lv_font_t *body18;     /* Inter 18 medium */
+	lv_font_t *mono18;     /* JetBrains Mono 18, Network addresses */
 };
 
 extern struct fonts fonts;
@@ -117,6 +119,10 @@ struct ui_display_ops {
 };
 extern struct ui_display_ops ui_display_ops;
 void display_build(void);
+/* Network (network.c): cable and Wi-Fi, each with its address. */
+void network_build(void);
+void network_update(const struct state *st);
+void network_wifi_update(const struct wifi_view *v);
 /* The settings in use, shown on the screen. */
 void display_set(const struct settings *s);
 

@@ -22,6 +22,7 @@ struct state {
 	enum net_kind net;
 	char ssid[33];          /* Wi-Fi network, when net is NET_WIFI */
 	int signal_dbm;         /* Wi-Fi signal level, 0 when unknown */
+	int wifi_dbm;           /* the same, read even when the cable carries the default route */
 	int link_mbps;          /* cable speed, 0 when unknown */
 	int temp_c;             /* processor temperature */
 	bool temp_known;
@@ -63,6 +64,10 @@ struct wifi_view {
 	struct wifi_net nets[WIFI_MAX];
 	char first_saved[33];   /* the saved network tried first, "" with none */
 	bool cable_carrier;
+	/* Per interface, for the Network screen: first IPv4 address, "" without one. */
+	char cable_ip[48], wifi_ip[48];
+	bool cable_static;      /* the cable has a fixed address, set on the web page */
+	char wifi_ssid[33];     /* the network the Wi-Fi is on, "" when not on one */
 	enum job_state job;
 	char job_ssid[33];
 	char job_error[96];
@@ -89,6 +94,8 @@ void format_hdmi(char *buf, size_t len, const struct state *st, enum lang lang);
 void format_link(char *buf, size_t len, int mbps);
 /* Wi-Fi bars, 1 to 4, from the signal level in dBm; 0 when unknown */
 int signal_bars(int dbm);
+/* dBm to 0..100 percent: -100 or less is 0, -50 or more is 100. */
+int signal_percent(int dbm);
 /* Wi-Fi bars, 1 to 4, from the signal in percent (scan results) */
 int signal_bars_percent(int percent);
 /* A password the network's security accepts: 8 to 63 printable ASCII for WPA, none when open. */
