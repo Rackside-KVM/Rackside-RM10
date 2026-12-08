@@ -171,7 +171,8 @@ static void idle(lv_timer_t *timer)
 	/* Setup screens stay while a join runs or its result shows. */
 	if (idle_ms > HOME_AFTER_MS && cur != home && cur != SCR_ERROR && cur != SCR_JOINING)
 		ui_show(home);
-	if (!asleep && set.sleep_s && idle_ms > (uint32_t)set.sleep_s * 1000 && cur != SCR_SETUP_CODE) {
+	if (!asleep && set.sleep_s && idle_ms > (uint32_t)set.sleep_s * 1000 && cur != SCR_SETUP_CODE &&
+	    cur != SCR_PHONE) {
 		asleep = true;
 		/* With a PIN, the screen asks for it when it wakes. */
 		lock_engage();
@@ -204,6 +205,7 @@ int main(void)
 	preview_init();
 	ui_display_ops.change = display_change;
 	ui_serial_ops.set = netsetup_serial;
+	ui_phone_ops.set = netsetup_phone;
 
 	apply_settings();
 	sources_init(&st);

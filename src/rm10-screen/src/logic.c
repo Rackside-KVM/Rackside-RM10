@@ -72,6 +72,37 @@ void format_uptime_short(char *buf, size_t len, long seconds)
 		snprintf(buf, len, "%ld min", minutes);
 }
 
+static size_t qr_escaped(char *buf, size_t len, size_t at, const char *s)
+{
+	for (; *s && at + 2 < len; s++) {
+		if (strchr("\\;,:\"", *s))
+			buf[at++] = '\\';
+		buf[at++] = *s;
+	}
+	buf[at] = '\0';
+	return at;
+}
+
+void wifi_qr_text(char *buf, size_t len, const char *ssid, const char *password)
+{
+	size_t at;
+
+	if (len < 16) {
+		if (len)
+			buf[0] = '\0';
+		return;
+	}
+	at = (size_t)snprintf(buf, len, "WIFI:T:WPA;S:");
+	at = qr_escaped(buf, len, at, ssid);
+	if (at + 4 >= len)
+		return;
+	at += (size_t)snprintf(buf + at, len - at, ";P:");
+	at = qr_escaped(buf, len, at, password);
+	if (at + 3 >= len)
+		return;
+	snprintf(buf + at, len - at, ";;");
+}
+
 void upper_copy(char *dst, size_t len, const char *src)
 {
 	size_t i;

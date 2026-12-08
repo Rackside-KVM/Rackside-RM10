@@ -1,0 +1,11 @@
+# The device's own Wi-Fi for the setup by phone. Started and stopped by the extras (net-apply ap), never at
+# boot: it needs a touch on the front screen. net-apply writes its settings in /run/rm10/ap first.
+[Unit]
+Description=Own Wi-Fi for the setup by phone
+After=wpa_supplicant@wlan0.service
+Wants=rm10-ap-dns.service
+
+[Service]
+ExecStartPre=/usr/libexec/rm10/ap-iface add
+ExecStart=/usr/sbin/wpa_supplicant -i ap0 -D nl80211 -c /run/rm10/ap/wpa.conf
+ExecStopPost=/usr/libexec/rm10/ap-iface del

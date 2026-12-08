@@ -1,5 +1,4 @@
 /* Network: the cable and the Wi-Fi, each with its address, as the canvas board Network draws them. */
-#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -45,14 +44,6 @@ static void show(struct card *c, const char *caption, const char *ip, const char
 	ui_led_set(c->led, ip[0] ? LED_GREEN : LED_OFF);
 }
 
-/* The caption is in capitals, the network name too (ASCII letters; the rest as it is). */
-static void upper(char *s)
-{
-	for (; *s; s++)
-		if (*s >= 'a' && *s <= 'z')
-			*s = (char)toupper((unsigned char)*s);
-}
-
 static void refresh(void)
 {
 	char buf[96];
@@ -69,7 +60,8 @@ static void refresh(void)
 		snprintf(buf, sizeof(buf), "WI-FI · %s", v->wifi_ssid);
 	else
 		snprintf(buf, sizeof(buf), "WI-FI");
-	upper(buf);
+	/* The caption is in capitals, the network name too. */
+	upper_copy(buf, sizeof(buf), buf);
 	show(&nw.wifi, buf, v->wifi_ssid[0] ? v->wifi_ip : "", tx(T_NOT_CONNECTED));
 }
 

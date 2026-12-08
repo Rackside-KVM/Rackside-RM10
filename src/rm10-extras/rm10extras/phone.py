@@ -1,0 +1,215 @@
+"""Setup by phone: the device's own Wi-Fi (net-apply ap) and the page phones open on it.
+
+It needs a touch on the front screen to start; it closes after 10 minutes, on cancel, or 30 s after the
+device joins a network from the page (so the page can still show the new address).
+
+Screen socket:
+  GET  /api/extras/phone/state   {"on", "ssid", "password", "phones", "expires_in", "page"}
+  POST /api/extras/phone/start   turns it on with a new password, or keeps the one on
+  POST /api/extras/phone/stop
+Web socket, through the own Wi-Fi only (nginx serves these on 10.42.0.1, without the web login; the
+logged-in server does not route them). Each answers 409 while the own Wi-Fi is off:
+  GET  /api/extras/phone/info    {"ssid"}: the own Wi-Fi's name, for the page's header
+  POST /api/extras/phone/scan    the networks nearby
+  POST /api/extras/phone/join    {"ssid", "password", "hidden"?}
+  GET  /api/extras/phone/job     {"state", "ssid", "error", "address"}
+"""
+
+import asyncio
+import json
+import time
+
+from aiohttp import web
+
+from .errors import BadRequest, HelperError
+from .network import Network, _addresses, body_of, str_of
+from .wpa import Wpa, WpaError
+
+HELPER = "/usr/libexec/rm10-extras/net-apply"
+BASE = "/api/extras/phone"
+PAGE = "http://10.42.0.1/"
+ON_SECONDS = 600
+AFTER_JOIN_SECONDS = 30
+WATCH_EVERY = 2.0
+
+
+class Refused(Exception):
+    pass
+
+
+class Phone:
+    def __init__(self, net: Network) -> None:
+        self.__net = net
+        self.__ap = Wpa(iface="ap0")
+        self.__lock = asyncio.Lock()
+        self.__on: (dict | None) = None  # {"ssid", "password"} while on
+        self.__until = 0.0
+        self.__phones = 0
+        self.__joining = False  # The current network job came from the page
+        self.__watch: (asyncio.Task | None) = None
+
+    def state(self) -> dict:
+        if self.__on is None:
+            return {"on": False}
+        return {
+            "on": True,
+            **self.__on,
+            "phones": self.__phones,
+            "expires_in": max(0, int(self.__until - time.monotonic())),
+            "page": PAGE,
+        }
+
+    def info(self) -> dict:
+        self.__check()
+        assert self.__on is not None
+        return {"ssid": self.__on["ssid"]}
+
+    def __check(self) -> None:
+        if self.__on is None:
+            raise Refused("The device's own Wi-Fi is off: start it on the front screen")
+
+    async def start(self) -> dict:
+        async with self.__lock:
+            if self.__on is None:
+                out = await _helper_out("ap", "start")
+                self.__on = {"ssid": out["ssid"], "password": out["password"]}
+                self.__phones = 0
+                self.__joining = False
+                self.__until = time.monotonic() + ON_SECONDS
+                self.__watch = asyncio.get_running_loop().create_task(self.__watcher())
+            return self.state()
+
+    async def stop(self) -> None:
+        async with self.__lock:
+            await self.__stop()
+
+    async def __stop(self) -> None:
+        if self.__on is None:
+            return
+        self.__on = None
+        self.__phones = 0
+        if self.__watch is not None and self.__watch is not asyncio.current_task():
+            self.__watch.cancel()
+        self.__watch = None
+        await _helper_out("ap", "stop", json_out=False)
+
+    async def __watcher(self) -> None:
+        while True:
+            await asyncio.sleep(WATCH_EVERY)
+            job = self.__net.job
+            if self.__joining and job.get("state") == "done":
+                self.__joining = False
+                self.__until = min(self.__until, time.monotonic() + AFTER_JOIN_SECONDS)
+            try:
+                self.__phones = await self.__count_phones()
+            except WpaError:
+                pass
+            if time.monotonic() >= self.__until:
+                async with self.__lock:
+                    await self.__stop()
+                return
+
+    async def __count_phones(self) -> int:
+        count = 0
+        reply = (await self.__ap.request("STA-FIRST")).strip()
+        while reply and reply != "FAIL" and count < 64:
+            count += 1
+            mac = reply.split("\n", 1)[0].strip()
+            reply = (await self.__ap.request(f"STA-NEXT {mac}")).strip()
+        return count
+
+    async def scan(self) -> list[dict]:
+        self.__check()
+        return await self.__net.scan()
+
+    def join(self, ssid: str, password: str, hidden: bool) -> None:
+        self.__check()
+        self.__net.start_connect(ssid, password, hidden)
+        self.__joining = True
+
+    async def job(self) -> dict:
+        self.__check()
+        job = self.__net.job
+        out = {"state": job.get("state", ""), "ssid": job.get("ssid"), "error": job.get("error")}
+        if out["state"] == "done":
+            wlan = (await _addresses()).get("wlan0", [])
+            out["address"] = wlan[0]["address"] if wlan else ""
+        return out
+
+
+async def _helper_out(*args: str, json_out: bool = True) -> dict:
+    proc = await asyncio.create_subprocess_exec(
+        "sudo", "-n", HELPER, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    (out, err) = await proc.communicate()
+    if proc.returncode != 0:
+        text = err.decode("utf-8", "replace").strip().splitlines()
+        raise HelperError(text[-1] if text else "Could not change the device's own Wi-Fi")
+    if not json_out:
+        return {}
+    try:
+        return json.loads(out)
+    except ValueError as ex:
+        raise HelperError("The Wi-Fi helper gave no answer") from ex
+
+
+def _refused(ex: Refused) -> web.Response:
+    return web.json_response({"error": str(ex)}, status=409)
+
+
+def setup_screen(app: web.Application, phone: Phone) -> None:
+    routes = web.RouteTableDef()
+
+    @routes.get(f"{BASE}/state")
+    async def get_state(_: web.Request) -> web.Response:
+        return web.json_response(phone.state())
+
+    @routes.post(f"{BASE}/start")
+    async def post_start(_: web.Request) -> web.Response:
+        return web.json_response(await phone.start())
+
+    @routes.post(f"{BASE}/stop")
+    async def post_stop(_: web.Request) -> web.Response:
+        await phone.stop()
+        return web.json_response(phone.state())
+
+    app.add_routes(routes)
+
+
+def setup_web(app: web.Application, phone: Phone) -> None:
+    routes = web.RouteTableDef()
+
+    @routes.get(f"{BASE}/info")
+    async def get_info(_: web.Request) -> web.Response:
+        try:
+            return web.json_response(phone.info())
+        except Refused as ex:
+            return _refused(ex)
+
+    @routes.post(f"{BASE}/scan")
+    async def post_scan(_: web.Request) -> web.Response:
+        try:
+            return web.json_response({"networks": await phone.scan()})
+        except Refused as ex:
+            return _refused(ex)
+
+    @routes.post(f"{BASE}/join")
+    async def post_join(request: web.Request) -> web.Response:
+        body = await body_of(request)
+        hidden = body.get("hidden", False)
+        if not isinstance(hidden, bool):
+            raise BadRequest("hidden must be true or false")
+        try:
+            phone.join(str_of(body, "ssid"), str_of(body, "password", ""), hidden)
+        except Refused as ex:
+            return _refused(ex)
+        return web.json_response({})
+
+    @routes.get(f"{BASE}/job")
+    async def get_job(_: web.Request) -> web.Response:
+        try:
+            return web.json_response(await phone.job())
+        except Refused as ex:
+            return _refused(ex)
+
+    app.add_routes(routes)

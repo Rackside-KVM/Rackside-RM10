@@ -275,6 +275,18 @@ static void test_blank(void)
 	CHECK(peak == 255 && mean == (31 * 16 + 255) / 32);   /* 4 x 8 samples */
 }
 
+static void test_wifi_qr(void)
+{
+	char buf[128];
+
+	wifi_qr_text(buf, sizeof(buf), "RACKSIDE-3C5A", "k7m2-q9xf");
+	CHECK_STR(buf, "WIFI:T:WPA;S:RACKSIDE-3C5A;P:k7m2-q9xf;;");
+	wifi_qr_text(buf, sizeof(buf), "a;b:c", "p\"w\\,");
+	CHECK_STR(buf, "WIFI:T:WPA;S:a\\;b\\:c;P:p\\\"w\\\\\\,;;");
+	wifi_qr_text(buf, 20, "RACKSIDE-3C5A", "k7m2-q9xf");
+	CHECK(strlen(buf) < 20);
+}
+
 static void test_zones(void)
 {
 	char buf[64];
@@ -301,6 +313,7 @@ static void test_zones(void)
 
 int main(void)
 {
+	test_wifi_qr();
 	test_zones();
 	test_blank();
 	test_texts();

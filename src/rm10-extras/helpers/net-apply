@@ -8,14 +8,19 @@ itself: the caller is the extras service, not someone trusted.
   net-apply rollback       put back the previous cable settings (the timer runs it after 2 minutes)
   net-apply hostname <name>
   net-apply timezone <Region/City>   a zone of the system's zone table, or UTC
+  net-apply ap start       the own Wi-Fi for the setup by phone, with a new password; prints
+                           {"ssid", "password", "frequency"} as JSON
+  net-apply ap stop
 
 Settings live in /userdata/system/network; network-state copies them to /run/systemd/network at boot,
 where they override the image's defaults in /usr/lib/systemd/network.
 """
 
 import ipaddress
+import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -198,6 +203,73 @@ def _remove(path: str) -> None:
         pass
 
 
+AP_DIR = "/run/rm10/ap"
+AP_UNIT = "rm10-ap.service"
+AP_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"  # No 0/o, 1/l/i: read off the screen and typed by hand
+AP_FALLBACK_MHZ = 2437
+
+
+def ap_name(os_id: str, mac: str) -> str:
+    """The own Wi-Fi's name: the system's ID and the last 4 digits of the MAC, "RACKSIDE-3C5A"."""
+    return f"{os_id}-{mac.replace(':', '')[-4:]}".upper()
+
+
+def ap_password() -> str:
+    pick = "".join(secrets.choice(AP_CHARS) for _ in range(8))
+    return f"{pick[:4]}-{pick[4:]}"
+
+
+def ap_frequency(link: str) -> int:
+    """The Wi-Fi's own channel when it is on 2.4 GHz (one radio, one channel); else channel 6. A 5 GHz
+    channel could need radar detection, which the access point does not do."""
+    m = re.search(r"freq: (\d+)", link)
+    if m and int(m.group(1)) < 3000:
+        return int(m.group(1))
+    return AP_FALLBACK_MHZ
+
+
+def ap_conf(ssid: str, password: str, mhz: int) -> str:
+    return (
+        "ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev\n"
+        "network={\n"
+        f"\tssid={ssid.encode().hex()}\n"
+        "\tmode=2\n"
+        f"\tfrequency={mhz}\n"
+        "\tkey_mgmt=WPA-PSK\n\tproto=RSN\n\tpairwise=CCMP\n\tgroup=CCMP\n"
+        f"\tpsk=\"{password}\"\n"
+        "}\n"
+    )
+
+
+def _os_id() -> str:
+    with open("/etc/os-release") as file:
+        for line in file:
+            if line.startswith("ID="):
+                return line[3:].strip().strip('"')
+    return "device"
+
+
+def ap(args: list[str]) -> None:
+    if args == ["start"]:
+        with open("/sys/class/net/wlan0/address") as file:
+            mac = file.read().strip()
+        link = subprocess.run(["iw", "dev", "wlan0", "link"], capture_output=True, text=True).stdout
+        (ssid, password, mhz) = (ap_name(_os_id(), mac), ap_password(), ap_frequency(link))
+        os.makedirs(AP_DIR, mode=0o700, exist_ok=True)
+        path = os.path.join(AP_DIR, "wpa.conf")
+        fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as file:
+            file.write(ap_conf(ssid, password, mhz))
+        os.replace(path + ".new", path)
+        subprocess.run(["systemctl", "restart", AP_UNIT], check=True)
+        print(json.dumps({"ssid": ssid, "password": password, "frequency": mhz}))
+    elif args == ["stop"]:
+        subprocess.run(["systemctl", "stop", AP_UNIT], check=True)
+        shutil.rmtree(AP_DIR, ignore_errors=True)
+    else:
+        raise Refused("usage: net-apply ap start|stop")
+
+
 def main() -> None:
     (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
     try:
@@ -211,8 +283,10 @@ def main() -> None:
             hostname(args)
         elif cmd == "timezone":
             timezone(args)
+        elif cmd == "ap":
+            ap(args)
         else:
-            raise Refused("usage: net-apply cable|confirm|rollback|hostname|timezone ...")
+            raise Refused("usage: net-apply cable|confirm|rollback|hostname|timezone|ap ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

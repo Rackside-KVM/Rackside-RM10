@@ -1,0 +1,21 @@
+#!/bin/sh
+# ap0, the access point next to wlan0 on the same radio: made when the own Wi-Fi starts, removed when it
+# stops. Its MAC is wlan0's with the locally administered bit, so it is stable and never wlan0's.
+set -eu
+case "${1:-}" in
+add)
+	[ -e /sys/class/net/ap0 ] && exit 0
+	mac=$(cat /sys/class/net/wlan0/address)
+	first=$(( 0x${mac%%:*} | 2 ))
+	iw dev wlan0 interface add ap0 type __ap
+	ip link set ap0 address "$(printf '%02x' "$first"):${mac#*:}"
+	;;
+del)
+	[ -e /sys/class/net/ap0 ] || exit 0
+	iw dev ap0 del
+	;;
+*)
+	echo "usage: ap-iface add|del" >&2
+	exit 2
+	;;
+esac

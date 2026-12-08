@@ -11,6 +11,8 @@ void netsetup_scan(void);
 void netsetup_connect(const char *ssid, const char *password);
 /* Joins a network saved before. */
 void netsetup_join_saved(int id, const char *ssid);
+/* Starts or stops the setup by phone (the device's own Wi-Fi); the view's phone fields follow. */
+void netsetup_phone(bool on);
 /* Turns the serial console on USB on or off (the caller checks the PIN). */
 void netsetup_serial(bool on);
 /* Asks for the list of time zones; zones_seq in the view changes when it arrives. */

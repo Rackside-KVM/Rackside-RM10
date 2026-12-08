@@ -1,0 +1,21 @@
+# The device's own Wi-Fi for the setup by phone (rm10-ap.service makes ap0 only while it runs): a fixed
+# address, DHCP for the phones, and the device as their DNS (rm10-ap-dns answers every name with itself,
+# so phones open the setup page on their own).
+[Match]
+Name=ap0
+
+[Network]
+Address=10.42.0.1/24
+DHCPServer=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+ConfigureWithoutCarrier=yes
+
+[DHCPServer]
+PoolOffset=10
+PoolSize=40
+EmitDNS=yes
+DNS=10.42.0.1
+EmitRouter=yes
+EmitNTP=no
+DefaultLeaseTimeSec=600

@@ -48,6 +48,7 @@ enum screen_id {
 	SCR_TIMEZONE,
 	SCR_SETUP_CODE,
 	SCR_RESET,
+	SCR_PHONE,
 	SCR_COUNT
 };
 
@@ -79,6 +80,7 @@ struct fonts {
 	lv_font_t *code;       /* JetBrains Mono 44 semibold, the setup code */
 	lv_font_t *mono15;  /* Space Grotesk 19, the PIN pad's title */
 	lv_font_t *mono14_bold;
+	lv_font_t *mono16_bold;  /* JetBrains Mono 16 semibold, the setup by phone's name and password */
 };
 
 extern struct fonts fonts;
@@ -172,6 +174,19 @@ void setup_code_address(const char *address);
 #define RESET_HOLD_MS 10000
 void reset_build(void);
 void reset_update(uint32_t held_ms);
+/* The setup by phone (phone.c), as the canvas boards SetupWifi and SetupPage draw it: step 1 shows the
+ * device's own Wi-Fi as a QR code with its name and password; once a phone joined, step 2 shows the page's.
+ * The close strip stops it. */
+struct ui_phone_ops {
+	void (*set)(bool on);
+};
+extern struct ui_phone_ops ui_phone_ops;
+void phone_build(void);
+void phone_update(const struct wifi_view *v);
+/* Starts the own Wi-Fi and shows step 1; closing goes back to back_to. */
+void phone_open(enum screen_id back_to);
+/* Leaves the phone screens for where they were opened from. */
+void phone_leave(void);
 /* The Display screen's TIME ZONE row; zone NULL while unknown. */
 void display_tz(const char *zone, int offset);
 void panel_serial_led(bool on);

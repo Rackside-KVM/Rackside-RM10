@@ -136,7 +136,7 @@ int main(int argc, char **argv)
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
 		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network", [SCR_LOCK] = "Lock", [SCR_SERIAL] = "Serial",
-		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold",
+		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold", [SCR_PHONE] = "PhoneStep1",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
@@ -144,6 +144,8 @@ int main(int argc, char **argv)
 		.wifi_ip = "192.168.1.187", .wifi_ssid = "Home 5G",
 		.serial = { .known = true, .on = false, .root_password = true },
 		.setup_code = "481902", .setup_left = 540,
+		.phone = { .on = true, .ssid = "RACKSIDE-3C5A", .password = "k7m2-q9xf", .page = "http://10.42.0.1/",
+			   .left = 540 },
 		.tz_known = true, .tz_zone = "America/Sao_Paulo", .tz_offset = -180, .zones_seq = 1,
 		.nets = {
 			{ .ssid = "Home 5G", .signal = 82, .sec = SEC_PSK, .saved = true, .saved_id = 0, .current = true },
@@ -246,6 +248,15 @@ int main(int argc, char **argv)
 		st.hdmi_signal = true;
 		st.watching = 1;
 		st.hdmi_out_open = false;
+		/* By phone, step 2: a phone joined. */
+		wv.phone.phones = 1;
+		ui_wifi_update(&wv);
+		ui_show(SCR_PHONE);
+		settle();
+		snprintf(path, sizeof(path), "%s/PhoneStep2-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		wv.phone.phones = 0;
+		ui_wifi_update(&wv);
 		/* Network with the cable out. */
 		wv.cable_carrier = false;
 		wv.cable_ip[0] = 0;

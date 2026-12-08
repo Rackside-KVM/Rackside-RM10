@@ -32,7 +32,7 @@ web = types.SimpleNamespace(
 )
 sys.modules["aiohttp"] = types.SimpleNamespace(web=web)  # type: ignore[assignment]
 
-from rm10extras import network, ports, setup  # noqa: E402
+from rm10extras import network, phone, ports, setup  # noqa: E402
 from rm10extras.errors import BadRequest  # noqa: E402
 
 
@@ -85,6 +85,26 @@ class PagesTest(unittest.TestCase):
             ("POST", "/api/extras/setup/password"),
         })
         self.assertEqual({(m, p) for (m, p, _) in screen_app.routes}, {("GET", "/api/extras/setup/code")})
+
+    def test_phone_routes(self) -> None:
+        # The screen starts and stops it and reads the password; the page on the own Wi-Fi never can.
+        web_app, screen_app = _App(), _App()
+        p = phone.Phone(network.Network(None))  # type: ignore[arg-type]
+        phone.setup_web(web_app, p)
+        phone.setup_screen(screen_app, p)
+        self.assertEqual({(m, r) for (m, r, _) in web_app.routes}, {
+            ("GET", "/api/extras/phone/info"), ("POST", "/api/extras/phone/scan"),
+            ("POST", "/api/extras/phone/join"), ("GET", "/api/extras/phone/job"),
+        })
+        self.assertEqual({(m, r) for (m, r, _) in screen_app.routes}, {
+            ("GET", "/api/extras/phone/state"), ("POST", "/api/extras/phone/start"),
+            ("POST", "/api/extras/phone/stop"),
+        })
+        state = [f for (m, r, f) in screen_app.routes if r.endswith("/state")][0]
+        self.assertEqual(asyncio.run(state(None))["data"], {"on": False})
+        for (m, r, f) in web_app.routes:
+            if m == "GET":  # Off: every page route refuses
+                self.assertEqual(asyncio.run(f(None))["status"], 409, r)
 
     def test_setup_code(self) -> None:
         s = setup.Setup(None)

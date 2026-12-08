@@ -1,0 +1,48 @@
+#!/usr/bin/python3 -I
+"""DNS of the device's own Wi-Fi: answers every IPv4 name with the device itself (10.42.0.1), so a phone that
+joins opens the setup page as a captive portal. IPv6 and other questions get an empty answer."""
+
+import socket
+import struct
+
+ADDRESS = "10.42.0.1"
+IP_FREEBIND = 15  # Bind before networkd puts the address on ap0
+
+
+def answer(query: bytes) -> (bytes | None):
+    if len(query) < 12:
+        return None
+    (qid, flags, qdcount) = struct.unpack("!HHH", query[:6])
+    if flags & 0x8000 or qdcount != 1:
+        return None
+    # The question: labels up to the zero byte, then type and class.
+    i = 12
+    while i < len(query) and query[i] != 0:
+        if query[i] & 0xC0:
+            return None
+        i += 1 + query[i]
+    if i + 5 > len(query):
+        return None
+    question = query[12:i + 5]
+    (qtype, qclass) = struct.unpack("!HH", query[i + 1:i + 5])
+    rd = flags & 0x0100
+    if qtype == 1 and qclass == 1:
+        head = struct.pack("!HHHHHH", qid, 0x8400 | rd, 1, 1, 0, 0)
+        record = struct.pack("!HHHLH", 0xC00C, 1, 1, 10, 4) + socket.inet_aton(ADDRESS)
+        return head + question + record
+    return struct.pack("!HHHHHH", qid, 0x8400 | rd, 1, 0, 0, 0) + question
+
+
+def main() -> None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_IP, IP_FREEBIND, 1)
+    sock.bind((ADDRESS, 53))
+    while True:
+        (data, peer) = sock.recvfrom(512)
+        reply = answer(data)
+        if reply is not None:
+            sock.sendto(reply, peer)
+
+
+if __name__ == "__main__":
+    main()

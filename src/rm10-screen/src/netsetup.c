@@ -13,13 +13,15 @@
 #define SERIAL_PATH "/api/extras/privacy/serial"
 #define SETUP_PATH "/api/extras/setup/code"
 #define STATE_EVERY 5           /* seconds between state reads while idle */
+#define PHONE_EVERY 2           /* while the own Wi-Fi is on: a phone joining shows soon */
+#define PHONE_PATH "/api/extras/phone"
 #define JOB_LIMIT 90            /* seconds to wait for a join */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static struct wifi_view view;
 static struct {
-	bool scan, connect, join, serial, serial_on, zones, tz;
+	bool scan, connect, join, serial, serial_on, zones, tz, phone, phone_on;
 	char ssid[33], password[64], tz_zone[48];
 	int id;
 } want;
@@ -165,6 +167,39 @@ static void read_setup(struct wifi_view *v)
 	json_decref(root);
 }
 
+static void read_phone(struct wifi_view *v)
+{
+	json_t *root;
+
+	if (http_unix(SOCK, "GET", PHONE_PATH "/state", NULL, body, sizeof(body)) != 200)
+		return;
+	root = json_loads(body, 0, NULL);
+	if (!root)
+		return;
+	v->phone.on = json_is_true(json_object_get(root, "on"));
+	snprintf(v->phone.ssid, sizeof(v->phone.ssid), "%s", str(root, "ssid"));
+	snprintf(v->phone.password, sizeof(v->phone.password), "%s", str(root, "password"));
+	snprintf(v->phone.page, sizeof(v->phone.page), "%s", str(root, "page"));
+	v->phone.phones = (int)json_integer_value(json_object_get(root, "phones"));
+	v->phone.left = (int)json_integer_value(json_object_get(root, "expires_in"));
+	json_decref(root);
+}
+
+/* Starting makes ap0 and restarts its service: a few seconds. */
+static void set_phone(bool on)
+{
+	struct wifi_view v;
+	bool ok = http_unix_wait(SOCK, "POST", on ? PHONE_PATH "/start" : PHONE_PATH "/stop", "{}", body,
+				 sizeof(body), 30) == 200;
+
+	memset(&v, 0, sizeof(v));
+	read_phone(&v);
+	pthread_mutex_lock(&lock);
+	view.phone = v.phone;
+	view.phone.failed = !ok;
+	pthread_mutex_unlock(&lock);
+}
+
 /* The helper reconnects the USB gadget: it takes a few seconds, hence the wait. */
 static void set_serial(bool on)
 {
@@ -276,15 +311,16 @@ static void *worker(void *arg)
 
 	for (;;) {
 		struct timespec until;
-		bool scan, connect, join, serial, serial_on, get_zones, tz;
+		bool scan, connect, join, serial, serial_on, get_zones, tz, phone, phone_on;
 		char ssid[33], password[64], request[512], tz_zone[48];
 		int id;
 		struct wifi_view v;
 
 		pthread_mutex_lock(&lock);
 		clock_gettime(CLOCK_REALTIME, &until);
-		until.tv_sec += STATE_EVERY;
-		while (!want.scan && !want.connect && !want.join && !want.serial && !want.zones && !want.tz)
+		until.tv_sec += view.phone.on ? PHONE_EVERY : STATE_EVERY;
+		while (!want.scan && !want.connect && !want.join && !want.serial && !want.zones && !want.tz &&
+		       !want.phone)
 			if (pthread_cond_timedwait(&wake, &lock, &until))
 				break;
 		scan = want.scan;
@@ -297,6 +333,9 @@ static void *worker(void *arg)
 		serial_on = want.serial_on;
 		get_zones = want.zones;
 		tz = want.tz;
+		phone = want.phone;
+		phone_on = want.phone_on;
+		want.phone = false;
 		snprintf(tz_zone, sizeof(tz_zone), "%s", want.tz_zone);
 		want.zones = want.tz = false;
 		memset(want.password, 0, sizeof(want.password));
@@ -308,6 +347,10 @@ static void *worker(void *arg)
 
 		if (serial) {
 			set_serial(serial_on);
+			continue;
+		}
+		if (phone) {
+			set_phone(phone_on);
 			continue;
 		}
 		if (tz) {
@@ -336,6 +379,7 @@ static void *worker(void *arg)
 		read_state(&v, saved, ids, &n_saved, current);
 		read_serial(&v);
 		read_setup(&v);
+		read_phone(&v);
 		if (scan) {
 			do_scan(&v, saved, ids, n_saved, current);
 			v.scanned = true;
@@ -359,6 +403,9 @@ static void *worker(void *arg)
 			v.serial.busy = true;
 			v.serial.failed = false;
 		}
+		/* The own Wi-Fi asked to start or stop meanwhile: that answer is still coming. */
+		if (want.phone || view.phone.busy)
+			v.phone = view.phone;
 		if (want.tz) {
 			v.tz_busy = true;
 			snprintf(v.tz_zone, sizeof(v.tz_zone), "%s", want.tz_zone);
@@ -453,6 +500,17 @@ void netsetup_join_saved(int id, const char *ssid)
 	want.id = id;
 	snprintf(want.ssid, sizeof(want.ssid), "%s", ssid);
 	start_job(ssid);
+	pthread_mutex_unlock(&lock);
+}
+
+void netsetup_phone(bool on)
+{
+	pthread_mutex_lock(&lock);
+	want.phone = true;
+	want.phone_on = on;
+	view.phone.busy = true;
+	view.phone.failed = false;
+	pthread_cond_signal(&wake);
 	pthread_mutex_unlock(&lock);
 }
 

@@ -92,10 +92,11 @@ bool ui_load_fonts(const char *dir)
 	fonts.pin_title = font(dir, GROTESK, 19);
 	fonts.code = font(dir, MONO_BOLD, 44);
 	fonts.mono15 = font(dir, MONO, 15);
+	fonts.mono16_bold = font(dir, MONO_BOLD, 16);
 	return fonts.clock && fonts.title && fonts.label && fonts.small && fonts.mono13 && fonts.mono14 &&
 	       fonts.mono16 && fonts.body14 && fonts.body15 && fonts.body16 && fonts.body17 && fonts.button && fonts.action && fonts.key &&
 	       fonts.mono20 && fonts.big && fonts.tiny && fonts.mono12 && fonts.body18 && fonts.mono18 && fonts.pin && fonts.pin_title && fonts.mono14_bold &&
-	       fonts.code && fonts.mono15;
+	       fonts.code && fonts.mono15 && fonts.mono16_bold;
 }
 
 lv_obj_t *ui_screen(void)

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Pick your Wi-Fi</title>
+	<link rel="stylesheet" href="phone.css">
+	<script type="module" src="main.js"></script>
+</head>
+<body>
+	<main>
+		<header>
+			<div class="ph-name" id="name"></div>
+			<h1 id="title">Pick your Wi-Fi</h1>
+			<p id="intro">The device joins the network you pick here. Its front screen shows how it went too.</p>
+		</header>
+
+		<section id="list-step">
+			<div class="ph-card ph-list" id="list" aria-busy="true"><div class="ph-row ph-quiet">Looking for networks&hellip;</div></div>
+			<button type="button" class="ph-ghost" id="rescan">Search again</button>
+		</section>
+
+		<form class="ph-card ph-form" id="form" hidden autocomplete="off">
+			<label class="ph-field" id="ssid-row" hidden>Network name
+				<input id="ssid" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32">
+			</label>
+			<div class="ph-chosen" id="chosen" hidden></div>
+			<label class="ph-field" id="pass-row">Password (8 to 63 characters)
+				<input id="pass" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="63">
+			</label>
+			<label class="ph-check" id="show-row"><input type="checkbox" id="show"> Show password</label>
+			<button type="submit" class="ph-button" id="join" disabled>Join</button>
+			<button type="button" class="ph-ghost" id="back">Other networks</button>
+		</form>
+
+		<section class="ph-card ph-status" id="status" hidden aria-live="polite">
+			<div class="ph-status-head"><span class="ph-dot" id="dot"></span><span id="status-head"></span></div>
+			<div class="ph-status-text" id="status-text"></div>
+			<div class="ph-address" id="address" hidden></div>
+			<button type="button" class="ph-ghost" id="retry" hidden>Try again</button>
+		</section>
+
+		<footer>This Wi-Fi closes on its own after 10 minutes, or once the device is on your network.</footer>
+	</main>
+</body>
+</html>

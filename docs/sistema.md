@@ -48,6 +48,13 @@ deles. O KVM (kvmd, vídeo, web) entra na fase 3.
   `recovery` (`reboot-self`), porque lá um reinício normal volta ao sistema da GL.iNet.
   `factory-reset --dry-run` lista o que sairia. A gravação do firmware em si continua com o modo de
   recuperação do U-Boot da GL.iNet.
+- **Wi-Fi próprio para configurar pelo celular**: `rm10-ap.service` (o `wpa_supplicant` em modo de
+  ponto de acesso, `BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT`, numa interface `ap0` que o `ap-iface` cria
+  ao lado do `wlan0`), DHCP do `systemd-networkd` (`30-ap0.network`, 10.42.0.1/24) e o `ap-dns`, que
+  responde todo nome com o aparelho. Nunca sobe no boot: o extras liga pelo `net-apply ap start` depois de
+  um toque na telinha. Canal: o do Wi-Fi atual quando ele está em 2,4 GHz, senão o 6 (canal de 5 GHz pode
+  exigir detecção de radar, que o ponto de acesso não faz). O nginx atende 10.42.0.1:80 só com a página
+  e a API do celular, sem login.
 - **Nome na rede local**: o `systemd-resolved` responde mDNS no cabo e no Wi-Fi (drop-in `50-mdns.conf`
   em `/usr/lib/systemd/network/<interface>.network.d`), então o aparelho atende por `<nome>.local`, com o
   nome da página Network. LLMNR continua desligado.

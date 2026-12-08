@@ -91,6 +91,12 @@ struct wifi_view {
 	enum job_state job;
 	char job_ssid[33];
 	char job_error[96];
+	/* The setup by phone: the device's own Wi-Fi. busy while it starts or stops; failed when it could not. */
+	struct {
+		bool on, busy, failed;
+		char ssid[33], password[16], page[32];
+		int phones, left;
+	} phone;
 };
 
 /* Touch point (panel axes, 0..max) to screen point. */
@@ -106,6 +112,9 @@ void format_time(char *buf, size_t len, const struct tm *tm);
 void format_uptime(char *buf, size_t len, long seconds, enum lang lang);
 /* "3 d 4 h", "5 h 12 min", "12 min": the same in both languages */
 void format_uptime_short(char *buf, size_t len, long seconds);
+/* The standard Wi-Fi join QR code's text, "WIFI:T:WPA;S:<name>;P:<password>;;", with the characters the
+ * format reserves escaped. Cut short (never overflowing) when len is too small. */
+void wifi_qr_text(char *buf, size_t len, const char *ssid, const char *password);
 /* Copy in capitals. */
 void upper_copy(char *dst, size_t len, const char *src);
 /* "HDMI 1920×1080", or "NO SIGNAL" / "SEM SINAL" */

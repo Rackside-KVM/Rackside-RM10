@@ -38,6 +38,21 @@ class NetApplyTest(unittest.TestCase):
             with self.assertRaises(net_apply.Refused, msg=repr(args)):
                 net_apply.static_text(*args)
 
+    def test_ap(self) -> None:
+        self.assertEqual(net_apply.ap_name("rackside", "94:83:c4:00:3c:5a"), "RACKSIDE-3C5A")
+        for _ in range(50):
+            pw = net_apply.ap_password()
+            self.assertRegex(pw, r"^[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}$")
+        self.assertEqual(net_apply.ap_frequency("Connected to x\n\tfreq: 2412.0\n"), 2412)
+        self.assertEqual(net_apply.ap_frequency("Connected to x\n\tfreq: 5320.0\n"), 2437)
+        self.assertEqual(net_apply.ap_frequency("Not connected.\n"), 2437)
+        conf = net_apply.ap_conf("RACKSIDE-3C5A", "k7m2-q9xf", 2437)
+        self.assertIn("ssid=5241434b534944452d42383838\n", conf)
+        self.assertIn('psk="k7m2-q9xf"', conf)
+        self.assertIn("mode=2", conf)
+        with self.assertRaises(net_apply.Refused):
+            net_apply.ap(["on"])
+
     def test_timezone(self) -> None:
         import tempfile
         with tempfile.TemporaryDirectory() as zi:

@@ -2,6 +2,7 @@
  * Network setup screens: No network, the Wi-Fi list, the keyboard, and joining. Layout follows the
  * design canvas boards Offline, Wifi, Keyboard, Joining, JoinFailed and SetupDone.
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -14,6 +15,7 @@ static struct state last;            /* the device state, for the address and th
 static struct wifi_view wv;          /* the setup's state */
 static bool waiting;                 /* a join this screen started is running */
 static struct wifi_net chosen;       /* the network being joined */
+static bool by_phone;                /* that join came from the page of the setup by phone */
 
 /* ---- shared pieces ---- */
 
@@ -92,6 +94,11 @@ static struct {
 	lv_obj_t *cable_led, *cable, *wifi_led, *wifi;
 } of;
 
+static void open_phone(lv_event_t *e)
+{
+	phone_open((enum screen_id)(intptr_t)lv_event_get_user_data(e));
+}
+
 static void build_offline(void)
 {
 	static int32_t cols[] = { LV_GRID_CONTENT, LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST };
@@ -142,6 +149,7 @@ static void build_offline(void)
 	b = button(right, false, ICON_PHONE, 22, tx(T_BY_PHONE));
 	lv_obj_set_width(b, LV_PCT(100));
 	lv_obj_set_flex_grow(b, 1);
+	lv_obj_add_event_cb(b, open_phone, LV_EVENT_CLICKED, (void *)(intptr_t)SCR_OFFLINE);
 
 	ui_register(SCR_OFFLINE, scr);
 }
@@ -217,6 +225,7 @@ static void pick(lv_event_t *e)
 		return;
 	}
 	waiting = true;
+	by_phone = false;
 	ui_show(SCR_JOINING);
 }
 
@@ -302,6 +311,7 @@ static void build_wifi(void)
 	lv_obj_set_clickable(phone, true);
 	icon_create(phone, ICON_PHONE, 16, C_INK, 2);
 	ui_label(phone, fonts.label, C_INK, 1, tx(T_BY_PHONE_TAG));
+	lv_obj_add_event_cb(phone, open_phone, LV_EVENT_CLICKED, (void *)(intptr_t)SCR_WIFI);
 
 	wl.list = ui_box(content);
 	lv_obj_set_width(wl.list, LV_PCT(100));
@@ -490,6 +500,7 @@ static void join(lv_event_t *e)
 		ui_wifi_ops.connect(chosen.ssid, kb.password);
 	memset(kb.password, 0, sizeof(kb.password));
 	waiting = true;
+	by_phone = false;
 	ui_show(SCR_JOINING);
 }
 
@@ -606,6 +617,11 @@ static void blink_led(lv_timer_t *t)
 
 static void try_again(lv_event_t *e)
 {
+	/* From the page: back to it while the own Wi-Fi is still on. */
+	if (by_phone && wv.phone.on) {
+		ui_show(SCR_PHONE);
+		return;
+	}
 	ui_show(chosen.sec == SEC_OPEN || chosen.saved ? SCR_WIFI : SCR_KEYBOARD);
 }
 
@@ -734,6 +750,16 @@ void ui_wifi_update(const struct wifi_view *v)
 	else if (!v->setup_code[0] && had_code && ui_current() == SCR_SETUP_CODE)
 		ui_show(ui_home());
 	network_wifi_update(v);
+	phone_update(v);
+	/* The page started a join: follow it on the joining screens. */
+	if (ui_current() == SCR_PHONE && v->phone.on && v->job == JOB_RUNNING && !waiting) {
+		memset(&chosen, 0, sizeof(chosen));
+		snprintf(chosen.ssid, sizeof(chosen.ssid), "%s", v->job_ssid);
+		chosen.sec = SEC_PSK;
+		waiting = true;
+		by_phone = true;
+		ui_show(SCR_JOINING);
+	}
 	serial_update(v);
 	timezone_update(v);
 	update_offline();

@@ -27,8 +27,7 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | Wi-Fi | redes ao alcance, sinal, salva ou aberta; a atual em destaque | `wifi/scan` e `/state` do extras |
 | Keyboard | senha da rede, com mostrar e ocultar | digitado na tela; vai só no pedido de conexão |
 | Joining, JoinFailed, SetupDone | entrando, não entrou (senha errada, rede sem resposta), conectado com o endereço da web | o trabalho de conexão do extras |
-
-Falta a configuração pelo celular.
+| Phone (passo 1 e 2) | o Wi-Fi próprio em QR, com nome e senha; com um celular nele, o QR da página | `phone/state` no socket da telinha |
 
 **Entrada HDMI.** Lida direto do chip de captura (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS` no subdispositivo
 do LT6911C, achado pelo nome). O chip responde mesmo sem ninguém assistindo, quando o kvmd está com o
@@ -129,6 +128,16 @@ USB, e com ele teclado e mouse do computador controlado.
 Se o boot passa 30 s sem endereço, a telinha sai do Booting para Sem rede, que oferece sempre os dois
 caminhos: Manual (lista de Wi-Fi e teclado na própria tela) e Pelo celular. Ligar um cabo ou a rede salva
 voltar leva direto para a home. Tocar na home sem rede também abre Sem rede.
+
+**Pelo celular.** O botão (em Sem rede e no topo do Wi-Fi) liga o Wi-Fi próprio do aparelho: `ap0`, um
+segundo modo no mesmo rádio do `wlan0`, com WPA2, nome do sistema mais os 4 últimos dígitos do MAC
+(`RACKSIDE-3C5A`) e uma senha nova a cada vez, mostrada só na telinha. O passo 1 é o QR padrão de entrar
+em Wi-Fi; quando um celular entra, o passo 2 mostra o QR da página (`10.42.0.1`). O DNS desse Wi-Fi
+responde tudo com o próprio aparelho, então o celular abre a página sozinho, como um portal. A página
+lista as redes e pede a senha; a conexão que ela começa aparece na telinha nas mesmas telas de Entrando,
+Não entrou e Conectado. O Wi-Fi próprio fecha em 10 minutos, no X, ou 30 s depois de o aparelho entrar
+numa rede (para a página mostrar o endereço novo). Precisa de um toque na telinha: ninguém liga de longe.
+Com a tela nesse passo, ela não apaga.
 
 A lista vem do extras pelo socket da telinha, numa thread à parte (a busca leva alguns segundos e a tela
 não trava). Rede salva entra com a chave já guardada (`wifi/join`); aberta entra direto; com senha abre

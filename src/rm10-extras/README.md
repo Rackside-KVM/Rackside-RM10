@@ -36,6 +36,15 @@ each.
   `/userdata/system/network/timezone` and links `/etc/localtime`; `network-state` links it again at boot.
   The page offers the browser's zone in one tap; the front screen picks it in Display > Time zone.
 
+## Setup by phone
+
+`phone.py`. The front screen starts the device's own Wi-Fi (`net-apply ap start`, which writes a new
+password and starts `rm10-ap.service`) and shows it as a QR code. On that Wi-Fi nginx serves only the page
+(`web/phone`) and `/api/extras/phone/` on 10.42.0.1:80, without the web login; the logged-in server does not
+route those paths. The page scans, joins (the network page's own join job) and follows the job. Every page
+route answers 409 while the own Wi-Fi is off. It closes after 10 minutes, on the screen's X, or 30 s after
+a join from the page succeeds.
+
 ## Front screen PIN
 
 The privacy page shows whether the front screen has a PIN and can remove it, for a lost PIN: the web login is

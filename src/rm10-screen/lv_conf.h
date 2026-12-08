@@ -17,6 +17,8 @@
 
 /* The design's fonts are TrueType files, drawn at any size. */
 #define LV_USE_TINY_TTF 1
+/* The setup by phone's QR codes (phone.c) */
+#define LV_USE_QRCODE 1
 #define LV_TINY_TTF_CACHE_GLYPH_CNT 256
 
 #define LV_USE_LOG 1

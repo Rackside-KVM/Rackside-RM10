@@ -654,6 +654,7 @@ void ui_init(enum screen_id first)
 	timezone_build();
 	setup_code_build();
 	reset_build();
+	phone_build();
 	build_error();
 	setup_build();
 	hdmi_build();
