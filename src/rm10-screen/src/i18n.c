@@ -54,6 +54,8 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_CABLE] = { "CABLE", "CABO" },
 	[T_UNPLUGGED] = { "UNPLUGGED", "DESLIGADO" },
 	[T_PLUGGED] = { "NO ADDRESS", "SEM ENDEREÇO" },
+	[T_NET_UNPLUGGED] = { "Unplugged", "Desconectado" },
+	[T_NET_NO_ADDRESS] = { "No address", "Sem endereço" },
 	/* %s: the saved network's name, in capitals */
 	[T_NOT_FOUND] = { "%s NOT FOUND", "%s AUSENTE" },
 	[T_NOT_SET_UP] = { "NOT SET UP", "NÃO CONFIGURADO" },

@@ -1,4 +1,5 @@
 /* Network: the cable and the Wi-Fi, each with its address, as the canvas board Network draws them. */
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -30,6 +31,8 @@ static void card(lv_obj_t *parent, struct card *c)
 	lv_obj_set_width(c->caption, LV_PCT(100));
 	lv_label_set_long_mode(c->caption, LV_LABEL_LONG_MODE_DOTS);
 	c->value = ui_label(text, fonts.mono18, C_INK, 0, "");
+	/* The word that stands in for the address is smaller: the card keeps its height. */
+	lv_obj_set_height(c->value, lv_font_get_line_height(fonts.mono18));
 	c->led = ui_led(box, LED_OFF);
 }
 
@@ -42,6 +45,14 @@ static void show(struct card *c, const char *caption, const char *ip, const char
 	ui_led_set(c->led, ip[0] ? LED_GREEN : LED_OFF);
 }
 
+/* The caption is in capitals, the network name too (ASCII letters; the rest as it is). */
+static void upper(char *s)
+{
+	for (; *s; s++)
+		if (*s >= 'a' && *s <= 'z')
+			*s = (char)toupper((unsigned char)*s);
+}
+
 static void refresh(void)
 {
 	char buf[96];
@@ -50,7 +61,7 @@ static void refresh(void)
 	if (!nw.host || !nw.have_v)
 		return;
 	snprintf(buf, sizeof(buf), "%s · %s", tx(T_CABLE), tx(v->cable_static ? T_STATIC : T_DHCP));
-	show(&nw.cable, buf, v->cable_ip, tx(v->cable_carrier ? T_PLUGGED : T_UNPLUGGED));
+	show(&nw.cable, buf, v->cable_ip, tx(v->cable_carrier ? T_NET_NO_ADDRESS : T_NET_UNPLUGGED));
 	/* The address alone leaves "Not connected" when the network went but the address stays a moment. */
 	if (v->wifi_ssid[0] && nw.wifi_dbm)
 		snprintf(buf, sizeof(buf), "WI-FI · %s · %d%%", v->wifi_ssid, signal_percent(nw.wifi_dbm));
@@ -58,6 +69,7 @@ static void refresh(void)
 		snprintf(buf, sizeof(buf), "WI-FI · %s", v->wifi_ssid);
 	else
 		snprintf(buf, sizeof(buf), "WI-FI");
+	upper(buf);
 	show(&nw.wifi, buf, v->wifi_ssid[0] ? v->wifi_ip : "", tx(T_NOT_CONNECTED));
 }
 
@@ -86,7 +98,11 @@ void network_build(void)
 
 void network_update(const struct state *st)
 {
-	lv_label_set_text(nw.host, st->host);
+	/* The name to type in a browser on the LAN (mDNS). */
+	if (st->host[0])
+		lv_label_set_text_fmt(nw.host, "%s.local", st->host);
+	else
+		lv_label_set_text(nw.host, "");
 	nw.wifi_dbm = st->wifi_dbm;
 	refresh();
 }

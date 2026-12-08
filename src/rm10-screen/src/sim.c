@@ -246,6 +246,17 @@ int main(int argc, char **argv)
 		st.hdmi_signal = true;
 		st.watching = 1;
 		st.hdmi_out_open = false;
+		/* Network with the cable out. */
+		wv.cable_carrier = false;
+		wv.cable_ip[0] = 0;
+		ui_wifi_update(&wv);
+		ui_show(SCR_NETWORK);
+		settle();
+		snprintf(path, sizeof(path), "%s/NetworkNoCable-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		wv.cable_carrier = true;
+		snprintf(wv.cable_ip, sizeof(wv.cable_ip), "192.168.1.50");
+		ui_wifi_update(&wv);
 		/* Factory reset at 3 s held, and erasing. */
 		ui_show(SCR_RESET);
 		reset_update(3200);
