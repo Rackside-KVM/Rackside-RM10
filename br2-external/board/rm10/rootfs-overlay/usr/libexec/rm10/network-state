@@ -29,3 +29,12 @@ if [ -s "$N/hostname" ]; then
 		hostname "$h"
 	fi
 fi
+
+# Time zone from the network page or the front screen (net-apply timezone). /etc is in RAM: link it
+# again. Only a name that is a file under zoneinfo: anything else keeps UTC.
+if [ -s "$N/timezone" ]; then
+	z=$(head -n 1 "$N/timezone")
+	if echo "$z" | grep -Eqx '[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}' && [ -f "/usr/share/zoneinfo/$z" ]; then
+		ln -sfn "../usr/share/zoneinfo/$z" /etc/localtime
+	fi
+fi

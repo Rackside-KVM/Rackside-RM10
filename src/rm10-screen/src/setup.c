@@ -81,6 +81,8 @@ static lv_obj_t *button(lv_obj_t *parent, bool primary, enum icon icon, int icon
 
 enum screen_id ui_home(void)
 {
+	if (wv.setup_code[0])
+		return SCR_SETUP_CODE;
 	return last.address[0] ? SCR_MAIN : SCR_OFFLINE;
 }
 
@@ -722,9 +724,18 @@ void setup_update(const struct state *st)
 
 void ui_wifi_update(const struct wifi_view *v)
 {
+	bool had_code = wv.setup_code[0] != '\0';
+
 	wv = *v;
+	setup_code_update(v);
+	/* A code comes up in front (behind the PIN pad when locked); gone, the screen goes home. */
+	if (v->setup_code[0] && !had_code)
+		ui_show(SCR_SETUP_CODE);
+	else if (!v->setup_code[0] && had_code && ui_current() == SCR_SETUP_CODE)
+		ui_show(ui_home());
 	network_wifi_update(v);
 	serial_update(v);
+	timezone_update(v);
 	update_offline();
 	update_wifi();
 	update_joining();

@@ -1,6 +1,7 @@
 /* Display: light, the time before the screen turns off, the language and the PIN, as the canvas board
  * Display draws them. */
 #include <stdio.h>
+#include <string.h>
 
 #include "ui.h"
 
@@ -9,8 +10,14 @@ struct ui_display_ops ui_display_ops;
 static struct settings cur = { .lang = LANG_EN, .brightness = BRIGHTNESS_DEFAULT, .sleep_s = SLEEP_DEFAULT };
 
 static struct {
-	lv_obj_t *slider, *value, *sleep[4], *lang[LANG_COUNT], *track, *knob;
+	lv_obj_t *slider, *value, *sleep[4], *lang[LANG_COUNT], *track, *knob, *tz_name, *tz_off;
 } dp;
+
+static struct {
+	bool known;
+	char zone[48];
+	int offset;
+} tzv;
 
 const struct settings *ui_settings(void)
 {
@@ -56,6 +63,31 @@ static void show_values(void)
 	lv_obj_set_style_bg_color(dp.track, lv_color_hex(on ? C_AMBER : C_OFF), 0);
 	lv_obj_set_style_bg_color(dp.knob, lv_color_hex(on ? 0xFFFFFF : C_INK), 0);
 	lv_obj_align(dp.knob, on ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, on ? -3 : 3, 0);
+}
+
+static void show_tz(void)
+{
+	char buf[48];
+
+	if (!dp.tz_name)
+		return;
+	if (!tzv.known) {
+		lv_label_set_text(dp.tz_name, "…");
+		lv_label_set_text(dp.tz_off, "");
+		return;
+	}
+	format_zone(buf, sizeof(buf), tzv.zone, 0);
+	lv_label_set_text(dp.tz_name, buf);
+	format_utc_offset(buf, sizeof(buf), tzv.offset);
+	lv_label_set_text(dp.tz_off, strcmp(tzv.zone, "UTC") ? buf : "");
+}
+
+void display_tz(const char *zone, int offset)
+{
+	tzv.known = zone != NULL;
+	snprintf(tzv.zone, sizeof(tzv.zone), "%s", zone ? zone : "");
+	tzv.offset = offset;
+	show_tz();
 }
 
 void display_set(const struct settings *s)
@@ -205,6 +237,26 @@ void display_build(void)
 	row = choices(group);
 	for (i = 0; i < LANG_COUNT; i++)
 		dp.lang[i] = choice(row, lang_names[i], picked_lang, i);
+
+	/* TIME ZONE: the zone in use, opens the list. */
+	group = ui_box(list);
+	lv_obj_set_width(group, LV_PCT(100));
+	ui_column(group, 6);
+	caption(group, T_TIME_ZONE);
+	row = ui_card(group);
+	lv_obj_set_size(row, LV_PCT(100), 48);
+	lv_obj_set_style_radius(row, 10, 0);
+	lv_obj_set_style_pad_hor(row, 12, 0);
+	lv_obj_set_style_pad_ver(row, 0, 0);
+	ui_row(row, 10);
+	ui_pressable(row);
+	ui_go_on_click(row, SCR_TIMEZONE);
+	dp.tz_name = ui_label(row, fonts.body16, C_INK, 0, "");
+	lv_obj_set_flex_grow(dp.tz_name, 1);
+	lv_label_set_long_mode(dp.tz_name, LV_LABEL_LONG_MODE_DOTS);
+	dp.tz_off = ui_label(row, fonts.mono14, C_MUTED, 0, "");
+	ui_label(row, fonts.body17, C_MUTED, 0, "\u203A");
+	show_tz();
 
 	/* Lock with PIN, and its switch */
 	row = ui_card(list);

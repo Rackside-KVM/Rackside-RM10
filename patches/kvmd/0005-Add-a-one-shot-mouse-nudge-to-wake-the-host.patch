@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 00:00:00 -0300
+Subject: [PATCH] Add a one-shot mouse nudge to wake the host
+
+POST /api/hid/events/send_mouse_nudge moves the mouse a little and back,
+once, the way the jiggler does: around the last known position when the
+mouse is absolute. The front screen's Wake button uses it, with a Shift
+press, to wake a sleeping computer without moving the pointer anywhere
+new; an absolute move from outside a session cannot know where the
+pointer is.
+---
+--- a/kvmd/plugins/hid/__init__.py
++++ b/kvmd/plugins/hid/__init__.py
+@@ -202,6 +202,24 @@
+     def _send_mouse_relative_event(self, delta_x: int, delta_y: int) -> None:
+         _ = delta_x  # XXX: NotImplementedError
+         _ = delta_y
++
++    # =====
++
++    async def nudge_mouse(self) -> None:
++        # Moves the mouse a little and back, once, as the jiggler does: wakes a sleeping computer
++        # without leaving the pointer anywhere new. Absolute: around the last known position.
++        if self.__j_absolute:
++            (x, y) = (self.__j_last_x, self.__j_last_y)
++            for move in [100, 0]:
++                self.send_mouse_move_event(
++                    to_x=MouseRange.normalize(x + move),
++                    to_y=MouseRange.normalize(y + move),
++                )
++                await asyncio.sleep(0.08)
++        else:
++            for move in [10, -10]:
++                self.send_mouse_relative_event(move, move)
++                await asyncio.sleep(0.08)
+ 
+     # =====
+ 
+--- a/kvmd/apps/kvmd/api/hid.py
++++ b/kvmd/apps/kvmd/api/hid.py
+@@ -327,6 +327,11 @@
+     async def __events_send_mouse_relative_handler(self, req: Request) -> Response:
+         return self.__process_http_delta_event(req, self.__hid.send_mouse_relative_event)
+ 
++    @exposed_http("POST", "/hid/events/send_mouse_nudge")
++    async def __events_send_mouse_nudge_handler(self, _: Request) -> Response:
++        await self.__hid.nudge_mouse()
++        return make_json_response()
++
+     @exposed_http("POST", "/hid/events/send_mouse_wheel")
+     async def __events_send_mouse_wheel_handler(self, req: Request) -> Response:
+         return self.__process_http_delta_event(req, self.__hid.send_mouse_wheel_event)

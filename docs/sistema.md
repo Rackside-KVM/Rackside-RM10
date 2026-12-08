@@ -105,7 +105,8 @@ do PiKVM são do hardware dele ou opcionais.
 
 **O que persiste.** Senhas da web, segredo do TOTP, `override.yaml` e o certificado HTTPS ficam em
 `/userdata/system/kvmd`, preparados pelo `kvmd-state` a cada boot. Não há senha padrão: até alguém rodar
-`kvmd-htpasswd set <usuário>`, ninguém entra na web. No Comet de desenvolvimento foi copiado o
+`kvmd-htpasswd set <usuário>`, ninguém entra na web, a não ser pela página `/setup/`: com um código que só a
+telinha mostra, ela cria a senha do `admin` uma vez (`src/rm10-extras/README.md`, First password). No Comet de desenvolvimento foi copiado o
 `htpasswd` da web da GL.iNet.
 
 **Saída para a internet.** O `kvmd-janus` pergunta o IP público ao STUN do Google

@@ -651,6 +651,8 @@ void ui_init(enum screen_id first)
 	network_build();
 	lock_build();
 	serial_build();
+	timezone_build();
+	setup_code_build();
 	build_error();
 	setup_build();
 	hdmi_build();
@@ -677,4 +679,5 @@ void ui_update(const struct state *st)
 	network_update(st);
 	setup_update(st);
 	hdmi_update(st);
+	setup_code_address(st->address);
 }

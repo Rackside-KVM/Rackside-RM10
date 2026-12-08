@@ -85,6 +85,20 @@
 				<button type="submit" class="small">Save</button>
 				<span class="net-small">lowercase letters, digits and hyphens</span>
 			</form>
+
+			<h2>Time zone</h2>
+			<form class="net-card net-tz" id="tz-form">
+				<div class="net-name">
+					<div class="net-strong"><span id="tz-zone">&hellip;</span> <span class="net-muted" id="tz-offset"></span></div>
+					<div class="net-small">The front screen's clock and the system logs use it</div>
+				</div>
+				<select id="tz-select" aria-label="Time zone"></select>
+				<button type="submit" class="small">Save</button>
+			</form>
+			<div class="net-tz-suggest" id="tz-suggest" hidden>
+				<span>This browser is in <b id="tz-browser"></b>.</span>
+				<button type="button" class="small primary" id="tz-use">Use it</button>
+			</div>
 		</div>
 	</div>
 </body>

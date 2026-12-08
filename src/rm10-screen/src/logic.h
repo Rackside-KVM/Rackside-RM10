@@ -58,6 +58,13 @@ struct wifi_net {
 
 enum job_state { JOB_IDLE, JOB_RUNNING, JOB_DONE, JOB_FAILED };
 
+/* A time zone of the system's table, with its offset from UTC now. */
+#define TZ_MAX 512
+struct tz_zone {
+	char name[48];          /* "America/Sao_Paulo", "UTC" */
+	int offset;             /* minutes */
+};
+
 struct wifi_view {
 	bool scanning, scanned, scan_failed;
 	int count;
@@ -72,6 +79,14 @@ struct wifi_view {
 	struct {
 		bool known, on, forced, root_password, busy, failed;
 	} serial;
+	/* The time zone in use; zones_seq changes when the list of zones arrives. */
+	bool tz_known, tz_busy;
+	char tz_zone[48];
+	int tz_offset;
+	unsigned zones_seq;
+	/* The first web password's code, while the setup page waits for it ("" otherwise). */
+	char setup_code[8];
+	int setup_left;         /* seconds */
 	enum job_state job;
 	char job_ssid[33];
 	char job_error[96];
@@ -98,6 +113,11 @@ void format_hdmi(char *buf, size_t len, const struct state *st, enum lang lang);
 void format_link(char *buf, size_t len, int mbps);
 /* Wi-Fi bars, 1 to 4, from the signal level in dBm; 0 when unknown */
 int signal_bars(int dbm);
+/* "UTC", "UTC−3", "UTC+5:30" (offset in minutes) */
+void format_utc_offset(char *buf, size_t len, int minutes);
+/* A zone name to show: "America/Sao_Paulo" as "America/Sao Paulo"; skip leaves out that many leading
+ * parts ("Sao Paulo", "Argentina/Buenos Aires"). */
+void format_zone(char *buf, size_t len, const char *zone, int skip);
 /* SHA-256 of data, as 64 lowercase hex digits and a NUL. */
 void sha256_hex(const void *data, size_t len, char out[65]);
 /* The screen PIN: exactly PIN_LEN digits. */

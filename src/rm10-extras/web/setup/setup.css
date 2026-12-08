@@ -1,0 +1,29 @@
+/* The first password page: one window in PiKVM's colors (the canvas board WebSetup). */
+body { margin: 0; background: #36393f; }
+.setup { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+.setup-box {
+	width: 440px; max-width: 100%; box-sizing: border-box; padding: 18px 22px 20px; background: #484b51;
+	border-radius: 8px; box-shadow: 0 8px 16px rgba(0, 0, 0, .4); display: flex; flex-direction: column; gap: 12px;
+	color: #c3c3c3; font: 14px arial, sans-serif;
+}
+.setup-box[hidden] { display: none; }
+.setup-box h1 { margin: 0; font-size: 22px; color: white; }
+.setup-box p { margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: #bfc4cb; }
+.setup-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #bfc4cb; }
+.setup-field input {
+	height: 32px; box-sizing: border-box; border: thin solid #17191d; border-radius: 4px; background: #2a2d31;
+	color: white; font: 15px arial, sans-serif; padding: 0 8px;
+}
+.setup-field input.setup-code { font-family: monospace; font-size: 18px; letter-spacing: .12em; }
+.setup-field input.setup-readonly { color: #bfc4cb; }
+.setup-box input:focus-visible, .setup-box button:focus-visible, .setup-button:focus-visible { outline: 2px solid #5b90bb; outline-offset: 1px; }
+.setup-note { min-height: 18px; font-size: 13px; color: #8fd6a8; }
+.setup-note.bad { color: #ff9f9f; }
+.setup-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.setup-check[hidden] { display: none; }
+.setup-check b { color: white; }
+.setup-box button, .setup-button {
+	height: 36px; border: 0; border-radius: 4px; background: #436a8a; color: white; font: bold 14px arial, sans-serif;
+	cursor: pointer; display: flex; align-items: center; justify-content: center; text-decoration: none;
+}
+.setup-box button:disabled { background: #5d6067; cursor: default; }

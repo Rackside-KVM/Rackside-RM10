@@ -233,6 +233,9 @@ void sources_poll_fast(struct state *st)
 {
 	char buf[64];
 
+	/* The time zone can change (Display > Time zone, the web page): tzset rereads /etc/localtime, which
+	 * localtime_r alone does not. */
+	tzset();
 	st->now = time(NULL);
 	read_line("/proc/uptime", buf, sizeof(buf));
 	st->uptime_s = strtol(buf, NULL, 10);

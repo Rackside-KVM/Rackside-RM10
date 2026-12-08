@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Create the admin password</title>
+	<link rel="icon" type="image/png" sizes="32x32" href="../share/favicon-32x32.png">
+	<link rel="stylesheet" href="../share/css/vars.css">
+	<link rel="stylesheet" href="../share/css/main.css">
+	<link rel="stylesheet" href="setup.css">
+	<link rel="stylesheet" href="../share/css/user.css">
+	<script type="module" src="main.js"></script>
+</head>
+<body>
+	<main class="setup">
+		<form class="setup-box" id="form" autocomplete="off" hidden>
+			<div>
+				<h1>Create the admin password</h1>
+				<p>This device has no password yet. To prove you are at it, type the code its front screen shows now.</p>
+			</div>
+			<label class="setup-field">Code on the front screen
+				<input id="code" class="setup-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" required>
+			</label>
+			<label class="setup-field">User
+				<input value="admin" readonly class="setup-readonly" autocomplete="username">
+			</label>
+			<label class="setup-field">Password (at least 8 characters)
+				<input id="pass" type="password" autocomplete="new-password" maxlength="128" required>
+			</label>
+			<label class="setup-field">Password again
+				<input id="again" type="password" autocomplete="new-password" maxlength="128" required>
+			</label>
+			<div class="setup-note" id="note" aria-live="polite"></div>
+			<label class="setup-check" id="tz-row" hidden>
+				<input type="checkbox" id="tz" checked> Also set the time zone to <b id="tz-name"></b>
+			</label>
+			<button type="submit" id="create" disabled>Create password</button>
+		</form>
+		<div class="setup-box" id="done" hidden>
+			<h1>This device has a password</h1>
+			<p>Log in with it. To change it later, use <code>kvmd-htpasswd</code> on the device.</p>
+			<a class="setup-button" href="../login/">Log in</a>
+		</div>
+	</main>
+</body>
+</html>

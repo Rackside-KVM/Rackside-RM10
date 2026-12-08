@@ -32,7 +32,8 @@ web = types.SimpleNamespace(
 )
 sys.modules["aiohttp"] = types.SimpleNamespace(web=web)  # type: ignore[assignment]
 
-from rm10extras import network, ports  # noqa: E402
+from rm10extras import network, ports, setup  # noqa: E402
+from rm10extras.errors import BadRequest  # noqa: E402
 
 
 class PagesTest(unittest.TestCase):
@@ -72,6 +73,39 @@ class PagesTest(unittest.TestCase):
         self.assertIn(("GET", "/api/extras/network/state"), routes)
         self.assertIn(("POST", "/api/extras/network/wifi/join"), routes)
         self.assertEqual(network._cable_settings()["mode"], "dhcp")  # pylint: disable=protected-access
+
+    def test_setup_routes(self) -> None:
+        # The code is only ever read on the screen's socket; the web asks for one and sends it back.
+        web_app, screen_app = _App(), _App()
+        s = setup.setup_web(web_app, None)  # type: ignore[arg-type]
+        setup.setup_screen(screen_app, s)
+        self.assertEqual({(m, p) for (m, p, _) in web_app.routes}, {
+            ("GET", "/api/extras/setup/state"), ("POST", "/api/extras/setup/code"),
+            ("POST", "/api/extras/setup/password"),
+        })
+        self.assertEqual({(m, p) for (m, p, _) in screen_app.routes}, {("GET", "/api/extras/setup/code")})
+
+    def test_setup_code(self) -> None:
+        s = setup.Setup(None)
+        s._Setup__needed = True  # type: ignore[attr-defined]  # pylint: disable=protected-access
+        self.assertEqual(s.shown(), {"code": ""})
+        asyncio.run(s.make_code())
+        code = s.shown()["code"]
+        self.assertRegex(code, r"^[0-9]{6}$")
+        asyncio.run(s.make_code())  # Asked again: the same code stays
+        self.assertEqual(s.shown()["code"], code)
+        wrong = f"{(int(code) + 1) % 1000000:06d}"
+        for left in range(setup.TRIES - 1, 0, -1):
+            with self.assertRaisesRegex(BadRequest, f"{left} tries left"):
+                asyncio.run(s.create(wrong, "password1", ""))
+        with self.assertRaisesRegex(BadRequest, "too many"):
+            asyncio.run(s.create(wrong, "password1", ""))
+        self.assertEqual(s.shown(), {"code": ""})
+        with self.assertRaisesRegex(BadRequest, "Wait"):  # A new code only after a minute
+            asyncio.run(s.make_code())
+        s._Setup__needed = False  # type: ignore[attr-defined]  # pylint: disable=protected-access
+        with self.assertRaises(setup.Refused):
+            asyncio.run(s.make_code())
 
 
 if __name__ == "__main__":

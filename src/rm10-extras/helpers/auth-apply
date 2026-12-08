@@ -1,0 +1,80 @@
+#!/usr/bin/python3 -I
+"""Root helper of the first web password, run through sudo (/etc/sudoers.d/rm10-extras). The image has no
+default password; until one is set, the setup page (with a code from the front screen) can create it once.
+Checks every value itself.
+
+  auth-apply has             exit 0 when the web has a password, 1 when not
+  auth-apply first admin     sets the first password, read from stdin; refused once there is one
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+HTPASSWD = "/userdata/system/kvmd/htpasswd"
+FLAG = "/run/rm10/web-setup"  # kvmd-state makes it while there is no password; nginx sends /login to /setup/
+USER = "admin"
+MIN_LENGTH = 8
+MAX_LENGTH = 128
+
+
+class Refused(Exception):
+    pass
+
+
+def has_password(path: str = HTPASSWD) -> bool:
+    try:
+        with open(path) as file:
+            return any(":" in line and not line.lstrip().startswith("#") for line in file)
+    except FileNotFoundError:
+        return False
+
+
+def check_password(password: str) -> None:
+    # kvmd takes printable ASCII (validators.auth.valid_passwd).
+    if not re.fullmatch(r"[\x20-\x7e]*", password):
+        raise Refused("The password takes letters, digits, spaces and the symbols of a US keyboard")
+    if len(password) < MIN_LENGTH:
+        raise Refused(f"The password needs at least {MIN_LENGTH} characters")
+    if len(password) > MAX_LENGTH:
+        raise Refused(f"The password takes at most {MAX_LENGTH} characters")
+
+
+def first(args: list[str]) -> None:
+    if args != [USER]:
+        raise Refused(f"usage: auth-apply first {USER}")
+    password = sys.stdin.readline().rstrip("\n")
+    check_password(password)
+    if has_password():
+        raise Refused("The web already has a password")
+    proc = subprocess.run(
+        ["kvmd-htpasswd", "add", "-i", "-q", USER],
+        input=password + "\n", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False,
+    )
+    if proc.returncode != 0:
+        lines = proc.stderr.strip().splitlines()
+        print(lines[-1] if lines else "kvmd-htpasswd failed", file=sys.stderr)
+        sys.exit(1)
+    try:
+        os.unlink(FLAG)
+    except FileNotFoundError:
+        pass
+
+
+def main() -> None:
+    (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
+    try:
+        if cmd == "has" and not args:
+            sys.exit(0 if has_password() else 1)
+        elif cmd == "first":
+            first(args)
+        else:
+            raise Refused("usage: auth-apply has|first ...")
+    except Refused as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

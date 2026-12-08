@@ -8,6 +8,7 @@
 #include "panel.h"
 #include "preview.h"
 #include "settings.h"
+#include "wake.h"
 #include "sources.h"
 #include "ui.h"
 
@@ -46,6 +47,12 @@ static void fast(lv_timer_t *timer)
 	sources_poll_fast(&st);
 	ui_update(&st);
 	netsetup_get(&v);
+	/* A setup code lights the screen: someone at the web page needs to read it. */
+	if (v.setup_code[0] && asleep) {
+		asleep = false;
+		panel_set_asleep(false);
+		panel_backlight(set.brightness);
+	}
 	ui_wifi_update(&v);
 	/* Online again (a cable, a network that came back): leave No network. */
 	if (st.address[0] && ui_current() == SCR_OFFLINE)
@@ -128,7 +135,7 @@ static void idle(lv_timer_t *timer)
 	/* Setup screens stay while a join runs or its result shows. */
 	if (idle_ms > HOME_AFTER_MS && cur != home && cur != SCR_ERROR && cur != SCR_JOINING)
 		ui_show(home);
-	if (!asleep && set.sleep_s && idle_ms > (uint32_t)set.sleep_s * 1000) {
+	if (!asleep && set.sleep_s && idle_ms > (uint32_t)set.sleep_s * 1000 && cur != SCR_SETUP_CODE) {
 		asleep = true;
 		/* With a PIN, the screen asks for it when it wakes. */
 		lock_engage();
@@ -154,6 +161,10 @@ int main(void)
 	netsetup_start();
 	ui_preview_ops.want = preview_want;
 	ui_preview_ops.take = preview_take;
+	ui_preview_ops.wake = wake_send;
+	ui_tz_ops.want_zones = netsetup_want_zones;
+	ui_tz_ops.zones = netsetup_zones;
+	ui_tz_ops.set = netsetup_timezone;
 	preview_init();
 	ui_display_ops.change = display_change;
 	ui_serial_ops.set = netsetup_serial;

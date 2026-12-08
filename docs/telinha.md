@@ -14,10 +14,12 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | Panel | menu em 8 blocos, LED de rede e de HDMI | os mesmos dados |
 | Device | sistema e build, número de série, tempo ligado, endereço da web | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | Error | falha de hardware, segurar 1 s para reiniciar | texto pronto; ainda não há quem dispare a tela |
-| HDMI input | sinal, resolução e Hz, quem assiste, saída HDMI, botão Prévia | chip HDMI (timings), kvmd, modo de privacidade em `/userdata/system/kvmd/privacy` |
+| HDMI input | sinal, resolução e Hz, quem assiste, saída HDMI, botão Prévia; sem sinal, botão Acordar | chip HDMI (timings), kvmd, modo de privacidade em `/userdata/system/kvmd/privacy` |
 | HdmiPreview | a imagem da entrada em 320x180, cerca de 2 por segundo | streamer do kvmd (`/snapshot`) |
 | Credits | os principais pacotes da imagem, com versão e licença, e o total; aponta para a página /legal | `/usr/share/rm10-screen/credits.tsv`, gerado na montagem |
-| Display | luz, tempo para apagar (30 s, 1 min, 5 min, nunca) e idioma | `/userdata/system/screen/settings` |
+| Display | luz, tempo para apagar (30 s, 1 min, 5 min, nunca), idioma, fuso horário e PIN | `/userdata/system/screen/settings`; o fuso pelo extras |
+| TimeZone | região, depois cidade, com a diferença para UTC; a atual em destaque | `network/timezones` do extras (a `zone.tab` do sistema) |
+| SetupCode | o código da primeira senha da web e quanto falta para vencer | `setup/code` no socket da telinha |
 | Network | nome do aparelho; cabo (DHCP ou fixo) e Wi-Fi (rede e sinal), cada um com o endereço ou o motivo de não ter | `/state` do extras (endereço por interface, modo do cabo), `/proc/net/wireless` |
 | Lock | teclado de PIN: pede o PIN ao acordar; também cria um PIN novo, digitado duas vezes | `pin=` em `/userdata/system/screen/settings` |
 | Serial | console serial no USB, ligado ou não, e a chave para mudar (só com PIN) | `/api/extras/privacy/serial` no socket da telinha |
@@ -36,8 +38,17 @@ vídeo parado.
 (WebRTC pelo Janus) tem algum cliente. O kvmd não conta os clientes WebRTC um a um, então dois
 navegadores pelo WebRTC aparecem como um.
 
-**Hora.** Do relógio do sistema, acertado pela rede. O sistema ainda não tem fuso configurado, então
-a tela mostra UTC.
+**Hora.** Do relógio do sistema, acertado pela rede, no fuso escolhido em Tela > Fuso horário ou na página
+Network (UTC até alguém escolher). O app chama `tzset()` a cada segundo, então a troca de fuso aparece no
+relógio sem reiniciar.
+
+**Acordar.** Sem sinal na entrada HDMI, o botão Prévia vira Acordar, como no app: o kvmd mexe o mouse um
+pouco e volta (`send_mouse_nudge`, patch `0005` do kvmd, em volta da última posição, como o jiggler) e
+aperta Shift. A tela diz que mandou e espera a imagem por 3 s.
+
+**Primeira senha da web.** Enquanto a web não tem senha, a página `/setup/` pede um código, e a telinha
+o mostra na frente (SetupCode), acendendo a luz e sem apagar enquanto ele vale. Com PIN, o código fica
+atrás do teclado de PIN. Usado ou vencido, a tela volta para a home.
 
 **Build.** O `scripts/sistema.sh` grava o commit do repositório no `BUILD_ID` do `os-release`
 (com `+` quando havia mudança não commitada). O sistema ainda não tem número de versão
@@ -140,8 +151,10 @@ Usuário próprio, `rm10-screen`, nos grupos `video` (framebuffer e luz de fundo
 membros desse grupo). O `sudo` libera só `systemctl reboot`, para a tela de erro.
 
 Para configurar o Wi-Fi, a telinha fala com o extras por um socket só dela,
-`/run/rm10-extras/screen.sock` (grupo `rm10-screen`), que serve apenas as rotas de rede e a chave do
-console serial (`/api/extras/privacy/serial`, que a telinha só usa atrás do PIN). O socket da web
+`/run/rm10-extras/screen.sock` (grupo `rm10-screen`), que serve apenas as rotas de rede (com o fuso), a
+chave do console serial (`/api/extras/privacy/serial`, que a telinha só usa atrás do PIN) e o código da
+primeira senha (`/api/extras/setup/code`, que o socket da web não serve). O botão Acordar fala direto
+com o kvmd, pelo mesmo socket da prévia. O socket da web
 (`extras.sock`, grupo do nginx) continua com a API inteira, atrás do login; a telinha não alcança HDMI,
 USB, EDID nem senha de root.
 

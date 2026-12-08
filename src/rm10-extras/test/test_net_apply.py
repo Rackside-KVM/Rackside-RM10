@@ -38,6 +38,22 @@ class NetApplyTest(unittest.TestCase):
             with self.assertRaises(net_apply.Refused, msg=repr(args)):
                 net_apply.static_text(*args)
 
+    def test_timezone(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as zi:
+            os.makedirs(os.path.join(zi, "America"))
+            for name in ("America/Sao_Paulo", "UTC", "America/Nowhere"):
+                with open(os.path.join(zi, name), "w") as file:
+                    file.write("TZif")
+            with open(os.path.join(zi, "zone.tab"), "w") as file:
+                file.write("# comment\nBR\t-2332-04637\tAmerica/Sao_Paulo\tBrazil (southeast)\n")
+            self.assertEqual(net_apply.zones(zi), ["America/Sao_Paulo", "UTC"])
+            self.assertEqual(net_apply.zone_path("America/Sao_Paulo", zi), os.path.join(zi, "America/Sao_Paulo"))
+            net_apply.zone_path("UTC", zi)
+            for bad in ("America/Nowhere", "../etc/passwd", "America/../UTC", "Europe/Lisbon", "", "UTC\n"):
+                with self.assertRaises(net_apply.Refused, msg=repr(bad)):
+                    net_apply.zone_path(bad, zi)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -60,5 +60,13 @@ a.net-index { display: inline-block; margin-top: 4px; color: #9cc0de; text-decor
 .net-name-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .net-name-form label { font-size: 13px; color: #bfc4cb; }
 .net .net-name-form input[type=text] { flex: 0 1 220px; }
+.net-tz .net-name { flex: 1; min-width: 0; }
+.net select {
+	height: 30px; border: var(--border-control-thin); border-radius: 4px; background: var(--cs-control-hovered-bg);
+	color: white; font: 14px arial, sans-serif; padding: 0 6px; max-width: 260px;
+}
+.net-tz-suggest { margin-top: 8px; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #e2c08d; }
+.net-tz-suggest b { color: white; }
+.net-tz-suggest[hidden] { display: none; }
 @media (max-width: 600px) { .net-grid { grid-template-columns: minmax(0, 1fr); } }
 .net .net-grid input[type=text] { flex: none; min-width: 0; width: 100%; }

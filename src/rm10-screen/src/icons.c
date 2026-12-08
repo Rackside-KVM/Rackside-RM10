@@ -75,11 +75,17 @@ static const struct part warn[] = {
 	{ DOT, 12, 18.25f }, { END }
 };
 
+/* M12 3v3, M5.6 5.6l2.1 2.1, M18.4 5.6l-2.1 2.1, M4 14a8 8 0 0 1 16 0, M2 18h20: a sunrise */
+static const struct part wake[] = {
+	{ LINE, 12, 3, 12, 6 }, { LINE, 5.6f, 5.6f, 7.7f, 7.7f }, { LINE, 18.4f, 5.6f, 16.3f, 7.7f },
+	{ ARC, 12, 14, 8, 180, 360 }, { LINE, 2, 18, 22, 18 }, { END }
+};
+
 static const struct part *const icons[ICON_COUNT] = {
 	[ICON_BACK] = back, [ICON_CLOCK] = clock, [ICON_NETWORK] = network, [ICON_WIFI] = wifi,
 	[ICON_HDMI] = hdmi, [ICON_SERIAL] = serial, [ICON_DISPLAY] = display, [ICON_DEVICE] = device,
 	[ICON_LOCK] = lock, [ICON_EYE] = eye, [ICON_CABLE] = cable,
-	[ICON_PHONE] = phone, [ICON_PREVIEW] = preview, [ICON_CLOSE] = close_x, [ICON_WARN] = warn,
+	[ICON_PHONE] = phone, [ICON_PREVIEW] = preview, [ICON_CLOSE] = close_x, [ICON_WARN] = warn, [ICON_WAKE] = wake,
 };
 
 struct icon_data {

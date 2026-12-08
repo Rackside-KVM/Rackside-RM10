@@ -16,8 +16,13 @@ struct ui_preview_ops ui_preview_ops;
 
 static struct {
 	lv_obj_t *signal_led, *signal, *res, *hz, *watch_led, *watching, *out, *preview, *preview_label;
-	bool can_preview;
+	lv_obj_t *res_row, *nosig, *nosig_head, *nosig_line, *icon_preview, *icon_wake;
+	bool can_preview, have;
+	uint32_t sent_at;           /* when Wake was pressed, 0 when not lately */
+	struct state last;
 } hd;
+
+#define SENT_MS 3000
 
 static struct {
 	lv_obj_t *img, *led, *rate, *w, *h, *hz;
@@ -50,10 +55,23 @@ static lv_obj_t *card(lv_obj_t *parent, const char *label, lv_obj_t **value_row)
 	return c;
 }
 
-static void open_preview(lv_event_t *e)
+static void update_input(const struct state *st);
+
+/* The third button: Preview with a signal, Wake without one (canvas boards Hdmi and HdmiNoSignal). */
+static void pressed_button(lv_event_t *e)
 {
-	if (hd.can_preview)
+	if (hd.can_preview) {
 		ui_show(SCR_HDMI_PREVIEW);
+		return;
+	}
+	if (hd.sent_at || !ui_preview_ops.wake)
+		return;
+	ui_preview_ops.wake();
+	hd.sent_at = lv_tick_get();
+	if (!hd.sent_at)
+		hd.sent_at = 1;
+	if (hd.have)
+		update_input(&hd.last);
 }
 
 static void build_input(void)
@@ -77,9 +95,20 @@ static void build_input(void)
 	lv_obj_set_width(res, LV_PCT(100));
 	ui_row(res, 10);
 	lv_obj_set_flex_align(res, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+	hd.res_row = res;
 	hd.res = ui_label(res, fonts.big, C_INK, 0, "");
 	hd.hz = ui_label(res, fonts.mono16, C_MUTED, 0, "");
 	lv_obj_set_style_pad_bottom(hd.hz, 7, 0);
+
+	/* No signal: what it may be, or that Wake went out. */
+	hd.nosig = ui_box(content);
+	lv_obj_set_size(hd.nosig, LV_PCT(100), 46);
+	ui_column(hd.nosig, 1);
+	lv_obj_set_flex_align(hd.nosig, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	hd.nosig_head = ui_label(hd.nosig, fonts.title, C_SOFT, 0, "");
+	hd.nosig_line = ui_label(hd.nosig, fonts.body14, C_MUTED, 0, "");
+	lv_obj_set_width(hd.nosig_line, LV_PCT(100));
+	lv_label_set_long_mode(hd.nosig_line, LV_LABEL_LONG_MODE_DOTS);
 
 	cards = ui_box(content);
 	lv_obj_set_width(cards, LV_PCT(100));
@@ -99,9 +128,10 @@ static void build_input(void)
 	ui_column(b, 2);
 	lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_clickable(b, true);
-	lv_obj_add_event_cb(b, open_preview, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(b, pressed_button, LV_EVENT_CLICKED, NULL);
 	hd.preview = b;
-	icon_create(b, ICON_PREVIEW, 22, C_ON_AMBER, 2.2f);
+	hd.icon_preview = icon_create(b, ICON_PREVIEW, 22, C_ON_AMBER, 2.2f);
+	hd.icon_wake = icon_create(b, ICON_WAKE, 22, C_ON_AMBER, 2.2f);
 	hd.preview_label = ui_label(b, fonts.action, C_ON_AMBER, 0, tx(T_PREVIEW));
 
 	ui_register(SCR_HDMI, scr);
@@ -110,7 +140,14 @@ static void build_input(void)
 static void update_input(const struct state *st)
 {
 	char buf[48];
-	bool on = st->hdmi_signal && st->hdmi_width > 0;
+	bool on = st->hdmi_signal && st->hdmi_width > 0, sent, lit;
+	uint32_t ink;
+
+	hd.last = *st;
+	hd.have = true;
+	if (on || (hd.sent_at && lv_tick_get() - hd.sent_at > SENT_MS))
+		hd.sent_at = 0;
+	sent = hd.sent_at != 0;
 
 	ui_led_set(hd.signal_led, on ? LED_GREEN : LED_OFF);
 	lv_label_set_text(hd.signal, tx(on ? T_SIGNAL : T_NO_SIGNAL));
@@ -136,11 +173,29 @@ static void update_input(const struct state *st)
 	} else {
 		lv_label_set_text(hd.out, "…");
 	}
-	/* Without a signal there is nothing to show: the button goes off. */
+	/* With a signal the button opens the preview; without one it wakes the computer. */
 	hd.can_preview = on && ui_preview_ops.want;
-	lv_obj_set_style_bg_color(hd.preview, lv_color_hex(hd.can_preview ? C_AMBER : C_SELECTED), 0);
-	lv_obj_set_style_text_color(hd.preview_label, lv_color_hex(hd.can_preview ? C_ON_AMBER : 0x6E6A63), 0);
-	icon_set_color(lv_obj_get_child(hd.preview, 0), hd.can_preview ? C_ON_AMBER : 0x6E6A63);
+	lit = hd.can_preview || (!on && !sent && ui_preview_ops.wake);
+	ink = lit ? C_ON_AMBER : sent ? C_INK : 0x6E6A63;
+	lv_obj_set_style_bg_color(hd.preview, lv_color_hex(lit ? C_AMBER : C_SELECTED), 0);
+	lv_obj_set_style_text_color(hd.preview_label, lv_color_hex(ink), 0);
+	lv_label_set_text(hd.preview_label, tx(on ? T_PREVIEW : sent ? T_SENT : T_WAKE));
+	icon_set_color(hd.icon_preview, ink);
+	icon_set_color(hd.icon_wake, ink);
+	if (on) {
+		lv_obj_set_hidden(hd.icon_preview, false);
+		lv_obj_set_hidden(hd.icon_wake, true);
+		lv_obj_set_hidden(hd.res_row, false);
+		lv_obj_set_hidden(hd.nosig, true);
+	} else {
+		lv_obj_set_hidden(hd.icon_preview, true);
+		lv_obj_set_hidden(hd.icon_wake, false);
+		lv_obj_set_hidden(hd.res_row, true);
+		lv_obj_set_hidden(hd.nosig, false);
+		lv_label_set_text(hd.nosig_head, tx(sent ? T_WAKE_SENT : T_NO_SIGNAL_HEAD));
+		lv_obj_set_style_text_color(hd.nosig_head, lv_color_hex(sent ? C_INK : C_SOFT), 0);
+		lv_label_set_text(hd.nosig_line, tx(sent ? T_WAIT_IMAGE : T_NO_SIGNAL_LINE));
+	}
 
 	/* The preview's side column. */
 	if (on) {

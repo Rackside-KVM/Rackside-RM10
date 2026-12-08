@@ -45,6 +45,8 @@ enum screen_id {
 	SCR_NETWORK,
 	SCR_LOCK,
 	SCR_SERIAL,
+	SCR_TIMEZONE,
+	SCR_SETUP_CODE,
 	SCR_COUNT
 };
 
@@ -72,7 +74,9 @@ struct fonts {
 	lv_font_t *body18;     /* Inter 18 medium */
 	lv_font_t *mono18;     /* JetBrains Mono 18, Network addresses */
 	lv_font_t *pin;        /* Space Grotesk 26, PIN keys */
-	lv_font_t *pin_title;  /* Space Grotesk 19, the PIN pad's title */
+	lv_font_t *pin_title;
+	lv_font_t *code;       /* JetBrains Mono 44 semibold, the setup code */
+	lv_font_t *mono15;  /* Space Grotesk 19, the PIN pad's title */
 	lv_font_t *mono14_bold;
 };
 
@@ -100,11 +104,13 @@ struct ui_wifi_ops {
 extern struct ui_wifi_ops ui_wifi_ops;
 /* Puts the Wi-Fi setup's state on its screens, and moves on when a join ends. */
 void ui_wifi_update(const struct wifi_view *v);
-/* The screen to go home to: the clock, or No network without one. */
+/* The screen to go home to: the setup code while the web waits for it, else the clock, or No network
+ * without an address. */
 enum screen_id ui_home(void);
 
 /* The live HDMI picture (device: preview.c; simulator: a test picture). */
 struct ui_preview_ops {
+	void (*wake)(void);     /* moves the mouse a little and presses Shift */
 	void (*want)(bool on);
 	bool (*take)(uint32_t *dst, unsigned *seq);
 };
@@ -147,6 +153,21 @@ struct ui_serial_ops {
 extern struct ui_serial_ops ui_serial_ops;
 void serial_build(void);
 void serial_update(const struct wifi_view *v);
+/* Time zone (timezone.c): the list comes from the extras, asked for when the screen opens. */
+struct ui_tz_ops {
+	void (*want_zones)(void);
+	int (*zones)(struct tz_zone *out, int max);
+	void (*set)(const char *zone);
+};
+extern struct ui_tz_ops ui_tz_ops;
+void timezone_build(void);
+void timezone_update(const struct wifi_view *v);
+/* The first web password's code (setupcode.c), shown while the setup page waits for it. */
+void setup_code_build(void);
+void setup_code_update(const struct wifi_view *v);
+void setup_code_address(const char *address);
+/* The Display screen's TIME ZONE row; zone NULL while unknown. */
+void display_tz(const char *zone, int offset);
 void panel_serial_led(bool on);
 
 /* The setup screens (setup.c), built and updated with the others. */
@@ -176,6 +197,7 @@ lv_obj_t *ui_screw(lv_obj_t *parent, int size);
 /* Rack ear, 14 px wide, full height, with a screw at each end; edge is the side facing the content. */
 lv_obj_t *ui_ear(lv_obj_t *parent, lv_border_side_t edge);
 /* Screen with the Back strip on the left; returns the content column. */
+/* back_to SCR_COUNT: the caller handles the back rail (the screen's first child). */
 lv_obj_t *ui_back_screen(lv_obj_t **screen, enum screen_id back_to);
 void ui_go_on_click(lv_obj_t *obj, enum screen_id to);
 void ui_row(lv_obj_t *obj, int gap);

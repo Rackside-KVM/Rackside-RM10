@@ -11,6 +11,7 @@
 #define SOCK "/run/rm10-extras/screen.sock"
 #define BASE "/api/extras/network"
 #define SERIAL_PATH "/api/extras/privacy/serial"
+#define SETUP_PATH "/api/extras/setup/code"
 #define STATE_EVERY 5           /* seconds between state reads while idle */
 #define JOB_LIMIT 90            /* seconds to wait for a join */
 
@@ -18,10 +19,12 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static struct wifi_view view;
 static struct {
-	bool scan, connect, join, serial, serial_on;
-	char ssid[33], password[64];
+	bool scan, connect, join, serial, serial_on, zones, tz;
+	char ssid[33], password[64], tz_zone[48];
 	int id;
 } want;
+static struct tz_zone zones[TZ_MAX];
+static int n_zones;
 
 static char body[262144];
 
@@ -75,6 +78,13 @@ static void read_state(struct wifi_view *v, char saved[][33], int *saved_ids, in
 	snprintf(v->wifi_ip, sizeof(v->wifi_ip), "%s",
 		 str(json_array_get(json_object_get(wifi, "ip"), 0), "address"));
 	snprintf(v->wifi_ssid, sizeof(v->wifi_ssid), "%s", current);
+	if (json_is_object(json_object_get(root, "timezone"))) {
+		json_t *tz = json_object_get(root, "timezone");
+
+		v->tz_known = true;
+		snprintf(v->tz_zone, sizeof(v->tz_zone), "%s", str(tz, "zone"));
+		v->tz_offset = (int)json_integer_value(json_object_get(tz, "offset"));
+	}
 	job = json_object_get(root, "job");
 	if (json_object_size(job)) {
 		const char *st = str(job, "state");
@@ -136,6 +146,25 @@ static void read_serial(struct wifi_view *v)
 	json_decref(root);
 }
 
+static void read_setup(struct wifi_view *v)
+{
+	json_t *root;
+	const char *code;
+
+	v->setup_code[0] = '\0';
+	if (http_unix(SOCK, "GET", SETUP_PATH, NULL, body, sizeof(body)) != 200)
+		return;
+	root = json_loads(body, 0, NULL);
+	if (!root)
+		return;
+	code = str(root, "code");
+	if (strlen(code) == 6 && strspn(code, "0123456789") == 6) {
+		snprintf(v->setup_code, sizeof(v->setup_code), "%s", code);
+		v->setup_left = (int)json_integer_value(json_object_get(root, "expires_in"));
+	}
+	json_decref(root);
+}
+
 /* The helper reconnects the USB gadget: it takes a few seconds, hence the wait. */
 static void set_serial(bool on)
 {
@@ -149,6 +178,55 @@ static void set_serial(bool on)
 	view.serial = v.serial;
 	view.serial.failed = !ok;
 	pthread_mutex_unlock(&lock);
+}
+
+/* The zones to pick from, with their offsets: about 450, asked for when the time zone screen opens. */
+static void fetch_zones(void)
+{
+	json_t *root, *it;
+	size_t i;
+	int n = 0;
+
+	if (http_unix_wait(SOCK, "GET", BASE "/timezones", NULL, body, sizeof(body), 10) != 200)
+		return;
+	root = json_loads(body, 0, NULL);
+	if (!root)
+		return;
+	pthread_mutex_lock(&lock);
+	json_array_foreach(json_object_get(root, "zones"), i, it) {
+		if (n >= TZ_MAX)
+			break;
+		snprintf(zones[n].name, sizeof(zones[n].name), "%s", str(it, "zone"));
+		zones[n].offset = (int)json_integer_value(json_object_get(it, "offset"));
+		if (zones[n].name[0])
+			n++;
+	}
+	n_zones = n;
+	view.zones_seq++;
+	pthread_mutex_unlock(&lock);
+	json_decref(root);
+}
+
+static void set_tz(const char *zone)
+{
+	json_t *req = json_pack("{s:s}", "zone", zone), *root = NULL, *tz;
+	char *text = json_dumps(req, JSON_COMPACT);
+	int status = http_unix(SOCK, "POST", BASE "/timezone", text ? text : "{}", body, sizeof(body));
+
+	free(text);
+	json_decref(req);
+	if (status == 200)
+		root = json_loads(body, 0, NULL);
+	tz = json_object_get(root, "timezone");
+	pthread_mutex_lock(&lock);
+	view.tz_busy = want.tz;
+	if (json_is_object(tz)) {
+		view.tz_known = true;
+		snprintf(view.tz_zone, sizeof(view.tz_zone), "%s", str(tz, "zone"));
+		view.tz_offset = (int)json_integer_value(json_object_get(tz, "offset"));
+	}
+	pthread_mutex_unlock(&lock);
+	json_decref(root);
 }
 
 /* Starts a join and follows the job until it ends. */
@@ -198,15 +276,15 @@ static void *worker(void *arg)
 
 	for (;;) {
 		struct timespec until;
-		bool scan, connect, join, serial, serial_on;
-		char ssid[33], password[64], request[512];
+		bool scan, connect, join, serial, serial_on, get_zones, tz;
+		char ssid[33], password[64], request[512], tz_zone[48];
 		int id;
 		struct wifi_view v;
 
 		pthread_mutex_lock(&lock);
 		clock_gettime(CLOCK_REALTIME, &until);
 		until.tv_sec += STATE_EVERY;
-		while (!want.scan && !want.connect && !want.join && !want.serial)
+		while (!want.scan && !want.connect && !want.join && !want.serial && !want.zones && !want.tz)
 			if (pthread_cond_timedwait(&wake, &lock, &until))
 				break;
 		scan = want.scan;
@@ -217,6 +295,10 @@ static void *worker(void *arg)
 		id = want.id;
 		serial = want.serial;
 		serial_on = want.serial_on;
+		get_zones = want.zones;
+		tz = want.tz;
+		snprintf(tz_zone, sizeof(tz_zone), "%s", want.tz_zone);
+		want.zones = want.tz = false;
 		memset(want.password, 0, sizeof(want.password));
 		want.scan = want.connect = want.join = want.serial = false;
 		if (scan)
@@ -226,6 +308,14 @@ static void *worker(void *arg)
 
 		if (serial) {
 			set_serial(serial_on);
+			continue;
+		}
+		if (tz) {
+			set_tz(tz_zone);
+			continue;
+		}
+		if (get_zones) {
+			fetch_zones();
 			continue;
 		}
 		if (connect || join) {
@@ -245,6 +335,7 @@ static void *worker(void *arg)
 
 		read_state(&v, saved, ids, &n_saved, current);
 		read_serial(&v);
+		read_setup(&v);
 		if (scan) {
 			do_scan(&v, saved, ids, n_saved, current);
 			v.scanned = true;
@@ -268,6 +359,11 @@ static void *worker(void *arg)
 			v.serial.busy = true;
 			v.serial.failed = false;
 		}
+		if (want.tz) {
+			v.tz_busy = true;
+			snprintf(v.tz_zone, sizeof(v.tz_zone), "%s", want.tz_zone);
+		}
+		v.zones_seq = view.zones_seq;
 		view = v;
 		pthread_mutex_unlock(&lock);
 	}
@@ -289,6 +385,36 @@ void netsetup_serial(bool on)
 	want.serial_on = on;
 	view.serial.busy = true;
 	view.serial.failed = false;
+	pthread_cond_signal(&wake);
+	pthread_mutex_unlock(&lock);
+}
+
+void netsetup_want_zones(void)
+{
+	pthread_mutex_lock(&lock);
+	want.zones = true;
+	pthread_cond_signal(&wake);
+	pthread_mutex_unlock(&lock);
+}
+
+int netsetup_zones(struct tz_zone *out, int max)
+{
+	int n;
+
+	pthread_mutex_lock(&lock);
+	n = n_zones < max ? n_zones : max;
+	memcpy(out, zones, sizeof(*out) * (size_t)n);
+	pthread_mutex_unlock(&lock);
+	return n;
+}
+
+void netsetup_timezone(const char *zone)
+{
+	pthread_mutex_lock(&lock);
+	want.tz = true;
+	snprintf(want.tz_zone, sizeof(want.tz_zone), "%s", zone);
+	view.tz_busy = true;
+	snprintf(view.tz_zone, sizeof(view.tz_zone), "%s", zone);
 	pthread_cond_signal(&wake);
 	pthread_mutex_unlock(&lock);
 }

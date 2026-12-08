@@ -7,6 +7,7 @@ itself: the caller is the extras service, not someone trusted.
   net-apply confirm        keep the cable change (the page could still reach the device)
   net-apply rollback       put back the previous cable settings (the timer runs it after 2 minutes)
   net-apply hostname <name>
+  net-apply timezone <Region/City>   a zone of the system's zone table, or UTC
 
 Settings live in /userdata/system/network; network-state copies them to /run/systemd/network at boot,
 where they override the image's defaults in /usr/lib/systemd/network.
@@ -149,6 +150,47 @@ def hostname(args: list[str]) -> None:
     subprocess.run(["hostname", args[0]], check=True)
 
 
+ZONEINFO = "/usr/share/zoneinfo"
+
+
+def zones(zoneinfo: str = ZONEINFO) -> list[str]:
+    """The zones people pick: the zone table's (one or more per country), and UTC."""
+    names = {"UTC"}
+    try:
+        with open(os.path.join(zoneinfo, "zone.tab")) as file:
+            for line in file:
+                fields = line.split("\t")
+                if not line.startswith("#") and len(fields) >= 3:
+                    names.add(fields[2].strip())
+    except OSError:
+        pass
+    return sorted(names)
+
+
+def zone_path(zone: str, zoneinfo: str = ZONEINFO) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}", zone) or zone not in zones(zoneinfo):
+        raise Refused("Not a time zone of the system's table")
+    path = os.path.join(zoneinfo, zone)
+    if not os.path.isfile(path) or not os.path.realpath(path).startswith(os.path.realpath(zoneinfo) + "/"):
+        raise Refused("The system has no data for that time zone")
+    return path
+
+
+def timezone(args: list[str]) -> None:
+    if len(args) != 1:
+        raise Refused("usage: net-apply timezone <Region/City>")
+    path = zone_path(args[0])
+    os.makedirs(DIR, exist_ok=True)
+    write(os.path.join(DIR, "timezone"), args[0] + "\n")
+    # /etc is the overlay in RAM: network-state links it again at boot.
+    tmp = "/etc/localtime.new"
+    _remove(tmp)
+    os.symlink(os.path.relpath(path, "/etc"), tmp)  # Relative, as systemd writes it
+    os.replace(tmp, "/etc/localtime")
+    # timedated keeps the zone it read until it exits: start it fresh if it runs.
+    subprocess.run(["systemctl", "try-restart", "systemd-timedated.service"], check=False)
+
+
 def _remove(path: str) -> None:
     try:
         os.unlink(path)
@@ -167,8 +209,10 @@ def main() -> None:
             rollback()
         elif cmd == "hostname":
             hostname(args)
+        elif cmd == "timezone":
+            timezone(args)
         else:
-            raise Refused("usage: net-apply cable|confirm|rollback|hostname ...")
+            raise Refused("usage: net-apply cable|confirm|rollback|hostname|timezone ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

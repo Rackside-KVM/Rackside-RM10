@@ -13,5 +13,11 @@ void netsetup_connect(const char *ssid, const char *password);
 void netsetup_join_saved(int id, const char *ssid);
 /* Turns the serial console on USB on or off (the caller checks the PIN). */
 void netsetup_serial(bool on);
+/* Asks for the list of time zones; zones_seq in the view changes when it arrives. */
+void netsetup_want_zones(void);
+/* Copies up to max zones; returns how many. */
+int netsetup_zones(struct tz_zone *out, int max);
+/* Sets the time zone (a name from the list). */
+void netsetup_timezone(const char *zone);
 /* Copies the latest view. */
 void netsetup_get(struct wifi_view *out);

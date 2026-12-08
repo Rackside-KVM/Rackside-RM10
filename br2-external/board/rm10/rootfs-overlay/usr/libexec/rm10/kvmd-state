@@ -16,6 +16,10 @@ own() {
 	chmod 0600 "$D/$1"
 }
 own htpasswd kvmd
+# While there is none, the web offers to create it with a code from the front screen: nginx sends the
+# login to /setup/ while this flag exists (auth-apply removes it once the password is set).
+mkdir -p /run/rm10
+grep -q ':' "$D/htpasswd" || : > /run/rm10/web-setup
 own totp.secret kvmd
 own ipmipasswd kvmd-ipmi
 own vncpasswd kvmd-vnc

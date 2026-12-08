@@ -252,8 +252,33 @@ static void test_settings(void)
 	CHECK(s.lang == LANG_EN && s.brightness == BRIGHTNESS_DEFAULT && s.sleep_s == SLEEP_DEFAULT && !s.pin[0]);
 }
 
+static void test_zones(void)
+{
+	char buf[64];
+
+	format_utc_offset(buf, sizeof(buf), 0);
+	CHECK_STR(buf, "UTC");
+	format_utc_offset(buf, sizeof(buf), -180);
+	CHECK_STR(buf, "UTC\u22123");
+	format_utc_offset(buf, sizeof(buf), 330);
+	CHECK_STR(buf, "UTC+5:30");
+	format_utc_offset(buf, sizeof(buf), -570);
+	CHECK_STR(buf, "UTC\u22129:30");
+	format_zone(buf, sizeof(buf), "America/Sao_Paulo", 0);
+	CHECK_STR(buf, "America/Sao Paulo");
+	format_zone(buf, sizeof(buf), "America/Sao_Paulo", 1);
+	CHECK_STR(buf, "Sao Paulo");
+	format_zone(buf, sizeof(buf), "America/Argentina/Buenos_Aires", 1);
+	CHECK_STR(buf, "Argentina/Buenos Aires");
+	format_zone(buf, sizeof(buf), "UTC", 1);
+	CHECK_STR(buf, "UTC");
+	format_zone(buf, 6, "America/Sao_Paulo", 1);
+	CHECK_STR(buf, "Sao P");
+}
+
 int main(void)
 {
+	test_zones();
 	test_texts();
 	test_settings();
 	test_touch();

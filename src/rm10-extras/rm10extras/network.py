@@ -5,9 +5,11 @@ the device removes it and goes back to the networks it had.
 """
 
 import asyncio
+import datetime
 import json
 import os
 import socket
+import zoneinfo
 
 from aiohttp import web
 
@@ -17,6 +19,7 @@ from .wpa import Wpa, WpaError, wpa_psk
 CONNECT_TIMEOUT = 30.0
 HELPER = "/usr/libexec/rm10-extras/net-apply"
 SETTINGS = "/userdata/system/network"
+ZONEINFO = "/usr/share/zoneinfo"
 
 
 class Network:
@@ -39,6 +42,7 @@ class Network:
         wifi["ip"] = addrs.get("wlan0", [])
         return {
             "hostname": socket.gethostname(),
+            "timezone": _timezone(),
             "wifi": wifi,
             "saved": [_public(n) for n in saved],
             "cable": {
@@ -189,6 +193,9 @@ class Network:
     async def hostname(self, name: str) -> None:
         await _helper("hostname", name.strip())
 
+    async def timezone(self, zone: str) -> None:
+        await _helper("timezone", zone.strip())
+
     async def forget(self, nid: int) -> None:
         async with self.__lock:
             if nid not in [n["id"] for n in await self.wpa.saved()]:
@@ -235,6 +242,42 @@ def _cable_settings() -> dict:
     out["pending"] = any(os.path.exists(os.path.join(SETTINGS, f"20-eth0.network.{end}"))
                          for end in ("prev", "prev-none"))
     return out
+
+
+def _offset(zone: str) -> int:
+    """Minutes from UTC now; 0 when the zone has no data."""
+    try:
+        offset = datetime.datetime.now(zoneinfo.ZoneInfo(zone)).utcoffset()
+        return int(offset.total_seconds() // 60) if offset is not None else 0
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        return 0
+
+
+def _timezone() -> dict:
+    """The zone in use (where /etc/localtime points) and its offset from UTC now, in minutes."""
+    try:
+        # One level: tzdata links zones to each other, and the name chosen is the one linked.
+        target = os.path.normpath(os.path.join("/etc", os.readlink("/etc/localtime")))
+        zone = os.path.relpath(target, ZONEINFO) if target.startswith(ZONEINFO + "/") else "UTC"
+    except OSError:
+        zone = "UTC"
+    if zone in ("Etc/UTC", "Etc/UCT", "UCT", "Zulu", "Etc/Zulu", "Universal", "Etc/Universal"):
+        zone = "UTC"
+    return {"zone": zone, "offset": _offset(zone)}
+
+
+def _zones() -> list[dict]:
+    """The zones of the system's zone table, and UTC, with their offsets now."""
+    names = {"UTC"}
+    try:
+        with open(os.path.join(ZONEINFO, "zone.tab")) as file:
+            for line in file:
+                fields = line.split("\t")
+                if not line.startswith("#") and len(fields) >= 3:
+                    names.add(fields[2].strip())
+    except OSError:
+        pass
+    return [{"zone": name, "offset": _offset(name)} for name in sorted(names)]
 
 
 def _carrier(iface: str) -> bool:
@@ -325,6 +368,16 @@ def setup(app: web.Application, net: (Network | None) = None) -> Network:
     async def post_confirm(_: web.Request) -> web.Response:
         await net.confirm()
         return web.json_response({})
+
+    @routes.get(f"{base}/timezones")
+    async def get_timezones(_: web.Request) -> web.Response:
+        return web.json_response({"zones": _zones()})
+
+    @routes.post(f"{base}/timezone")
+    async def post_timezone(request: web.Request) -> web.Response:
+        body = await body_of(request)
+        await net.timezone(str_of(body, "zone"))
+        return web.json_response({"timezone": _timezone()})
 
     @routes.post(f"{base}/hostname")
     async def post_hostname(request: web.Request) -> web.Response:

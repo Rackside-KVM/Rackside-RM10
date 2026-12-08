@@ -1,8 +1,10 @@
 """Serves the extras' API on UNIX sockets.
 
-The web socket carries the whole API; kvmd's nginx proxies to it behind the web login. The screen socket
-carries only the network routes and the serial console switch, for the front screen app's user: it sets up
-Wi-Fi and, behind the screen's PIN, turns the serial console on or off; nothing else.
+The web socket carries the whole API; kvmd's nginx proxies to it behind the web login, except the first
+password's routes (setup.py), which work only while the web has no password. The screen socket carries
+only the network routes, the serial console switch and the setup code, for the front screen app's user: it
+sets up Wi-Fi and the time zone, turns the serial console on or off behind the screen's PIN, and shows the
+setup code; nothing else.
 """
 
 import asyncio
@@ -12,7 +14,7 @@ import socket
 
 from aiohttp import web
 
-from . import network, ports
+from . import network, ports, setup
 from .errors import BadRequest, HelperError
 from .wpa import WpaError
 
@@ -72,9 +74,11 @@ async def _serve() -> None:
     web_app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
     net = network.setup(web_app)
     ports.setup(web_app)
+    first = setup.setup_web(web_app, net)
     screen_app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
     network.setup(screen_app, net)
     ports.setup_serial(screen_app)
+    setup.setup_screen(screen_app, first)
 
     sockets = _systemd_sockets()
     # rm10-extras.socket: nginx's user only (kvmd-nginx group); rm10-extras-screen.socket: the screen's.

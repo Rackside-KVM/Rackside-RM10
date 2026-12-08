@@ -84,6 +84,30 @@ static void sim_want(bool on)
 {
 }
 
+static void sim_wake(void)
+{
+}
+
+static const struct tz_zone sim_zone_list[] = {
+	{ "America/Araguaina", -180 }, { "America/Argentina/Buenos_Aires", -180 }, { "America/Bahia", -180 },
+	{ "America/Belem", -180 }, { "America/Boa_Vista", -240 }, { "America/Campo_Grande", -240 },
+	{ "America/Cuiaba", -240 }, { "America/Fortaleza", -180 }, { "America/Manaus", -240 },
+	{ "America/Noronha", -120 }, { "America/Sao_Paulo", -180 }, { "Asia/Kolkata", 330 },
+	{ "Europe/Lisbon", 0 }, { "UTC", 0 },
+};
+
+static int sim_zones(struct tz_zone *out, int max)
+{
+	int n = (int)(sizeof(sim_zone_list) / sizeof(sim_zone_list[0]));
+
+	memcpy(out, sim_zone_list, sizeof(sim_zone_list));
+	return n < max ? n : max;
+}
+
+static void sim_set_tz(const char *zone)
+{
+}
+
 static void settle(void)
 {
 	int i;
@@ -104,12 +128,15 @@ int main(int argc, char **argv)
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
 		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network", [SCR_LOCK] = "Lock", [SCR_SERIAL] = "Serial",
+		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
 		.job_error = "Wrong password", .cable_carrier = true, .cable_ip = "192.168.1.50",
 		.wifi_ip = "192.168.1.187", .wifi_ssid = "Home 5G",
 		.serial = { .known = true, .on = false, .root_password = true },
+		.setup_code = "481902", .setup_left = 540,
+		.tz_known = true, .tz_zone = "America/Sao_Paulo", .tz_offset = -180, .zones_seq = 1,
 		.nets = {
 			{ .ssid = "Home 5G", .signal = 82, .sec = SEC_PSK, .saved = true, .saved_id = 0, .current = true },
 			{ .ssid = "Home 2.4", .signal = 60, .sec = SEC_PSK, .saved = true, .saved_id = 1 },
@@ -155,6 +182,9 @@ int main(int argc, char **argv)
 		ui_credits_path = getenv("SIM_CREDITS");
 	ui_preview_ops.want = sim_want;
 	ui_preview_ops.take = sim_take;
+	ui_preview_ops.wake = sim_wake;
+	ui_tz_ops.zones = sim_zones;
+	ui_tz_ops.set = sim_set_tz;
 	ui_init(SCR_MAIN);
 	/* With a PIN: Lock draws the PIN pad, Serial and Display their switches as with one. */
 	{
@@ -192,6 +222,37 @@ int main(int argc, char **argv)
 			write_bmp(path);
 		}
 		snprintf(st.address, sizeof(st.address), "192.168.1.187");
+		/* HDMI input without a signal: Wake in place of Preview. */
+		st.net = NET_WIFI;
+		st.hdmi_signal = false;
+		st.watching = 0;
+		st.hdmi_out_open = true;
+		ui_update(&st);
+		ui_show(SCR_HDMI);
+		settle();
+		snprintf(path, sizeof(path), "%s/HdmiNoSignal-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		st.hdmi_signal = true;
+		st.watching = 1;
+		st.hdmi_out_open = false;
+		/* Display scrolled to the end: time zone and PIN. */
+		ui_show(SCR_DISPLAY);
+		settle();
+		lv_obj_scroll_to_y(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 1), 1), 1000, LV_ANIM_OFF);
+		settle();
+		snprintf(path, sizeof(path), "%s/DisplayEnd-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		/* Time zone, a region open: tap America. */
+		ui_show(SCR_TIMEZONE);
+		settle();
+		{
+			lv_obj_t *list = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 1), 1);
+
+			lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+		}
+		settle();
+		snprintf(path, sizeof(path), "%s/TimeZoneCity-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
 	}
 	return 0;
 }

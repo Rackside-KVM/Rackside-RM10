@@ -90,9 +90,12 @@ bool ui_load_fonts(const char *dir)
 	fonts.pin = font(dir, GROTESK, 26);
 	fonts.mono14_bold = font(dir, MONO_BOLD, 14);
 	fonts.pin_title = font(dir, GROTESK, 19);
+	fonts.code = font(dir, MONO_BOLD, 44);
+	fonts.mono15 = font(dir, MONO, 15);
 	return fonts.clock && fonts.title && fonts.label && fonts.small && fonts.mono13 && fonts.mono14 &&
 	       fonts.mono16 && fonts.body14 && fonts.body15 && fonts.body16 && fonts.body17 && fonts.button && fonts.action && fonts.key &&
-	       fonts.mono20 && fonts.big && fonts.tiny && fonts.mono12 && fonts.body18 && fonts.mono18 && fonts.pin && fonts.pin_title && fonts.mono14_bold;
+	       fonts.mono20 && fonts.big && fonts.tiny && fonts.mono12 && fonts.body18 && fonts.mono18 && fonts.pin && fonts.pin_title && fonts.mono14_bold &&
+	       fonts.code && fonts.mono15;
 }
 
 lv_obj_t *ui_screen(void)
@@ -259,7 +262,10 @@ lv_obj_t *ui_back_screen(lv_obj_t **screen, enum screen_id back_to)
 	icon_create(back, ICON_BACK, 26, C_INK, 2.2f);
 	lv_obj_set_layout(back, LV_LAYOUT_FLEX);
 	lv_obj_set_flex_align(back, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	ui_go_on_click(back, back_to);
+	if (back_to != SCR_COUNT)
+		ui_go_on_click(back, back_to);
+	else
+		lv_obj_set_clickable(back, true);
 
 	content = ui_box(scr);
 	lv_obj_set_height(content, SCREEN_H);

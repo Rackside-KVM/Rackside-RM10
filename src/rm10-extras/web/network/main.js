@@ -144,8 +144,56 @@ function renderState() {
 		: "No cable connected";
 
 	renderCable();
+	renderTimezone();
 	renderSaved();
 	renderScan();
+}
+
+// ===== Time zone
+
+let zones = null;
+let tzDirty = false;
+
+function offsetText(minutes) {
+	if (!minutes) {
+		return "UTC";
+	}
+	const a = Math.abs(minutes);
+	const m = a % 60;
+	return `UTC${minutes < 0 ? "\u2212" : "+"}${Math.floor(a / 60)}${m ? ":" + String(m).padStart(2, "0") : ""}`;
+}
+
+function renderTimezone() {
+	const tz = state.timezone;
+	$("tz-zone").textContent = tz.zone;
+	$("tz-offset").textContent = `\u00b7 ${offsetText(tz.offset)}`;
+	const select = $("tz-select");
+	if (zones && select.options.length === 0) {
+		for (const z of zones) {
+			select.append(el("option", {value: z.zone}, `${z.zone.replace(/_/g, " ")} (${offsetText(z.offset)})`));
+		}
+	}
+	if (!tzDirty && zones) {
+		select.value = tz.zone;
+	}
+	// The browser's own zone, when the device is on another one and has it.
+	let browser = "";
+	try {
+		browser = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+	} catch {
+		browser = "";
+	}
+	const known = zones && zones.some((z) => z.zone === browser);
+	$("tz-browser").textContent = browser;
+	$("tz-suggest").hidden = !(known && browser !== tz.zone);
+}
+
+async function setTimezone(button, zone) {
+	await act(button, async () => {
+		await call("POST", "timezone", {zone});
+		tzDirty = false;
+		await refresh();
+	});
 }
 
 function renderCable() {
@@ -361,6 +409,19 @@ document.addEventListener("DOMContentLoaded", async () => {
 			await refresh();
 		});
 	});
+	$("tz-select").addEventListener("change", () => {
+		tzDirty = true;
+	});
+	$("tz-form").addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		setTimezone(ev.currentTarget.querySelector("button"), $("tz-select").value);
+	});
+	$("tz-use").addEventListener("click", (ev) => setTimezone(ev.currentTarget, $("tz-browser").textContent));
+	try {
+		zones = (await call("GET", "timezones")).zones;
+	} catch (ex) {
+		showError(ex.message);
+	}
 	await tick();
 	await scan($("scan"));
 });

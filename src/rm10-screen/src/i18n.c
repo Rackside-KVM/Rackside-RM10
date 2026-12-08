@@ -139,6 +139,20 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_SERIAL_NO_PIN] = { "Set a PIN in Display first", "Defina antes um PIN em Tela" },
 	[T_SERIAL_CHANGING] = { "Changing…", "Mudando…" },
 	[T_SERIAL_UNKNOWN] = { "Reading…", "Lendo…" },
+
+	[T_WAKE] = { "Wake", "Acordar" },
+	[T_SENT] = { "Sent", "Enviado" },
+	[T_NO_SIGNAL_HEAD] = { "No signal", "Sem sinal" },
+	[T_NO_SIGNAL_LINE] = { "The computer may be asleep or the cable loose.",
+			       "O computador pode estar dormindo ou o cabo solto." },
+	[T_WAKE_SENT] = { "Mouse and Shift sent", "Mouse e Shift enviados" },
+	[T_WAIT_IMAGE] = { "Waiting for the image…", "Esperando a imagem…" },
+	[T_TIME_ZONE] = { "TIME ZONE", "FUSO HORÁRIO" },
+	[T_TIME_ZONE_TITLE] = { "Time zone", "Fuso horário" },
+	[T_WEB_SETUP] = { "WEB SETUP", "CONFIGURAÇÃO" },
+	[T_SETUP_CODE] = { "Setup code", "Código" },
+	[T_SETUP_CODE_TEXT] = { "Type it on the web page to create the admin password.",
+				"Digite na página web para criar a senha." },
 };
 
 void i18n_set(enum lang lang)

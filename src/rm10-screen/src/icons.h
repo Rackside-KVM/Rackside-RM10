@@ -19,6 +19,7 @@ enum icon {
 	ICON_PREVIEW,
 	ICON_CLOSE,
 	ICON_WARN,
+	ICON_WAKE,
 	ICON_COUNT
 };
 

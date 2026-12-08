@@ -389,3 +389,28 @@ bool clock_is_set(time_t now)
 {
 	return now >= 1735689600; /* 2025-01-01 */
 }
+
+void format_utc_offset(char *buf, size_t len, int minutes)
+{
+	int a = minutes < 0 ? -minutes : minutes;
+
+	if (!minutes)
+		snprintf(buf, len, "UTC");
+	else if (a % 60)
+		snprintf(buf, len, "UTC%s%d:%02d", minutes < 0 ? "\u2212" : "+", a / 60, a % 60);
+	else
+		snprintf(buf, len, "UTC%s%d", minutes < 0 ? "\u2212" : "+", a / 60);
+}
+
+void format_zone(char *buf, size_t len, const char *zone, int skip)
+{
+	size_t n = 0;
+
+	if (!len)
+		return;
+	for (; skip > 0 && strchr(zone, '/'); skip--)
+		zone = strchr(zone, '/') + 1;
+	for (; *zone && n + 1 < len; zone++)
+		buf[n++] = *zone == '_' ? ' ' : *zone;
+	buf[n] = '\0';
+}

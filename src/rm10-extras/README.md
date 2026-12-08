@@ -16,8 +16,8 @@ The service runs as `rm10-extras`. systemd makes its socket (`rm10-extras.socket
 `/run/rm10-extras/extras.sock`) readable only by nginx's user, and nginx checks the web login before
 proxying `/api/extras/...` to it. Changes must be JSON (a form on another site cannot send one) and come
 from the same origin. The front screen gets a second socket, `/run/rm10-extras/screen.sock`, with only
-the network routes and the serial console switch (`/api/extras/privacy/serial`); the screen changes the
-serial console only behind its PIN. Anything that needs root goes through a small helper called with `sudo`, one rule
+the network routes, the serial console switch (`/api/extras/privacy/serial`) and the setup code
+(`/api/extras/setup/code`); the screen changes the serial console only behind its PIN. Anything that needs root goes through a small helper called with `sudo`, one rule
 each.
 
 ## Network
@@ -32,6 +32,18 @@ each.
   `/userdata/system/network` and `network-state` loads them at boot, over the image's defaults in
   `/usr/lib/systemd/network`. A cable change undoes itself after 2 minutes unless the page, still able to
   reach the device, confirms it. Left out of the canvas for now: turning Wi-Fi off and the MTU.
+- **Time zone**: `net-apply timezone` takes a zone of the system's `zone.tab` (or UTC), saves it in
+  `/userdata/system/network/timezone` and links `/etc/localtime`; `network-state` links it again at boot.
+  The page offers the browser's zone in one tap; the front screen picks it in Display > Time zone.
+
+## First password
+
+The image has no web password. While there is none, `kvmd-state` makes `/run/rm10/web-setup` and nginx
+sends the login page to `/setup/`, which works without a login, as does `/api/extras/setup/`. The page asks
+the service for a code (6 digits, 10 minutes, 5 tries, a new one at most once a minute) that only the front
+screen's socket serves; the code and the password typed twice create the `admin` user through
+`helpers/auth-apply` (sudo), which reads the password on stdin and refuses once the web has one. Then the
+flag goes and the page sends to the login.
 
 Tested on the device (2026-12-07): state, scan, a hidden network that does not exist and a wrong password
 (both went back to the saved network with the saved file unchanged). Not yet tested: joining a second real
