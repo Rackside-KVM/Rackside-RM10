@@ -90,6 +90,7 @@ a{{color:#F5A524}}
 license links to its full text, as shipped with the package's source; the source of each package is at the
 address given, and the changes made to it for this device are listed as patches.</p>
 {own}
+{pikvm}
 <table>
 <thead><tr><th>Package</th><th>Version</th><th>License</th><th>Source</th></tr></thead>
 <tbody>
@@ -120,7 +121,26 @@ def own_notice(out_dir: str) -> str:
             f'Required Notice: Copyright 2026 the {html.escape(name)} authors ({html.escape(url)})</p>')
 
 
-def write_web(out_dir: str, rows: list[dict]) -> None:
+def pikvm_notice(build_dir: str) -> str:
+    """kvmd's copyright, as its start page shows it, with the warranty and licence notice GPLv3 section 5(d)
+    asks the interface to show. The start page leaves the line out (web_brand.py) and links here instead.
+    Read from kvmd's own web page in the build tree, so the years follow kvmd; not found stops the build."""
+    pages = sorted(glob.glob(os.path.join(build_dir, "kvmd-*", "web", "index.html")))
+    if not pages:
+        return ""
+    with open(pages[-1], encoding="utf-8") as file:
+        m = re.search(r'<td class="copyright"[^>]*>Copyright &copy; ([0-9-]+) <a[^>]*>([^<]+)</a></td>', file.read())
+    if not m:
+        sys.exit(f"credits: kvmd's copyright line not found in {pages[-1]} (kvmd changed?)")
+    years, author = m.groups()
+    return (f'<p>The web interface and the KVM service are PiKVM\u2019s kvmd: Copyright &copy; {years} '
+            f'{html.escape(author)}. It is free software under the GNU General Public License, version 3 or '
+            f'later (its text is linked in the kvmd row below), and comes with ABSOLUTELY NO WARRANTY, to the '
+            f'extent permitted by law. The source of kvmd and the changes made to it for this device are '
+            f'listed in the same row.</p>')
+
+
+def write_web(out_dir: str, rows: list[dict], pikvm: str = "") -> None:
     os.makedirs(os.path.join(out_dir, "licenses"), exist_ok=True)
     seen: dict[str, str] = {}
     lines = []
@@ -145,7 +165,7 @@ def write_web(out_dir: str, rows: list[dict]) -> None:
             f'<td class="l">{html.escape(row["licenses"])}<br>{" ".join(links)}</td><td class="s">{source}</td></tr>'
         )
     with open(os.path.join(out_dir, "index.html"), "w") as file:
-        file.write(PAGE.format(count=len(rows), rows="\n".join(lines), own=own_notice(out_dir)))
+        file.write(PAGE.format(count=len(rows), rows="\n".join(lines), own=own_notice(out_dir), pikvm=pikvm))
 
 
 def main() -> None:
@@ -189,7 +209,7 @@ def main() -> None:
             "source": source_of(p) if p else "https://buildroot.org",
             "patches": len(p.get("patches") or []),
         })
-    write_web(web_dir, rows)
+    write_web(web_dir, rows, pikvm_notice(build_dir) if "kvmd" in pkgs else "")
 
 
 if __name__ == "__main__":

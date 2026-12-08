@@ -6,8 +6,10 @@ so a kvmd update that changes one stops the build instead of leaving the old nam
 
 The start page, the login and the KVM page's top bar show the system's mark (brand-mark.svg, next to
 this file) where PiKVM's logo was; the start page and the login credit PiKVM next to the name, and the
-start page keeps PiKVM's copyright line. At the bottom of the start page, the system's own links (its
-site, the guides, the source, the releases) go above PiKVM's credits line, which stays as it is. PiKVM's
+start page's copyright line moves to the Open source page (/legal/, credits.py), with the licence and
+warranty notice, and the start page links to it. At the bottom of the start page, the system's own links
+(its site, the guides, the source, the releases, the legal notices) go above PiKVM's credits line, which
+stays as it is. PiKVM's About window in the KVM page keeps its own credits. PiKVM's
 own About window keeps PiKVM's logo.
 
 Usage: web_brand.py <web folder> [<kvmd's own web folder>]   (BRAND_NAME, BRAND_URL and BRAND_SITE in the environment)
@@ -40,8 +42,13 @@ SWAPS = [
     ("index.html",
      '<p class="text credits"><a target="_blank" href="https://pikvm.org">PiKVM Project</a>',
      '<p class="text credits"><a target="_blank" href="{s}">{b}</a>&nbsp; | &nbsp;<a target="_blank" href="{s}docs/">Guides</a>'
-     '&nbsp; | &nbsp;<a target="_blank" href="{u}">Source</a>&nbsp; | &nbsp;<a target="_blank" href="{u}/releases">Releases</a></p>\n'
+     '&nbsp; | &nbsp;<a target="_blank" href="{u}">Source</a>&nbsp; | &nbsp;<a target="_blank" href="{u}/releases">Releases</a>'
+     '&nbsp; | &nbsp;<a href="./legal/">Legal notices</a></p>\n'
      '        <p class="text credits"><a target="_blank" href="https://pikvm.org">PiKVM Project</a>'),
+    ("index.html",
+     '                <tr>\n                  <td class="copyright" colspan="2">Copyright &copy; 2018-2026 '
+     '<a target="_blank" href="mailto:mdevaev@gmail.com">Maxim Devaev</a></td>\n                </tr>\n',
+     "                <!-- PiKVM's copyright: on the Open source page, ./legal/ -->\n"),
     ("login/index.html", "<title>PiKVM Login</title>", "<title>{b} Login</title>"),
     ("kvm/index.html", "<title>PiKVM Session</title>", "<title>{b} Session</title>"),
     ("ipmi/index.html", "<title>PiKVM IPMI Info</title>", "<title>{b} IPMI Info</title>"),
