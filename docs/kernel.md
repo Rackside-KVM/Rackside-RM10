@@ -159,3 +159,23 @@ subdispositivo (`--subdev`); agora ele pode usar a consulta padrão em vez do fo
 
 O script de HDMI da GL.iNet (`S23hdmi`) reconhece o chip pelo nome `lt6911`; com o driver da Rockchip o nome é
 `lt6911c`, o script cai em "aparelho desconhecido" e não tenta regravar o firmware do chip.
+
+## Toque da telinha (2026-12-07)
+
+O painel da telinha e o toque são o mesmo chip, um SPD2010 da Solomon Systech: imagem por DSI, toque
+por I2C (`5-0053`). Dois patches nossos:
+
+- **`0008`, driver novo e curto.** Só lê toques (até 5 dedos, protocolo multitoque B). O protocolo I2C
+  segue o driver da GL.iNet (GPL-2.0, perto de 6.000 linhas), sem o que ele tem a mais: carga de
+  firmware, dispositivo de acesso a registradores pelo usuário, modos de teste e arquivos lidos do
+  disco. Como o toque só responde com o painel ligado, e o painel liga depois do probe, o driver
+  tenta de novo em segundo plano a cada meio segundo (5 s depois de 20 tentativas). Ele só reseta o
+  chip quando o chip responde.
+- **`0009`, reset do painel em nível baixo.** A GL.iNet declara o reset do painel como ativo em nível
+  alto e inverte a lógica no `panel-simple.c` do kernel dela. O driver da Rockchip segue o device tree,
+  e o painel (com o toque junto) ficava preso em reset. Corrigido no device tree, que passa a dizer o
+  que o hardware é.
+
+Medido no aparelho: o toque sobe sozinho no boot, cerca de 0,9 s depois do painel (`event2`, área
+180x454, em pé como o painel). Desligar o painel (`fb0/blank`) reseta o toque junto. Por isso a tela
+só deve apagar pela luz de fundo, para continuar acordando com um toque.

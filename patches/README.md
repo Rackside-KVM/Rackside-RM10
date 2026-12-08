@@ -102,9 +102,14 @@ PiKVM, ou essa opção precisa ficar vazia.
 
 Sobre `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), aplicados em ordem com
 `git apply`, mais o fragmento `rm10.config` sobre o `rv1126bp_gl_rm10_defconfig`. Três patches vêm
-do fork da GL.iNet (placa, divisor HDMI, USB), dois são nossos (`0004`, `gpio-regulator`; `0005`, chip
-HDMI pelo driver aberto da Rockchip) e dois são do kernel do PiKVM (`0006` e `0007`, mídia virtual;
-`pikvm/packages` `f8291808`, `packages/linux-rpi-pikvm`, sem mudança). O que cada um faz
+do fork da GL.iNet (placa, divisor HDMI, USB), quatro são nossos (`0004`, `gpio-regulator`; `0005`, chip
+HDMI pelo driver aberto da Rockchip; `0008`, toque da telinha; `0009`, reset do painel da telinha) e dois são do kernel do PiKVM (`0006`
+e `0007`, mídia virtual; `pikvm/packages` `f8291808`, `packages/linux-rpi-pikvm`, sem mudança). O
+`0008` é um driver novo e curto para o SPD2010: segue o protocolo I2C do driver da GL.iNet (GPL-2.0),
+sem a carga de firmware, o acesso a registradores pelo usuário e os modos de teste dele. O
+`0009` declara o reset do painel em nível baixo, como o hardware é: a GL.iNet declara nível alto e
+inverte a lógica no `panel-simple.c` deles, e com o driver da Rockchip o painel e o toque (o mesmo
+chip) ficavam presos em reset. O que cada um faz
 e o teste no aparelho estão em [docs/kernel.md](../docs/kernel.md).
 
 ## aic8800

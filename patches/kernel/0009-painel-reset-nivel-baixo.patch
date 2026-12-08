@@ -1,0 +1,17 @@
+Reset do painel da telinha em nível baixo: é o que o hardware faz. A GL.iNet declara nível alto e
+inverte a lógica no panel-simple.c deles; com o driver da Rockchip o painel, e o toque que é o
+mesmo chip, ficavam presos em reset.
+
+diff --git a/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dtsi b/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dtsi
+index 5f829d5..5d4b38c 100644
+--- a/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dtsi
++++ b/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dtsi
+@@ -122,7 +122,7 @@
+         dsi,format = <MIPI_DSI_FMT_RGB888>;
+         dsi,lanes = <1>;
+ 
+-        reset-gpios = <&gpio6 RK_PC0 GPIO_ACTIVE_HIGH>;
++        reset-gpios = <&gpio6 RK_PC0 GPIO_ACTIVE_LOW>;
+ 
+ 		panel-init-sequence = [
+ 			39 00 04 FF 20 10 10
