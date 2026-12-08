@@ -8,7 +8,9 @@ The start page, the login and the KVM page's top bar show the system's mark (bra
 this file) where PiKVM's logo was; the start page and the login credit PiKVM next to the name, and the
 start page keeps PiKVM's copyright line. PiKVM's own About window keeps PiKVM's logo.
 
-Usage: web_brand.py <web folder>   (BRAND_NAME and BRAND_URL in the environment)
+Usage: web_brand.py <web folder> [<kvmd's own web folder>]   (BRAND_NAME and BRAND_URL in the environment)
+  With kvmd's own folder (its build tree), each file is first copied back from it: an incremental build
+  keeps the pages of the last one, already changed, so the swaps always start from kvmd's text.
 """
 import os
 import shutil
@@ -62,11 +64,15 @@ SWAPS = [
 
 def main() -> None:
     web = sys.argv[1]
+    pristine = sys.argv[2] if len(sys.argv) > 2 else None
     brand = os.environ["BRAND_NAME"]
     url = os.environ["BRAND_URL"]
     shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand-mark.svg"),
                     os.path.join(web, MARK))
     missing = []
+    if pristine:
+        for name in sorted({name for name, _, _ in SWAPS}):
+            shutil.copyfile(os.path.join(pristine, name), os.path.join(web, name))
     for name, old, new in SWAPS:
         path = os.path.join(web, name)
         with open(path, encoding="utf-8") as f:
