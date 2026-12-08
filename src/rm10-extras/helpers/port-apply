@@ -15,6 +15,7 @@ every value itself.
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 
@@ -222,32 +223,50 @@ def _write(path: str, text: str, mode: int) -> None:
     os.replace(tmp, path)
 
 
-def _pin_lines(path: str) -> list[str]:
+def _read_settings(path: str) -> tuple[list[str], (os.stat_result | None)]:
+    """The screen app's settings. The directory belongs to the screen user, so root opens the file without
+    following a link and only takes a regular file."""
     try:
-        with open(path) as file:
-            return file.readlines()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        return []
+        return ([], None)
+    except OSError as ex:  # ELOOP: a link where the file should be
+        raise Refused("The screen's settings are not a plain file") from ex
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise Refused("The screen's settings are not a plain file")
+    with os.fdopen(fd) as file:
+        return (file.readlines(), st)
 
 
 def has_pin(path: str = SCREEN_SETTINGS) -> bool:
-    return any(line.startswith("pin=") and line[4:].strip() for line in _pin_lines(path))
+    return any(line.startswith("pin=") and line[4:].strip() for line in _read_settings(path)[0])
 
 
 def drop_pin(path: str = SCREEN_SETTINGS) -> None:
-    lines = _pin_lines(path)
+    (lines, st) = _read_settings(path)
     kept = [line for line in lines if not line.startswith("pin=")]
-    if kept == lines:
+    if st is None or kept == lines:
         return
-    st = os.stat(path)
     tmp = path + ".new"
-    with open(tmp, "w") as file:
-        file.writelines(kept)
-        file.flush()
-        os.fsync(file.fileno())
-    os.chown(tmp, st.st_uid, st.st_gid)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    _remove(tmp)  # unlink does not follow a link
+    try:
+        # O_EXCL with O_NOFOLLOW: a link planted since the unlink makes this fail, never write through it.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError as ex:
+        raise Refused("Could not write the screen's settings: try again") from ex
+    try:
+        with os.fdopen(fd, "w") as file:
+            file.writelines(kept)
+            file.flush()
+            os.fsync(file.fileno())
+            os.fchown(file.fileno(), st.st_uid, st.st_gid)
+            os.fchmod(file.fileno(), 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        _remove(tmp)
+        raise
 
 
 def screen_pin(args: list[str]) -> None:

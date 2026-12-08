@@ -94,6 +94,37 @@ class PortApplyTest(unittest.TestCase):
             with self.assertRaises(port_apply.Refused):
                 port_apply.screen_pin(["on"])
 
+    def test_drop_pin_does_not_follow_planted_links(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "settings")
+            victim = os.path.join(tmp, "victim")
+            with open(victim, "w") as file:
+                file.write("root:secret\n")
+            with open(path, "w") as file:
+                file.write("lang=pt\npin=00ff:abc\n")
+            # A link where the temp file goes: replaced, never written through.
+            os.symlink(victim, path + ".new")
+            port_apply.drop_pin(path)
+            with open(victim) as file:
+                self.assertEqual(file.read(), "root:secret\n")
+            self.assertFalse(os.path.lexists(path + ".new"))
+            self.assertFalse(port_apply.has_pin(path))
+            # A link where the settings should be: refused, and the target is not touched.
+            os.unlink(path)
+            os.symlink(victim, path)
+            with self.assertRaises(port_apply.Refused):
+                port_apply.drop_pin(path)
+            with self.assertRaises(port_apply.Refused):
+                port_apply.has_pin(path)
+            with open(victim) as file:
+                self.assertEqual(file.read(), "root:secret\n")
+            # Not a plain file either (a directory).
+            os.unlink(path)
+            os.mkdir(path)
+            with self.assertRaises(port_apply.Refused):
+                port_apply.drop_pin(path)
+
 
 if __name__ == "__main__":
     unittest.main()
