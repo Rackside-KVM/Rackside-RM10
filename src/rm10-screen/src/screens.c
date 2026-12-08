@@ -653,6 +653,7 @@ void ui_init(enum screen_id first)
 	serial_build();
 	timezone_build();
 	setup_code_build();
+	reset_build();
 	build_error();
 	setup_build();
 	hdmi_build();

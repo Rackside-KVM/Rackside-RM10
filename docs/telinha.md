@@ -105,6 +105,18 @@ Guarda-se só o hash (SHA-256 de um sal aleatório e do PIN) no arquivo de confi
 Tela já passou pelo bloqueio. No modo de criar, o cadeado vira uma seta de voltar (o quadro Lock só
 desenha o desbloqueio).
 
+**PIN perdido.** A página Privacy and ports da web (com login) mostra se há PIN e tem Remover PIN; a
+telinha relê o arquivo em 3 s e, se estava no teclado de PIN, volta para a home. Sem a senha da web
+também, o caminho é o reset de fábrica pelo botão.
+
+## Reset de fábrica
+
+Segurar o botão reset (o `gpio-keys` "keys", `KEY_RESTART`) por 10 s com o aparelho ligado apaga as
+configurações e reinicia. A telinha mostra a contagem por cima de tudo, o teclado de PIN inclusive (o botão
+é físico e apaga tudo), e soltar antes cancela. Quem apaga é o `reset-button.service` (root), que lê o
+mesmo botão; a telinha só lê o estado do botão (`EVIOCGKEY`) para desenhar. O que sai e o que fica está em
+[sistema.md](sistema.md).
+
 ## Console serial
 
 A chave liga ou desliga o console serial de root no USB, pelo extras. Só funciona com PIN na tela:

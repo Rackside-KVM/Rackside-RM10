@@ -20,6 +20,7 @@ enable rm10-extras.socket
 enable rm10-extras-screen.socket
 enable rm10-extras.service
 enable rm10-screen.service
+enable reset-button.service
 # kvmd-nginx runs nginx with kvmd's config; the plain nginx service stays off.
 disable nginx.service
 # The other PiKVM services are for its own hardware (Raspberry Pi boot config, OLED, fan, watchdog, OTG

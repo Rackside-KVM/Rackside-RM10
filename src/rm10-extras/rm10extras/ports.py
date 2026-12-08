@@ -1,11 +1,13 @@
-"""Privacy and ports page: the HDMI loop-out mode (lt86102d reads it every 500 ms) and the USB serial console."""
+"""Privacy and ports page: the HDMI loop-out mode (lt86102d reads it every 500 ms), the USB serial console and
+the front screen's PIN (removed from here when it is lost)."""
 
+import asyncio
 import json
 import os
 
 from aiohttp import web
 
-from .errors import BadRequest, run_helper
+from .errors import BadRequest, HelperError, run_helper
 from .network import body_of
 
 HELPER = "/usr/libexec/rm10-extras/port-apply"
@@ -109,9 +111,33 @@ def setup_serial(app: web.Application) -> None:
     app.add_routes(routes)
 
 
+async def _screen_pin() -> bool:
+    """Whether the front screen has a PIN. Its settings file is the screen's only (the PIN's hash): ask root."""
+    proc = await asyncio.create_subprocess_exec(
+        "sudo", "-n", HELPER, "screen-pin", "status",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    (out, _) = await proc.communicate()
+    if proc.returncode != 0:
+        raise HelperError("Could not read the front screen's settings")
+    return out.decode().strip() == "on"
+
+
 def setup(app: web.Application) -> None:
     routes = web.RouteTableDef()
     base = "/api/extras/privacy"
+
+    # Web only: the screen changes its own PIN. Removing it is for a lost PIN; the web login is the proof.
+    @routes.get(f"{base}/screen-pin")
+    async def get_screen_pin(_: web.Request) -> web.Response:
+        return web.json_response({"on": await _screen_pin()})
+
+    @routes.post(f"{base}/screen-pin")
+    async def post_screen_pin(request: web.Request) -> web.Response:
+        if (await body_of(request)).get("on") is not False:
+            raise BadRequest("Only removing the PIN is possible here: send {\"on\": false}")
+        await run_helper(HELPER, "screen-pin", "off")
+        return web.json_response({"on": await _screen_pin()})
 
     @routes.get(f"{base}/state")
     async def get_state(_: web.Request) -> web.Response:

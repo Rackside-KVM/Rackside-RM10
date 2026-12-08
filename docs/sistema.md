@@ -39,6 +39,15 @@ deles. O KVM (kvmd, vídeo, web) entra na fase 3.
 - **Saídas para a internet**: NTP em `pool.ntp.org` quando o DHCP não informa servidor (a placa não tem
   bateria de relógio). DNS só o que a rede entrega: o `systemd-resolved` vem sem os servidores públicos
   de reserva que ele traz por padrão.
+- **Reset de fábrica**: segurar o botão reset 10 s (`reset-button`, `factory-reset`). Apaga a senha da
+  web, o TOTP, as senhas de IPMI e VNC, as configurações locais do kvmd, a privacidade da saída HDMI, o
+  console serial, a identidade USB e EDID, a senha de root, a configuração e o PIN da telinha, as redes
+  Wi-Fi, o cabo, o nome, o fuso e as chaves SSH autorizadas. Ficam o sistema, o certificado HTTPS, as
+  chaves do host SSH e os logs. Depois a web pede senha nova com o código da telinha. A imagem de
+  desenvolvimento guarda as chaves SSH autorizadas (`/usr/lib/rm10/factory-reset.conf`) e reinicia para a
+  `recovery` (`reboot-self`), porque lá um reinício normal volta ao sistema da GL.iNet.
+  `factory-reset --dry-run` lista o que sairia. A gravação do firmware em si continua com o modo de
+  recuperação do U-Boot da GL.iNet.
 - **Nome na rede local**: o `systemd-resolved` responde mDNS no cabo e no Wi-Fi (drop-in `50-mdns.conf`
   em `/usr/lib/systemd/network/<interface>.network.d`), então o aparelho atende por `<nome>.local`, com o
   nome da página Network. LLMNR continua desligado.

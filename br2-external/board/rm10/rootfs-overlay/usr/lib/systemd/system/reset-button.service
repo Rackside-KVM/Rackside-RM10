@@ -1,0 +1,10 @@
+[Unit]
+Description=Factory reset from the reset button (held 10 s)
+
+[Service]
+ExecStart=/usr/libexec/rm10/reset-button
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Restarts into this same system. The development image replaces it (overlay-dev): there a plain reboot
+# goes back to the vendor system.
+exec systemctl reboot

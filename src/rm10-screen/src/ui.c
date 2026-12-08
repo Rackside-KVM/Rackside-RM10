@@ -314,7 +314,7 @@ bool ui_locked(void)
 void ui_show(enum screen_id id)
 {
 	/* Locked: only the PIN pad, and the screens that show before anyone could unlock. */
-	if (locked && id < SCR_COUNT && id != SCR_LOCK && id != SCR_ERROR && id != SCR_BOOTING)
+	if (locked && id < SCR_COUNT && id != SCR_LOCK && id != SCR_ERROR && id != SCR_BOOTING && id != SCR_RESET)
 		id = SCR_LOCK;
 	if (id >= SCR_COUNT || !screens[id] || id == current)
 		return;

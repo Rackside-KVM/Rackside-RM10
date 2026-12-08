@@ -1,0 +1,60 @@
+#!/usr/bin/python3 -I
+"""Watches the reset button (gpio-keys "keys", KEY_RESTART) and runs factory-reset after it is held 10 s.
+Releasing it before then cancels. The front screen reads the same button to show the countdown."""
+
+import glob
+import os
+import select
+import struct
+import subprocess
+import sys
+import time
+
+DEVICE_NAME = "keys"
+KEY_RESTART = 408
+EV_KEY = 1
+HOLD = 10.0
+EVENT = struct.Struct("llHHi")  # struct input_event: time, type, code, value
+
+
+def find_device() -> (str | None):
+    for path in sorted(glob.glob("/sys/class/input/event*/device/name")):
+        try:
+            with open(path) as file:
+                if file.read().strip() == DEVICE_NAME:
+                    return "/dev/input/" + path.split("/")[4]
+        except OSError:
+            pass
+    return None
+
+
+def main() -> None:
+    device = find_device()
+    if device is None:
+        print(f"reset-button: no input device named {DEVICE_NAME!r}", file=sys.stderr)
+        sys.exit(1)
+    fd = os.open(device, os.O_RDONLY)
+    pressed = None
+    while True:
+        timeout = None if pressed is None else max(0.0, pressed + HOLD - time.monotonic())
+        (ready, _, _) = select.select([fd], [], [], timeout)
+        if not ready:
+            print("reset-button: held for 10 s, factory reset", flush=True)
+            subprocess.run(["/usr/libexec/rm10/factory-reset"], check=False)
+            pressed = None
+            continue
+        data = os.read(fd, EVENT.size * 16)
+        for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
+            (_, _, kind, code, value) = EVENT.unpack_from(data, i)
+            if kind != EV_KEY or code != KEY_RESTART:
+                continue
+            if value == 1 and pressed is None:
+                pressed = time.monotonic()
+                print("reset-button: pressed", flush=True)
+            elif value == 0 and pressed is not None:
+                print(f"reset-button: released after {time.monotonic() - pressed:.1f} s", flush=True)
+                pressed = None
+
+
+if __name__ == "__main__":
+    main()

@@ -45,6 +45,7 @@ class PagesTest(unittest.TestCase):
             ("GET", "/api/extras/privacy/state"), ("POST", "/api/extras/privacy/hdmi"),
             ("GET", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/serial"),
             ("POST", "/api/extras/privacy/usb"), ("POST", "/api/extras/privacy/edid"),
+            ("GET", "/api/extras/privacy/screen-pin"), ("POST", "/api/extras/privacy/screen-pin"),
         })
         get = [f for (m, p, f) in app.routes if p == "/api/extras/privacy/state"][0]
         answer = asyncio.run(get(None))

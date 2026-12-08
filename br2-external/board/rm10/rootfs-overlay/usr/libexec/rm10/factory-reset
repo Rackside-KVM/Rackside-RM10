@@ -1,0 +1,45 @@
+#!/bin/sh
+# Factory reset: erases this device's settings and restarts. Run by reset-button after the reset button
+# is held 10 s. The firmware stays (rootfs.squashfs, boot-dev.img), and so do the HTTPS certificate, the SSH
+# host keys and the logs: they identify the device, not its owner. After the restart there is no web
+# password, and the web asks for one with a code from the front screen.
+#   factory-reset           erase and restart
+#   factory-reset --dry-run  print what would go (RESET_ROOT: another tree, for a test)
+set -eu
+R="${RESET_ROOT:-}/userdata/system"
+DRY=0
+[ "${1:-}" = "--dry-run" ] && DRY=1
+KEEP_SSH_KEYS=0
+# Development image only (overlay-dev): keeps the SSH keys, the way back in.
+[ -r /usr/lib/rm10/factory-reset.conf ] && . /usr/lib/rm10/factory-reset.conf
+
+gone() {
+	for f in "$@"; do
+		[ -e "$R/$f" ] || continue
+		echo "erase $f"
+		[ "$DRY" = 1 ] || rm -rf "${R:?}/$f"
+	done
+}
+emptied() {
+	for f in "$@"; do
+		[ -s "$R/$f" ] || continue
+		echo "empty $f"
+		[ "$DRY" = 1 ] || : > "$R/$f"
+	done
+}
+
+# Web, IPMI and VNC passwords and the TOTP secret: empty files, which kvmd-state keeps as they are.
+emptied kvmd/htpasswd kvmd/totp.secret kvmd/ipmipasswd kvmd/vncpasswd
+# kvmd's local settings, HDMI loop-out privacy, serial console, USB and screen identity.
+gone kvmd/override.yaml kvmd/privacy kvmd/serial-console kvmd/usb-identity.yaml kvmd/usb-identity.json \
+	kvmd/edid-identity
+# Root's password, the front screen's settings and PIN, Wi-Fi networks, cable settings, name, time zone.
+gone root-passwd screen/settings wifi/wpa_supplicant-wlan0.conf
+for f in "$R"/network/*; do
+	[ -e "$f" ] && gone "network/${f##*/}"
+done
+[ "$KEEP_SSH_KEYS" = 1 ] || gone ssh/authorized_keys
+
+[ "$DRY" = 1 ] && exit 0
+sync
+exec /usr/libexec/rm10/reboot-self

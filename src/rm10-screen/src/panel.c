@@ -15,6 +15,7 @@
 #include "logic.h"
 
 #define TOUCH_NAME "SPD2010 touchscreen"
+#define KEYS_NAME "keys"            /* gpio-keys: the reset button, KEY_RESTART */
 #define BACKLIGHT "/sys/class/backlight/backlight"
 
 /* ---- framebuffer ---- */
@@ -225,4 +226,72 @@ bool panel_woke(void)
 
 	t.woke = false;
 	return woke;
+}
+
+/* ---- reset button ---- */
+
+static struct {
+	int fd;
+	uint32_t next_scan, since;
+} k = { .fd = -1 };
+
+static int open_keys(void)
+{
+	DIR *dir = opendir("/dev/input");
+	struct dirent *e;
+	int fd = -1;
+
+	if (!dir)
+		return -1;
+	while ((e = readdir(dir))) {
+		char path[300], name[64] = "";
+
+		if (strncmp(e->d_name, "event", 5))
+			continue;
+		snprintf(path, sizeof(path), "/dev/input/%s", e->d_name);
+		fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+		if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0 && !strcmp(name, KEYS_NAME))
+			break;
+		close(fd);
+		fd = -1;
+	}
+	closedir(dir);
+	return fd;
+}
+
+uint32_t panel_reset_held_ms(void)
+{
+	unsigned char bits[KEY_MAX / 8 + 1];
+	struct input_event ev;
+	uint32_t now = lv_tick_get();
+	bool down;
+
+	if (k.fd < 0) {
+		if ((int32_t)(now - k.next_scan) < 0)
+			return 0;
+		k.next_scan = now + 5000;
+		k.fd = open_keys();
+		if (k.fd < 0)
+			return 0;
+	}
+	/* The state, not the events: the queue only needs emptying. */
+	while (read(k.fd, &ev, sizeof(ev)) == sizeof(ev))
+		;
+	memset(bits, 0, sizeof(bits));
+	if (ioctl(k.fd, EVIOCGKEY(sizeof(bits)), bits) < 0) {
+		close(k.fd);
+		k.fd = -1;
+		k.since = 0;
+		return 0;
+	}
+	down = bits[KEY_RESTART / 8] & (1 << (KEY_RESTART % 8));
+	if (!down) {
+		k.since = 0;
+		return 0;
+	}
+	if (!k.since)
+		k.since = now ? now : 1;
+	return now - k.since + 1;
 }

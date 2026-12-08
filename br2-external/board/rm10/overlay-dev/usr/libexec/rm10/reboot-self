@@ -1,0 +1,4 @@
+#!/bin/sh
+# Development boot: this system lives in the recovery partition, and a plain reboot goes back to the
+# vendor system. Restart into recovery once more.
+exec systemctl reboot --reboot-argument=recovery

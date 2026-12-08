@@ -136,7 +136,7 @@ int main(int argc, char **argv)
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
 		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network", [SCR_LOCK] = "Lock", [SCR_SERIAL] = "Serial",
-		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode",
+		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
@@ -246,6 +246,16 @@ int main(int argc, char **argv)
 		st.hdmi_signal = true;
 		st.watching = 1;
 		st.hdmi_out_open = false;
+		/* Factory reset at 3 s held, and erasing. */
+		ui_show(SCR_RESET);
+		reset_update(3200);
+		settle();
+		snprintf(path, sizeof(path), "%s/ResetHold-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		reset_update(RESET_HOLD_MS);
+		settle();
+		snprintf(path, sizeof(path), "%s/ResetErasing-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
 		/* Preview with an all-black picture: the screen is off. */
 		sim_black = true;
 		ui_show(SCR_MAIN);

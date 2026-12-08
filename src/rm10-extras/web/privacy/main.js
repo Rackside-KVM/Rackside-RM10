@@ -60,6 +60,15 @@ function render(state) {
 	}
 }
 
+// The front screen's PIN: read when the page opens and after a removal (each read is a root helper call).
+function renderPin(pin) {
+	$("pin-title").textContent = pin.on ? "PIN set" : "No PIN";
+	$("pin-detail").textContent = pin.on
+		? "The screen asks for it when it wakes. Removing it unlocks the screen."
+		: "Anyone at the rack can use the screen.";
+	$("pin-remove").hidden = !pin.on;
+}
+
 async function refresh() {
 	render(await call("GET", "state"));
 }
@@ -110,5 +119,18 @@ document.addEventListener("DOMContentLoaded", () => {
 			await refresh().catch(() => null);
 		}
 	});
+	$("pin-remove").addEventListener("click", async (ev) => {
+		const button = ev.currentTarget;
+		button.disabled = true;
+		try {
+			showError(null);
+			renderPin(await call("POST", "screen-pin", {on: false}));
+		} catch (ex) {
+			showError(ex.message);
+		} finally {
+			button.disabled = false;
+		}
+	});
+	call("GET", "screen-pin").then(renderPin).catch((ex) => showError(ex.message));
 	tick();
 });

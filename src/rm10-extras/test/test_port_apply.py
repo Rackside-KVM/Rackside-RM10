@@ -76,6 +76,24 @@ class PortApplyTest(unittest.TestCase):
         with self.assertRaises(port_apply.Refused):
             port_apply.edid_text(["vendor=ACM", "product=1", "serial=1"])
 
+    def test_screen_pin(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "settings")
+            self.assertFalse(port_apply.has_pin(path))
+            port_apply.drop_pin(path)  # No file: nothing to do
+            with open(path, "w") as file:
+                file.write("lang=pt\nbrightness=80\npin=00ff:abc\nsleep=60\n")
+            os.chmod(path, 0o600)
+            self.assertTrue(port_apply.has_pin(path))
+            port_apply.drop_pin(path)
+            self.assertFalse(port_apply.has_pin(path))
+            with open(path) as file:
+                self.assertEqual(file.read(), "lang=pt\nbrightness=80\nsleep=60\n")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            with self.assertRaises(port_apply.Refused):
+                port_apply.screen_pin(["on"])
+
 
 if __name__ == "__main__":
     unittest.main()

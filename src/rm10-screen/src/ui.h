@@ -47,6 +47,7 @@ enum screen_id {
 	SCR_SERIAL,
 	SCR_TIMEZONE,
 	SCR_SETUP_CODE,
+	SCR_RESET,
 	SCR_COUNT
 };
 
@@ -166,6 +167,11 @@ void timezone_update(const struct wifi_view *v);
 void setup_code_build(void);
 void setup_code_update(const struct wifi_view *v);
 void setup_code_address(const char *address);
+/* Factory reset (reset.c): the countdown while the reset button is held, over everything, the PIN pad
+ * included. held_ms 10 s and more: erasing. */
+#define RESET_HOLD_MS 10000
+void reset_build(void);
+void reset_update(uint32_t held_ms);
 /* The Display screen's TIME ZONE row; zone NULL while unknown. */
 void display_tz(const char *zone, int offset);
 void panel_serial_led(bool on);

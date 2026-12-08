@@ -16,3 +16,4 @@
 .us-actions { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .us-actions > div { display: flex; gap: 8px; }
 #usb-form .net-warn, #edid-form .net-warn { margin-top: 16px; }
+.pv-after { margin-top: 8px; }

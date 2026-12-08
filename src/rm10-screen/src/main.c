@@ -75,6 +75,11 @@ static void use_settings(const struct settings *s)
 	if (!asleep)
 		panel_backlight(set.brightness);
 	display_set(&set);
+	/* The PIN removed from the web (a lost PIN): no PIN pad to wait at. */
+	if (!settings_has_pin(&set) && ui_locked()) {
+		ui_lock(false);
+		ui_show(ui_home());
+	}
 	if (relang) {
 		i18n_set(set.lang);
 		/* Not from inside the touch that asked for it: the rebuild deletes the screen being touched. */
@@ -119,10 +124,41 @@ static void slow(lv_timer_t *timer)
 	}
 }
 
+/* The reset button: the countdown shows while it is held; let go before 10 s, the screen goes home. Past
+ * 10 s reset-button.service erases and restarts, and the screen stays on Erasing. */
+static bool watch_reset(void)
+{
+	static bool showing, erasing;
+	uint32_t held = panel_reset_held_ms();
+
+	if (erasing)
+		return true;
+	if (held) {
+		if (asleep || !showing) {
+			asleep = false;
+			panel_set_asleep(false);
+			panel_backlight(set.brightness);
+		}
+		showing = true;
+		erasing = held >= RESET_HOLD_MS;
+		reset_update(held);
+		ui_show(SCR_RESET);
+		return true;
+	}
+	if (showing) {
+		showing = false;
+		ui_show(ui_home());
+	}
+	return false;
+}
+
 static void idle(lv_timer_t *timer)
 {
 	uint32_t idle_ms = panel_idle_ms();
 	enum screen_id home, cur;
+
+	if (watch_reset())
+		return;
 
 	if (panel_woke()) {
 		asleep = false;

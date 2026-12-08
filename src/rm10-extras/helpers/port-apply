@@ -8,6 +8,8 @@ every value itself.
   port-apply usb reset         back to PiKVM's identity
   port-apply edid key=value... screen identity in the EDID (keys in EDID_KEYS); lt86102d rereads the file
   port-apply edid reset        back to the capture chip's identity
+  port-apply screen-pin status prints on or off: whether the front screen has a PIN
+  port-apply screen-pin off    removes the front screen's PIN (the screen app rereads its settings)
 """
 
 import json
@@ -83,6 +85,7 @@ def serial(args: list[str]) -> None:
 
 
 EDID_FILE = "/userdata/system/kvmd/edid-identity"
+SCREEN_SETTINGS = "/userdata/system/screen/settings"  # The front screen app's, 0600: the PIN's hash
 EDID_KEYS = {
     # key: pattern; lt86102d checks the file again and ignores it whole if anything is off
     "vendor": re.compile(r"[A-Z]{3}"),
@@ -219,6 +222,43 @@ def _write(path: str, text: str, mode: int) -> None:
     os.replace(tmp, path)
 
 
+def _pin_lines(path: str) -> list[str]:
+    try:
+        with open(path) as file:
+            return file.readlines()
+    except FileNotFoundError:
+        return []
+
+
+def has_pin(path: str = SCREEN_SETTINGS) -> bool:
+    return any(line.startswith("pin=") and line[4:].strip() for line in _pin_lines(path))
+
+
+def drop_pin(path: str = SCREEN_SETTINGS) -> None:
+    lines = _pin_lines(path)
+    kept = [line for line in lines if not line.startswith("pin=")]
+    if kept == lines:
+        return
+    st = os.stat(path)
+    tmp = path + ".new"
+    with open(tmp, "w") as file:
+        file.writelines(kept)
+        file.flush()
+        os.fsync(file.fileno())
+    os.chown(tmp, st.st_uid, st.st_gid)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def screen_pin(args: list[str]) -> None:
+    if args == ["status"]:
+        print("on" if has_pin() else "off")
+    elif args == ["off"]:
+        drop_pin()
+    else:
+        raise Refused("usage: port-apply screen-pin status|off")
+
+
 def main() -> None:
     (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
     try:
@@ -230,6 +270,8 @@ def main() -> None:
             usb(args)
         elif cmd == "edid":
             edid(args)
+        elif cmd == "screen-pin":
+            screen_pin(args)
         else:
             raise Refused("usage: port-apply privacy 0|2|3 | serial on|off | usb ... | edid ...")
     except Refused as ex:

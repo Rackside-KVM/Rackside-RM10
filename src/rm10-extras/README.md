@@ -36,6 +36,12 @@ each.
   `/userdata/system/network/timezone` and links `/etc/localtime`; `network-state` links it again at boot.
   The page offers the browser's zone in one tap; the front screen picks it in Display > Time zone.
 
+## Front screen PIN
+
+The privacy page shows whether the front screen has a PIN and can remove it, for a lost PIN: the web login is
+the proof. The screen's settings file holds the PIN's hash and stays the screen's only, so `port-apply
+screen-pin status|off` reads and changes it as root. Setting a PIN happens on the screen itself.
+
 ## First password
 
 The image has no web password. While there is none, `kvmd-state` makes `/run/rm10/web-setup` and nginx

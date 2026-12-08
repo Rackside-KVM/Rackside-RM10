@@ -16,3 +16,6 @@ uint32_t panel_idle_ms(void);
 /* While asleep, the first touch only wakes the screen and is not passed on. */
 void panel_set_asleep(bool asleep);
 bool panel_woke(void);
+/* How long the reset button (gpio-keys "keys") has been held, in ms; 0 when it is up. reset-button.service
+ * does the reset itself; the screen only shows the countdown. */
+uint32_t panel_reset_held_ms(void);
