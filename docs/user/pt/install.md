@@ -29,9 +29,11 @@ com o arquivo de instalação do Rackside OS no lugar do firmware do fabricante.
 
 O que muda e o que fica:
 
-- Só as partições `boot` e `rootfs` do aparelho são gravadas. O U-Boot do fabricante e o modo de
-  recuperação dele nunca são tocados, então dá sempre para gravar o firmware oficial de volta do mesmo
-  jeito ([Recuperação](recovery.md)).
+- São gravadas as partições `boot` e `rootfs` do aparelho, mais o carregador e a tabela de partições
+  do próprio fabricante, os mesmos bytes que o aparelho já tem. O U-Boot e o modo de recuperação dele
+  nunca mudam, então dá sempre para gravar o firmware oficial de volta do mesmo jeito
+  ([Recuperação](recovery.md)). Só mudam as imagens que o U-Boot mostra enquanto você segura o reset:
+  elas vêm da partição `boot`, que agora é nossa.
 - As configurações do firmware do fabricante não são aproveitadas: o Rackside OS começa como depois de
   uma restauração de fábrica.
 - O arquivo de instalação não é assinado pelo fabricante; o modo de recuperação do fabricante não exige

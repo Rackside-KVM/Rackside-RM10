@@ -29,8 +29,9 @@ configure o Wi-Fi de novo na tela frontal (ou use **Pelo celular**).
 
 ## De volta ao firmware do fabricante
 
-O Rackside OS nunca toca no bootloader nem no modo de recuperação U-Boot do fabricante, então dá sempre
-para gravar o firmware oficial de volta: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
+O Rackside OS nunca muda o U-Boot do fabricante nem o modo de recuperação dele (só as imagens que o
+U-Boot mostra enquanto você segura o reset, que vêm da partição `boot` do próprio sistema), então dá
+sempre para gravar o firmware oficial de volta: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
 (documentação da GL.iNet).
 
 ## Um aparelho que não liga de jeito nenhum

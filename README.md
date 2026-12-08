@@ -25,8 +25,9 @@ at and takes away what you did not ask for.
 
 ## Why switch?
 
-- **Nothing phones home.** No vendor account, no cloud tunnel, no remote terminal, no background
-  check-ins. The device talks only to what you point it at.
+- **Nothing phones home.** No vendor account, no cloud tunnel, no remote terminal. Outside your
+  network it reaches only the time servers, the daily update check (which you can turn off) and, as
+  PiKVM does, Google's STUN server, which tells it its public address for the video.
 - **The full PiKVM in your browser.** The screen of the other computer, up to 4K, with keyboard, mouse
   and virtual USB drives, from the well-known open-source [PiKVM](https://pikvm.org) project.
 - **A front screen that helps.** The time, the network, Wi-Fi setup right on the screen or from your
@@ -35,8 +36,8 @@ at and takes away what you did not ask for.
   once as a trial and stays only if it works; if not, the device goes back by itself and tells you.
 - **Signed, never locked.** Every release is signed. The device shows whether a file comes from the
   project, and still lets you install your own after a warning: it is your device.
-- **Always reversible.** The device's factory recovery mode is never touched, so the original
-  firmware goes back the same way.
+- **Always reversible.** The device's U-Boot and its factory recovery mode never change, so the
+  original firmware goes back the same way.
 
 ## How do I install it?
 
@@ -59,8 +60,9 @@ itself, on the web page or the front screen ([Update](docs/user/update.md)).
 **Can I go back to the original firmware?** Yes, with the same steps and GL.iNet's firmware file
 ([Recovery](docs/user/recovery.md)).
 
-**Does it need the internet?** No. It works on your local network and only goes online to look for
-updates, which you can turn off.
+**Does it need the internet?** No. It works on your local network. When it has internet, it goes
+online for the time, to look for updates (which you can turn off), and to ask Google's STUN server its
+public address for the video, as PiKVM does.
 
 **Do my settings carry over from the original firmware?** No. It starts fresh, like after a factory
 reset.

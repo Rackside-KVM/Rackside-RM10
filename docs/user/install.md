@@ -28,9 +28,10 @@ with the Rackside OS install file in place of the vendor firmware.
 
 What it changes and what it keeps:
 
-- It writes only the device's `boot` and `rootfs` partitions. The vendor's U-Boot and its recovery mode
-  are never touched, so the official firmware can always be flashed back the same way
-  ([Recovery](recovery.md)).
+- It writes the device's `boot` and `rootfs` partitions, plus the vendor's own loader and partition
+  table, the same bytes the device already has. It never changes U-Boot or its recovery mode, so the
+  official firmware can always be flashed back the same way ([Recovery](recovery.md)). Only the pictures
+  U-Boot shows while you hold reset change: they come from the `boot` partition, which is now ours.
 - The settings of the vendor firmware are not carried over: Rackside OS starts as after a factory reset.
 - The install file is not signed by the vendor; the vendor's recovery mode does not ask for it. The
   vendor's web update page, on the other hand, refuses any file the vendor did not sign, so it cannot be

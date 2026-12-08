@@ -41,9 +41,9 @@ The device can act as a USB flash drive or a CD for the other computer. Use it t
 system or run a rescue disk without walking to the machine.
 
 1. Open the **Drive** menu in the KVM's top bar.
-2. Upload an image file from your computer (`.iso` or `.img`). It stays on the device, which has about
-   27 GB for images.
-3. Choose it, choose **CD-ROM** or **Flash**, and connect it.
+2. **Upload new image**: pick an image file from your computer (`.iso` or `.img`). It stays on the
+   device, which has about 27 GB for images.
+3. Choose it under **Image**, set **Mode** to **CD/DVD** or **Flash**, then **Connect drive**.
 4. The other computer sees a new drive. To boot from it, pick it in the computer's boot menu.
 
 Switching between a CD and a flash drive reconnects the USB for a few seconds, so the keyboard and mouse

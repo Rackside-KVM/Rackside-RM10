@@ -175,7 +175,9 @@ page: with a code that only the front screen shows, it creates the `admin` passw
 copied.
 
 **Outbound internet.** `kvmd-janus` asks Google's STUN (`stun.l.google.com:19302`) for the public IP, the
-PiKVM default, so WebRTC can pass through NAT. Decided on 2026-12-07: it stays that way, as in PiKVM.
+PiKVM default, so WebRTC can pass through NAT: once at start and then every 10 s while it runs
+(`janus.check.interval` in kvmd 4.242's scheme; `main.yaml` keeps the defaults), from boot, whether or not
+anyone watches. The browser gets the same server as its ICE URL. Decided on 2026-12-07: it stays that way, as in PiKVM.
 
 **On the device (2026-12-07):** the services come up with no failure (181 MB of memory in use); `ustreamer`
 as user `kvmd` captures 4K30 and encodes H.264 through the MPP at 20 Mbps with 9% of the CPU; the Mac sees

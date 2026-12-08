@@ -41,9 +41,10 @@ O aparelho pode funcionar como um pen drive USB ou um CD para o outro computador
 sistema operacional ou rodar um disco de resgate sem ir até a máquina.
 
 1. Abra o menu **Drive** (unidade) na barra de cima do KVM.
-2. Envie um arquivo de imagem do seu computador (`.iso` ou `.img`). Ele fica guardado no aparelho, que
-   tem cerca de 27 GB para imagens.
-3. Escolha o arquivo, escolha **CD-ROM** ou **Flash**, e conecte.
+2. **Upload new image** (enviar imagem nova): escolha um arquivo de imagem do seu computador (`.iso` ou
+   `.img`). Ele fica guardado no aparelho, que tem cerca de 27 GB para imagens.
+3. Escolha o arquivo em **Image** (imagem), ponha **Mode** (modo) em **CD/DVD** ou **Flash** e clique em
+   **Connect drive** (conectar unidade).
 4. O outro computador vê um drive novo. Para iniciar por ele, escolha-o no menu de boot do computador.
 
 Trocar entre CD e pen drive reconecta o USB por alguns segundos, então o teclado e o mouse somem e

@@ -28,8 +28,9 @@ network cable, set up Wi-Fi again on the front screen (or **By phone**).
 
 ## Back to the vendor firmware
 
-Rackside OS never touches the bootloader or the vendor's U-Boot recovery mode, so the official firmware
-can always be flashed back: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
+Rackside OS never changes the vendor's U-Boot or its recovery mode (only the pictures U-Boot shows while
+you hold reset, which come from the system's own `boot` partition), so the official firmware can always
+be flashed back: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
 (GL.iNet documentation).
 
 ## A device that does not start at all

@@ -12,8 +12,9 @@ O Rackside OS não tem conta de fabricante nem nuvem. Por conta própria, o apar
 - **Servidores de hora**, para manter o relógio certo. Você pode trocá-los na página **System** (sistema).
 - **GitHub**, uma vez por dia, para ver se há uma versão nova, e só enquanto **Check for updates once a
   day** (verificar atualizações uma vez por dia) estiver ligado. Você pode desligar na página System.
-- **O servidor STUN do Google**, quando você abre o vídeo, como o PiKVM faz, para que a imagem chegue até
-  você através de um roteador.
+- **O servidor STUN do Google**, a cada 10 segundos enquanto o aparelho está ligado, como o PiKVM faz.
+  Ele só informa ao aparelho o endereço público dele, para que o vídeo chegue até você passando pelo
+  roteador. O seu navegador também consulta esse servidor quando você abre o vídeo.
 
 Todo o resto acontece na sua própria rede, entre o seu navegador e o aparelho.
 

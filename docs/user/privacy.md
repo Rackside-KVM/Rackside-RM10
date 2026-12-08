@@ -12,8 +12,9 @@ Rackside OS has no vendor account and no cloud. On its own, the device reaches o
 - **Time servers**, to keep its clock right. You can change them on the System page.
 - **GitHub**, once a day, to see if there is a new version, only while **Check for updates once a day**
   is on. You can turn it off on the System page.
-- **Google's STUN server**, when you open the video, as PiKVM does, so the picture can reach you through
-  a router.
+- **Google's STUN server**, every 10 seconds while the device is on, as PiKVM does. It only tells the
+  device its public address, so the video can reach you through a router. Your browser also asks it when
+  you open the video.
 
 Everything else happens on your own network, between your browser and the device.
 

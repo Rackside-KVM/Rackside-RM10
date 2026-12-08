@@ -153,7 +153,7 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_SERIAL_WARN] = { "Anyone at the controlled computer can try to log in here. Changing it reconnects the keyboard and mouse.",
 			    "Quem estiver no computador controlado pode tentar entrar por aqui. Mudar reconecta teclado e mouse." },
 	[T_SERIAL_FORCED] = { "Always on in this build", "Sempre ligado nesta versão" },
-	[T_SERIAL_NO_ROOT] = { "Set a root password on the web first", "Defina a senha de root na web antes" },
+	[T_SERIAL_NO_ROOT] = { "Set a root password over SSH first", "Defina a senha de root por SSH antes" },
 	[T_SERIAL_NO_PIN] = { "Set a PIN in Display first", "Defina antes um PIN em Tela" },
 	[T_SERIAL_CHANGING] = { "Changing…", "Mudando…" },
 	[T_SERIAL_UNKNOWN] = { "Reading…", "Lendo…" },

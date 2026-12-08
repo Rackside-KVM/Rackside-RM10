@@ -49,7 +49,10 @@ refused, since it was damaged or altered on the way.
   (behind the web login) or from the front screen, where the switch works only behind a PIN
   ([docs/dev/serial-console.md](docs/dev/serial-console.md)).
 - Nothing connects to a vendor cloud. The only outgoing connections the OS makes by itself are NTP and,
-  when turned on, the daily release check on GitHub.
+  when turned on, the daily release check on GitHub. With kvmd's defaults, as on PiKVM, `kvmd-janus` also
+  asks Google's STUN server (`stun.l.google.com:19302`) for the public address when it starts and then
+  every 10 seconds, from boot, so WebRTC video can pass through NAT; the browser that opens the video is
+  given the same server.
 
 ## Reporting a vulnerability
 
