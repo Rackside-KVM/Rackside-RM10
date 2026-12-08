@@ -380,8 +380,6 @@ static void *worker(void *arg)
 		/* One request per pass, in the order they run below. The others stay pending for the next pass. */
 		scan = connect = join = serial = get_zones = tz = phone = false;
 		up_check = up_apply = up_cancel = up_unsigned = false;
-		snprintf(ssid, sizeof(ssid), "%s", want.ssid);
-		snprintf(password, sizeof(password), "%s", want.password);
 		id = want.id;
 		serial_on = want.serial_on;
 		phone_on = want.phone_on;
@@ -407,6 +405,9 @@ static void *worker(void *arg)
 		} else if (want.connect || want.join) {
 			connect = want.connect;
 			join = !connect;
+			/* The password is copied only for the request that uses it, then wiped from want. */
+			snprintf(ssid, sizeof(ssid), "%s", want.ssid);
+			snprintf(password, sizeof(password), "%s", want.password);
 			if (connect)
 				want.connect = false;
 			else
