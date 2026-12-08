@@ -169,17 +169,40 @@ lv_obj_t *ui_led(lv_obj_t *parent, enum led state)
 	return led;
 }
 
+static void spin_turn(void *obj, int32_t angle)
+{
+	lv_arc_set_rotation(obj, angle);
+}
+
+/* The boards' .spin: a quarter arc of fixed length turning at a constant speed, once a second. LVGL's own
+ * spinner stretches and shrinks the arc as it turns, which on the panel read as a glitch. */
 lv_obj_t *ui_spinner(lv_obj_t *parent, int32_t size, int32_t width)
 {
-	lv_obj_t *s = lv_spinner_create(parent);
+	lv_obj_t *s = lv_arc_create(parent);
+	lv_anim_t a;
 
-	lv_spinner_set_anim_params(s, 1000, 90);
 	lv_obj_set_size(s, size, size);
+	lv_obj_set_clickable(s, false);
+	lv_arc_set_bg_angles(s, 0, 360);
+	lv_arc_set_angles(s, 0, 90);
 	lv_obj_set_style_arc_width(s, width, LV_PART_MAIN);
 	lv_obj_set_style_arc_color(s, lv_color_hex(C_LINE), LV_PART_MAIN);
 	lv_obj_set_style_arc_width(s, width, LV_PART_INDICATOR);
 	lv_obj_set_style_arc_color(s, lv_color_hex(C_AMBER), LV_PART_INDICATOR);
 	lv_obj_set_style_arc_rounded(s, false, LV_PART_INDICATOR);
+	/* A bare arc draws a background and a knob; the spinner shows neither. */
+	lv_obj_set_style_bg_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
+	lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
+	lv_obj_set_style_opa(s, LV_OPA_TRANSP, LV_PART_KNOB);
+
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, s);
+	lv_anim_set_exec_cb(&a, spin_turn);
+	lv_anim_set_values(&a, 270, 270 + 360);
+	lv_anim_set_duration(&a, 1000);
+	lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+	lv_anim_set_path_cb(&a, lv_anim_path_linear);
+	lv_anim_start(&a);
 	return s;
 }
 
