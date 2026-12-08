@@ -18,8 +18,8 @@
   older tag as newer). `BUILD_ID` stays the commit (with `+` if
   there was an uncommitted change). The front screen (Device) and the System page show both.
 - **Image in the release**: while CI does not build it, the image built locally from the tag's commit is
-  attached to the release by hand. It is a complete system, so it contains the two files it takes from
-  the OEM layer (the Wi-Fi chip firmware and the U-Boot screens); the source repository does not.
+  attached to the release by hand. It is a complete system built only from public sources and this
+  repository; nothing in it comes from the vendor image.
 - **Sources in the release**: with the image goes `<file>-X.Y.Z-sources.tar`, Buildroot's legal-info of
   the same build: the source and patches of every open-source package in the image (and gcc's, whose
   runtime libraries are in it), their licences and a manifest (`manifest.csv`), plus this repository at
@@ -28,7 +28,7 @@
   build of the tag's commit:
 
   ```sh
-  scripts/build-os.sh oem/ legal-info
+  scripts/build-os.sh all legal-info
   podman run --rm -v rs-br:/b:z -v "$PWD/out:/o" debian:trixie-slim cp -a /b/out/legal-info /b/out/images/rootfs.squashfs /o/
   scripts/release-image.sh out/rootfs.squashfs out/legal-info
   ```

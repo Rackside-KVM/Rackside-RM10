@@ -1,6 +1,6 @@
 #!/bin/sh
-# Buildroot post-build: brand from config/brand.env and the OEM layer (Wi-Fi firmware).
-# $1 = target directory. OEM_DIR = output of scripts/extract-oem.sh (from the vendor image each person downloads).
+# Buildroot post-build: brand from config/brand.env, the web pages' brand and the credits.
+# $1 = target directory. Nothing comes from the vendor image.
 set -eu
 TARGET=$1
 REPO=$BR2_EXTERNAL_RM10_PATH/..

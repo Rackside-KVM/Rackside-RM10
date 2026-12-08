@@ -37,8 +37,8 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 ## Boot
 
 - [ ] **U-Boot screens**: with the device off, hold reset and power on. The screen shows the recovery
-  button guide as before (the images now come from our `boot.img`; the GL.iNet logos no longer appear at
-  boot). Release without reaching recovery mode.
+  button guide, now our own screens (in English and Portuguese, a timeline of the hold) the right way up,
+  and the countdown steps through. Release without reaching recovery mode.
 - [ ] **Install through U-Boot recovery**: with the device off, hold reset, power on, let go when the screen
   says so; from a computer at `192.168.1.2`, upload `rackside-os-rm10-X.Y.Z-install.img` at
   `http://192.168.1.1`. It restarts in about 3 minutes into Rackside OS, with the settings kept

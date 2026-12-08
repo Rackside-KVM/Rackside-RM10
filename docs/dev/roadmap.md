@@ -21,14 +21,11 @@ that the manufacturer publishes late.
 ## OEM layer
 
 Some of the manufacturer's files cannot be rebuilt from published source. They form the OEM layer
-([config/oem.txt](../../config/oem.txt)). The system image takes only two things from it: the firmware
-that runs inside the Wi-Fi and Bluetooth chip, and the pictures U-Boot shows while installing. The
-video goes through Rockchip's open MPP, so the closed Rockit library and its kernel modules are not in
-the image.
-
-The source repository does not hold these files: a build from source extracts them from the official
-image the person downloaded, as LineageOS does with the blobs of each phone. The release images are
-complete systems, so they include them.
+([config/oem.txt](../../config/oem.txt)), which the transition image and the research still use. The
+system image takes nothing from it: the Wi-Fi chip's firmware comes as Radxa publishes it, the screens
+U-Boot shows are our own, and the video goes through Rockchip's open MPP instead of the closed Rockit
+library. Only the install file reuses three vendor pieces unchanged (the package loader, the partition
+table and the `bootloader` part), so U-Boot's recovery accepts it.
 
 Each phase ends with something that runs on the device and does not remove any function that the previous
 one delivered. Known exception: the virtual webcam leaves with `gl-pion` when our own system comes in, and

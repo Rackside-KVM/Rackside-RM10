@@ -90,13 +90,12 @@ licence only forbids selling it or making a competing product from it (see [Lice
 
 ### Building it
 
-The two parts that cannot be rebuilt (the firmware that runs inside the Wi-Fi chip, and the pictures
-U-Boot shows while installing) are not in this repository: a build takes them from the vendor image you
-download yourself. Release images are complete systems, so they include them.
+A build needs nothing from the vendor image: every package comes from its public source, the Wi-Fi
+chip's firmware as Radxa publishes it, and the screens U-Boot shows while the reset button is held are
+our own. Only the install file reuses the vendor's loader and partition table, unchanged.
 
 ```sh
-scripts/extract-oem.sh glkvm-RM10-1.10.3-1122-1795347044.img oem/   # the vendor files we cannot rebuild
-scripts/build-os.sh oem/                                            # the OS image, with Buildroot
+scripts/build-os.sh            # the OS image, with Buildroot
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers the layout, the build, tests, commits and releases. The
@@ -126,6 +125,7 @@ Each release also publishes the source of every open-source package in the image
 ## Credits
 
 `kvmd` and `ustreamer` come from PiKVM under GPL-3.0; the Linux kernel and Buildroot are GPL-2.0. The
-kernel uses Rockchip's drivers, the Wi-Fi driver comes from AICSemi (as packaged by Radxa), and the board
-support and the OEM layer are credited to GL.iNet and Rockchip. Rackside OS is an independent project,
+kernel uses Rockchip's drivers, the Wi-Fi driver and the chip's firmware come from AICSemi (as packaged
+by Radxa), and the board support is credited to GL.iNet and Rockchip. The install file carries the
+vendor's Rockchip loader and partition table unchanged. Rackside OS is an independent project,
 not affiliated with GL.iNet or PiKVM; product names are trademarks of their owners.

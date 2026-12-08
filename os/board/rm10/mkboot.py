@@ -1,46 +1,99 @@
 """Boot image pieces for the RM10, without vendor files.
 
-resource <dtb> <out> [<vendor boot.img>]
+resource <dtb> <out> [<screens folder>]
                        Rockchip resource image (RSCE) holding rk-kernel.dtb, which the vendor U-Boot
-                       reads. With the vendor's boot image (OEM layer), it also carries the U-Boot's own
-                       screens from it (uboot_*.bmp, resetting.bmp, upgrading.bmp: the recovery
-                       button's guide); the vendor's logos are left out.
+                       reads. With the screens folder (board/rm10/uboot-screens), it also carries the
+                       pictures that U-Boot shows while the reset button is held, drawn by us (the
+                       PNGs there, turned into the 24-bit BMPs U-Boot reads, in the panel's
+                       orientation).
 cpio <dir> <out>       initramfs in the newc format, with /dev/console and fixed dates.
 """
 import os
 import struct
 import sys
+import zlib
 
 BLOCK = 512
 
 
-def vendor_screens(boot_img):
-    """The U-Boot's screens from the resource inside the vendor's boot image, in their order."""
-    data = open(boot_img, "rb").read()
-    at = data.find(b"RSCE")
-    while at >= 0:
-        _, _, _, size, table, entry_blocks, count = struct.unpack_from("<4sHHBBBxI", data, at)
-        if (size, table, entry_blocks) == (1, 1, 1) and data[at + BLOCK:at + BLOCK + 4] == b"ENTR":
-            break
-        at = data.find(b"RSCE", at + 1)
-    if at < 0:
-        sys.exit(f"{boot_img}: no resource image")
-    out = []
-    for k in range(count):
-        e = at + (1 + k) * BLOCK
-        name = data[e + 4:e + 260].split(b"\0")[0].decode()
-        block, size = struct.unpack_from("<II", data, e + 260)
-        if (name.startswith("uboot_") and name.endswith(".bmp")) or name in ("resetting.bmp", "upgrading.bmp"):
-            out.append((name, data[at + block * BLOCK:at + block * BLOCK + size]))
-    if not out:
-        sys.exit(f"{boot_img}: no U-Boot screens in its resource")
-    return out
+def png_rgb(path):
+    """(width, height, rows of RGB bytes) of an 8-bit, non-interlaced RGB or RGBA PNG: what draw.py writes.
+    Plain Python, so the build needs no imaging library."""
+    data = open(path, "rb").read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        sys.exit(f"{path}: not a PNG")
+    at, idat, head = 8, bytearray(), None
+    while at < len(data):
+        (size,) = struct.unpack_from(">I", data, at)
+        kind = data[at + 4:at + 8]
+        body = data[at + 8:at + 8 + size]
+        if kind == b"IHDR":
+            head = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            idat += body
+        at += 12 + size
+    w, h, depth, color, _, _, interlace = head
+    if depth != 8 or color not in (2, 6) or interlace:
+        sys.exit(f"{path}: needs an 8-bit RGB or RGBA PNG without interlace")
+    bpp = 3 if color == 2 else 4
+    raw = zlib.decompress(bytes(idat))
+    stride = w * bpp
+    rows, prev, at = [], bytearray(stride), 0
+    for _ in range(h):
+        kind, line = raw[at], bytearray(raw[at + 1:at + 1 + stride])
+        at += 1 + stride
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if kind == 1:
+                line[i] = (line[i] + a) & 255
+            elif kind == 2:
+                line[i] = (line[i] + b) & 255
+            elif kind == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        prev = line
+        rows.append(bytes(line) if bpp == 3 else bytes(v for k, v in enumerate(line) if k % 4 != 3))
+    return w, h, rows
 
 
-def resource(dtb_path, out_path, vendor_boot=None):
+def bmp_for_panel(path):
+    """The PNG (456x180, as read) as U-Boot draws it on this panel: turned a quarter (180x456), 24-bit,
+    bottom-up rows, BGR."""
+    w, h, rows = png_rgb(path)
+    # Turned 90 degrees counter-clockwise: new row y holds old column (w - 1 - y), top to bottom.
+    tw, th = h, w
+    turned = []
+    for y in range(th):
+        col = w - 1 - y
+        line = bytearray()
+        for x in range(tw):
+            r, g, b = rows[x][col * 3:col * 3 + 3]
+            line += bytes((b, g, r))
+        line += b"\0" * (-len(line) % 4)
+        turned.append(bytes(line))
+    pixels = b"".join(reversed(turned))
+    header = struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
+    info = struct.pack("<IiiHHIIiiII", 40, tw, th, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+    return header + info + pixels
+
+
+def screens(folder):
+    """The U-Boot screens: every PNG of the folder, under the name U-Boot looks for (.bmp)."""
+    names = sorted(n for n in os.listdir(folder) if n.endswith(".png"))
+    if not names:
+        sys.exit(f"{folder}: no screens")
+    return [(n[:-4] + ".bmp", bmp_for_panel(os.path.join(folder, n))) for n in names]
+
+
+def resource(dtb_path, out_path, screens_folder=None):
     files = [("rk-kernel.dtb", open(dtb_path, "rb").read())]
-    if vendor_boot:
-        files += vendor_screens(vendor_boot)
+    if screens_folder:
+        files += screens(screens_folder)
     header = bytearray(BLOCK)
     # magic, partition version, table version, header size, table offset, entry size (blocks), count
     struct.pack_into("<4sHHBBBxI", header, 0, b"RSCE", 0, 0, 1, 1, 1, len(files))

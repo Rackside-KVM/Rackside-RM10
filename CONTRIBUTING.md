@@ -10,23 +10,23 @@
 | `src/lt86102d/` | HDMI splitter controller (C) |
 | `patches/` | Changes to upstream projects; each folder is applied by the build ([patches/README.md](patches/README.md)) |
 | `config/` | `brand.env` (the only place with the product name), `base.env` (the vendor image), `oem.txt`, `release-key.pub.pem` |
-| `scripts/` | `extract-oem.sh`, `build-os.sh`, `release-image.sh`, `rkfw.py` (Rockchip image tool) |
+| `scripts/` | `build-os.sh`, `release-image.sh`, `install-image.sh`, `rkfw.py` (Rockchip image tool), `extract-oem.sh` (for the transition image and research only) |
 | `transition/` | Phase 1 image: the vendor firmware without the cloud (`transition/build.sh`) |
 | `research/` | Records of experiments on the device; not part of the build |
 | `docs/user/`, `docs/dev/` | Owner guides and engineering notes |
 
 ## Building
 
-Needs `podman` (the OEM step also works with `docker`).
+Needs `podman`. Nothing comes from the vendor image.
 
 ```sh
-scripts/extract-oem.sh <vendor-image.img> oem/    # checks the image's sha256 against config/base.env
-scripts/build-os.sh oem/                          # Buildroot in an arm64 container
+scripts/build-os.sh                               # Buildroot in an arm64 container
+DEV=1 scripts/build-os.sh                         # the development image (overlay-dev); never released
 ```
 
 Buildroot, the download cache and the output live in the podman volume `rs-br`. The image is
 `/b/out/images/rootfs.squashfs` in that volume, next to `boot.img` and `boot-dev.img`. A first build
-takes one to two hours; later ones rebuild only what changed (`scripts/build-os.sh oem/ <package>-dirclean all`
+takes one to two hours; later ones rebuild only what changed (`scripts/build-os.sh <package>-dirclean all`
 forces one package).
 
 The version in the image comes from `git describe`: `X.Y.Z` on a release tag, `X.Y.Z-dev.N` after it,

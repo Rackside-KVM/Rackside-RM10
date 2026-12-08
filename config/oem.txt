@@ -12,7 +12,7 @@
 permanent    part:bootloader
 permanent    part:parameter
 permanent    part:uboot
-# boot: only the U-Boot screens (uboot_*.bmp) go into our boot.img; the rest is transitional.
+# boot: nothing goes into our boot.img (its U-Boot screens are our own); transitional only.
 transitional part:boot
 transitional part:recovery
 

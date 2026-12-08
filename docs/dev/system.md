@@ -10,7 +10,7 @@ The base of the system built from source with Buildroot, with no GL.iNet image u
 | Kernel | `rockchip-linux/kernel` `develop-6.1` with `patches/kernel` and `rm10.config` |
 | Init | systemd |
 | Network | `systemd-networkd` (cable and Wi-Fi over DHCP), `systemd-resolved`, `wpa_supplicant` |
-| Wi-Fi | public driver (`patches/aic8800`), firmware from the OEM layer in `/lib/firmware/aic8800D80` |
+| Wi-Fi | public driver and firmware from radxa-pkg/aic8800 (`patches/aic8800`), in `/lib/firmware/aic8800D80` |
 | HDMI splitter | `lt86102d` (`src/lt86102d`) |
 | Access | OpenSSH, key only |
 | Brand | `config/brand.env`: the device's network name, `os-release` and login message |
@@ -67,8 +67,8 @@ its `recovery` partition is GL.iNet's original again (restored on 2026-12-08), s
 works as on a stock device.
 
 - **`boot.img`** (`boot` partition): kernel, device tree, a `resource` with the device tree and the U-Boot
-  screens (`uboot_*.bmp`, `resetting.bmp`, `upgrading.bmp`, taken from the OEM layer; the GL.iNet logos are
-  left out) and an initramfs.
+  screens (`uboot_*.bmp`, `resetting.bmp`, `upgrading.bmp`: the names the vendor's U-Boot looks for, our
+  own pictures from `os/board/rm10/uboot-screens`, drawn by its `draw.py`) and an initramfs.
 - **Two copies of the system** in `/userdata/system/os`: `a.squashfs` and `b.squashfs`. The initramfs
   `/init` (`os/package/initramfs-init`, built with `SLOTS`) reads `os/state`, mounts the chosen image by
   loop with a writable layer in memory, and hands over to systemd.
@@ -128,9 +128,6 @@ the serial port over the KVM's USB (`overlay-dev`, through the serial function o
 development image has it: `DEV=1 scripts/build-os.sh`. In the
 product this port is optional and comes off ([serial-console.md](serial-console.md)).
 
-GL.iNet's `resource` also carries the U-Boot screens (`uboot_*.bmp`, the recovery button guide). When this
-phase ends and the `boot` partition becomes ours, these screens need to come from the OEM layer or be
-redone.
 
 ## On the device (2026-12-07)
 
@@ -237,12 +234,11 @@ the capture recovered by itself. Tracker #31.
 
 ## How to build
 
-Needs `podman`. The OEM layer comes from the official image that each person downloads:
+Needs `podman`, and nothing from the vendor image:
 
 ```sh
-scripts/extract-oem.sh glkvm-RM10-1.10.3-1122-1795347044.img oem/
-scripts/build-os.sh oem/          # the release image
-DEV=1 scripts/build-os.sh oem/    # the development image (overlay-dev); never released
+scripts/build-os.sh               # the release image
+DEV=1 scripts/build-os.sh         # the development image (overlay-dev); never released
 ```
 
 Buildroot, the downloads and the output live in the podman volume `rs-br`; the images in `/b/out/images`.

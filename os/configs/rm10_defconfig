@@ -1,7 +1,8 @@
 # GL.iNet Comet Pro (GL-RM10): the system image, as released.
 # Build: scripts/build-os.sh, or make BR2_EXTERNAL=<repo>/os rm10_defconfig && make
 # The development image adds board/rm10/overlay-dev (DEV=1 scripts/build-os.sh): never in a release.
-# The OEM layer (Wi-Fi firmware) comes from OEM_DIR, the output of scripts/extract-oem.sh.
+# Nothing comes from the vendor image: the Wi-Fi firmware comes with the aic8800 package, the U-Boot
+# screens are ours (board/rm10/uboot-screens).
 
 # Rockchip RV1126B-P: four Cortex-A53
 BR2_aarch64=y

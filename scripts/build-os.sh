@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the OS with Buildroot, in an arm64 container.
-# Usage: [DEV=1] scripts/build-os.sh <oem-folder> [make targets]
-#   <oem-folder>  output of scripts/extract-oem.sh (Wi-Fi firmware, U-Boot screens)
+# Usage: [DEV=1] scripts/build-os.sh [make targets]
+#   Nothing from the vendor image: every source is public (see legal-info) or in this repository.
 #   DEV=1         the development image: adds os/board/rm10/overlay-dev (root shell on the USB serial
 #                 port with no password, SSH keys kept by a factory reset, journal saved at shutdown).
 #                 os-release says VARIANT_ID=dev, and scripts/release-image.sh refuses it.
@@ -16,12 +16,9 @@ BUILDROOT_VERSION=2026.02.3
 CONTAINER="docker.io/library/debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 PACKAGES="build-essential file wget cpio unzip rsync bc python3 git ca-certificates perl"
 
-[ $# -ge 1 ] || { echo "usage: $0 <oem-folder> [make targets]" >&2; exit 2; }
 repo=$(cd "$(dirname "$0")/.." && pwd)
-oem=$(cd "$1" && pwd); shift
 targets=${*:-all}
 out=${OUT_DIR:-/b/out}
-[ -f "$oem/MANIFEST.sha256" ] || { echo "$oem is not an OEM layer from scripts/extract-oem.sh" >&2; exit 2; }
 # The build in os-release: the repository's commit, with "+" when there were uncommitted changes.
 build=$(git -C "$repo" rev-parse --short HEAD)
 [ -z "$(git -C "$repo" status --porcelain)" ] || build="$build+"
@@ -38,8 +35,6 @@ esac
 exec podman run --rm --arch arm64 \
     -v rs-br:/b:z \
     -v "$repo:/repo:ro" \
-    -v "$oem:/oem:ro" \
-    -e OEM_DIR=/oem \
     -e BR2_DL_DIR=/b/dl \
     -e FORCE_UNSAFE_CONFIGURE=1 \
     -e OS_BUILD="$build" \
