@@ -162,6 +162,100 @@ void tail_copy(char *dst, size_t len, const char *text, int max)
 		snprintf(dst, len, "…%s", p);
 }
 
+int refresh_hz(unsigned long long pixelclock, int total_w, int total_h)
+{
+	unsigned long long frame = (unsigned long long)total_w * (unsigned long long)total_h;
+
+	if (!pixelclock || total_w <= 0 || total_h <= 0)
+		return 0;
+	return (int)((pixelclock + frame / 2) / frame);
+}
+
+bool hdmi_out_open(int mode, bool watched)
+{
+	return mode == 0 || (mode == 3 && !watched);
+}
+
+int jpeg_scale_denom(int w, int h, int min_w, int min_h)
+{
+	int d;
+
+	for (d = 8; d > 1; d /= 2)
+		if (w / d >= min_w && h / d >= min_h)
+			return d;
+	return 1;
+}
+
+void fit_inside(int src_w, int src_h, int dst_w, int dst_h, int *x, int *y, int *w, int *h)
+{
+	if (src_w <= 0 || src_h <= 0) {
+		*x = *y = 0;
+		*w = dst_w;
+		*h = dst_h;
+		return;
+	}
+	if ((long long)src_w * dst_h >= (long long)src_h * dst_w) {
+		*w = dst_w;
+		*h = (int)((long long)src_h * dst_w / src_w);
+	} else {
+		*h = dst_h;
+		*w = (int)((long long)src_w * dst_h / src_h);
+	}
+	*x = (dst_w - *w) / 2;
+	*y = (dst_h - *h) / 2;
+}
+
+#define WS_MAX_PAYLOAD (1u << 20)
+
+size_t ws_frame_parse(const unsigned char *buf, size_t len, int *opcode, size_t *payload_off, size_t *payload_len)
+{
+	size_t off = 2, n;
+	int i;
+
+	if (len < 2)
+		return 0;
+	if (buf[1] & 0x80)          /* a server never masks */
+		return WS_BAD;
+	n = buf[1] & 0x7f;
+	if (n == 126) {
+		if (len < 4)
+			return 0;
+		n = (size_t)buf[2] << 8 | buf[3];
+		off = 4;
+	} else if (n == 127) {
+		if (len < 10)
+			return 0;
+		for (n = 0, i = 2; i < 10; i++) {
+			if (n > WS_MAX_PAYLOAD)
+				return WS_BAD;
+			n = n << 8 | buf[i];
+		}
+		off = 10;
+	}
+	if (n > WS_MAX_PAYLOAD)
+		return WS_BAD;
+	if (len < off + n)
+		return 0;
+	*opcode = buf[0] & 0x0f;
+	*payload_off = off;
+	*payload_len = n;
+	return off + n;
+}
+
+size_t ws_frame_make(unsigned char *out, int opcode, const unsigned char *payload, size_t len, const unsigned char mask[4])
+{
+	size_t i;
+
+	if (len > 125)
+		len = 125;
+	out[0] = (unsigned char)(0x80 | (opcode & 0x0f));
+	out[1] = (unsigned char)(0x80 | len);
+	memcpy(out + 2, mask, 4);
+	for (i = 0; i < len; i++)
+		out[6 + i] = payload[i] ^ mask[i % 4];
+	return 6 + len;
+}
+
 static const char *const lang_codes[LANG_COUNT] = { "en", "pt" };
 
 const char *lang_code(enum lang lang)

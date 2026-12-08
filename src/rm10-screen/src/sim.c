@@ -56,12 +56,41 @@ static void write_bmp(const char *path)
 	fclose(f);
 }
 
+/* A stand-in for the HDMI picture: a desktop with a dark window and a light one. */
+static bool sim_take(uint32_t *dst, unsigned *seq)
+{
+	int x, y;
+
+	for (y = 0; y < SCREEN_H; y++)
+		for (x = 0; x < 320; x++) {
+			uint32_t c = 0xFF000000u | (uint32_t)(0x2B - y / 12) << 16 | (uint32_t)(0x3A - y / 12) << 8 |
+				     (uint32_t)(0x4A - y / 12);
+
+			if (y < 9)
+				c = 0xFF10161C;
+			else if (x >= 22 && x < 218 && y >= 22 && y < 146)
+				c = y < 32 ? 0xFF1F252B : 0xFF0E1114;
+			else if (x >= 228 && x < 302 && y >= 30 && y < 88)
+				c = 0xFFE9EEF2;
+			if (x >= 30 && x < 30 + 8 * ((y - 36) / 12 % 3 + 4) && y >= 36 && y < 130 && (y - 36) % 12 < 5)
+				c = 0xFFB9C4CE;
+			dst[y * 320 + x] = c;
+		}
+	(*seq)++;
+	return true;
+}
+
+static void sim_want(bool on)
+{
+}
+
 static void settle(void)
 {
 	int i;
 
 	for (i = 0; i < 20; i++) {
 		lv_tick_inc(30);
+		hdmi_tick();
 		lv_timer_handler();
 	}
 	lv_refr_now(NULL);
@@ -73,7 +102,7 @@ int main(int argc, char **argv)
 		[SCR_BOOTING] = "Booting", [SCR_MAIN] = "Main", [SCR_PANEL] = "Panel",
 		[SCR_DEVICE] = "Device", [SCR_ERROR] = "Error", [SCR_OFFLINE] = "Offline", [SCR_WIFI] = "Wifi",
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
-		[SCR_JOIN_FAILED] = "JoinFailed",
+		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
@@ -90,7 +119,7 @@ int main(int argc, char **argv)
 		.temp_c = 57, .temp_known = true, .hdmi_signal = true,
 		.hdmi_width = 3840, .hdmi_height = 2160, .watching = 1,
 		.os_version = "0.1", .build = "e17328d", .serial = "RM10-0042",
-		.model = "GL-RM10", .video_ready = false, .web_ready = false, .uptime_s = 3 * 86400 + 4 * 3600,
+		.model = "GL-RM10", .hdmi_hz = 60, .hdmi_out_known = true, .hdmi_out_open = false, .video_ready = false, .web_ready = false, .uptime_s = 3 * 86400 + 4 * 3600,
 	};
 	static const struct {
 		const char *name;
@@ -118,6 +147,8 @@ int main(int argc, char **argv)
 	lv_display_set_flush_cb(disp, flush);
 	if (!ui_load_fonts(argv[1]))
 		return 1;
+	ui_preview_ops.want = sim_want;
+	ui_preview_ops.take = sim_take;
 	ui_init(SCR_MAIN);
 
 	/* Every screen in every language: names end in -en, -pt. */

@@ -11,15 +11,15 @@ LVGL_CFLAGS = $(CFLAGS) $(COMMON_CFLAGS) -w
 
 LVGL_SRCS = $(shell find $(LVGL_DIR)/src -name '*.c')
 LVGL_OBJS = $(patsubst $(LVGL_DIR)/%.c,$(BUILD)/lvgl/%.o,$(LVGL_SRCS))
-UI_OBJS := $(addprefix $(BUILD)/app/,ui.o screens.o setup.o icons.o logic.o i18n.o)
-DEVICE_OBJS := $(addprefix $(BUILD)/app/,main.o panel.o sources.o http.o settings.o netsetup.o)
+UI_OBJS := $(addprefix $(BUILD)/app/,ui.o screens.o setup.o hdmi.o icons.o logic.o i18n.o)
+DEVICE_OBJS := $(addprefix $(BUILD)/app/,main.o panel.o sources.o http.o settings.o netsetup.o preview.o)
 
 .PHONY: all sim test clean
 all: $(BUILD)/rm10-screen
 sim: $(BUILD)/screen-sim
 
 $(BUILD)/rm10-screen: $(UI_OBJS) $(DEVICE_OBJS) $(LVGL_OBJS)
-	$(CC) $(LDFLAGS) -o $@ $^ -ljansson -lpthread -lm
+	$(CC) $(LDFLAGS) -o $@ $^ -ljansson -ljpeg -lpthread -lm
 
 $(BUILD)/screen-sim: $(UI_OBJS) $(BUILD)/app/sim.o $(LVGL_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $^ -lm

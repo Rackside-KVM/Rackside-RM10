@@ -96,3 +96,74 @@ out:
 	close(fd);
 	return status;
 }
+
+int http_unix_get_bytes(const char *sock, const char *path, unsigned char **body, size_t *body_len, size_t max,
+			int seconds)
+{
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	struct timeval tv = { .tv_sec = seconds };
+	char head[512];
+	unsigned char *resp = NULL, *p;
+	size_t len = 0, cap = 0, i;
+	int fd, status = -1;
+
+	*body = NULL;
+	*body_len = 0;
+	if (strlen(sock) >= sizeof(addr.sun_path))
+		return -1;
+	strcpy(addr.sun_path, sock);
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return -1;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0)
+		goto out;
+	snprintf(head, sizeof(head), "GET %s HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n", path);
+	if (write_all(fd, head, strlen(head)))
+		goto out;
+	for (;;) {
+		ssize_t n;
+
+		if (cap - len < 65536) {
+			unsigned char *grown;
+
+			if (cap >= max + 4096)
+				goto out;
+			cap = cap ? cap * 2 : 262144;
+			grown = realloc(resp, cap);
+			if (!grown)
+				goto out;
+			resp = grown;
+		}
+		n = read(fd, resp + len, cap - len);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
+			goto out;
+		if (n == 0)
+			break;
+		len += (size_t)n;
+	}
+	if (!resp || len < 12 || sscanf((char *)resp, "HTTP/%*d.%*d %d", &status) != 1) {
+		status = -1;
+		goto out;
+	}
+	for (p = NULL, i = 0; i + 3 < len; i++)
+		if (!memcmp(resp + i, "\r\n\r\n", 4)) {
+			p = resp + i + 4;
+			break;
+		}
+	if (!p || (size_t)(resp + len - p) > max) {
+		status = -1;
+		goto out;
+	}
+	*body_len = (size_t)(resp + len - p);
+	memmove(resp, p, *body_len);
+	*body = resp;
+	resp = NULL;
+out:
+	free(resp);
+	close(fd);
+	return status;
+}

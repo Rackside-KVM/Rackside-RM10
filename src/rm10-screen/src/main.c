@@ -6,6 +6,7 @@
 
 #include "netsetup.h"
 #include "panel.h"
+#include "preview.h"
 #include "settings.h"
 #include "sources.h"
 #include "ui.h"
@@ -122,6 +123,9 @@ int main(void)
 	ui_wifi_ops.join_saved = netsetup_join_saved;
 	started = now_ms();
 	netsetup_start();
+	ui_preview_ops.want = preview_want;
+	ui_preview_ops.take = preview_take;
+	preview_init();
 
 	apply_settings();
 	sources_init(&st);
@@ -134,7 +138,10 @@ int main(void)
 	lv_timer_create(slow, 3000, NULL);
 	lv_timer_create(idle, 200, NULL);
 	for (;;) {
-		uint32_t wait = lv_timer_handler();
+		uint32_t wait;
+
+		hdmi_tick();
+		wait = lv_timer_handler();
 
 		usleep((wait > 20 ? 20 : wait) * 1000);
 	}

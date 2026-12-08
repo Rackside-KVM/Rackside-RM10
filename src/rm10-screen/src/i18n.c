@@ -89,6 +89,16 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_CONNECTED_TO] = { "Connected to %s", "Conectado a %s" },
 	[T_DONE_TEXT] = { "Wi\u2011Fi setup closed. Open this address on any computer in the network:",
 			  "Configuração encerrada. Abra este endereço em qualquer computador da rede:" },
+
+	[T_SIGNAL] = { "SIGNAL", "SINAL" },
+	[T_NO_SIGNAL] = { "NO SIGNAL", "SEM SINAL" },
+	[T_WATCHING] = { "WATCHING", "ASSISTINDO" },
+	[T_HDMI_OUT] = { "HDMI OUT", "SAÍDA" },
+	[T_OUT_OPEN] = { "Open", "Aberta" },
+	[T_OUT_CLOSED] = { "Closed", "Fechada" },
+	[T_PREVIEW] = { "Preview", "Prévia" },
+	[T_LIVE] = { "LIVE", "AO VIVO" },
+	[T_INPUT] = { "INPUT", "ENTRADA" },
 };
 
 void i18n_set(enum lang lang)

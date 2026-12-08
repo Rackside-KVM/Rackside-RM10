@@ -16,9 +16,12 @@ enum icon {
 	ICON_EYE,
 	ICON_CABLE,
 	ICON_PHONE,
+	ICON_PREVIEW,
 	ICON_CLOSE,
 	ICON_COUNT
 };
 
 /* An icon of size x size pixels; stroke is in grid units (the design uses 2, and 2.2 for Back). */
 lv_obj_t *icon_create(lv_obj_t *parent, enum icon icon, int size, uint32_t color, float stroke);
+/* Changes the color of an icon made by icon_create. */
+void icon_set_color(lv_obj_t *obj, uint32_t color);

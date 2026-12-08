@@ -37,6 +37,8 @@ enum screen_id {
 	SCR_JOINING,
 	SCR_JOINED,
 	SCR_JOIN_FAILED,
+	SCR_HDMI,
+	SCR_HDMI_PREVIEW,
 	SCR_COUNT
 };
 
@@ -58,6 +60,10 @@ struct fonts {
 	lv_font_t *action;     /* Space Grotesk 17, big buttons */
 	lv_font_t *key;        /* JetBrains Mono 19, keyboard */
 	lv_font_t *mono20;     /* JetBrains Mono 20 semibold, addresses */
+	lv_font_t *big;        /* Space Grotesk 42, the input resolution */
+	lv_font_t *tiny;       /* JetBrains Mono 11 semibold, the LIVE label */
+	lv_font_t *mono12;
+	lv_font_t *body18;     /* Inter 18 medium */
 };
 
 extern struct fonts fonts;
@@ -86,6 +92,17 @@ extern struct ui_wifi_ops ui_wifi_ops;
 void ui_wifi_update(const struct wifi_view *v);
 /* The screen to go home to: the clock, or No network without one. */
 enum screen_id ui_home(void);
+
+/* The live HDMI picture (device: preview.c; simulator: a test picture). */
+struct ui_preview_ops {
+	void (*want)(bool on);
+	bool (*take)(uint32_t *dst, unsigned *seq);
+};
+extern struct ui_preview_ops ui_preview_ops;
+/* The HDMI input screens (hdmi.c), built and updated with the others; tick runs every frame while shown. */
+void hdmi_build(void);
+void hdmi_update(const struct state *st);
+void hdmi_tick(void);
 
 /* The setup screens (setup.c), built and updated with the others. */
 void setup_build(void);

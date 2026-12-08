@@ -28,6 +28,8 @@ struct state {
 	bool hdmi_signal;
 	int hdmi_width, hdmi_height;
 	int watching;           /* video clients, -1 when unknown */
+	int hdmi_hz;            /* input refresh, 0 when unknown */
+	bool hdmi_out_known, hdmi_out_open;  /* the HDMI output (privacy mode) */
 	char os_name[32];       /* from os-release */
 	char os_version[32];
 	char build[16];
@@ -93,6 +95,26 @@ int signal_bars_percent(int percent);
 bool wifi_password_ok(enum wifi_sec sec, const char *password);
 /* The end of text that fits in max characters (UTF-8 aware): "…" and the last max - 1. */
 void tail_copy(char *dst, size_t len, const char *text, int max);
+/* Refresh in Hz, rounded, from a pixel clock and the total (visible plus blanking) frame size; 0 when unknown. */
+int refresh_hz(unsigned long long pixelclock, int total_w, int total_h);
+/* The HDMI output with the privacy mode set (0 open, 2 closed, 3 closed while someone watches). */
+bool hdmi_out_open(int mode, bool watched);
+/* The largest JPEG scale 1/8, 1/4, 1/2 or 1 that still gives at least min_w x min_h. */
+int jpeg_scale_denom(int w, int h, int min_w, int min_h);
+/* Fits a src_w x src_h picture inside dst_w x dst_h, keeping its shape, centred. */
+void fit_inside(int src_w, int src_h, int dst_w, int dst_h, int *x, int *y, int *w, int *h);
+
+/* WebSocket frames, as much as a client that only keeps the connection needs. */
+enum { WS_TEXT = 1, WS_BINARY = 2, WS_CLOSE = 8, WS_PING = 9, WS_PONG = 10 };
+#define WS_BAD ((size_t)-1)
+/*
+ * A frame from the server at the start of buf: its total size, 0 when not all of it arrived yet, WS_BAD
+ * when it cannot be read (masked, or too big for this client).
+ */
+size_t ws_frame_parse(const unsigned char *buf, size_t len, int *opcode, size_t *payload_off, size_t *payload_len);
+/* A final client frame (masked, payload up to 125 bytes) into out, which needs len + 6 bytes; its size. */
+size_t ws_frame_make(unsigned char *out, int opcode, const unsigned char *payload, size_t len, const unsigned char mask[4]);
+
 /* "en", "pt" */
 const char *lang_code(enum lang lang);
 /* Language from its code; false when unknown. */

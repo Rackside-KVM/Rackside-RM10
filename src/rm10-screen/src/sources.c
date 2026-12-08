@@ -23,6 +23,8 @@
 #include "http.h"
 
 #define KVMD_SOCK "/run/kvmd/kvmd.sock"
+#define STREAMER_SOCK "/run/kvmd/ustreamer.sock"
+#define PRIVACY_FILE "/userdata/system/kvmd/privacy"
 
 static void read_line(const char *path, char *buf, size_t len)
 {
@@ -265,8 +267,45 @@ static void read_hdmi(struct state *st)
 		st->hdmi_signal = true;
 		st->hdmi_width = (int)t.bt.width;
 		st->hdmi_height = (int)t.bt.height;
+		st->hdmi_hz = refresh_hz(t.bt.pixelclock, (int)V4L2_DV_BT_FRAME_WIDTH(&t.bt),
+					 (int)V4L2_DV_BT_FRAME_HEIGHT(&t.bt));
 	}
 	close(fd);
+}
+
+/* Someone has the video: kvmd runs the streamer, listening on its socket (the extras' check). */
+static bool streamer_running(void)
+{
+	char line[512];
+	bool found = false;
+	FILE *f = fopen("/proc/net/unix", "re");
+
+	if (!f)
+		return false;
+	while (!found && fgets(line, sizeof(line), f)) {
+		size_t n = strcspn(line, "\n");
+
+		line[n] = '\0';
+		found = n >= sizeof(STREAMER_SOCK) && !strcmp(line + n - (sizeof(STREAMER_SOCK) - 1), STREAMER_SOCK) &&
+			line[n - sizeof(STREAMER_SOCK)] == ' ';
+	}
+	fclose(f);
+	return found;
+}
+
+/* The HDMI output follows the privacy mode the web page sets. */
+static void read_hdmi_out(struct state *st)
+{
+	FILE *f = fopen(PRIVACY_FILE, "re");
+	int mode = 0;
+
+	if (f) {
+		if (fscanf(f, "%d", &mode) != 1 || (mode != 0 && mode != 2 && mode != 3))
+			mode = 0;
+		fclose(f);
+	}
+	st->hdmi_out_known = true;
+	st->hdmi_out_open = hdmi_out_open(mode, streamer_running());
 }
 
 /*
@@ -324,6 +363,7 @@ static bool port_listens(int port)
 void sources_poll_slow(struct state *st)
 {
 	read_hdmi(st);
+	read_hdmi_out(st);
 	read_kvmd(st);
 	if (!st->web_ready)
 		st->web_ready = port_listens(443);

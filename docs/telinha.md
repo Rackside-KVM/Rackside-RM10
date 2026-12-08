@@ -14,12 +14,14 @@ A tela de toque da frente do RM10 (180x456 em pé, usada deitada: 456x180) mostr
 | Panel | menu em 8 blocos, LED de rede e de HDMI | os mesmos dados |
 | Device | sistema e build, número de série, tempo ligado, endereço da web | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | Error | falha de hardware, segurar 1 s para reiniciar | texto pronto; ainda não há quem dispare a tela |
+| HDMI input | sinal, resolução e Hz, quem assiste, saída HDMI, botão Prévia | chip HDMI (timings), kvmd, modo de privacidade em `/userdata/system/kvmd/privacy` |
+| HdmiPreview | a imagem da entrada em 320x180, cerca de 2 por segundo | streamer do kvmd (`/snapshot`) |
 | Offline | sem rede: cabo e Wi-Fi salvo, botões Manual e Pelo celular | `/state` do extras |
 | Wi-Fi | redes ao alcance, sinal, salva ou aberta; a atual em destaque | `wifi/scan` e `/state` do extras |
 | Keyboard | senha da rede, com mostrar e ocultar | digitado na tela; vai só no pedido de conexão |
 | Joining, JoinFailed, SetupDone | entrando, não entrou (senha errada, rede sem resposta), conectado com o endereço da web | o trabalho de conexão do extras |
 
-Faltam, nesta ordem: Network, HDMI input (com a prévia ao vivo), Display (idioma, brilho, tempo para
+Faltam, nesta ordem: Network, Display (idioma, brilho, tempo para
 apagar, PIN), Serial e Lock, e a configuração pelo celular. Os blocos delas no menu ainda não abrem
 nada.
 
@@ -44,6 +46,20 @@ privilégio, e sinal em dBm de `/proc/net/wireless`, em 1 a 4 barras); sem isso 
 `/sys/class/net/<interface>/speed`). Sem rota ou sem endereço, a home mostra a rede em vermelho e a
 faixa de baixo convida a configurar. A etiqueta âmbar é a primeira palavra do `NAME` do `os-release`,
 que vem do `config/marca.env`.
+
+## Prévia ao vivo
+
+O kvmd só liga o vídeo enquanto alguém assiste. Com a tela da prévia aberta, o app abre o websocket do
+kvmd com `stream=1` (o mesmo pedido da página web) e pega o quadro do streamer pelo socket dele, duas
+vezes por segundo. O JPEG de 4K (cerca de 770 kB) é lido já reduzido a 1/8 pelo libjpeg e encaixado em
+320x180. Ao sair da tela, o websocket fecha e o kvmd desliga o vídeo se ninguém mais assiste.
+
+A prévia conta como alguém assistindo: no modo de privacidade 3 (fechar a saída HDMI enquanto alguém
+assiste), abrir a prévia fecha a saída. Sem sinal, o botão Prévia fica apagado. O PIN da tela Lock, quando
+existir, deve valer antes da prévia, porque ela mostra a tela do computador a quem está na frente do rack.
+
+O estado ao vivo segue o trilho da sessão do app: LED verde fixo e AO VIVO em âmbar, com a taxa real
+embaixo.
 
 ## Sem rede
 

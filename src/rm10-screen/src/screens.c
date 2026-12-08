@@ -276,7 +276,7 @@ static void build_panel(void)
 	tile(scr, 0, 0, ICON_CLOCK, tx(T_CLOCK), SCR_MAIN, false);
 	pn.network = tile(scr, 1, 0, ICON_NETWORK, tx(T_NETWORK), SCR_COUNT, true);
 	pn.wifi = tile(scr, 2, 0, ICON_WIFI, tx(T_WIFI), SCR_WIFI, true);
-	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, tx(T_HDMI_INPUT), SCR_COUNT, true);
+	pn.hdmi = tile(scr, 3, 0, ICON_HDMI, tx(T_HDMI_INPUT), SCR_HDMI, true);
 	pn.serial = tile(scr, 0, 1, ICON_SERIAL, tx(T_SERIAL), SCR_COUNT, true);
 	tile(scr, 1, 1, ICON_DISPLAY, tx(T_DISPLAY), SCR_COUNT, false);
 	tile(scr, 2, 1, ICON_DEVICE, tx(T_DEVICE), SCR_DEVICE, false);
@@ -633,6 +633,7 @@ void ui_init(enum screen_id first)
 	build_device();
 	build_error();
 	setup_build();
+	hdmi_build();
 	ui_show(first);
 }
 
@@ -653,4 +654,5 @@ void ui_update(const struct state *st)
 	update_panel(st);
 	update_device(st);
 	setup_update(st);
+	hdmi_update(st);
 }

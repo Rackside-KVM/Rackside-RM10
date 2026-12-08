@@ -61,6 +61,10 @@ static const struct part cable[] = {
 static const struct part phone[] = {
 	{ RECT, 7, 2.5f, 10, 19, 2 }, { LINE, 11, 18, 13, 18 }, { END }
 };
+static const struct part preview[] = {
+	{ RECT, 2.5f, 4.5f, 19, 13, 2 }, { LINE, 10, 8.5f, 14.5f, 11 }, { LINE, 14.5f, 11, 10, 13.5f },
+	{ LINE, 10, 13.5f, 10, 8.5f }, { LINE, 8, 20.5f, 16, 20.5f }, { END }
+};
 static const struct part close_x[] = {
 	{ LINE, 6, 6, 18, 18 }, { LINE, 18, 6, 6, 18 }, { END }
 };
@@ -69,7 +73,7 @@ static const struct part *const icons[ICON_COUNT] = {
 	[ICON_BACK] = back, [ICON_CLOCK] = clock, [ICON_NETWORK] = network, [ICON_WIFI] = wifi,
 	[ICON_HDMI] = hdmi, [ICON_SERIAL] = serial, [ICON_DISPLAY] = display, [ICON_DEVICE] = device,
 	[ICON_LOCK] = lock, [ICON_EYE] = eye, [ICON_CABLE] = cable,
-	[ICON_PHONE] = phone, [ICON_CLOSE] = close_x,
+	[ICON_PHONE] = phone, [ICON_PREVIEW] = preview, [ICON_CLOSE] = close_x,
 };
 
 struct icon_data {
@@ -183,7 +187,18 @@ lv_obj_t *icon_create(lv_obj_t *parent, enum icon icon, int size, uint32_t color
 	d->icon = icon;
 	d->color = color;
 	d->stroke = stroke;
+	lv_obj_set_user_data(obj, d);
 	lv_obj_add_event_cb(obj, draw_icon, LV_EVENT_DRAW_MAIN, d);
 	lv_obj_add_event_cb(obj, free_data, LV_EVENT_DELETE, d);
 	return obj;
+}
+
+void icon_set_color(lv_obj_t *obj, uint32_t color)
+{
+	struct icon_data *d = lv_obj_get_user_data(obj);
+
+	if (d && d->color != color) {
+		d->color = color;
+		lv_obj_invalidate(obj);
+	}
 }

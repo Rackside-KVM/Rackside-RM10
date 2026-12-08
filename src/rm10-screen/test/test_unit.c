@@ -89,6 +89,42 @@ static void test_formats(void)
 	CHECK_STR(buf, "");
 	CHECK(signal_bars(-27) == 4 && signal_bars(-60) == 3 && signal_bars(-70) == 2 && signal_bars(-90) == 1);
 	CHECK(signal_bars(0) == 0);
+	CHECK(refresh_hz(148500000ULL, 2200, 1125) == 60);
+	CHECK(refresh_hz(594000000ULL, 4400, 2250) == 60);
+	CHECK(refresh_hz(0, 2200, 1125) == 0 && refresh_hz(148500000ULL, 0, 1125) == 0);
+	CHECK(hdmi_out_open(0, true) && !hdmi_out_open(2, false) && hdmi_out_open(3, false) && !hdmi_out_open(3, true));
+	CHECK(jpeg_scale_denom(3840, 2160, 320, 180) == 8);
+	CHECK(jpeg_scale_denom(1920, 1080, 320, 180) == 4);
+	CHECK(jpeg_scale_denom(640, 480, 320, 180) == 2);
+	CHECK(jpeg_scale_denom(320, 180, 320, 180) == 1);
+	{
+		int x, y, w, h;
+
+		fit_inside(3840, 2160, 320, 180, &x, &y, &w, &h);
+		CHECK(x == 0 && y == 0 && w == 320 && h == 180);
+		fit_inside(640, 480, 320, 180, &x, &y, &w, &h);
+		CHECK(w == 240 && h == 180 && x == 40 && y == 0);
+		fit_inside(1920, 600, 320, 180, &x, &y, &w, &h);
+		CHECK(w == 320 && h == 100 && x == 0 && y == 40);
+	}
+	{
+		static const unsigned char ping[] = { 0x89, 0x02, 'h', 'i' };
+		static const unsigned char mid[] = { 0x81, 126, 0x01, 0x00 };
+		static const unsigned char masked[] = { 0x81, 0x81, 1, 2, 3, 4, 'x' };
+		static const unsigned char huge[] = { 0x82, 127, 0, 0, 0, 1, 0, 0, 0, 0 };
+		unsigned char out[16];
+		int op;
+		size_t off, n;
+
+		CHECK(ws_frame_parse(ping, 1, &op, &off, &n) == 0);
+		CHECK(ws_frame_parse(ping, 3, &op, &off, &n) == 0);
+		CHECK(ws_frame_parse(ping, 4, &op, &off, &n) == 4 && op == WS_PING && off == 2 && n == 2);
+		CHECK(ws_frame_parse(mid, 4, &op, &off, &n) == 0);
+		CHECK(ws_frame_parse(masked, 7, &op, &off, &n) == WS_BAD);
+		CHECK(ws_frame_parse(huge, 10, &op, &off, &n) == WS_BAD);
+		CHECK(ws_frame_make(out, WS_PONG, (const unsigned char *)"hi", 2, (const unsigned char *)"\x01\x02\x03\x04") == 8);
+		CHECK(out[0] == 0x8A && out[1] == 0x82 && out[6] == ('h' ^ 1) && out[7] == ('i' ^ 2));
+	}
 	CHECK(signal_bars_percent(82) == 4 && signal_bars_percent(55) == 3 && signal_bars_percent(40) == 2);
 	CHECK(signal_bars_percent(10) == 1);
 	CHECK(wifi_password_ok(SEC_OPEN, ""));

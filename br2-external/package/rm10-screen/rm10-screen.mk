@@ -8,7 +8,7 @@ RM10_SCREEN_VERSION = local
 RM10_SCREEN_SITE = $(BR2_EXTERNAL_RM10_PATH)/../src/rm10-screen
 RM10_SCREEN_SITE_METHOD = local
 RM10_SCREEN_LICENSE = GPL-3.0+
-RM10_SCREEN_DEPENDENCIES = lvgl jansson font-space-grotesk font-jetbrains-mono font-inter
+RM10_SCREEN_DEPENDENCIES = lvgl jansson jpeg font-space-grotesk font-jetbrains-mono font-inter
 
 # Its own user: framebuffer (video), touch (input), the capture chip and kvmd's socket (kvmd, kvmd-selfauth).
 define RM10_SCREEN_USERS
