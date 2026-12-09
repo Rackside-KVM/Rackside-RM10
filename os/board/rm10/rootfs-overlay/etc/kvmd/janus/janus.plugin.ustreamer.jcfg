@@ -1,0 +1,10 @@
+# uStreamer's Janus plugin (WebRTC), in place of the one kvmd ships for PiKVM's boards.
+# acap: the computer's sound from the HDMI input, on the RM10's capture card (I2S from the LT6911C) at a
+# fixed 48 kHz: there is no TC358743 to ask the rate. No camera and no USB microphone on this device.
+video: {
+	sink = "kvmd::ustreamer::h264"
+}
+acap: {
+	device = "hw:rockchiphdmiins,0"
+	sampling_rate = 48000
+}

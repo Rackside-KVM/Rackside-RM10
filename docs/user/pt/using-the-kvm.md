@@ -26,6 +26,12 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 - Se a imagem estiver preta, o computador pode estar dormindo: na tela frontal, abra **Entrada HDMI** e
   toque em **Acordar**, ou aperte uma tecla no navegador.
 
+## Som
+
+O som do computador vem junto com a imagem. Na página do KVM, abra as configurações de vídeo e escolha
+o modo **WebRTC H.264**, depois ligue **Multimedia** e aumente **Audio volume**. O computador precisa
+mandar o som para a saída HDMI: num Mac, o aparelho aparece como saída nos ajustes de Som.
+
 ## Teclas que o seu computador guarda para si
 
 Algumas combinações de teclas nunca chegam ao outro computador, porque o seu próprio computador as

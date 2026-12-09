@@ -26,6 +26,12 @@ Click on it and your keyboard and mouse control that computer.
 - If the picture is black, the computer may be asleep: on the front screen, open **HDMI input** and tap
   **Wake**, or press a key in the browser.
 
+## Sound
+
+The computer's sound comes with the picture. In the KVM page, open the stream settings and choose the
+**WebRTC H.264** video mode, then turn on **Multimedia** and raise **Audio volume**. The computer has to
+send its sound to the HDMI output: on a Mac, the device shows up as an output in Sound settings.
+
 ## Keys your computer keeps for itself
 
 Some key combinations never reach the other computer, because your own computer catches them first
