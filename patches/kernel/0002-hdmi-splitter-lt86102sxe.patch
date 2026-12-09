@@ -1,3 +1,7 @@
+Driver for the Lontium LT86102SXE HDMI splitter on the GL-RM10. It came
+with no author or copyright line; it is GPL-2.0 (SPDX line and
+MODULE_LICENSE).
+
 diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
 index e2c726da5..a203f340a 100644
 --- a/drivers/media/i2c/Kconfig

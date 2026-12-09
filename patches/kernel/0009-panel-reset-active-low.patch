@@ -1,5 +1,5 @@
-Front screen panel reset, active low: that is what the hardware does. GL.iNet declares it active
-high and inverts the logic in their panel-simple.c; with Rockchip's driver the panel, and the touch
+Front screen panel reset, active low: that is what the hardware does. The stock device tree
+declares it active high and inverts the logic in a modified panel-simple.c; with Rockchip's driver the panel, and the touch
 controller that is the same chip, stayed stuck in reset.
 
 diff --git a/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dtsi b/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dtsi

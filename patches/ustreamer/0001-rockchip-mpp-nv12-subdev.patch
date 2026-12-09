@@ -1,3 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 00:00:00 -0300
+Subject: [PATCH] Rockchip MPP H.264 encoder, NV12 capture and --subdev
+
+On pikvm/ustreamer 922590b (6.67) by Maxim Devaev. Adds an H.264
+encoder through Rockchip's open MPP library (rockchip-linux/mpp),
+chosen with --h264-m2m-device=mpp and built with MK_WITH_MPP=1; the NV12
+format in the capture and the CPU encoder; and --subdev, which reads
+the resolution from the HDMI chip's subdevice for chips that do not
+answer QUERY_DV_TIMINGS.
+
+src/ustreamer/mpp.c and mpp.h are new. Their license banner, layout and
+log messages follow his src/ustreamer/m2m.c, so they keep his copyright
+line next to ours.
+---
 diff --git a/src/Makefile b/src/Makefile
 index d719ddd..11a623c 100644
 --- a/src/Makefile
@@ -348,12 +364,15 @@ new file mode 100644
 index 0000000..3b9eb1b
 --- /dev/null
 +++ b/src/ustreamer/mpp.c
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,322 @@
 +/*****************************************************************************
 +#                                                                            #
 +#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
 +#                                                                            #
-+#    H.264 encoder over the Rockchip Media Process Platform (MPP).           #
++#    Copyright (C) 2018-2024  Maxim Devaev <mdevaev@gmail.com>               #
++#                                                                            #
++#    Rockchip MPP H.264 encoder, added to uStreamer in 2026                  #
++#    by Bruno Tomassetti Couto.                                              #
 +#                                                                            #
 +#    This program is free software: you can redistribute it and/or modify    #
 +#    it under the terms of the GNU General Public License as published by    #
@@ -673,12 +692,15 @@ new file mode 100644
 index 0000000..f9977cd
 --- /dev/null
 +++ b/src/ustreamer/mpp.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,31 @@
 +/*****************************************************************************
 +#                                                                            #
 +#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
 +#                                                                            #
-+#    H.264 encoder over the Rockchip Media Process Platform (MPP).           #
++#    Copyright (C) 2018-2024  Maxim Devaev <mdevaev@gmail.com>               #
++#                                                                            #
++#    Rockchip MPP H.264 encoder, added to uStreamer in 2026                  #
++#    by Bruno Tomassetti Couto.                                              #
 +#                                                                            #
 +#    This program is free software: you can redistribute it and/or modify    #
 +#    it under the terms of the GNU General Public License as published by    #

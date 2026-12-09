@@ -99,23 +99,22 @@ user, as on PiKVM, or this option must stay empty.
 ## kernel
 
 On `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), applied in order with `git apply`,
-plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Two patches come from GL.iNet's fork
-(board, HDMI splitter), four are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
+plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Two patches carry the board's hardware
+(its device tree, the HDMI splitter driver), four are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
 Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset) and three are Maxim Devaev's, from
 PiKVM's kernel (`pikvm/packages`, `packages/linux-rpi-pikvm`): `0006` and `0007`, virtual media (commit
-`f8291808`, unchanged), and `0003`, keyboard and mouse wake the computer (`1002`, unchanged, offsets refreshed for this kernel). At
-first we took `0003` from GL.iNet's fork, a trimmed copy without its author; it is now his original. `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of Solomon
-Systech's driver as shipped in GL.iNet's kernel (Copyright 2021 Solomon Systech Ltd., GPL-2.0), without the firmware loading, the user register access and the test modes. `0009`
-declares the panel reset as active low, as the hardware is: GL.iNet declares it active high and inverts
-the logic in their `panel-simple.c`, and with Rockchip's driver the panel and the touch (the same chip)
+`f8291808`, unchanged), and `0003`, keyboard and mouse wake the computer (`1002`, unchanged, offsets refreshed for this kernel).
+`0008` is a new, short driver for the SPD2010: it follows the I2C protocol of Solomon
+Systech's driver (Copyright 2021 Solomon Systech Ltd., GPL-2.0), without the firmware loading, the user register access and the test modes. `0009`
+declares the panel reset as active low, as the hardware is: the stock device tree declares it active high and
+inverts the logic in a modified `panel-simple.c`, and with Rockchip's driver the panel and the touch (the same chip)
 stayed stuck in reset. What each one does and the test on the device are in
 [docs/dev/kernel.md](../docs/dev/kernel.md).
 
 ## aic8800
 
 Wi-Fi driver (AIC8800D80 over SDIO), from AICSemi's public source: `radxa-pkg/aic8800`, commit
-`5562c25`, folder `src/SDIO/driver_fw/driver/aic8800`, version 6.4.3.0 (the same one GL.iNet uses, at a
-newer revision). Built outside the kernel tree with:
+`5562c25`, folder `src/SDIO/driver_fw/driver/aic8800`, version 6.4.3.0. Built outside the kernel tree with:
 
 ```sh
 make -C <kernel output> M=<driver folder> CONFIG_PLATFORM_ROCKCHIP2=y CONFIG_PLATFORM_UBUNTU=n \
@@ -127,8 +126,7 @@ The patch paths start at the root of the source repository, as Buildroot applies
 `CONFIG_AIC_FW_PATH="/lib/firmware/aic8800D80"`.
 
 `0001-linux-without-android.patch` removes `ANDROID_PLATFORM`, which picks Android's cfg80211 API and does not
-build on a plain Linux kernel (GL.iNet did the same). The only other change in GL.iNet's copy, reading
-the MAC from a file created by `gl-hw-info`, is left out: the MAC comes from
+build on a plain Linux kernel. The MAC comes from
 [scripts/device/wifi-mac.sh](../scripts/device/wifi-mac.sh), which reads the factory partition. The chip
 firmware comes from the OEM layer. Tested on the device on 2026-12-06 and 07 (connects by itself, right
 MAC).
