@@ -351,7 +351,8 @@ rollback gets the old kernel back. Devices still on an `/init` from before this 
 to GL.iNet's recovery.
 
 Each release has a manifest (version, build, size and SHA-256 of the image and of `boot.img`) signed with
-ML-DSA-65, a post-quantum signature (NIST FIPS 204). The private key is held offline. The signature is
+ML-DSA-65, a post-quantum signature (NIST FIPS 204). Releases are built and signed by GitHub Actions,
+from the tag, with the key only in the signing step. The signature is
 for trust, not lock-in. A signed download that fails the check is refused. An unsigned image installs,
 after a warning and the owner's confirmation, because this is your device. Updates run from the System
 page or the front screen.

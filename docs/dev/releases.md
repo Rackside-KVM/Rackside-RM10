@@ -5,8 +5,8 @@
   `build`. A change that breaks something takes `!` (`feat(boot)!: ...`) or `BREAKING CHANGE:` in the
   body.
 - **CI** (`.github/workflows/ci.yml`): on every push to `main` and on PRs, the extras tests (Python) and
-  the front screen unit tests. The image (Buildroot, 1 to 2 hours) does not build in CI yet; it builds
-  locally with `scripts/build-os.sh`.
+  the front screen unit tests. The image (Buildroot, 1 to 3 hours) builds for each release in the Image
+  workflow, below; for development it builds locally with `scripts/build-os.sh`.
 - **Release** (`.github/workflows/release.yml`): after green CI on `main`, semantic-release reads the
   commits since the last tag. `feat` bumps the minor, `fix` and `perf` the patch, a breaking change the
   major (in the 0.x series, `feat` bumps the minor). It creates the tag `vX.Y.Z` and the GitHub release
@@ -17,15 +17,21 @@
   patch, so it sorts after the tag (as `X.Y.Z-dev.N` it would sort before, and the updater would offer the
   older tag as newer). `BUILD_ID` stays the commit (with `+` if
   there was an uncommitted change). The front screen (Device) and the System page show both.
-- **Image in the release**: while CI does not build it, the image built locally from the tag's commit is
-  attached to the release by hand. It is a complete system built only from public sources and this
-  repository; nothing in it comes from the vendor image.
+- **Image in the release** (`.github/workflows/image.yml`): when Release makes a tag, the Image workflow
+  builds the image from that tag on an arm64 runner (`scripts/build-os.sh all legal-info`), signs it and
+  attaches it to the release with `scripts/release-image.sh`. It is a complete system built only from
+  public sources and this repository; nothing in it comes from the vendor image. The build job has no
+  secrets and a read-only token, since it runs the build scripts of every package; a separate job, in the
+  environment `release` that only `main` can use, holds the key, signs, deletes the key file and only then
+  gets the token that uploads. Every log of the workflow is public and none prints the key or a token.
+  Run by hand (Actions, Image, Run workflow) with a tag and `upload` off, it only builds: the build is
+  reproducible, so its SHA-256 must match the one in that release's manifest.
 - **Sources in the release**: with the image goes `<file>-X.Y.Z-sources.tar`, Buildroot's legal-info of
   the same build: the source and patches of every open-source package in the image (and gcc's, whose
   runtime libraries are in it), their licences and a manifest (`manifest.csv`), plus this repository at
   the tag (`<file>-X.Y.Z-repository.tar.gz`: the kernel config, the board files and everything else the
-  build reads). That is what the GPL asks of whoever ships the binaries. Steps, after the
-  build of the tag's commit:
+  build reads). That is what the GPL asks of whoever ships the binaries. The Image workflow does this;
+  by hand, after the build of the tag's commit:
 
   ```sh
   OUT_DIR=/b/rel scripts/build-os.sh all legal-info
@@ -43,8 +49,10 @@
   file, size, SHA-256, and `boot`: file, size, SHA-256) and `manifest.json.sig`, an ML-DSA-65 signature of
   the manifest (post-quantum, FIPS 204; OpenSSL 3.5 or newer).
   `scripts/release-image.sh <rootfs.squashfs> <boot.img> <legal-info>` generates them from the image
-  built at the tag's commit and attaches them to the release. The private key is held offline by the
-  maintainer (by default `~/.config/rackside/release-key-ml-dsa-65.pem`, outside the repository). The public one, `config/release-key.pub.pem`, goes in every image
+  built at the tag's commit and attaches them to the release. The private key lives in the GitHub
+  environment `release` as `RELEASE_KEY_B64` (the PEM file in base64, one line), which only the Image
+  workflow's signing job on `main` can read; the maintainer keeps the original outside the repository
+  (by default `~/.config/rackside/release-key-ml-dsa-65.pem`) for signing by hand. The public one, `config/release-key.pub.pem`, goes in every image
   (`/usr/share/rm10/release-key.pub.pem`).
 - **The signature does not lock**: the firmware is not official, so the device shows whether the image
   matches the project key and installs one that does not match after a warning and the person's

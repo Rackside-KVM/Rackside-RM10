@@ -23,7 +23,12 @@ openssl pkeyutl -verify -pubin -inkey config/release-key.pub.pem -rawin \
 shasum -a 256 <name>-X.Y.Z.squashfs     # must match "sha256" in manifest.json
 ```
 
-The private key is held offline by the maintainer and never enters CI or the repository.
+The private key is never in the repository. Releases are built and signed by GitHub Actions
+([image.yml](.github/workflows/image.yml)): the image builds in a job with no secrets, and only a separate
+signing job, in a protected environment that only the `main` branch can use, reads the key. It writes the
+key to a private temporary file, signs, and deletes it before the release files are uploaded; no log
+prints it. Because the build is reproducible, anyone can build a release's tag and compare the SHA-256 with
+its manifest.
 
 **What the signature protects.** The device installs an update through `rm10-extras`, the service behind
 the web pages and the front screen, and a root helper (`sys-apply install-update`) moves the image into the

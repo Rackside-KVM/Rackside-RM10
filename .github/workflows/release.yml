@@ -2,16 +2,15 @@ name: Release
 
 # semantic-release reads the Conventional Commits since the last tag (feat: minor, fix: patch, a breaking
 # change: major), then makes the tag and the GitHub release with the notes. It runs after CI passes on main.
-# The image is attached to the release by hand (scripts/release-image.sh) while Buildroot does not run here.
+# Then the Image workflow (image.yml) builds the image from the tag, signs it and attaches it.
 on:
-  workflow_run:
+  # Only push runs of CI on main make a release (the job's if).
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [CI]
     types: [completed]
     branches: [main]
 
-# Only the tag and the release: no comments or labels on issues and pull requests (.releaserc.json).
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release
@@ -22,11 +21,16 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Only the tag and the release: no comments or labels on issues and pull requests (.releaserc.json).
+    permissions:
+      contents: write
     steps:
       # Pinned by commit: this job holds a write token.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          # semantic-release pushes the tag with GITHUB_TOKEN itself; no credential is left in .git.
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22

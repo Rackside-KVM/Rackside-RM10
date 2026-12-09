@@ -1,0 +1,190 @@
+name: Image
+
+# Builds the image of each release from its tag, signs it and attaches it to the release.
+#
+# Three jobs, so the signing key never shares a machine with the build:
+# - tag: finds the release tag semantic-release just made (or takes the one given by hand).
+# - build: Buildroot on an arm64 runner, natively. It runs the build scripts of every package in the
+#   image, so it is treated as untrusted: no secrets, a read-only token, no saved git credentials.
+# - sign: the only job that sees the private key, in the environment "release", which only main can use.
+#   The key is a one-line base64 secret (GitHub masks it whole in the logs), written to a 0600 file that
+#   is deleted when the step ends, and never printed. The token that uploads the files comes in a later
+#   step, after the key file is gone. Runs in Debian trixie for OpenSSL 3.5 (ML-DSA).
+#
+# Every log of this workflow is public. Nothing here prints the key, the token or the environment.
+on:
+  # Only after a Release run on main of this repository (checked in the tag job), and it builds only a tag
+  # that is on main: no code from a fork or a pull request reaches these jobs.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build (vX.Y.Z)
+        required: true
+      upload:
+        description: Sign and attach to the release (off builds only, to compare with a local build)
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: image-${{ github.event.workflow_run.head_sha || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  # debian:trixie-slim, the same digest as scripts/build-os.sh.
+  DEBIAN: docker.io/library/debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+jobs:
+  tag:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.t.outputs.tag }}
+      upload: ${{ steps.t.outputs.upload }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: t
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_UPLOAD: ${{ inputs.upload }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            tag=$INPUT_TAG
+            upload=$INPUT_UPLOAD
+          else
+            tag=$(git tag --points-at "$SHA" --list 'v*' | head -n 1)
+            upload=true
+            [ -n "$tag" ] || { echo "No release at $SHA: nothing to build."; exit 0; }
+          fi
+          grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+' <<< "$tag" || { echo "Not a release tag." >&2; exit 1; }
+          git rev-parse -q --verify "refs/tags/$tag" > /dev/null || { echo "No tag $tag." >&2; exit 1; }
+          git merge-base --is-ancestor "$tag" origin/main || { echo "$tag is not on main." >&2; exit 1; }
+          echo "Building $tag (upload: $upload)."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          [ "$upload" = true ] && echo "upload=true" >> "$GITHUB_OUTPUT" || echo "upload=false" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 340
+    permissions:
+      contents: read
+    steps:
+      - name: Free disk space
+        run: |
+          # The build takes about 20 GB: drop toolchains the runner image carries and the build does not use.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache \
+            /usr/local/share/boost /usr/share/swift /usr/local/julia* /opt/microsoft /opt/google
+          df -h /
+          [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -ge 30 ] || { echo "Less than 30 GB free." >&2; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Podman
+        run: command -v podman > /dev/null || { sudo apt-get -qq update && sudo apt-get -qq install -y podman > /dev/null; }
+      - name: Build
+        run: |
+          # The full log goes to a file (it is uploaded only when the build fails); the job log shows the
+          # package steps. Outside the checkout, or the image would count as built with uncommitted changes.
+          log=$RUNNER_TEMP/build.log
+          scripts/build-os.sh all legal-info 2>&1 | tee "$log" | grep --line-buffered '^>>>' \
+            || { tail -n 300 "$log"; exit 1; }
+      - name: Collect
+        run: |
+          out=$RUNNER_TEMP/out
+          mkdir -p "$out"
+          podman run --rm -v rs-br:/b:z -v "$out:/o" "$DEBIAN" \
+            cp -a /b/out/legal-info /b/out/images/rootfs.squashfs /b/out/images/boot.img /o/
+          sha256sum "$out/rootfs.squashfs" "$out/boot.img"
+          tar -C "$out" -cf "$RUNNER_TEMP/image.tar" .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+          retention-days: 7
+
+  sign:
+    needs: [tag, build]
+    if: needs.tag.outputs.upload == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    # To attach the files to the release (the Upload step).
+    permissions:
+      contents: write
+    container: docker.io/library/debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tools
+        run: apt-get -qq update && apt-get -qq install -y --no-install-recommends ca-certificates git openssl squashfs-tools python3 perl gh > /dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Sign
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          RELEASE_KEY_B64: ${{ secrets.RELEASE_KEY_B64 }}
+        run: |
+          set +x
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          dir=$RUNNER_TEMP/out
+          mkdir -p "$dir" && tar -C "$dir" -xf "$RUNNER_TEMP/image.tar"
+          [ -n "$RELEASE_KEY_B64" ] || { echo "The release environment has no RELEASE_KEY_B64." >&2; exit 1; }
+          umask 077
+          key=$RUNNER_TEMP/release-key.pem
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$RELEASE_KEY_B64" | base64 -d > "$key"
+          unset RELEASE_KEY_B64
+          RELEASE_KEY=$key scripts/release-image.sh "$dir/rootfs.squashfs" "$dir/boot.img" "$dir/legal-info" --no-upload
+          version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$dir/manifest.json")
+          [ "v$version" = "$TAG" ] || { echo "The image is $version, the tag $TAG." >&2; exit 1; }
+          cat "$dir/manifest.json"
+      - name: Upload
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ ! -e "$RUNNER_TEMP/release-key.pem" ] || { echo "The key file is still there." >&2; exit 1; }
+          . config/brand.env
+          dir=$RUNNER_TEMP/out
+          name=$BRAND_FILE-${TAG#v}
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$dir/$name.squashfs" "$dir/$name-boot.img" "$dir/manifest.json" "$dir/manifest.json.sig" \
+            "$dir/$name-sources.tar"
+          echo "Uploaded to $TAG."
