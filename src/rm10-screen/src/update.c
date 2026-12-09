@@ -210,6 +210,8 @@ static void pressed(lv_event_t *e)
 {
 	lv_event_code_t code = lv_event_get_code(e);
 
+	if (code == LV_EVENT_PRESSED)
+		up.held = false;
 	if (needs_hold()) {
 		if (code == LV_EVENT_PRESSED) {
 			lv_anim_t a;
@@ -229,6 +231,10 @@ static void pressed(lv_event_t *e)
 		return;
 	}
 	if (code != LV_EVENT_CLICKED)
+		return;
+	/* The finger that held Install is still down when the button turns into Cancel: its release is not
+	 * a tap on Cancel. */
+	if (up.held)
 		return;
 	if (up.shown == UPS_DOWNLOADING) {
 		if (ui_update_ops.cancel)
