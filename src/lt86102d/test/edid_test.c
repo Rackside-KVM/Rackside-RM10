@@ -37,20 +37,42 @@ int main(int argc, char **argv)
 	printf("capture chip takes 4K30: %d\n", sink_takes_4k30(cap, 2));
 	printf("monitor takes 4K30: %d\n", sink_takes_4k30(mon, 2));
 	if (!sink_takes_4k30(mon, 2)) fails++;
-	if (build_rx_edid(cap, true, out) || memcmp(out, ref, 256)) { puts("4K EDID differs from the one tested on the Mac"); dump("got", out); fails++; }
+	if (build_rx_edid(cap, true, NULL, out, NULL) || memcmp(out, ref, 256)) { puts("4K EDID differs from the one tested on the Mac"); dump("got", out); fails++; }
 	else puts("4K EDID matches the one tested on the Mac");
-	if (build_rx_edid(cap, false, out)) { puts("1080p build failed"); fails++; }
+	if (build_rx_edid(cap, false, NULL, out, NULL)) { puts("1080p build failed"); fails++; }
 	else {
 		dump("1080p EDID", out);
 		if (!block_sum_ok(out) || !block_sum_ok(out + 128)) { puts("bad checksum"); fails++; }
 		if (dtd_khz(out + 0x36) > 165000) { puts("preferred timing above 165 MHz"); fails++; }
 		if (sink_takes_4k30(out, 2)) { puts("1080p EDID still offers 4K30"); fails++; }
 	}
+	/* HDR: the monitor's HDR and colorimetry blocks and deep colour pass to the computer. */
+	bool hdr = false;
+	if (build_rx_edid(cap, true, mon, out, &hdr) || !hdr) { puts("HDR not passed with the HDR monitor"); fails++; }
+	else {
+		struct cea c, r;
+		cea_parse(out + 128, &c);
+		cea_parse(ref + 128, &r);
+		const struct cea_block *h = find_ext(&c, 0x06), *k = find_ext(&c, 0x05);
+		static const uint8_t want_h[] = { 0x06, 0x0d, 0x01, 0x67, 0x4f, 0x02 }, want_k[] = { 0x05, 0xc3, 0x01 };
+		int vsdb = -1;
+		for (int n = 0; n < c.nblocks; n++)
+			if (is_hdmi_vsdb(&c.b[n])) vsdb = n;
+		if (!h || h->len != 6 || memcmp(h->data, want_h, 6)) { puts("HDR block wrong"); fails++; }
+		if (!k || k->len != 3 || memcmp(k->data, want_k, 3)) { puts("colorimetry block wrong"); fails++; }
+		if (vsdb < 0 || (c.b[vsdb].data[5] & 0x18) != 0x18) { puts("deep colour not declared"); fails++; }
+		if (c.ndtd != r.ndtd) { puts("HDR pushed out a timing"); fails++; }
+		if (!block_sum_ok(out + 128) || memcmp(out, ref, 128)) { puts("HDR broke a block"); fails++; }
+		if (sink_takes_4k30(out, 2) != sink_takes_4k30(ref, 2)) { puts("HDR changed 4K30"); fails++; }
+	}
+	if (build_rx_edid(cap, false, mon, out, &hdr) || !hdr || !block_sum_ok(out + 128)) { puts("HDR at 1080p failed"); fails++; }
+	if (build_rx_edid(cap, true, cap, out, &hdr) || hdr || memcmp(out, ref, 256)) { puts("HDR offered for a monitor without it"); fails++; }
+
 	/* Identity: what the Identity page writes, and files lt86102d must refuse whole. */
 	struct edid_identity id;
 	if (parse_identity("vendor=ACM\nproduct=1a2b\nserial=4294967295\nname=Acme Display\n", &id)) {
 		puts("good identity refused"); fails++;
-	} else if (build_rx_edid(cap, true, out) || apply_identity(out, &id)) {
+	} else if (build_rx_edid(cap, true, NULL, out, NULL) || apply_identity(out, &id)) {
 		puts("identity not applied"); fails++;
 	} else {
 		static const uint8_t want[] = { 0x04, 0x6d, 0x2b, 0x1a, 0xff, 0xff, 0xff, 0xff };
@@ -63,7 +85,7 @@ int main(int argc, char **argv)
 	}
 	if (parse_identity("vendor=ABC\nproduct=0\nserial=0\nname=Thirteen char\n", &id) || strcmp(id.name, "Thirteen char")) {
 		puts("13-character name refused"); fails++;
-	} else if (build_rx_edid(cap, false, out) || apply_identity(out, &id) || !block_sum_ok(out)) {
+	} else if (build_rx_edid(cap, false, NULL, out, NULL) || apply_identity(out, &id) || !block_sum_ok(out)) {
 		puts("identity on the 1080p EDID failed"); fails++;
 	}
 	static const char *bad[] = {

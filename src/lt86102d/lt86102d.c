@@ -11,6 +11,11 @@
  * on the loop-out or when the monitor accepts 4K30; otherwise the EDID is limited to 1080p, so the
  * monitor never receives a signal it cannot show. The EDID is rewritten only when it changes.
  *
+ * HDR: when the monitor declares HDR, the computer also gets the monitor's HDR and colorimetry blocks
+ * and its deep colour (30 bit), and decides itself whether to send HDR; the device only passes the signal.
+ * When the capture chip loses the picture while the input still has one (it happens when the computer
+ * switches HDR on or off), the EDID is written again: its hot-plug pulse makes the computer resend it.
+ *
  * Interface kept from the vendor program, for the KVM services that use it:
  *   - SIGUSR1 closes and SIGUSR2 opens the loop-out, in privacy mode 3 (/etc/kvmd/user/privacy).
  *     With -w <socket>, mode 3 follows that Unix socket instead: the loop-out is closed while a process
@@ -25,6 +30,8 @@
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
 #include <linux/netlink.h>
+#include <linux/v4l2-subdev.h>
+#include <linux/videodev2.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -636,11 +643,63 @@ static bool sink_takes_4k30(const uint8_t *e, int blocks)
 	return mode && clock;
 }
 
+/* The extended-tag data block (tag 7) with this extended tag: 5 colorimetry, 6 HDR static metadata. */
+static const struct cea_block *find_ext(const struct cea *c, uint8_t ext)
+{
+	for (int n = 0; n < c->nblocks; n++)
+		if (c->b[n].tag == 0xe0 && c->b[n].len >= 1 && c->b[n].data[0] == ext)
+			return &c->b[n];
+	return NULL;
+}
+
+/* Bytes the CEA block takes, with every data block and detailed timing. */
+static int cea_size(const struct cea *c)
+{
+	int i = 4;
+	for (int n = 0; n < c->nblocks; n++)
+		i += 1 + c->b[n].len;
+	return i + 18 * c->ndtd;
+}
+
+/*
+ * HDR from the monitor (block 1 of its EDID): its HDR static metadata and colorimetry blocks, and the
+ * 30-bit and YCbCr 4:4:4 deep colour flags of its HDMI block in the capture chip's (vsdb, an index in
+ * c). False, with c unchanged, when the monitor has no HDR or the blocks would push out a timing.
+ */
+static bool add_hdr(struct cea *c, int vsdb, const uint8_t mon[256])
+{
+	struct cea m, t = *c;
+	cea_parse(mon + 128, &m);
+	const struct cea_block *hdr = find_ext(&m, 0x06), *colo = find_ext(&m, 0x05);
+	if (!hdr || find_ext(c, 0x06))
+		return false;
+	if (colo && !find_ext(&t, 0x05) && t.nblocks < 32)
+		t.b[t.nblocks++] = *colo;
+	if (t.nblocks >= 32)
+		return false;
+	t.b[t.nblocks++] = *hdr;
+	uint8_t dc = 0;
+	for (int n = 0; n < m.nblocks; n++)
+		if (is_hdmi_vsdb(&m.b[n]) && m.b[n].len >= 6)
+			dc = m.b[n].data[5] & 0x18;
+	struct cea_block *v = &t.b[vsdb];
+	if (dc) {
+		while (v->len < 6)
+			v->data[v->len++] = 0;
+		v->data[5] |= dc;
+	}
+	if (cea_size(&t) > 127)
+		return false;
+	*c = t;
+	return true;
+}
+
 /*
  * Builds the EDID for the computer from the capture chip's EDID. allow_4k keeps 4K30 and declares
- * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed.
+ * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed. mon, the loop-out monitor's
+ * EDID (two blocks) or NULL, brings its HDR when it has one; *hdr says whether it did.
  */
-static int build_rx_edid(const uint8_t cap[256], bool allow_4k, uint8_t out[256])
+static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *mon, uint8_t out[256], bool *hdr)
 {
 	struct cea c;
 	memcpy(out, cap, 256);
@@ -691,6 +750,9 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, uint8_t out[256]
 		}
 		edid_checksum(out);
 	}
+	bool with_hdr = mon && add_hdr(&c, vsdb, mon);
+	if (hdr)
+		*hdr = with_hdr;
 	if (cea_build(&c, out + 128))
 		return -1;
 	return 0;
@@ -1004,12 +1066,14 @@ static void refresh_edid(struct state *s, bool force)
 		memcpy(rx, s->rx_edid, 256);
 	} else {
 		bool allow_4k = !monitor || (mon_blocks == 2 && sink_takes_4k30(mon, mon_blocks));
-		if (monitor)
-			logmsg(LOG_INFO, "monitor %s 4K30", allow_4k ? "accepts" : "does not accept");
-		if (build_rx_edid(cap, allow_4k, rx)) {
+		bool hdr = false;
+		if (build_rx_edid(cap, allow_4k, (monitor && mon_blocks == 2) ? mon : NULL, rx, &hdr)) {
 			logmsg(LOG_ERR, "cannot build EDID from the capture chip's EDID");
 			return;
 		}
+		if (monitor)
+			logmsg(LOG_INFO, "monitor %s 4K30, HDR %s", allow_4k ? "accepts" : "does not accept",
+			       hdr ? "passed to the computer" : "not offered");
 		if (apply_identity(rx, &identity))
 			logmsg(LOG_ERR, "the capture chip's EDID has no monitor name, identity not applied");
 	}
@@ -1022,8 +1086,9 @@ static void refresh_edid(struct state *s, bool force)
 	s->have_rx_edid = true;
 }
 
-/* Output enables (vendor func_59e0/func_3380): outputs on only while a real picture comes in. */
-static void update_outputs(const struct state *s)
+/* Output enables (vendor func_59e0/func_3380): outputs on only while a real picture comes in.
+ * Returns whether one does. */
+static bool update_outputs(const struct state *s)
 {
 	bank(0x60);
 	wr(0x0a, 0xbf);
@@ -1039,6 +1104,64 @@ static void update_outputs(const struct state *s)
 	} else {
 		tx_all_off();
 	}
+	return htotal > 500;
+}
+
+/* The capture chip as a V4L2 subdevice: 1 when it has the picture, 0 when it has none, -1 unknown. */
+static int capture_locked(void)
+{
+	static int fd = -2;                  /* -2: not looked for yet, -1: not found */
+	if (fd == -2) {
+		fd = -1;
+		for (int i = 0; i < 32 && fd < 0; i++) {
+			char p[64], name[64];
+			snprintf(p, sizeof(p), "/sys/class/video4linux/v4l-subdev%d/name", i);
+			if (read_file(p, name, sizeof(name)) || !strstr(name, "LT6911C"))
+				continue;
+			snprintf(p, sizeof(p), "/dev/v4l-subdev%d", i);
+			fd = open(p, O_RDWR | O_CLOEXEC);
+		}
+		if (fd < 0)
+			logmsg(LOG_INFO, "capture chip subdevice not found: no capture recovery");
+	}
+	if (fd < 0)
+		return -1;
+	struct v4l2_dv_timings t;
+	if (!ioctl(fd, VIDIOC_SUBDEV_QUERY_DV_TIMINGS, &t))
+		return 1;
+	return errno == ENOLINK ? 0 : -1;
+}
+
+#define RECOVER_AFTER_MS 6000
+#define RECOVER_TRIES    3
+
+/*
+ * Capture recovery: the input has a picture and the capture chip has had none for 6 s. The EDID is
+ * written again, and its hot-plug pulse makes the computer resend the signal, as a replug would. Up
+ * to 3 times, 30 s apart; then it waits until the capture chip has the picture again.
+ */
+static void recover_capture(struct state *s, bool picture)
+{
+	static uint64_t lost_since, wait_until;
+	static int tries;
+	int locked = picture ? capture_locked() : -1;
+	if (locked == 1)
+		tries = 0;
+	if (locked != 0) {
+		lost_since = 0;
+		return;
+	}
+	uint64_t t = now_ms();
+	if (!lost_since)
+		lost_since = t;
+	if (tries >= RECOVER_TRIES || t - lost_since < RECOVER_AFTER_MS || t < wait_until)
+		return;
+	tries++;
+	logmsg(LOG_INFO, "capture chip has no picture while the input has one: EDID again (%d of %d)",
+	       tries, RECOVER_TRIES);
+	refresh_edid(s, true);
+	wait_until = now_ms() + 30000;
+	lost_since = 0;
 }
 
 static int run(void)
@@ -1119,7 +1242,7 @@ static int run(void)
 					rx_hpd(false);
 			}
 			if (!s.tune_pending)
-				update_outputs(&s);
+				recover_capture(&s, update_outputs(&s));
 		}
 	}
 	close(irq_fd);
