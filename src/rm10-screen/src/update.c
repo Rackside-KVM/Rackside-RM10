@@ -1,7 +1,8 @@
 /* Software update: the canvas board Update (lever State). The same engine as the web's System › Updates,
  * through the extras' screen routes. Install is held 2 s, as the restart is: one hold downloads, checks
  * the signature, installs into the other slot and restarts. An image that is not signed stops before
- * installing and needs a second hold. The token for private releases is set on the web, never here. */
+ * installing and needs a second hold. Cancel, in Install's place during the download, is held 2 s too.
+ * The token for private releases is set on the web, never here. */
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -183,10 +184,11 @@ static void refresh(void)
 	button_style(primary, label);
 }
 
-/* Install (available or not signed) is held; the others act on a tap. */
+/* Install (available or not signed) and Cancel are held; the others act on a tap. Cancel takes the place
+ * Install had: held, a finger still on it or a second touch does not stop the download. */
 static bool needs_hold(void)
 {
-	return up.shown == UPS_AVAILABLE || up.shown == UPS_UNSIGNED;
+	return up.shown == UPS_AVAILABLE || up.shown == UPS_UNSIGNED || up.shown == UPS_DOWNLOADING;
 }
 
 static void fill_width(void *obj, int32_t v)
@@ -196,12 +198,17 @@ static void fill_width(void *obj, int32_t v)
 
 static void held(lv_anim_t *a)
 {
-	bool unsigned_ok = up.shown == UPS_UNSIGNED;
-
 	up.held = true;
 	lv_obj_set_width(up.fill, 0);
-	if (ui_update_ops.apply)
-		ui_update_ops.apply(unsigned_ok);
+	if (up.shown == UPS_DOWNLOADING) {
+		if (ui_update_ops.cancel)
+			ui_update_ops.cancel();
+	} else if (up.shown == UPS_AVAILABLE || up.shown == UPS_UNSIGNED) {
+		if (ui_update_ops.apply)
+			ui_update_ops.apply(up.shown == UPS_UNSIGNED);
+	} else {
+		return;  /* The step changed under the finger (the download ended): nothing to do. */
+	}
 	up.u.asked = true;
 	refresh();
 }
@@ -236,12 +243,8 @@ static void pressed(lv_event_t *e)
 	 * a tap on Cancel. */
 	if (up.held)
 		return;
-	if (up.shown == UPS_DOWNLOADING) {
-		if (ui_update_ops.cancel)
-			ui_update_ops.cancel();
-	} else if (ui_update_ops.check) {
+	if (ui_update_ops.check)
 		ui_update_ops.check();
-	}
 	up.u.asked = true;
 	refresh();
 }

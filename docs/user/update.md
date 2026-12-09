@@ -34,8 +34,8 @@ newer version is known, the Device tile and the System cell show it in amber.
 
 - **Check** asks GitHub now (the device also checks once a day).
 - **Install** is held for 2 seconds. The device downloads the image, checks its signature, installs it
-  in the other copy and restarts by itself. The KVM keeps working during the download; **Cancel** stops
-  it.
+  in the other copy and restarts by itself. The KVM keeps working during the download; holding
+  **Cancel** for 2 seconds stops it.
 - An image that is not signed by the project stops before installing and asks for a second hold.
 
 A GitHub token, when one is needed, is saved on the web, never typed on the screen.

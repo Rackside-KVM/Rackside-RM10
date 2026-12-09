@@ -37,7 +37,8 @@ há uma versão mais nova conhecida, o bloco Aparelho e a célula Sistema aparec
 
 - **Verificar** pergunta ao GitHub agora (o aparelho também verifica uma vez por dia).
 - **Instalar** é segurado por 2 segundos. O aparelho baixa a imagem, confere a assinatura, instala na
-  outra cópia e reinicia sozinho. O KVM continua funcionando durante o download; **Cancelar** interrompe.
+  outra cópia e reinicia sozinho. O KVM continua funcionando durante o download; segurar
+  **Cancelar** por 2 segundos interrompe.
 - Uma imagem que não é assinada pelo projeto para antes de instalar e pede que você segure de novo.
 
 Um token do GitHub, quando é preciso, é salvo na web, nunca digitado na tela.
