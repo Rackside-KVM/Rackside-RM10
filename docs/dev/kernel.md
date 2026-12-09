@@ -51,7 +51,7 @@ Rockchip's `develop-6.1` kernel at `77168c8d5` (Linux 6.1.172) with the patches 
 | :--- | :--- | :--- |
 | `0001` | GL.iNet | RM10 board: device trees, `defconfig` and GL.iNet's voltage limits and pins in `rv1126b.dtsi` (in the 3 conflicts with current Rockchip, Rockchip's table stays) |
 | `0002` | GL.iNet | `lt86102sxe` HDMI splitter (power and cable detection; the closed service that controls the splitter depended on it) |
-| `0003` | PiKVM, through GL.iNet | USB gadget: HID wakes the computer. It is Maxim Devaev's PiKVM patch (`linux-rpi-pikvm/1002`), which GL.iNet's fork carried without its author; the author and source are back in its header. The CD-ROM above 700 MB change was dropped: it only changed the size test and still cut the image at 700 MB; PiKVM's `0007` solves it |
+| `0003` | PiKVM, through GL.iNet | USB gadget: HID wakes the computer. It is Maxim Devaev's PiKVM patch (`linux-rpi-pikvm/1002`). GL.iNet's fork carried a trimmed copy without its author, which we used at first; now it is his original, unchanged, with only the line offsets refreshed. The CD-ROM above 700 MB change was dropped: it only changed the size test and still cut the image at 700 MB; PiKVM's `0007` solves it |
 | `0004` | ours | `gpio-regulator`: a regulator with only an enable GPIO failed with `-ENOMEM` (the negative GPIO count became a huge memory request), and this took the HDMI chip down |
 | `0005` | ours | HDMI chip through Rockchip's open driver (`lt6911c.c`), with what the RM10 needs (below) |
 | `0006` | PiKVM | Virtual media: separate identification for flash drive and CD-ROM (`inquiry_string_cdrom`), which `kvmd-otg` writes; without it the USB gadget does not come up (`pikvm/packages`, `linux-rpi-pikvm/1101`) |
@@ -172,7 +172,8 @@ The front screen's panel and touch are the same chip, a Solomon Systech SPD2010:
 over I2C (`5-0053`). Two patches of ours:
 
 - **`0008`, new short driver.** It only reads touches (up to 5 fingers, multitouch protocol B). The I2C
-  protocol follows GL.iNet's driver (GPL-2.0, close to 6,000 lines), without what it has on top: firmware
+  protocol follows Solomon Systech's driver as shipped in GL.iNet's kernel (Copyright 2021 Solomon Systech Ltd.,
+  GPL-2.0, close to 6,000 lines), without what it has on top: firmware
   loading, a user register access device, test modes and files read from disk. Since the touch only
   answers with the panel on, and the panel turns on after the probe, the driver retries in the background
   every half second (every 5 s after 20 attempts). It only resets the chip when the chip answers.

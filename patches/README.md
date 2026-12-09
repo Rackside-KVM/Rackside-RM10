@@ -103,9 +103,9 @@ plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Two patches c
 (board, HDMI splitter), four are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
 Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset) and three are Maxim Devaev's, from
 PiKVM's kernel (`pikvm/packages`, `packages/linux-rpi-pikvm`): `0006` and `0007`, virtual media (commit
-`f8291808`, unchanged), and `0003`, keyboard and mouse wake the computer (`1002`). `0003` reached us through
-GL.iNet's fork, which carried it without its author; its header names him and the source again. `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of GL.iNet's
-driver (GPL-2.0), without the firmware loading, the user register access and the test modes. `0009`
+`f8291808`, unchanged), and `0003`, keyboard and mouse wake the computer (`1002`, unchanged, offsets refreshed for this kernel). At
+first we took `0003` from GL.iNet's fork, a trimmed copy without its author; it is now his original. `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of Solomon
+Systech's driver as shipped in GL.iNet's kernel (Copyright 2021 Solomon Systech Ltd., GPL-2.0), without the firmware loading, the user register access and the test modes. `0009`
 declares the panel reset as active low, as the hardware is: GL.iNet declares it active high and inverts
 the logic in their `panel-simple.c`, and with Rockchip's driver the panel and the touch (the same chip)
 stayed stuck in reset. What each one does and the test on the device are in
@@ -145,6 +145,7 @@ version 9.0.6 of `webrtcHacks/adapter` (PiKVM downloads `adapter-latest.js` with
 
 Fixes in Buildroot 2026.02.3 itself, applied by `scripts/build-os.sh` over the clean version before each
 build. Each one is the change Buildroot would make; it leaves here when a newer 2026.02 release brings it.
+The nginx bump matches Buildroot master's commit `558d20a57e` (Peter Korsgaard), which starts from 1.30.7.
 
 | Patch | What it does |
 | :--- | :--- |

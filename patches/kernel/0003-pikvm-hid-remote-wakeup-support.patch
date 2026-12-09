@@ -3,37 +3,17 @@ From: Maxim Devaev <mdevaev@gmail.com>
 Date: Sat, 1 Nov 2025 16:12:13 +0200
 Subject: [PATCH] pikvm: hid remote wakeup support
 
-Maxim Devaev's patch from PiKVM: pikvm/packages,
+Maxim Devaev's patch from PiKVM, unchanged: pikvm/packages,
 packages/linux-rpi-pikvm/1002-pikvm-hid-remote-wakeup-support.patch
-(https://github.com/pikvm/packages).
-
-This copy reached us through GL.iNet's kernel fork, which carried it
-without its author. GL.iNet's port to Rockchip's dwc2 driver leaves out
-the exit from partial power down, the resume callback and some comments;
-the code here is that port, as tested on the RM10.
+(https://github.com/pikvm/packages). Only the line offsets are refreshed
+for Rockchip's develop-6.1 kernel.
 
 diff --git a/drivers/usb/dwc2/gadget.c b/drivers/usb/dwc2/gadget.c
-index e58896dac..ec9f55032 100644
+index e58896d..ddfd5f3 100644
 --- a/drivers/usb/dwc2/gadget.c
 +++ b/drivers/usb/dwc2/gadget.c
-@@ -34,6 +34,7 @@
- #include "core.h"
- #include "hw.h"
- 
-+static int dwc2_hsotg_wakeup(struct usb_gadget *gadget);
- /* conversion functions */
- static inline struct dwc2_hsotg_req *our_req(struct usb_request *req)
- {
-@@ -4839,6 +4840,7 @@ static const struct usb_gadget_ops dwc2_hsotg_gadget_ops = {
- 	.udc_set_speed		= dwc2_gadget_set_speed,
- 	.vbus_session		= dwc2_hsotg_vbus_session,
- 	.vbus_draw		= dwc2_hsotg_vbus_draw,
-+	.wakeup			= dwc2_hsotg_wakeup,
- };
- 
- /**
-@@ -5544,6 +5546,73 @@ int dwc2_gadget_exit_hibernation(struct dwc2_hsotg *hsotg,
- 	return ret;
+@@ -4830,6 +4830,78 @@ static void dwc2_gadget_set_speed(struct usb_gadget *g, enum usb_device_speed sp
+ 	spin_unlock_irqrestore(&hsotg->lock, flags);
  }
  
 +/**
@@ -67,6 +47,11 @@ index e58896dac..ec9f55032 100644
 +		goto skip;
 +	}
 +
++	/*if (hsotg->in_ppd) {
++		if (dwc2_exit_partial_power_down(hsotg, 1, true))
++			dev_err(hsotg->dev, "wakeup: exit partial_power_down failed\n");
++		call_gadget(hsotg, resume);
++	}*/
 +	if (hsotg->params.power_down == DWC2_POWER_DOWN_PARAM_NONE && hsotg->bus_suspended) {
 +		u32 pcgctl;
 +
@@ -103,23 +88,31 @@ index e58896dac..ec9f55032 100644
 +	return ret;
 +}
 +
- /**
-  * dwc2_gadget_enter_partial_power_down() - Put controller in partial
-  * power down.
-diff --git a/drivers/usb/gadget/function/f_hid.c b/drivers/usb/gadget/function/f_hid.c
-index de00785fa..9ed829290 100644
---- a/drivers/usb/gadget/function/f_hid.c
-+++ b/drivers/usb/gadget/function/f_hid.c
-@@ -77,6 +77,8 @@ struct f_hidg {
- 
- 	struct usb_ep			*in_ep;
- 	struct usb_ep			*out_ep;
-+
-+	bool				wakeup_on_write;
+ static const struct usb_gadget_ops dwc2_hsotg_gadget_ops = {
+ 	.get_frame	= dwc2_hsotg_gadget_getframe,
+ 	.set_selfpowered	= dwc2_hsotg_set_selfpowered,
+@@ -4839,6 +4911,7 @@ static const struct usb_gadget_ops dwc2_hsotg_gadget_ops = {
+ 	.udc_set_speed		= dwc2_gadget_set_speed,
+ 	.vbus_session		= dwc2_hsotg_vbus_session,
+ 	.vbus_draw		= dwc2_hsotg_vbus_draw,
++	.wakeup			= dwc2_hsotg_wakeup,
  };
  
- static inline struct f_hidg *func_to_hidg(struct usb_function *f)
-@@ -431,10 +433,14 @@ static ssize_t f_hidg_write(struct file *file, const char __user *buffer,
+ /**
+diff --git a/drivers/usb/gadget/function/f_hid.c b/drivers/usb/gadget/function/f_hid.c
+index de00785..7b77504 100644
+--- a/drivers/usb/gadget/function/f_hid.c
++++ b/drivers/usb/gadget/function/f_hid.c
+@@ -54,6 +54,8 @@ struct f_hidg {
+ 	 *              will be used to receive reports.
+ 	 */
+ 	bool				use_out_ep;
++	/* attempt to wake up the host before write */
++	bool				wakeup_on_write;
+ 
+ 	/* recv report */
+ 	spinlock_t			read_spinlock;
+@@ -431,10 +433,19 @@ static ssize_t f_hidg_write(struct file *file, const char __user *buffer,
  			    size_t count, loff_t *offp)
  {
  	struct f_hidg *hidg  = file->private_data;
@@ -128,13 +121,18 @@ index de00785fa..9ed829290 100644
  	unsigned long flags;
  	ssize_t status = -ENOMEM;
  
-+	if (hidg->wakeup_on_write)
++	/*
++	 * remote wakeup is allowed only when the corresponding bit
++	 * in config descriptor is set and wakeup_on_write is enabled.
++     * FIXME: cdev->config can be NULLed on disconnect.
++	 */
++	if (hidg->wakeup_on_write /*&& cdev->config->bmAttributes & 0x20*/)
 +		usb_gadget_wakeup(cdev->gadget);
 +
  	spin_lock_irqsave(&hidg->write_spinlock, flags);
  
  	if (!hidg->req) {
-@@ -1093,6 +1099,7 @@ CONFIGFS_ATTR(f_hid_opts_, name)
+@@ -1093,6 +1104,7 @@ CONFIGFS_ATTR(f_hid_opts_, name)
  F_HID_OPT(subclass, 8, 255);
  F_HID_OPT(protocol, 8, 255);
  F_HID_OPT(no_out_endpoint, 8, 1);
@@ -142,7 +140,7 @@ index de00785fa..9ed829290 100644
  F_HID_OPT(report_length, 16, 65535);
  
  static ssize_t f_hid_opts_report_desc_show(struct config_item *item, char *page)
-@@ -1153,6 +1160,7 @@ static struct configfs_attribute *hid_attrs[] = {
+@@ -1153,6 +1165,7 @@ static struct configfs_attribute *hid_attrs[] = {
  	&f_hid_opts_attr_subclass,
  	&f_hid_opts_attr_protocol,
  	&f_hid_opts_attr_no_out_endpoint,
@@ -150,7 +148,7 @@ index de00785fa..9ed829290 100644
  	&f_hid_opts_attr_report_length,
  	&f_hid_opts_attr_report_desc,
  	&f_hid_opts_attr_dev,
-@@ -1300,6 +1308,7 @@ static struct usb_function *hidg_alloc(struct usb_function_instance *fi)
+@@ -1300,6 +1313,7 @@ static struct usb_function *hidg_alloc(struct usb_function_instance *fi)
  		}
  	}
  	hidg->use_out_ep = !opts->no_out_endpoint;
@@ -159,7 +157,7 @@ index de00785fa..9ed829290 100644
  	mutex_unlock(&opts->lock);
  
 diff --git a/drivers/usb/gadget/function/u_hid.h b/drivers/usb/gadget/function/u_hid.h
-index 84bb70292..f7fcaf1ea 100644
+index 84bb702..f7fcaf1 100644
 --- a/drivers/usb/gadget/function/u_hid.h
 +++ b/drivers/usb/gadget/function/u_hid.h
 @@ -21,6 +21,7 @@ struct f_hid_opts {

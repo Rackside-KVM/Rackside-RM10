@@ -8,6 +8,8 @@ https://nginx.org/en/security_advisories.html
 Tarball signature checked with the key D6786CE303D9A9022998DC6CC8464D549AF75C0A
 (Sergey Kandaurov) from https://nginx.org/en/pgp_keys.html.
 
+Buildroot's master has the same bump, from 1.30.7: commit 558d20a57e by Peter Korsgaard.
+
 --- a/package/nginx/nginx.hash
 +++ b/package/nginx/nginx.hash
 @@ -1,4 +1,4 @@

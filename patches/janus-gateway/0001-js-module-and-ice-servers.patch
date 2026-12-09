@@ -1,3 +1,7 @@
+From PiKVM, unchanged: pikvm/packages, packages/janus-gateway-pikvm/0001-js.patch
+(https://github.com/pikvm/packages, commit 307448b). janus.js becomes an ES module and
+takes the ICE servers as a function.
+
 diff --git a/html/demos/janus.js b/html/demos/janus.js
 index 38cf6f6..04a08e2 100644
 --- a/html/demos/janus.js

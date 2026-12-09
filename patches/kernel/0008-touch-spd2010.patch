@@ -1,4 +1,7 @@
-Driver do toque da telinha (Solomon SPD2010, I2C 5-0053): só reporta toques.
+Front screen touch driver (Solomon Systech SPD2010, I2C 5-0053): reports touches only.
+
+Written for Rackside OS. Its I2C protocol follows Solomon Systech's spd2010 driver
+(Copyright 2021 Solomon Systech Ltd., GPL-2.0), as shipped in GL.iNet's RM10 kernel.
 
 diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
 index 66d4e41..bbc1833 100644
@@ -41,14 +44,15 @@ new file mode 100644
 index 0000000..b7a4fd6
 --- /dev/null
 +++ b/drivers/input/touchscreen/spd2010.c
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,503 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Touch part of the Solomon Systech SPD2010 (display and touch controller).
 + *
-+ * Reports touches only. The I2C protocol follows the vendor driver (GPL-2.0)
-+ * shipped in the GL.iNet RM10 kernel; its firmware download, register access
-+ * from user space and test modes are left out on purpose.
++ * Reports touches only. The I2C protocol follows Solomon Systech's spd2010
++ * driver (Copyright 2021 Solomon Systech Ltd., GPL-2.0), as shipped in GL.iNet's
++ * RM10 kernel; its firmware download, register access from user space and test
++ * modes are left out on purpose.
 + */
 +
 +#include <linux/bits.h>

@@ -69,13 +69,13 @@ module with no source.
 
 | Patch | From | What it does |
 | :--- | :--- | :--- |
-| `0001` | GL.iNet, reviewed | RM10 board: device trees, defconfig, voltage limits and pins |
+| `0001` | GL.iNet, reviewed | RM10 board: device trees (on Rockchip's, with Rockchip's copyright), defconfig, voltage limits and pins |
 | `0002` | GL.iNet, reviewed | HDMI splitter power and cable detection |
-| `0003` | PiKVM (Maxim Devaev), through GL.iNet's fork | USB gadget: keyboard and mouse wake the computer. GL.iNet carried it without its author; the header is restored |
+| `0003` | PiKVM (Maxim Devaev), unchanged | USB gadget: keyboard and mouse wake the computer. We first used GL.iNet's trimmed copy, which carried no author; it is now his original patch |
 | `0004` | Ours | `gpio-regulator` with only an enable GPIO failed with `-ENOMEM` and took the HDMI chip down |
 | `0005` | Ours | HDMI capture through Rockchip's open LT6911C driver (section 3) |
 | `0006`, `0007` | PiKVM, unchanged | Virtual media: separate flash and CD-ROM identity, DVD for large images |
-| `0008` | Ours | Front screen touch: a short SPD2010 driver that only reads touches |
+| `0008` | Ours | Front screen touch: a short SPD2010 driver that only reads touches, following the I2C protocol of Solomon Systech's driver |
 | `0009` | Ours | Front screen panel reset declared active low, as the hardware is |
 
 GL.iNet's tree was reviewed in full: 304 files against the Rockchip commit it started from. Each new line
