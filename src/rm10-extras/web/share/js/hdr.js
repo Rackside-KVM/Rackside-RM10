@@ -9,32 +9,19 @@
 //   that off for this browser (and "Convert to SDR" back on).
 // Nothing changes on the device or in the stream; this works the same in the three video modes.
 
-import {add, t} from "./i18n.js";
-
-add({
-	en: {
-		"hdr-label": "HDR input:",
-		"hdr-tip": "The computer is sending HDR",
-		"hdr-tip-no": "This browser can't convert the picture (needs WebGL 2)",
-		"hdr-shown": "Shown in HDR: this display supports it.",
-		"hdr-offer-title": "Not converted",
-		"hdr-offer-text": "This display can't show HDR, so the picture looks washed out.",
-		"hdr-convert": "Convert to SDR",
-		"hdr-converted": "This display can't show HDR: converted to SDR.",
-		"hdr-undo": "Don't convert",
-	},
-	pt: {
-		"hdr-label": "Entrada HDR:",
-		"hdr-tip": "O computador está mandando HDR",
-		"hdr-tip-no": "Este navegador não converte a imagem (precisa de WebGL 2)",
-		"hdr-shown": "Em HDR: esta tela mostra HDR.",
-		"hdr-offer-title": "Sem conversão",
-		"hdr-offer-text": "Esta tela não mostra HDR, então a imagem fica desbotada.",
-		"hdr-convert": "Converter para SDR",
-		"hdr-converted": "Esta tela não mostra HDR: convertida para SDR.",
-		"hdr-undo": "Não converter",
-	},
-});
+// English only, like the rest of PiKVM's KVM page.
+const WORDS = {
+	"hdr-label": "HDR input:",
+	"hdr-tip": "The computer is sending HDR",
+	"hdr-tip-no": "This browser can't convert the picture (needs WebGL 2)",
+	"hdr-shown": "Shown in HDR: this display supports it.",
+	"hdr-offer-title": "Not converted",
+	"hdr-offer-text": "This display can't show HDR, so the picture looks washed out.",
+	"hdr-convert": "Convert to SDR",
+	"hdr-converted": "This display can't show HDR: converted to SDR.",
+	"hdr-undo": "Don't convert",
+};
+const t = (key) => WORDS[key];
 
 const KEY_ON = "stream.hdr";
 const KEY_SDR = "stream.hdr.sdr";
@@ -157,24 +144,35 @@ function glRenderer(canvas) {
 	};
 }
 
+// Why the last gpuRenderer() gave no HDR canvas, for the console.
+let noHdr = "";
+
 // An HDR canvas, or null when the display, the browser or WebGPU cannot show one.
 async function gpuRenderer(canvas) {
-	if (!navigator.gpu || !window.matchMedia("(dynamic-range: high)").matches) {
+	if (!window.matchMedia("(dynamic-range: high)").matches) {
+		noHdr = "the display is not HDR (dynamic-range: high)";
+		return null;
+	}
+	if (!navigator.gpu) {
+		noHdr = "no WebGPU in this browser";
 		return null;
 	}
 	const adapter = await navigator.gpu.requestAdapter();
 	if (!adapter) {
+		noHdr = "no WebGPU adapter";
 		return null;
 	}
 	const device = await adapter.requestDevice();
 	const ctx = canvas.getContext("webgpu");
 	if (!ctx) {
+		noHdr = "no WebGPU canvas context";
 		return null;
 	}
 	ctx.configure({device: device, format: "rgba16float", colorSpace: "display-p3",
 		toneMapping: {mode: "extended"}, alphaMode: "opaque"});
 	const conf = ctx.getConfiguration ? ctx.getConfiguration() : null;
 	if (!conf || !conf.toneMapping || conf.toneMapping.mode !== "extended") {
+		noHdr = "the canvas has no extended tone mapping (" + JSON.stringify(conf && conf.toneMapping) + ")";
 		ctx.unconfigure();
 		return null;
 	}
@@ -315,10 +313,14 @@ function probeGl() {
 async function probeHdr() {
 	const c = document.createElement("canvas");
 	try {
-		return !!(await gpuRenderer(c));
+		if (await gpuRenderer(c)) {
+			return true;
+		}
 	} catch (err) {
-		return false;
+		noHdr = String(err);
 	}
+	console.info("HDR input: shown in SDR, " + noHdr);
+	return false;
 }
 
 function el(tag, attrs, children) {

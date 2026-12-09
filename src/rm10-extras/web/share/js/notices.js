@@ -1,29 +1,20 @@
 // The notification center in the KVM top bar (kvmd patch 0006): the bell's count and the list, from the
 // extras service. PiKVM's window manager opens and closes the menu like its other menus.
 
-import {add, lang, t} from "./i18n.js";
+// English only, like the rest of PiKVM's KVM page.
+const WORDS = {
+	"bell": "Notifications",
+	"bell-new": "Notifications, {0} new",
+	"empty": "Nothing new.",
+	"open": "Open",
+	"dismiss": "Dismiss",
+	"clear": "Clear all",
+	"answered": "The device answered {0}",
+};
 
-// The KVM page is PiKVM's own, in English: only this menu follows the browser's language (i18n.js).
-add({
-	en: {
-		"bell": "Notifications",
-		"bell-new": "Notifications, {0} new",
-		"empty": "Nothing new.",
-		"open": "Open",
-		"dismiss": "Dismiss",
-		"clear": "Clear all",
-		"answered": "The device answered {0}",
-	},
-	pt: {
-		"bell": "Notificações",
-		"bell-new": "Notificações ({0})",
-		"empty": "Nada de novo.",
-		"open": "Abrir",
-		"dismiss": "Dispensar",
-		"clear": "Limpar tudo",
-		"answered": "O aparelho respondeu {0}",
-	},
-});
+function t(key, ...args) {
+	return WORDS[key].replace(/\{(\d+)\}/g, (all, i) => (args[i] === undefined ? all : String(args[i])));
+}
 
 const API = "../api/extras/notices";
 const EVERY = 60000;
@@ -91,13 +82,6 @@ function refresh() {
 document.addEventListener("DOMContentLoaded", () => {
 	if (!$("notices-dropdown")) {
 		return;
-	}
-	if (lang !== "en") {
-		const bell = $("notices-dropdown").querySelector(".menu-button");
-		bell.setAttribute("title", t("bell"));
-		bell.setAttribute("aria-label", t("bell"));
-		$("notices-dropdown").querySelector(".notices-head b").textContent = t("bell");
-		$("notices-clear").textContent = t("clear");
 	}
 	$("notices-clear").addEventListener("click", () => call("POST", "/clear", {}).then((d) => render(d.items)).catch(() => null));
 	refresh();
