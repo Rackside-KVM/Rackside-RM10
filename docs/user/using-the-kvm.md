@@ -1,6 +1,6 @@
 ---
 title: Using the KVM
-description: Open the KVM page, see the other computer's screen, use its keyboard and mouse, paste text, send key combinations and attach a virtual USB drive or CD.
+description: Open the KVM page, see the other computer's screen and hear its sound, show HDR, use its keyboard and mouse, paste text, send key combinations and attach a virtual USB drive or CD.
 ---
 
 # Using the KVM
@@ -14,17 +14,17 @@ The device needs two cables to the computer you want to control:
   the virtual drives. Use the cable that came with the device: some cables carry only power.
 
 A local monitor can stay on the computer: plug it into the device's HDMI output and it shows the same
-picture ([Settings](settings.md) has a privacy option for it). If that monitor shows HDR, the computer can
-turn HDR on for it. In the KVM page, turn on **HDR input** in the **System** menu while it does: a browser
-on an HDR display shows the picture in HDR, and any other converts it to normal colours (**Don't convert**
-turns that off).
+picture ([Settings](settings.md) has a privacy option for it). The computer then sees that monitor: its
+name, its colour profile and, if it shows HDR, HDR (see [HDR](#hdr)). A name set on the **Identity** page
+takes the place of the monitor's.
 
 ## Open the KVM
 
 Sign in on the device's page and choose **KVM**. The other computer's screen appears in your browser.
 Click on it and your keyboard and mouse control that computer.
 
-- The picture goes up to 4K at 30 frames per second.
+- The picture goes up to 4K at 30 frames per second. A still screen uses little of your network, and a
+  moving one as much as it needs, up to the bit rate set in the video settings.
 - The eye on the device's front screen counts who is watching.
 - If the picture is black, the computer may be asleep: on the front screen, open **HDMI input** and tap
   **Wake**, or press a key in the browser.
@@ -34,6 +34,28 @@ Click on it and your keyboard and mouse control that computer.
 The computer's sound comes with the picture. In the KVM page, open the stream settings and choose the
 **WebRTC H.264** video mode, then turn on **Multimedia** and raise **Audio volume**. The computer has to
 send its sound to the HDMI output: on a Mac, the device shows up as an output in Sound settings.
+
+## HDR
+
+With a monitor that shows HDR on the device's HDMI output, the computer can send HDR, and the monitor shows
+it as usual. The device passes the signal; the computer decides.
+
+1. **On the computer**, turn HDR on for the device's screen, which has the monitor's name: on a Mac,
+   **High Dynamic Range** in System Settings, Displays; on Windows, **Use HDR** in the display settings.
+2. **In the KVM page**, open the **System** menu and turn on **HDR input**. The device cannot tell when
+   the computer sends HDR, so the page needs to be told. The switch is saved in each browser.
+3. A browser that shows HDR on an HDR display (Chrome or Edge) shows the picture in HDR. Any other browser,
+   Safari included, converts it to normal colours right away. **Don't convert** turns that off and shows
+   the picture as it comes, washed out.
+
+Turn **HDR input** off when the computer stops sending HDR, or the picture looks too dark and strong.
+
+- Turning HDR on or off on the computer makes the picture go away for a second or two. If the KVM page
+  stays without a picture, after a few seconds the device makes the computer send it again, and the
+  computer's screen goes dark once for a moment.
+- Without a monitor on the HDMI output, or with one that does not show HDR, the computer does not offer
+  HDR for the device.
+- The KVM page and the menu are PiKVM's, in English.
 
 ## Keys your computer keeps for itself
 

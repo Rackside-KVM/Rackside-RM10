@@ -1,6 +1,6 @@
 ---
 title: Usando o KVM
-description: Abra a página do KVM, veja a tela do outro computador, use o teclado e o mouse dele, cole texto, envie combinações de teclas e conecte um pen drive ou CD virtual.
+description: Abra a página do KVM, veja a tela do outro computador e ouça o som dele, mostre HDR, use o teclado e o mouse dele, cole texto, envie combinações de teclas e conecte um pen drive ou CD virtual.
 ---
 
 # Usando o KVM
@@ -14,17 +14,17 @@ O aparelho precisa de dois cabos ligados ao computador que você quer controlar:
   virtuais. Use o cabo que veio com o aparelho: alguns cabos levam só energia.
 
 Um monitor local pode continuar no computador: ligue-o na saída HDMI do aparelho e ele mostra a mesma
-imagem (em [Configurações](settings.md) há uma opção de privacidade para isso). Se esse monitor mostra
-HDR, o computador pode ligar o HDR para ele. Na página do KVM, ligue **HDR input** no menu **System**
-enquanto ele estiver ligado: um navegador numa tela HDR mostra a imagem em HDR, e qualquer outro a converte
-para cores normais (**Don't convert** desliga isso). A página do KVM é do PiKVM e fica em inglês.
+imagem (em [Configurações](settings.md) há uma opção de privacidade para isso). O computador então vê
+esse monitor: o nome, o perfil de cor e, se ele mostra HDR, o HDR (veja [HDR](#hdr)). Um nome definido na
+página **Identidade** toma o lugar do nome do monitor.
 
 ## Abra o KVM
 
 Entre na página do aparelho e escolha **KVM**. A tela do outro computador aparece no seu navegador.
 Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 
-- A imagem chega a 4K, a 30 quadros por segundo.
+- A imagem chega a 4K, a 30 quadros por segundo. Uma tela parada usa pouco da sua rede, e uma em
+  movimento usa o que precisar, até a taxa definida nas configurações de vídeo.
 - O olho na tela frontal do aparelho conta quem está assistindo.
 - Se a imagem estiver preta, o computador pode estar dormindo: na tela frontal, abra **Entrada HDMI** e
   toque em **Acordar**, ou aperte uma tecla no navegador.
@@ -34,6 +34,27 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 O som do computador vem junto com a imagem. Na página do KVM, abra as configurações de vídeo e escolha
 o modo **WebRTC H.264**, depois ligue **Multimedia** e aumente **Audio volume**. O computador precisa
 mandar o som para a saída HDMI: num Mac, o aparelho aparece como saída nos ajustes de Som.
+
+## HDR
+
+Com um monitor que mostra HDR na saída HDMI do aparelho, o computador pode mandar HDR, e o monitor mostra
+como sempre. O aparelho passa o sinal; quem decide é o computador.
+
+1. **No computador**, ligue o HDR na tela do aparelho, que tem o nome do monitor: no Mac, **Alto Alcance
+   Dinâmico** em Ajustes do Sistema, Telas; no Windows, **Usar HDR** nas configurações de vídeo.
+2. **Na página do KVM**, abra o menu **System** e ligue **HDR input**. O aparelho não consegue saber
+   quando o computador manda HDR, então a página precisa ser avisada. A chave fica salva em cada navegador.
+3. Um navegador que mostra HDR numa tela HDR (Chrome ou Edge) mostra a imagem em HDR. Qualquer outro,
+   inclusive o Safari, converte para cores normais na hora. **Don't convert** desliga isso e mostra a
+   imagem como chega, desbotada.
+
+Desligue **HDR input** quando o computador parar de mandar HDR, senão a imagem fica escura e forte demais.
+
+- Ligar ou desligar o HDR no computador faz a imagem sumir por um ou dois segundos. Se a página do KVM
+  ficar sem imagem, depois de alguns segundos o aparelho faz o computador mandar de novo, e a tela do
+  computador apaga uma vez por um instante.
+- Sem monitor na saída HDMI, ou com um que não mostra HDR, o computador não oferece HDR para o aparelho.
+- A página do KVM e o menu são do PiKVM, em inglês.
 
 ## Teclas que o seu computador guarda para si
 
