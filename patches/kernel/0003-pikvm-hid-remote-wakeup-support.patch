@@ -1,3 +1,17 @@
+From 22bfcda09f526807510c91e1029032a4dee671b2 Mon Sep 17 00:00:00 2001
+From: Maxim Devaev <mdevaev@gmail.com>
+Date: Sat, 1 Nov 2025 16:12:13 +0200
+Subject: [PATCH] pikvm: hid remote wakeup support
+
+Maxim Devaev's patch from PiKVM: pikvm/packages,
+packages/linux-rpi-pikvm/1002-pikvm-hid-remote-wakeup-support.patch
+(https://github.com/pikvm/packages).
+
+This copy reached us through GL.iNet's kernel fork, which carried it
+without its author. GL.iNet's port to Rockchip's dwc2 driver leaves out
+the exit from partial power down, the resume callback and some comments;
+the code here is that port, as tested on the RM10.
+
 diff --git a/drivers/usb/dwc2/gadget.c b/drivers/usb/dwc2/gadget.c
 index e58896dac..ec9f55032 100644
 --- a/drivers/usb/dwc2/gadget.c

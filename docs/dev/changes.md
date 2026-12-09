@@ -71,7 +71,7 @@ module with no source.
 | :--- | :--- | :--- |
 | `0001` | GL.iNet, reviewed | RM10 board: device trees, defconfig, voltage limits and pins |
 | `0002` | GL.iNet, reviewed | HDMI splitter power and cable detection |
-| `0003` | GL.iNet, reviewed | USB gadget: keyboard and mouse wake the computer |
+| `0003` | PiKVM (Maxim Devaev), through GL.iNet's fork | USB gadget: keyboard and mouse wake the computer. GL.iNet carried it without its author; the header is restored |
 | `0004` | Ours | `gpio-regulator` with only an enable GPIO failed with `-ENOMEM` and took the HDMI chip down |
 | `0005` | Ours | HDMI capture through Rockchip's open LT6911C driver (section 3) |
 | `0006`, `0007` | PiKVM, unchanged | Virtual media: separate flash and CD-ROM identity, DVD for large images |

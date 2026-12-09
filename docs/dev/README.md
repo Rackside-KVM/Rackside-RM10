@@ -62,7 +62,7 @@ the device runs, so we compared the two symbol by symbol; see [kernel.md](kernel
 | :--- | :--- | :--- |
 | `0001` | Vendor fork, reviewed | RM10 board: device trees, defconfig, voltage limits and pins |
 | `0002` | Vendor fork, reviewed | Kernel side of the HDMI splitter (power, cable detect) |
-| `0003` | Vendor fork, reviewed | USB gadget: keyboard and mouse wake the computer |
+| `0003` | PiKVM (Maxim Devaev), through GL.iNet's fork | USB gadget: keyboard and mouse wake the computer. GL.iNet carried it without its author; the header is restored |
 | `0004` | Ours | `gpio-regulator`: a regulator with only an enable GPIO failed and took the HDMI chip down |
 | `0005` | Ours | Rockchip's open LT6911C driver on the RM10: up to 3840x2160, power supplies, reads the HDMI receiver (the stock driver measured the wrong block), picks up a signal already present at boot |
 | `0006`, `0007` | PiKVM's kernel, unchanged | Virtual media: separate flash and CD-ROM identification (needed by `kvmd-otg`), DVD for images larger than a CD |

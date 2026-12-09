@@ -99,11 +99,12 @@ user, as on PiKVM, or this option must stay empty.
 ## kernel
 
 On `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), applied in order with `git apply`,
-plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Three patches come from GL.iNet's fork
-(board, HDMI splitter, USB), four are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
-Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset) and two are from
-PiKVM's kernel (`0006` and `0007`, virtual media; `pikvm/packages` `f8291808`, `packages/linux-rpi-pikvm`,
-unchanged). `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of GL.iNet's
+plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Two patches come from GL.iNet's fork
+(board, HDMI splitter), four are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
+Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset) and three are Maxim Devaev's, from
+PiKVM's kernel (`pikvm/packages`, `packages/linux-rpi-pikvm`): `0006` and `0007`, virtual media (commit
+`f8291808`, unchanged), and `0003`, keyboard and mouse wake the computer (`1002`). `0003` reached us through
+GL.iNet's fork, which carried it without its author; its header names him and the source again. `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of GL.iNet's
 driver (GPL-2.0), without the firmware loading, the user register access and the test modes. `0009`
 declares the panel reset as active low, as the hardware is: GL.iNet declares it active high and inverts
 the logic in their `panel-simple.c`, and with Rockchip's driver the panel and the touch (the same chip)

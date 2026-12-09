@@ -22,7 +22,7 @@ commits to Linux 6.1.118, plus 304 files (258 new, 46 changed). Review done with
 | RM10 board and configs | 19 | Device tree (`rv1126bp-gl-rm10*`) and `defconfig` | Comes in, reviewed; without the `*_token` nodes (cloud identity read from partition 9) |
 | HDMI chip | 9 | Rewritten `lt6911uxc` driver (about 4 thousand lines), `lt86102sxe` splitter, `gsv1127x` | Only `lt86102sxe` comes in; the HDMI chip uses Rockchip's open driver (below) and the `gsv1127x` does not exist on the RM10 |
 | Front screen | 27 | Touchscreen, MIPI DSI panel, DRM/VOP tweaks | Comes in at phase 5 |
-| USB gadget | 5 | HID wakes the computer on write (`wakeup_on_write`, dwc2), virtual CD-ROM above 700 MB | Comes in: useful to the KVM |
+| USB gadget | 5 | HID wakes the computer on write (`wakeup_on_write`, dwc2): PiKVM's patch, without its author; virtual CD-ROM above 700 MB | Comes in: useful to the KVM |
 | Multi-gateway routing | 18 | Known route and dead-gateway patches (`RTNH_F_SUSPECT`, `ip_nat_route_input`) and the `kmwan` module | Left out until phase 4 (network with cable, Wi-Fi and modem) |
 | Logos and image scripts | 58 | GL.iNet boot logos, `mkimg`, `resource_tool` | Logos go; scripts only if the packaging needs them |
 
@@ -51,7 +51,7 @@ Rockchip's `develop-6.1` kernel at `77168c8d5` (Linux 6.1.172) with the patches 
 | :--- | :--- | :--- |
 | `0001` | GL.iNet | RM10 board: device trees, `defconfig` and GL.iNet's voltage limits and pins in `rv1126b.dtsi` (in the 3 conflicts with current Rockchip, Rockchip's table stays) |
 | `0002` | GL.iNet | `lt86102sxe` HDMI splitter (power and cable detection; the closed service that controls the splitter depended on it) |
-| `0003` | GL.iNet | USB gadget: HID wakes the computer. The CD-ROM above 700 MB change was dropped: it only changed the size test and still cut the image at 700 MB; PiKVM's `0007` solves it |
+| `0003` | PiKVM, through GL.iNet | USB gadget: HID wakes the computer. It is Maxim Devaev's PiKVM patch (`linux-rpi-pikvm/1002`), which GL.iNet's fork carried without its author; the author and source are back in its header. The CD-ROM above 700 MB change was dropped: it only changed the size test and still cut the image at 700 MB; PiKVM's `0007` solves it |
 | `0004` | ours | `gpio-regulator`: a regulator with only an enable GPIO failed with `-ENOMEM` (the negative GPIO count became a huge memory request), and this took the HDMI chip down |
 | `0005` | ours | HDMI chip through Rockchip's open driver (`lt6911c.c`), with what the RM10 needs (below) |
 | `0006` | PiKVM | Virtual media: separate identification for flash drive and CD-ROM (`inquiry_string_cdrom`), which `kvmd-otg` writes; without it the USB gadget does not come up (`pikvm/packages`, `linux-rpi-pikvm/1101`) |
