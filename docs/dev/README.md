@@ -5,6 +5,7 @@ How Rackside OS differs from the vendor firmware, part by part. The owner-facing
 
 | Note | About |
 | :--- | :--- |
+| [changes.md](changes.md) | What changed from the factory firmware, part by part, in depth |
 | [roadmap.md](roadmap.md) | Phases, what is done and what is next |
 | [system.md](system.md) | The OS: Buildroot, boot, the two system copies, updates, measurements |
 | [kernel.md](kernel.md) | Our kernel and how it was compared with the vendor's |
@@ -18,8 +19,8 @@ How Rackside OS differs from the vendor firmware, part by part. The owner-facing
 
 ## What changed compared with the factory firmware, and how
 
-Rackside OS replaces everything above the bootloader. The table is the whole picture; the sections below
-and the linked notes say how each part was done and checked.
+Rackside OS replaces everything above the bootloader. The table is the whole picture; the deep dive,
+[changes.md](changes.md), says how each part was done and checked.
 
 | Part | Factory firmware (GL.iNet `rm10-1.10.x`) | Rackside OS | How |
 | :--- | :--- | :--- | :--- |

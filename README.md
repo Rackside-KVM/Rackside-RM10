@@ -77,7 +77,8 @@ licence only forbids selling it or making a competing product from it (see [Lice
 ## For the technically curious
 
 What changed compared with the factory firmware, part by part, and how each was done:
-[docs/dev/README.md](docs/dev/README.md#what-changed-compared-with-the-factory-firmware-and-how).
+[docs/dev/README.md](docs/dev/README.md#what-changed-compared-with-the-factory-firmware-and-how), in depth in
+[docs/dev/changes.md](docs/dev/changes.md).
 
 - **Built from source**, in containers from pinned versions, so the same commit gives the same image:
   our own Linux kernel for the Rockchip RV1126B, PiKVM's `kvmd`, Janus for H.264 in the browser,
