@@ -10,7 +10,8 @@
 - **Release** (`.github/workflows/release.yml`): after green CI on `main`, semantic-release reads the
   commits since the last tag. `feat` bumps the minor, `fix` and `perf` the patch, a breaking change the
   major (in the 0.x series, `feat` bumps the minor). It creates the tag `vX.Y.Z` and the GitHub release
-  with the notes. Commits that are only `docs`, `ci`, `test`, `chore` and `refactor` do not produce a
+  with the notes, as a draft: the Image workflow publishes it once the signed image is on it, so no release
+  is ever public without one (and marks it latest only when no newer release is out). Commits that are only `docs`, `ci`, `test`, `chore` and `refactor` do not produce a
   release.
 - **Version in the image**: `scripts/build-os.sh` reads `git describe`. On the tag's commit,
   `VERSION_ID=X.Y.Z` in os-release; N commits after it, `X.Y.(Z+1)-dev.N`, a pre-release of the next

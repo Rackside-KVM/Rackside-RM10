@@ -1,6 +1,8 @@
 name: Image
 
-# Builds the image of each release from its tag, signs it and attaches it to the release.
+# Builds the image of each release from its tag, signs it, attaches it to the release and publishes the
+# release. semantic-release makes each release as a draft (.releaserc.json), so no one sees a release
+# without its image: it is published here, once the signed files are on it.
 #
 # Three jobs, so the signing key never shares a machine with the build:
 # - tag: finds the release tag semantic-release just made (or takes the one given by hand).
@@ -188,3 +190,12 @@ jobs:
             "$dir/$name.squashfs" "$dir/$name-boot.img" "$dir/manifest.json" "$dir/manifest.json.sig" \
             "$dir/$name-sources.tar"
           echo "Uploaded to $TAG."
+          # Published now, with its files. "Latest" only when no newer release is out already: an older
+          # build can finish after a newer one.
+          newest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' | sort -V | tail -n 1)
+          latest=true
+          if [ -n "$newest" ] && [ "$(printf '%s\n%s\n' "$newest" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
+            latest=false
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
+          echo "Published $TAG (latest: $latest)."
