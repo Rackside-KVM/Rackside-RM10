@@ -68,6 +68,27 @@ int main(int argc, char **argv)
 	if (build_rx_edid(cap, false, mon, out, &hdr) || !hdr || !block_sum_ok(out + 128)) { puts("HDR at 1080p failed"); fails++; }
 	if (build_rx_edid(cap, true, cap, out, &hdr) || hdr || memcmp(out, ref, 256)) { puts("HDR offered for a monitor without it"); fails++; }
 
+	/* The monitor's identity and colours; a name from the Identity page wins over the monitor's. */
+	memcpy(out, ref, 256);
+	apply_monitor(out, mon);
+	{
+		int at = -1;
+		for (int i = 0x36; i <= 0x6c; i += 18)
+			if (!out[i] && !out[i + 1] && out[i + 3] == 0xfc) at = i;
+		if (memcmp(out + 8, mon + 8, 10) || out[0x17] != mon[0x17] || memcmp(out + 0x19, mon + 0x19, 10)) {
+			puts("monitor identity or colours not copied"); fails++;
+		}
+		if (at < 0 || memcmp(out + at + 5, "AORUS FO32U2P", 13)) { puts("monitor name not copied"); fails++; }
+		if (!block_sum_ok(out) || memcmp(out + 128, ref + 128, 128) || memcmp(out + 0x36, ref + 0x36, 18)) {
+			puts("monitor copy broke the EDID or its timings"); fails++;
+		}
+		struct edid_identity mid;
+		if (parse_identity("vendor=ACM\nproduct=1\nserial=1\nname=Acme\n", &mid) || apply_identity(out, &mid) ||
+		    memcmp(out + at + 5, "Acme\n", 5) || memcmp(out + 0x19, mon + 0x19, 10)) {
+			puts("Identity page name does not win over the monitor's"); fails++;
+		}
+	}
+
 	/* Identity: what the Identity page writes, and files lt86102d must refuse whole. */
 	struct edid_identity id;
 	if (parse_identity("vendor=ACM\nproduct=1a2b\nserial=4294967295\nname=Acme Display\n", &id)) {

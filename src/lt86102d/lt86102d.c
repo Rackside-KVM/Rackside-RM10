@@ -15,6 +15,9 @@
  * and its deep colour (30 bit), and decides itself whether to send HDR; the device only passes the signal.
  * When the capture chip loses the picture while the input still has one (it happens when the computer
  * switches HDR on or off), the EDID is written again: its hot-plug pulse makes the computer resend it.
+ * The monitor's identity (maker, product, serial, name) and colours (gamma and the chromaticity of its
+ * primaries and white) also go to the computer, so it sees that monitor and uses its colour profile;
+ * a name set on the Identity page still wins.
  *
  * Interface kept from the vendor program, for the KVM services that use it:
  *   - SIGUSR1 closes and SIGUSR2 opens the loop-out, in privacy mode 3 (/etc/kvmd/user/privacy).
@@ -871,6 +874,30 @@ static int apply_identity(uint8_t e[256], const struct edid_identity *id)
 	return 0;
 }
 
+/*
+ * The loop-out monitor's identity and colours into block 0: maker, product, serial, week and year
+ * (bytes 8-17), gamma (0x17), the sRGB flag of the features byte (0x18), the chromaticity of red,
+ * green, blue and white (0x19-0x22) and the monitor name descriptor. The timings stay the capture chip's.
+ */
+static void apply_monitor(uint8_t e[256], const uint8_t mon[256])
+{
+	memcpy(e + 8, mon + 8, 10);
+	e[0x17] = mon[0x17];
+	e[0x18] = (uint8_t)((e[0x18] & ~0x04) | (mon[0x18] & 0x04));
+	memcpy(e + 0x19, mon + 0x19, 10);
+	uint8_t *name = NULL;
+	const uint8_t *mname = NULL;
+	for (int i = 0x36; i <= 0x6c; i += 18) {
+		if (!e[i] && !e[i + 1] && e[i + 3] == 0xfc)
+			name = e + i;
+		if (!mon[i] && !mon[i + 1] && mon[i + 3] == 0xfc)
+			mname = mon + i;
+	}
+	if (name && mname)
+		memcpy(name + 5, mname + 5, 13);
+	edid_checksum(e);
+}
+
 /* Rereads the identity file when it changed (or appeared, or went away). Returns true on a change. */
 static bool reload_identity(void)
 {
@@ -1074,6 +1101,8 @@ static void refresh_edid(struct state *s, bool force)
 		if (monitor)
 			logmsg(LOG_INFO, "monitor %s 4K30, HDR %s", allow_4k ? "accepts" : "does not accept",
 			       hdr ? "passed to the computer" : "not offered");
+		if (monitor && mon_blocks >= 1)
+			apply_monitor(rx, mon);
 		if (apply_identity(rx, &identity))
 			logmsg(LOG_ERR, "the capture chip's EDID has no monitor name, identity not applied");
 	}

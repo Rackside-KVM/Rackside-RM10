@@ -33,7 +33,9 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
 
 What the other computer sees of the device: a USB keyboard, mouse and drive, and a monitor on its HDMI
 port. Most people never change this. Some computers and programs treat a device called "PiKVM"
-differently; here you can give it other names. Applying reconnects the keyboard and mouse, or makes the
+differently; here you can give it other names. With a monitor on the device's HDMI output and no name
+set here, the computer sees that monitor's name and colours, so it uses the monitor's colour profile.
+Applying reconnects the keyboard and mouse, or makes the
 computer's screen go dark for a moment. **Back to the defaults** undoes it.
 
 ## System
