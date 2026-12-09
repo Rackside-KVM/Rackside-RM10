@@ -1,0 +1,40 @@
+From ba07c604c73bd87725679647e7dbfa0adadf4414 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 17:20:00 -0300
+Subject: [PATCH] Load an HDR input script on the KVM page
+
+A script that ships outside kvmd adds an "HDR input" switch under Video
+mode and redraws the picture on the browser's GPU when the computer sends
+HDR.
+---
+ web/kvm/index.html | 1 +
+ web/kvm/index.pug  | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/web/kvm/index.html b/web/kvm/index.html
+index b52234b..23e7257 100644
+--- a/web/kvm/index.html
++++ b/web/kvm/index.html
+@@ -55,6 +55,7 @@
+     <link rel="preload" href="../share/pic/blank-stream.webp" as="image">
+     <link rel="stylesheet" href="../share/css/notices.css">
+     <script type="module" src="../share/js/notices.js"></script>
++    <script type="module" src="../share/js/hdr.js"></script>
+     <script type="module">import {setRootPrefix} from "../share/js/vars.js";
+       setRootPrefix("../");
+       import {main} from "../share/js/kvm/main.js";
+diff --git a/web/kvm/index.pug b/web/kvm/index.pug
+index 5c2bf41..9647c28 100644
+--- a/web/kvm/index.pug
++++ b/web/kvm/index.pug
+@@ -20,6 +20,7 @@ block head
+ 	link(rel="preload" href=`${pic_dir}/blank-stream.webp` as="image")
+ 	link(rel="stylesheet" href=`${css_dir}/notices.css`)
+ 	script(type="module" src=`${share_dir}/js/notices.js`)
++	script(type="module" src=`${share_dir}/js/hdr.js`)
+ 
+ 
+ block body
+-- 
+2.54.0 (Apple Git-157)
+

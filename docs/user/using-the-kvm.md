@@ -15,7 +15,9 @@ The device needs two cables to the computer you want to control:
 
 A local monitor can stay on the computer: plug it into the device's HDMI output and it shows the same
 picture ([Settings](settings.md) has a privacy option for it). If that monitor shows HDR, the computer can
-turn HDR on for it. The KVM page then shows the picture paler than the monitor does.
+turn HDR on for it. In the KVM page, turn on **HDR input** in the **System** menu while it does: a browser
+on an HDR display shows the picture in HDR, and any other converts it to normal colours (**Don't convert**
+turns that off).
 
 ## Open the KVM
 

@@ -15,8 +15,9 @@ O aparelho precisa de dois cabos ligados ao computador que você quer controlar:
 
 Um monitor local pode continuar no computador: ligue-o na saída HDMI do aparelho e ele mostra a mesma
 imagem (em [Configurações](settings.md) há uma opção de privacidade para isso). Se esse monitor mostra
-HDR, o computador pode ligar o HDR para ele. A página do KVM então mostra a imagem mais pálida que o
-monitor.
+HDR, o computador pode ligar o HDR para ele. Na página do KVM, ligue **Entrada HDR** no menu **System**
+enquanto ele estiver ligado: um navegador numa tela HDR mostra a imagem em HDR, e qualquer outro a converte
+para cores normais (**Não converter** desliga isso).
 
 ## Abra o KVM
 

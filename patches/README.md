@@ -71,6 +71,7 @@ On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated w
 | `0002` | Accepts `kvmd/info/hw/vcgencmd_cmd: []`, because `vcgencmd` only exists on the Raspberry Pi |
 | `0003` | Lists the extras without systemd; without it, an installed extra is considered on |
 | `0004` | Reconnects the USB when the attached image is of another type (CD or flash drive): the computer only reads the type on connect |
+| `0007` | Loads `share/js/hdr.js` (from `rm10-extras`) on the KVM page: the "HDR input" switch under Video mode, and the picture redrawn on the browser's GPU (HDR, or converted to SDR) |
 
 The original kvmd asks for Python 3.14 and uses features from 3.13 on: it does not run on the vendor
 image's Python 3.12. The system assembly (phase 4) needs Python 3.14.
