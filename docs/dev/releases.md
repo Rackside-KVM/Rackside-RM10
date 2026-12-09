@@ -25,6 +25,10 @@
   secrets and a read-only token, since it runs the build scripts of every package; a separate job, in the
   environment `release` that only `main` can use, holds the key, signs, deletes the key file and only then
   gets the token that uploads. Every log of the workflow is public and none prints the key or a token.
+  Two Actions caches make the next build faster and change nothing in the image: the downloads (each file
+  is checked against its hash) and the compiler cache (`BR2_CCACHE`, in the build volume at `/b/ccache`),
+  which only this workflow saves, on `main`. Both start over when `scripts/build-os.sh` changes (Buildroot
+  version or container). A tag made before the compiler cache was on builds without it.
   Run by hand (Actions, Image, Run workflow) with a tag and `upload` off, it only builds: the build is
   reproducible, so its SHA-256 must match the one in that release's manifest.
 - **Sources in the release**: with the image goes `<file>-X.Y.Z-sources.tar`, Buildroot's legal-info of

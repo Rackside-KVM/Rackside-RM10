@@ -102,14 +102,47 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Podman
-        run: command -v podman > /dev/null || { sudo apt-get -qq update && sudo apt-get -qq install -y podman > /dev/null; }
+        id: volume
+        run: |
+          command -v podman > /dev/null || { sudo apt-get -qq update && sudo apt-get -qq install -y podman > /dev/null; }
+          # The build volume, made here so the caches can go straight into it: /b/dl and /b/ccache.
+          podman volume create rs-br > /dev/null
+          echo "dir=$(podman volume inspect rs-br --format '{{.Mountpoint}}')" >> "$GITHUB_OUTPUT"
+      # Two caches make a build faster and change nothing in the image. Downloads: Buildroot checks every
+      # file against its hash (BR2_DOWNLOAD_FORCE_CHECK_HASHES). Compiler cache: the build trusts it, and
+      # only this workflow writes it, on main (a cache saved by a pull request is not seen here). Both
+      # start over when Buildroot or its container changes (scripts/build-os.sh).
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: dl
+        with:
+          path: ${{ steps.volume.outputs.dir }}/dl
+          key: dl-${{ hashFiles('scripts/build-os.sh', 'os/configs/rm10_defconfig', 'os/package/**') }}
+          restore-keys: dl-
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: ccache
+        with:
+          path: ${{ steps.volume.outputs.dir }}/ccache
+          key: ccache-${{ hashFiles('scripts/build-os.sh') }}-${{ github.run_id }}
+          restore-keys: ccache-${{ hashFiles('scripts/build-os.sh') }}-
       - name: Build
+        id: build
         run: |
           # The full log goes to a file (it is uploaded only when the build fails); the job log shows the
           # package steps. Outside the checkout, or the image would count as built with uncommitted changes.
           log=$RUNNER_TEMP/build.log
           scripts/build-os.sh all legal-info 2>&1 | tee "$log" | grep --line-buffered '^>>>' \
             || { tail -n 300 "$log"; exit 1; }
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.dl.outputs.cache-hit != 'true' && !cancelled()
+        with:
+          path: ${{ steps.volume.outputs.dir }}/dl
+          key: ${{ steps.dl.outputs.cache-primary-key }}
+      # Also after a failed build: what it compiled is still right, and the next try starts from there.
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always() && steps.build.outcome != 'skipped'
+        with:
+          path: ${{ steps.volume.outputs.dir }}/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
       - name: Collect
         run: |
           out=$RUNNER_TEMP/out

@@ -16,6 +16,11 @@ BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_1=y
 # Patches from the repository: patches/<package>/ applies to the Buildroot package of that name
 BR2_REPRODUCIBLE=y
 BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
+# Compiler cache in the build volume (scripts/build-os.sh), kept between CI builds: it changes no output,
+# only how fast the next build is. The toolchain's own compiler is keyed by its version and configuration.
+BR2_CCACHE=y
+BR2_CCACHE_DIR="/b/ccache"
+BR2_CCACHE_INITIAL_SETUP="--max-size=4G"
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_RM10_PATH)/../patches"
 
 # System
