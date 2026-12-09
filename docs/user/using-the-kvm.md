@@ -14,7 +14,8 @@ The device needs two cables to the computer you want to control:
   the virtual drives. Use the cable that came with the device: some cables carry only power.
 
 A local monitor can stay on the computer: plug it into the device's HDMI output and it shows the same
-picture ([Settings](settings.md) has a privacy option for it).
+picture ([Settings](settings.md) has a privacy option for it). If that monitor shows HDR, the computer can
+turn HDR on for it. The KVM page then shows the picture paler than the monitor does.
 
 ## Open the KVM
 

@@ -14,7 +14,9 @@ O aparelho precisa de dois cabos ligados ao computador que você quer controlar:
   virtuais. Use o cabo que veio com o aparelho: alguns cabos levam só energia.
 
 Um monitor local pode continuar no computador: ligue-o na saída HDMI do aparelho e ele mostra a mesma
-imagem (em [Configurações](settings.md) há uma opção de privacidade para isso).
+imagem (em [Configurações](settings.md) há uma opção de privacidade para isso). Se esse monitor mostra
+HDR, o computador pode ligar o HDR para ele. A página do KVM então mostra a imagem mais pálida que o
+monitor.
 
 ## Abra o KVM
 
