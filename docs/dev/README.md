@@ -16,30 +16,42 @@ How Rackside OS differs from the vendor firmware, part by part. The owner-facing
 | [removed.md](removed.md) | What the transition image removes, with the reason for each |
 | [device-tests.md](device-tests.md) | Tests that need the device in hand |
 
-## What changes compared with the official firmware
+## What changed compared with the factory firmware, and how
 
-### Phase 1 image (available now)
+Rackside OS replaces everything above the bootloader. The table is the whole picture; the sections below
+and the linked notes say how each part was done and checked.
 
-Only the root filesystem changes; bootloader, kernel and recovery stay identical. Removed, each with its
-reason in [removed.md](removed.md) and exact paths in [transition/remove.txt](../../transition/remove.txt):
+| Part | Factory firmware (GL.iNet `rm10-1.10.x`) | Rackside OS | How |
+| :--- | :--- | :--- | :--- |
+| Build | Buildroot 2024.02 image with closed programs | Buildroot 2026.02.3, every package from its public source | `scripts/build-os.sh`; each release carries the sources and licences (legal-info) |
+| Bootloader and recovery | GL.iNet's U-Boot and its recovery mode | Unchanged and never written | Only the pictures U-Boot shows come from our `boot` partition (`os/board/rm10/uboot-screens`) |
+| Kernel | GL.iNet's fork (its published source is not the kernel the device runs) | Rockchip's public kernel, `develop-6.1`, with 9 patches | [Kernel](#kernel), [kernel.md](kernel.md) |
+| HDMI capture driver | GL.iNet's rewrite of the LT6911 driver | Rockchip's open driver for the chip, patched | Patch `0005`, [kernel.md](kernel.md) |
+| Init and network | BusyBox init scripts, GL.iNet's `repeater` and `gl-hw-info` | systemd, `systemd-networkd`, `systemd-resolved`, `wpa_supplicant` | [system.md](system.md) |
+| Wi-Fi driver | Old copy of the AIC8800 driver, tied to `gl-hw-info` | The chip maker's public driver | [Wi-Fi](#wi-fi) |
+| Cloud | GoodCloud agent, AstroWarp tunnel, P2P daemon, remote root shell through GL.iNet's servers (`rtty`), factory tests that post the MAC and IP to an outside webhook | None of it | Not built at all; the only outgoing connections are listed in [SECURITY.md](../../SECURITY.md) |
+| Web interface | Closed `glweb` | PiKVM's own web interface, with small patches, plus our pages: network, privacy and ports, identity, system | `patches/kvmd`, `src/rm10-extras`, [phase4.md](phase4.md), [parity.md](parity.md) |
+| Front screen | Closed `gl_kvm_gui` | Our app in C with LVGL, in English and Portuguese | `src/rm10-screen`, [front-screen.md](front-screen.md) |
+| WebRTC | Closed `gl-pion` | Janus, as on PiKVM | [parity.md](parity.md#janus-or-gl-pion) |
+| Video encoding | Closed Rockit library (`rkipc`) | Rockchip's open MPP library, inside PiKVM's `ustreamer` | [Video](#video) |
+| HDMI splitter | Closed `lt86102sxe_setup`, stuck at 1080p after every start | Our `lt86102d` | [HDMI splitter controller](#hdmi-splitter-controller) |
+| Updates | GL.iNet's update page, which accepts only files GL.iNet signed | Two system copies, a new one boots once as a trial and stays only if it comes up; releases signed with ML-DSA-65, unsigned files install after a warning | [system.md](system.md), [releases.md](releases.md) |
+| Install | Not applicable | A script run over SSH on GL.iNet's firmware checks the signature and writes the system and the `boot` partition | `scripts/installer`, [docs/user/install.md](../user/install.md) |
+| SSH | dropbear, root with the admin password | OpenSSH, keys only, off until the owner adds a key and turns it on (web page or front screen behind its PIN) | `helpers/port-apply ssh`, [phase4.md](phase4.md) |
+| Serial console over USB | Not offered | Off by default, opt-in, needs a root password | [serial-console.md](serial-console.md) |
+| Name and credits | GL.iNet's branding | The system's name from `config/brand.env`; PiKVM credited with its logo and links on the start page and login, its copyright and licence on the Open source page | `os/board/rm10/web_brand.py`, `credits.py` |
 
-- **Cloud remote access:** the GoodCloud agent (`gl-cloud`), the AstroWarp tunnel (`gl_aw`), the P2P
-  daemon, the remote terminal through vendor servers (`rtty`) and the cloud link monitor.
-  `/etc/glinet/gl-cloud.conf` ships with the cloud disabled.
-- **Factory tests:** including one that posts the device's MAC and IP addresses to an external webhook,
-  and one that talks to an MQTT server on the vendor's network.
-- **Rockchip sample and test programs:** 87 files, about 10 MB, that nothing on the system calls.
-- **Code execution from the writable area:** `S99custom`, which ran any script in
-  `/etc/kvmd/user/scripts/` as root at every boot, and a bench-test autorun.
-- **Connectivity checks:** connman no longer contacts an external server to test the connection.
+Still closed, and named on the website: the AIC8800 chip's firmware (as Radxa publishes it, loaded by
+Linux at start), the LT6911C capture chip's firmware (in the chip's own flash, never touched) and the
+bootloader. The source repository holds none of the vendor's files.
 
-Replaced: the closed HDMI splitter program `lt86102sxe_setup` by our own `lt86102d` (below).
+### Transition image (phase 1, history)
 
-Kept, because the user turns them on by choice or they are part of PiKVM: Tailscale, NetBird, ZeroTier,
-Cloudflare Tunnel, the KVM core (`kvmd`, `janus`, `ustreamer`, `nginx`) and local networking. The
-vendor's closed web UI, touchscreen app and WebRTC engine still run in this phase.
+Before the own system, a transition image kept GL.iNet's system and removed only the cloud, the factory
+tests, Rockchip's sample programs and code execution from the writable area. What it removed and why is
+in [removed.md](removed.md), with exact paths in [transition/remove.txt](../../transition/remove.txt).
 
-### Kernel (in testing)
+### Kernel
 
 Built from `rockchip-linux/kernel`, branch `develop-6.1` (6.1.172), with the patches in
 [patches/kernel](../../patches/kernel). The vendor's published kernel source turned out not to be the kernel
@@ -53,13 +65,12 @@ the device runs, so we compared the two symbol by symbol; see [kernel.md](kernel
 | `0004` | Ours | `gpio-regulator`: a regulator with only an enable GPIO failed and took the HDMI chip down |
 | `0005` | Ours | Rockchip's open LT6911C driver on the RM10: up to 3840x2160, power supplies, reads the HDMI receiver (the stock driver measured the wrong block), picks up a signal already present at boot |
 | `0006`, `0007` | PiKVM's kernel, unchanged | Virtual media: separate flash and CD-ROM identification (needed by `kvmd-otg`), DVD for images larger than a CD |
+| `0008` | Ours | Front screen touch (Solomon SPD2010): a short driver that only reads touches, following the I2C protocol of GL.iNet's GPL driver without its firmware loading and test modes |
+| `0009` | Ours | Front screen panel reset declared active low, as the hardware is (GL.iNet inverted it in its own driver) |
 
 The vendor's rewrite of the capture chip driver and an unused HDMI chip driver are no longer included.
 Also removed: the cloud identity tokens in the device tree, and `/dev/crypto`, which the vendor kernel
 leaves writable by every user and nothing uses.
-
-A serial console over the KVM's USB cable is supported but **off by default and opt-in**, because it
-gives the controlled computer a way into the KVM: see [serial-console.md](serial-console.md).
 
 ### HDMI splitter controller
 
@@ -76,8 +87,8 @@ worked out the protocol and wrote
 - Keeps the interface the KVM services use: privacy signals (`SIGUSR1`, `SIGUSR2`) and the `hdmi_out`
   status.
 
-It starts in 4K30 with no replugging. The phase 1 image ships it as `/usr/sbin/lt86102d`, with the old
-name as a link so the init script, `kvmd` and `webrtc_client` keep finding it.
+It starts in 4K30 with no replugging. Rackside OS runs it as a systemd service; the phase 1 image shipped
+it under the old program's name so GL.iNet's scripts kept finding it.
 
 ### Wi-Fi
 

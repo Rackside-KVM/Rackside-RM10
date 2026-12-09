@@ -69,12 +69,15 @@ public address for the video, as PiKVM does.
 reset.
 
 **What if an update goes wrong?** The device goes back to the version before on its own. If it does not
-start at all, the install steps above bring it back.
+start at all, GL.iNet's recovery puts its firmware back and you install again ([Recovery](docs/user/recovery.md)).
 
 **Is it free?** Free to use, at home or at work. The source is open to read, change and build; the
 licence only forbids selling it or making a competing product from it (see [Licence](#licence)).
 
 ## For the technically curious
+
+What changed compared with the factory firmware, part by part, and how each was done:
+[docs/dev/README.md](docs/dev/README.md#what-changed-compared-with-the-factory-firmware-and-how).
 
 - **Built from source**, in containers from pinned versions, so the same commit gives the same image:
   our own Linux kernel for the Rockchip RV1126B, PiKVM's `kvmd`, Janus for H.264 in the browser,
