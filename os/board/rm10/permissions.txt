@@ -1,0 +1,6 @@
+# Modes applied by Buildroot at the end of the build (BR2_ROOTFS_DEVICE_TABLE, makedevs format:
+# name type mode uid gid major minor start inc count).
+# util-linux's own install makes mount and umount setuid, but that bit was lost when the build ran in
+# rootless podman (GitHub's runner) and kept with rootful podman: set here, every build has it.
+/usr/bin/mount	f	4755	0	0	-	-	-	-	-
+/usr/bin/umount	f	4755	0	0	-	-	-	-	-

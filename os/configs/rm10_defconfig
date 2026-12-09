@@ -15,6 +15,9 @@ BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_1=y
 
 # Patches from the repository: patches/<package>/ applies to the Buildroot package of that name
 BR2_REPRODUCIBLE=y
+# Buildroot's device table plus ours (board/rm10/permissions.txt): modes set at the end of the build, so
+# they do not depend on how the build runs.
+BR2_ROOTFS_DEVICE_TABLE="system/device_table.txt $(BR2_EXTERNAL_RM10_PATH)/board/rm10/permissions.txt"
 BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
 # Compiler cache in the build volume (scripts/build-os.sh), kept between CI builds: it changes no output,
 # only how fast the next build is. The toolchain's own compiler is keyed by its version and configuration.
