@@ -28,15 +28,21 @@ define RM10_EXTRAS_INSTALL_TARGET_CMDS
 	mkdir -p $(TARGET_DIR)/usr/lib/rm10-extras
 	cp -r $(@D)/rm10extras $(TARGET_DIR)/usr/lib/rm10-extras/
 	find $(TARGET_DIR)/usr/lib/rm10-extras -name __pycache__ -prune -exec rm -rf {} +
-	mkdir -p $(TARGET_DIR)/usr/share/kvmd/extras $(TARGET_DIR)/usr/share/kvmd/web
-	cp -r $(@D)/extras/. $(TARGET_DIR)/usr/share/kvmd/extras/
-	cp -r $(@D)/web/. $(TARGET_DIR)/usr/share/kvmd/web/
 	$(INSTALL) -D -m 0755 -t $(TARGET_DIR)/usr/libexec/rm10-extras $(@D)/helpers/net-apply $(@D)/helpers/port-apply \
 		$(@D)/helpers/auth-apply $(@D)/helpers/sys-apply
 	$(INSTALL) -D -m 0644 $(BR2_EXTERNAL_RM10_PATH)/../config/release-key.pub.pem \
 		$(TARGET_DIR)/usr/share/rm10/release-key.pub.pem
 	$(INSTALL) -D -m 0440 $(RM10_EXTRAS_PKGDIR)/sudoers $(TARGET_DIR)/etc/sudoers.d/rm10-extras
 endef
+
+# The pages go into kvmd's /usr/share/kvmd, which kvmd's own install empties first. Copied at every
+# build's end, so a later kvmd reinstall (kvmd-dirclean, kvmd-rebuild) cannot leave the image without them.
+define RM10_EXTRAS_INSTALL_PAGES
+	mkdir -p $(TARGET_DIR)/usr/share/kvmd/extras $(TARGET_DIR)/usr/share/kvmd/web
+	cp -r $(RM10_EXTRAS_DIR)/extras/. $(TARGET_DIR)/usr/share/kvmd/extras/
+	cp -r $(RM10_EXTRAS_DIR)/web/. $(TARGET_DIR)/usr/share/kvmd/web/
+endef
+RM10_EXTRAS_TARGET_FINALIZE_HOOKS += RM10_EXTRAS_INSTALL_PAGES
 
 define RM10_EXTRAS_INSTALL_INIT_SYSTEMD
 	$(INSTALL) -D -m 0644 -t $(TARGET_DIR)/usr/lib/systemd/system \

@@ -38,6 +38,12 @@ chmod 0440 "$TARGET/etc/sudoers.d/kvmd"
 # The Wi-Fi chip's firmware comes with the aic8800 package (radxa-pkg/aic8800), not from the vendor image.
 [ -f "$TARGET/lib/firmware/aic8800D80/fmacfw_8800d80_u02.bin" ] || { echo "the aic8800 package installed no Wi-Fi firmware" >&2; exit 1; }
 
+# Every page of the extras must be in the image (0.13.1 to 0.13.3 shipped without them).
+for page in "$REPO"/src/rm10-extras/extras/* "$REPO"/src/rm10-extras/web/*; do
+	kind=$(basename "$(dirname "$page")")
+	[ -d "$TARGET/usr/share/kvmd/$kind/$(basename "$page")" ] || { echo "the image has no $kind page $(basename "$page")" >&2; exit 1; }
+done
+
 # Credits for the front screen and the web page /legal: every third-party package of the image with its
 # version, license texts and source, from Buildroot's own data (show-info reads the configuration, it builds
 # nothing).
