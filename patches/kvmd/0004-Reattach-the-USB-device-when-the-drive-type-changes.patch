@@ -10,10 +10,11 @@ image of the other type detaches and attaches the gadget again, which
 also drops the keyboard and mouse for a moment.
 
 The UDC is written off the event loop, and the profile links are created
-again before the new attach, as kvmd/plugins/ugpio/otgconf.py does for
-pikvm/pikvm#1235 (both pointed out by Maxim Devaev). A stopgap: upstream
-is moving this into the drive code, and this patch goes when that
-release is pinned.
+again before the new attach for pikvm/pikvm#1235 (both pointed out by
+Maxim Devaev). relink_profile() is adapted from his __recreate_profile()
+in kvmd/plugins/ugpio/otgconf.py (Copyright (C) 2018-2024 Maxim Devaev,
+GPL-3.0-or-later). A stopgap: upstream is moving this into the drive
+code, and this patch goes when that release is pinned.
 ---
 diff --git a/kvmd/plugins/msd/otg/__init__.py b/kvmd/plugins/msd/otg/__init__.py
 index ef1e87f..0e19f36 100644
@@ -96,9 +97,9 @@ index 7fc5876..b78d05a 100644
 +        await aiotools.write_file(self.__udc_path, (udc or "\n"))
 +
 +    async def relink_profile(self) -> None:
-+        # XXX: See pikvm/pikvm#1235 and kvmd/plugins/ugpio/otgconf.py:
-+        # after an unbind and a bind the functions stop working
-+        # unless their links in the profile are created again.
++        # XXX: See pikvm/pikvm#1235: after an unbind and a bind the functions
++        # stop working unless their links in the profile are created again.
++        # Adapted from Maxim Devaev's __recreate_profile() in kvmd/plugins/ugpio/otgconf.py.
 +        for func in (await aiofiles.os.listdir(self.__profile_path)):
 +            path = os.path.join(self.__profile_path, func)
 +            if (await aiofiles.os.path.islink(path)):
