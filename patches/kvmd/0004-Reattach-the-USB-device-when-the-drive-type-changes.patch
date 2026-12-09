@@ -8,16 +8,18 @@ the device attaches. Switching the type between two images left macOS
 with the old type, and the new image did not show up. Now connecting an
 image of the other type detaches and attaches the gadget again, which
 also drops the keyboard and mouse for a moment.
----
- kvmd/plugins/msd/otg/__init__.py | 28 ++++++++++++++++++++++++++++
- kvmd/plugins/msd/otg/drive.py    |  9 +++++++++
- 2 files changed, 37 insertions(+)
 
+The UDC is written off the event loop, and the profile links are created
+again before the new attach, as kvmd/plugins/ugpio/otgconf.py does for
+pikvm/pikvm#1235 (both pointed out by Maxim Devaev). A stopgap: upstream
+is moving this into the drive code, and this patch goes when that
+release is pinned.
+---
 diff --git a/kvmd/plugins/msd/otg/__init__.py b/kvmd/plugins/msd/otg/__init__.py
-index ef1e87f..bbe7969 100644
+index ef1e87f..0e19f36 100644
 --- a/kvmd/plugins/msd/otg/__init__.py
 +++ b/kvmd/plugins/msd/otg/__init__.py
-@@ -322,10 +322,38 @@ class Plugin(BaseMsd):  # pylint: disable=too-many-instance-attributes
+@@ -322,10 +322,42 @@ class Plugin(BaseMsd):  # pylint: disable=too-many-instance-attributes
                  case _:  # None
                      raise MsdImageNotSelected()
  
@@ -36,7 +38,7 @@ index ef1e87f..bbe7969 100644
 +        # so a new type needs a new attach. The keyboard and mouse go away for a moment with it.
 +        logger = get_logger(0)
 +        try:
-+            udc = self.__drive.get_udc()
++            udc = await self.__drive.get_udc()
 +        except Exception:
 +            logger.exception("Can't read the UDC to reattach the drive")
 +            return
@@ -44,45 +46,68 @@ index ef1e87f..bbe7969 100644
 +            return
 +        logger.info("Reattaching the USB device so the host sees a %s ...", ("CD-ROM" if cdrom else "flash drive"))
 +        try:
-+            self.__drive.set_udc("")
++            await self.__drive.set_udc("")
 +            await asyncio.sleep(1)
 +        except Exception:
 +            logger.exception("Can't detach the USB device")
 +        finally:
 +            try:
-+                self.__drive.set_udc(udc)
++                await self.__drive.relink_profile()
++            except Exception:
++                logger.exception("Can't recreate the USB profile links")
++            try:
++                await self.__drive.set_udc(udc)
 +            except Exception:
 +                logger.exception("Can't attach the USB device again")
  
      @aiotools.atomic_fg
      async def __unsafe_disconnect(self) -> None:
 diff --git a/kvmd/plugins/msd/otg/drive.py b/kvmd/plugins/msd/otg/drive.py
-index 7fc5876..dc0bf50 100644
+index 7fc5876..b78d05a 100644
 --- a/kvmd/plugins/msd/otg/drive.py
 +++ b/kvmd/plugins/msd/otg/drive.py
-@@ -56,6 +56,7 @@ class Drive:
+@@ -23,6 +23,9 @@
+ import os
+ import errno
+ 
++import aiofiles.os
++
++from .... import aiotools
+ from .... import usb
+ 
+ from .. import MsdOperationError
+@@ -56,6 +59,8 @@ class Drive:
          self.__profile_func_path = usb.get_gadget_path(usb.G_PROFILE, func)
          self.__profile_path = usb.get_gadget_path(usb.G_PROFILE)
          self.__lun_path = usb.get_gadget_path(usb.G_FUNCTIONS, func, f"lun.{lun}")
 +        self.__udc_path = usb.get_gadget_path(usb.G_UDC)
++        self.__functions_path = usb.get_gadget_path(usb.G_FUNCTIONS)
          self.__name = os.path.join(func, f"lun.{lun}")
  
      def get_name(self) -> str:
-@@ -105,6 +106,14 @@ class Drive:
+@@ -105,6 +110,25 @@ class Drive:
      def get_rw_flag(self) -> bool:
          return (not int(self.__get_param("ro")))
  
-+    def get_udc(self) -> str:
-+        with open(self.__udc_path) as file:
-+            return file.read().strip()
++    async def get_udc(self) -> str:
++        return (await aiotools.read_file(self.__udc_path)).strip()
 +
-+    def set_udc(self, udc: str) -> None:
-+        with open(self.__udc_path, "w") as file:
-+            file.write(udc + "\n")
++    async def set_udc(self, udc: str) -> None:
++        await aiotools.write_file(self.__udc_path, (udc or "\n"))
++
++    async def relink_profile(self) -> None:
++        # XXX: See pikvm/pikvm#1235 and kvmd/plugins/ugpio/otgconf.py:
++        # after an unbind and a bind the functions stop working
++        # unless their links in the profile are created again.
++        for func in (await aiofiles.os.listdir(self.__profile_path)):
++            path = os.path.join(self.__profile_path, func)
++            if (await aiofiles.os.path.islink(path)):
++                try:
++                    await aiofiles.os.unlink(path)
++                    await aiofiles.os.symlink(os.path.join(self.__functions_path, func), path)
++                except (FileNotFoundError, FileExistsError):
++                    pass
 +
      # =====
  
      def __get_param(self, param: str) -> str:
--- 
-2.54.0 (Apple Git-157)
-
