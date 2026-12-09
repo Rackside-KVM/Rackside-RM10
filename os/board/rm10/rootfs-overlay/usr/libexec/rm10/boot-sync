@@ -1,0 +1,257 @@
+#!/usr/bin/python3 -I
+"""Brings the boot partition in line with this system image when the /init that started it is older and
+does not do it itself (the bridge). The new /init makes the boot partition follow the slot it boots; an
+older one leaves the kernel that was there, so a system installed by an older updater runs on the old
+kernel. Run once per start by boot-sync.service, after the system is confirmed:
+
+  - this image's boot image (/usr/share/rm10/boot.img) differs from the boot partition, the system booted
+    from its slot and is the active one, no trial is pending, and the image is not one that failed before:
+    save the boot partition (os/boot-bridge.prev, and boot-<other slot>.img for the image that came with
+    it), mark a kernel trial (os/boot-bridge, os/boot-bridge.hdr), write the boot image, restart;
+  - on the start that tries it (marked tried=1 by the new /init), confirm it once the system is up
+    (os-health): the marks go. If the system does not come up, restart: /init puts the saved boot
+    partition back and records the image as failed (os/boot-failed.hdr), so it is not tried again.
+
+  boot-sync          what the service runs
+  boot-sync write    writes this image's boot image to the boot partition and reads it back (internal)
+"""
+
+import fcntl
+import os
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+
+OS_DIR = "/userdata/system/os"
+BOOT_DEV = "/dev/mmcblk0p3"
+BOOT_MAX = 32 << 20
+BUNDLED = "/usr/share/rm10/boot.img"
+BRIDGE = OS_DIR + "/boot-bridge"
+BRIDGE_HDR = OS_DIR + "/boot-bridge.hdr"
+BRIDGE_PREV = OS_DIR + "/boot-bridge.prev"
+FAILED_HDR = OS_DIR + "/boot-failed.hdr"
+OS_SLOT = "/usr/libexec/rm10/os-slot"
+OS_HEALTH = "/usr/libexec/rm10/os-health"
+LOGS = "/userdata/system/logs"
+BLKFLSBUF = 0x1261
+CHUNK = 1 << 20
+
+
+def log(text: str) -> None:
+    print(f"boot-sync: {text}", flush=True)
+
+
+def fit_hdr(path: str) -> bytes | None:
+    """The FIT header (device tree blob) at the start of a boot image, a partition or a saved header."""
+    try:
+        with open(path, "rb") as file:
+            head = file.read(8)
+            if len(head) != 8 or head[:4] != b"\xd0\x0d\xfe\xed":
+                return None
+            (size,) = struct.unpack(">I", head[4:8])
+            if size < 40 or size > 65536:
+                return None
+            file.seek(0)
+            data = file.read(size)
+            return data if len(data) == size else None
+    except OSError:
+        return None
+
+
+def write_new(path: str, data: bytes) -> None:
+    with open(path + ".new", "wb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(path + ".new", path)
+
+
+def fsync_dir() -> None:
+    fd = os.open(OS_DIR, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def save_partition(dst: str) -> None:
+    with open(BOOT_DEV, "rb") as src, open(dst + ".new", "wb") as out:
+        left = BOOT_MAX
+        while left:
+            chunk = src.read(min(CHUNK, left))
+            if not chunk:
+                raise OSError("short read of the boot partition")
+            out.write(chunk)
+            left -= len(chunk)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(dst + ".new", dst)
+
+
+def write_partition(src_path: str) -> bool:
+    """Writes a boot image and reads it back past the cache."""
+    with open(src_path, "rb") as src:
+        data = src.read()
+    if len(data) > BOOT_MAX:
+        return False
+    fd = os.open(BOOT_DEV, os.O_WRONLY)
+    try:
+        view = memoryview(data)
+        while view:
+            done = os.write(fd, view[:CHUNK])
+            view = view[done:]
+        os.fsync(fd)
+        fcntl.ioctl(fd, BLKFLSBUF, 0)
+    finally:
+        os.close(fd)
+    fd = os.open(BOOT_DEV, os.O_RDONLY)
+    try:
+        fcntl.ioctl(fd, BLKFLSBUF, 0)
+        back = b""
+        while len(back) < len(data):
+            chunk = os.read(fd, min(CHUNK, len(data) - len(back)))
+            if not chunk:
+                break
+            back += chunk
+    finally:
+        os.close(fd)
+    return back == data
+
+
+def slots() -> dict:
+    out = subprocess.run([OS_SLOT, "status"], capture_output=True, text=True, check=False).stdout
+    return dict(word.partition("=")[::2] for word in out.split())
+
+
+def save_journal(name: str) -> None:
+    os.makedirs(LOGS, exist_ok=True)
+    with open(os.path.join(LOGS, name), "wb") as file:
+        file.write(subprocess.run(["journalctl", "-b", "--no-pager"], capture_output=True, check=False).stdout)
+
+
+def healthy() -> bool:
+    return subprocess.run([OS_HEALTH], check=False).returncode == 0
+
+
+def drop_marks() -> None:
+    for path in (BRIDGE, BRIDGE_HDR, BRIDGE_PREV):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+    fsync_dir()
+
+
+def confirm_trial() -> bool:
+    """The start that tries a new boot image: confirm it once the system is up, or go back. False when the
+    marks are not this start's trial (left by a power cut, or from before a reflash, with an /init that does
+    not read them): they are dropped."""
+    if fit_hdr(BOOT_DEV) != fit_hdr(BRIDGE_HDR):
+        log("dropping a kernel trial that the boot partition does not hold")
+        drop_marks()
+        return False
+    with open(BRIDGE) as file:
+        if "tried=1" not in file.read():
+            # Written in this start (the restart did not happen yet), or /init could not mark it: this start
+            # does not run the new kernel as a trial. Nothing to confirm.
+            return True
+    if healthy():
+        drop_marks()
+        log("the new boot image started and the system is up: confirmed")
+        return True
+    log("the system did not come up on the new boot image; restarting into the previous one")
+    save_journal("boot-trial-failed.log")
+    os.sync()
+    subprocess.run(["systemctl", "reboot"], check=False)
+    return True
+
+
+def stage() -> None:
+    state = slots()
+    booted = state.get("booted", "")
+    if booted not in ("a", "b") or booted != state.get("active") or state.get("trial"):
+        return
+    new = fit_hdr(BUNDLED)
+    now = fit_hdr(BOOT_DEV)
+    if new is None or new == now:
+        return
+    if now is None:
+        log("the boot partition holds no boot image this can save; not replacing it")
+        return
+    if new == fit_hdr(FAILED_HDR):
+        return  # This boot image did not start before.
+    if shutil.disk_usage(OS_DIR).free < 3 * BOOT_MAX:
+        log("not enough room on /userdata to keep the current boot partition; not replacing it")
+        return
+    if not healthy():
+        log("the system is not fully up; not replacing the boot partition now")
+        return
+    other = "b" if booted == "a" else "a"
+    save_partition(BRIDGE_PREV)
+    other_saved = f"{OS_DIR}/boot-{other}.img"
+    if not os.path.exists(other_saved):
+        # The kernel there came with the other image, older: kept for a rollback to it.
+        with open(BRIDGE_PREV, "rb") as src, open(other_saved + ".new", "wb") as out:
+            shutil.copyfileobj(src, out, CHUNK)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(other_saved + ".new", other_saved)
+    write_new(BRIDGE_HDR, new)
+    write_new(BRIDGE, b"tried=0\n")
+    fsync_dir()
+    log("writing this image's boot image to the boot partition")
+    code = subprocess.run([sys.executable, "-I", __file__, "write"], check=False).returncode
+    if code == WRITE_RESTORED:
+        log("writing the boot partition failed; the previous boot image is back")
+        for path in (BRIDGE, BRIDGE_HDR):
+            os.unlink(path)
+        fsync_dir()
+        return
+    if code != 0:
+        log("writing the boot partition failed and the previous one could not be put back: do not restart "
+            "the device; recover it through the vendor's U-Boot recovery if it does not start")
+        return
+    log("restarting into the new boot image")
+    os.sync()
+    subprocess.run(["systemctl", "reboot"], check=False)
+
+
+WRITE_RESTORED = 10   # the write failed and the saved boot partition is back
+WRITE_TORN = 11       # the write failed and the saved one could not be put back
+
+
+def try_write(path: str) -> bool:
+    try:
+        return write_partition(path)
+    except OSError as ex:
+        log(f"writing {path} to the boot partition: {ex}")
+        return False
+
+
+def write() -> int:
+    # A stop request while the partition is half written would leave it torn: finish first.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    with open("/run/rm10-boot-sync.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if try_write(BUNDLED) or try_write(BUNDLED):
+            return 0
+        # Not readable as written: put the saved one back, so the next start does not meet a torn one.
+        if try_write(BRIDGE_PREV) or try_write(BRIDGE_PREV):
+            return WRITE_RESTORED
+        return WRITE_TORN
+
+
+def main() -> None:
+    if sys.argv[1:] == ["write"]:
+        sys.exit(write())
+    if not os.path.exists(BUNDLED):
+        return
+    if os.path.exists(BRIDGE) and confirm_trial():
+        return
+    stage()
+
+
+if __name__ == "__main__":
+    main()

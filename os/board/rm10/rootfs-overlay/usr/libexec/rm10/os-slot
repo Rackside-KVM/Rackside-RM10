@@ -56,9 +56,11 @@ unconfirmed() {
 	echo "os-slot: this system is a trial that is not confirmed yet; wait for it to be confirmed (a few minutes after it starts) or restart into the previous one" >&2
 }
 
-# The kernel is in the boot partition, its modules in the image: an image built for another kernel would
-# boot without them (Wi-Fi among them). Such an image goes in with the install file, which brings both.
-same_kernel() {
+# The kernel is in the boot partition, its modules in the image. An image that carries its own boot image
+# (/usr/share/rm10/boot.img) brings its kernel: /init writes it to the boot partition when it boots that
+# image. One without it must match the running kernel, or it would boot without its modules (Wi-Fi among
+# them), unless a copy of its kernel was saved (boot-<slot>.img, when /init replaced it).
+same_kernel() { # <image> [<slot>]
 	m=$(mktemp -d)
 	if ! mount -t squashfs -o loop,ro "$1" "$m" 2>/dev/null; then
 		rmdir "$m"
@@ -67,8 +69,9 @@ same_kernel() {
 	fi
 	ok=0
 	[ -x "$m/usr/libexec/rm10/os-slot" ] || { echo "os-slot: $1 is not a system image of this project" >&2; ok=1; }
-	[ "$ok" = 1 ] || [ -d "$m/lib/modules/$(uname -r)" ] || [ -d "$m/usr/lib/modules/$(uname -r)" ] || {
-		echo "os-slot: $1 is for another kernel than $(uname -r): install it with the install file" >&2; ok=1; }
+	[ "$ok" = 1 ] || [ -f "$m/usr/share/rm10/boot.img" ] || { [ -n "${2:-}" ] && [ -s "$D/boot-$2.img" ]; } ||
+		[ -d "$m/lib/modules/$(uname -r)" ] || [ -d "$m/usr/lib/modules/$(uname -r)" ] || {
+		echo "os-slot: $1 is for another kernel than $(uname -r) and does not bring its own" >&2; ok=1; }
 	umount "$m"
 	rmdir "$m"
 	return $ok
@@ -93,6 +96,8 @@ install)
 		cp "$src" "$D/$to.squashfs.new" || { rm -f "$D/$to.squashfs.new"; echo "os-slot: could not copy $src" >&2; exit 1; }
 	fi
 	sync "$D/$to.squashfs.new"
+	# The kernel saved for the image this one replaces is not this one's.
+	rm -f "$D/boot-$to.img"
 	mv "$D/$to.squashfs.new" "$D/$to.squashfs"
 	put "$now" "$to" 0 ""
 	echo "image $to installed; it is tried at the next boot, image $now stays active"
@@ -102,6 +107,7 @@ try)
 	case "$now" in a|b) ;; *) echo "os-slot: not booted from a slot" >&2; exit 1 ;; esac
 	[ "$now" = a ] && to=b || to=a
 	[ -s "$D/$to.squashfs" ] || { echo "os-slot: there is no image $to" >&2; exit 1; }
+	[ -n "${OS_ROOT:-}" ] || same_kernel "$D/$to.squashfs" "$to" || exit 1
 	# On an unconfirmed trial the next boot already goes back to the active image: nothing to mark (marking
 	# would make this trial the active one).
 	if [ -n "$trial" ] && [ "$trial" = "$now" ]; then

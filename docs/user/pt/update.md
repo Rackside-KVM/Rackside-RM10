@@ -10,6 +10,10 @@ rodando. No próximo reinício, a versão nova inicia uma vez como teste; ela s�
 subirem e continuarem funcionando por um minuto. Se ela não iniciar (ou se nada confirmar em 10 minutos), o aparelho volta
 sozinho para a versão de antes e avisa você.
 
+Cada versão traz o próprio kernel. Quando uma atualização muda o kernel, o aparelho reinicia mais uma vez
+sozinho para colocá-lo no lugar, então a atualização leva cerca de um minuto a mais. Se o kernel novo não
+iniciar, o aparelho volta para o anterior, com a versão anterior.
+
 ## Pela web
 
 Abra **Sistema** na interface web (o índice do PiKVM, depois Sistema), na seção **Atualizações**.

@@ -344,6 +344,12 @@ Any reboot before that confirmation returns to the previous copy and records the
 10-minute guard, by a kernel panic or by the watchdog. Each of those paths was tested on the device,
 along with an image that does not mount.
 
+Each image also carries its own kernel (`boot.img`). `/init` makes the boot partition follow the copy it
+boots, saving the previous kernel first, so an update changes the kernel too and a failed trial or a
+rollback gets the old kernel back. Devices still on an `/init` from before this switch over once, through
+`boot-sync`, as a kernel trial of their own. A kernel that crashes before `/init` runs is the one case left
+to GL.iNet's recovery.
+
 Each release has a manifest (version, build, size and SHA-256 of the image and of `boot.img`) signed with
 ML-DSA-65, a post-quantum signature (NIST FIPS 204). The private key is held offline. The signature is
 for trust, not lock-in. A signed download that fails the check is refused. An unsigned image installs,

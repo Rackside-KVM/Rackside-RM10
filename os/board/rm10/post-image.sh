@@ -1,21 +1,9 @@
 #!/bin/sh
-# Buildroot post-image: two boot images (FIT) with our kernel, the device tree, a resource image and an
-# initramfs:
-#   boot.img      boot partition: the system from slot a or b in /userdata/system/os (initramfs-slots);
-#                 its resource also carries the screens the vendor U-Boot shows while the reset button
-#                 is held, our own (board/rm10/uboot-screens)
-#   boot-dev.img  recovery partition: /userdata/system/rootfs.squashfs, the development path
+# Buildroot post-image. The boot images were made by post-build (mkboot-images.sh), before the system
+# image, which carries boot.img too: the release's boot.img and the one inside its system image are the
+# same file.
 set -eu
-B=$BINARIES_DIR
-H=$BR2_EXTERNAL_RM10_PATH/board/rm10
-cd "$B"
-python3 -I "$H/mkboot.py" resource rv1126bp-gl-rm10.dtb resource-dev.img
-python3 -I "$H/mkboot.py" resource rv1126bp-gl-rm10.dtb resource.img "$H/uboot-screens"
-python3 -I "$H/mkboot.py" cpio initramfs initramfs.cpio
-python3 -I "$H/mkboot.py" cpio initramfs-slots initramfs-slots.cpio
-sed -e 's/"resource.img"/"resource-dev.img"/' "$H/boot.its" > boot-dev.its
-sed -e 's/"initramfs.cpio"/"initramfs-slots.cpio"/' -e 's/RM10 development boot/RM10 boot/' "$H/boot.its" > boot.its
-"$HOST_DIR/bin/mkimage" -E -p 0x800 -f boot-dev.its boot-dev.img >/dev/null
-"$HOST_DIR/bin/mkimage" -E -p 0x800 -f boot.its boot.img >/dev/null
+cd "$BINARIES_DIR"
+cmp -s boot.img "$TARGET_DIR/usr/share/rm10/boot.img" || { echo "boot.img differs from the one in the system image" >&2; exit 1; }
 sha256sum boot.img boot-dev.img rootfs.squashfs > SHA256SUMS
 ls -l boot.img boot-dev.img rootfs.squashfs

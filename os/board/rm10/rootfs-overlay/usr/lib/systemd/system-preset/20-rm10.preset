@@ -23,6 +23,7 @@ enable rm10-screen.service
 enable reset-button.service
 enable os-commit.service
 enable os-trial-guard.service
+enable boot-sync.service
 # kvmd-nginx runs nginx with kvmd's config; the plain nginx service stays off.
 disable nginx.service
 # The other PiKVM services are for its own hardware (Raspberry Pi boot config, OLED, fan, watchdog, OTG

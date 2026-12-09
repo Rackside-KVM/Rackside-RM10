@@ -58,3 +58,8 @@ rm -f "$info"
 kvmd_web=$(ls -d "$BUILD_DIR"/kvmd-*/web | head -n 1)
 BRAND_NAME="$BRAND_NAME" BRAND_URL="$BRAND_URL" BRAND_SITE="$BRAND_SITE" "$HOST_DIR/bin/python3" "$BR2_EXTERNAL_RM10_PATH/board/rm10/web_brand.py" \
 	"$TARGET/usr/share/kvmd/web" "$kvmd_web"
+
+# The boot images, made here so the system image carries its own boot.img: an update then brings its kernel
+# with it, and os-boot writes it to the boot partition (with a way back if it does not start).
+"$BR2_EXTERNAL_RM10_PATH/board/rm10/mkboot-images.sh"
+install -D -m 0644 "$BINARIES_DIR/boot.img" "$TARGET/usr/share/rm10/boot.img"

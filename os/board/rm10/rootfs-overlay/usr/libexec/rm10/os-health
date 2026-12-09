@@ -23,13 +23,39 @@ PY
 
 restarts() { for u in $UNITS; do systemctl show -P NRestarts "$u"; done | tr '\n' ' '; }
 
+# Whether the boot partition holds this image's own boot image (same FIT header). When it does not, an older
+# /init started this image on the kernel that was there, and boot-sync brings this image's kernel next: the
+# modules are checked on that start instead.
+own_kernel() {
+	[ -f /usr/share/rm10/boot.img ] || return 0
+	python3 -I - <<'PY'
+import struct, sys
+def hdr(path):
+    with open(path, "rb") as f:
+        head = f.read(8)
+        if head[:4] != b"\xd0\x0d\xfe\xed":
+            return None
+        f.seek(0)
+        return f.read(struct.unpack(">I", head[4:8])[0])
+sys.exit(0 if hdr("/usr/share/rm10/boot.img") == hdr("/dev/mmcblk0p3") else 1)
+PY
+}
+
 healthy() {
+	# The kernel's modules in this image: without them the Wi-Fi and more are missing, though the rest runs.
+	if [ "$CHECK_MODULES" = 1 ]; then
+		[ -d "/lib/modules/$(uname -r)" ] || [ -d "/usr/lib/modules/$(uname -r)" ] || {
+			echo "os-health: no modules for kernel $(uname -r)" >&2; return 1; }
+	fi
 	for u in $UNITS; do
 		systemctl is-active -q "$u" || { echo "os-health: $u is not active" >&2; return 1; }
 	done
 	answers /run/kvmd/kvmd.sock /info || { echo "os-health: kvmd does not answer" >&2; return 1; }
 	answers /run/rm10-extras/extras.sock /api/extras/update/state || { echo "os-health: the extras do not answer" >&2; return 1; }
 }
+
+CHECK_MODULES=1
+own_kernel || CHECK_MODULES=0
 
 # Up to 5 minutes for everything to come up (the guard reboots at 10).
 tries=0

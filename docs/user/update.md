@@ -10,6 +10,10 @@ running. At the next restart the new version starts once as a trial; it stays on
 pages come up and keep running for a minute. If it does not start (or nothing confirms it within 10 minutes), the
 device goes back to the version before on its own, and tells you so.
 
+Each version brings its own kernel. When an update changes the kernel, the device restarts once more by
+itself to put it in place, so the update takes about a minute longer. If the new kernel does not start, the
+device goes back to the previous one with the previous version.
+
 ## From the web
 
 Open **System** in the web interface (the PiKVM index, then System), section **Updates**.

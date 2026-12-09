@@ -123,7 +123,8 @@ check "$TMP/boot.img" 2 || { rm -f "$WORK/a.squashfs.new"; die "the boot image d
 # The system image in slot a, confirmed: @NAME@'s first start boots it. Each file is written beside and
 # renamed, so a power cut leaves the old one or the new one.
 mv "$WORK/a.squashfs.new" "$WORK/a.squashfs"
-rm -f "$WORK/b.squashfs"
+# A system installed before keeps kernel copies and trial marks here (/init): none of them belong to this one.
+rm -f "$WORK/b.squashfs" "$WORK"/boot-*
 printf 'active=a\n' > "$WORK/state.new"
 sync
 mv "$WORK/state.new" "$WORK/state"

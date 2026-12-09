@@ -6,7 +6,7 @@ Each release carries:
 
 | File | Contents |
 | :--- | :--- |
-| `<name>-X.Y.Z.squashfs` | The system image |
+| `<name>-X.Y.Z.squashfs` | The system image, which also carries its own boot image (`/usr/share/rm10/boot.img`, the same file as below) |
 | `<name>-X.Y.Z-boot.img` | The boot partition of the same build (kernel, device tree, the start of the system), which the installer writes |
 | `manifest.json` | Name, version, build (commit), image file name, size and SHA-256, and the boot image's name, size and SHA-256 |
 | `manifest.json.sig` | ML-DSA-65 signature of `manifest.json` (post-quantum, NIST FIPS 204) |

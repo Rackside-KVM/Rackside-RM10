@@ -1,0 +1,18 @@
+# Brings the boot partition in line with this system image when an older /init started it, and confirms
+# the new boot image on the start that tries it (boot-sync). After os-commit: only a confirmed system is a
+# base for a new kernel.
+# No Requires on the KVM services: on a kernel trial where they fail, this must still run, find the system
+# not up (os-health) and restart into the previous kernel.
+[Unit]
+Description=Bring the boot partition in line with this system image
+After=os-commit.service kvmd.service kvmd-nginx.service rm10-extras.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rm10/boot-sync
+TimeoutStartSec=15min
+# The write ignores SIGTERM until it is done; this leaves it time to finish on a shutdown.
+TimeoutStopSec=2min
+
+[Install]
+WantedBy=multi-user.target

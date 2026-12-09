@@ -89,9 +89,29 @@ works as on a stock device.
   Tested on the device on 2026-12-08 by writing U-Boot's `misc` message from Linux: the vendor's recovery
   wrote both partitions and the first start installed and booted the image, byte for byte.
 - **Update**: `os-slot install <image>` puts the new image on the copy that is not running and marks it as
-  trial. It refuses an image built for another kernel (its modules must match `uname -r`: the kernel is
-  in the boot partition, which only the installer writes) and refuses to install while the running
-  system is itself an unconfirmed trial. On the next reboot the trial starts once; when kvmd, nginx and
+  trial. It refuses an image that brings no kernel of its own and was built for another one, and refuses to
+  install while the running system is itself an unconfirmed trial.
+- **The boot partition follows the slot** (since 0.13): each system image carries its own `boot.img`
+  (`/usr/share/rm10/boot.img`, made by `board/rm10/mkboot-images.sh` in post-build, the same file the
+  release publishes). After mounting a slot, `/init` compares the boot partition's FIT header (which holds
+  the SHA-256 of every part) with that slot's boot image. When they differ it writes the slot's one, reads
+  it back past the cache and restarts, before the trial counts as tried. Before replacing the boot
+  partition it saves it as `os/boot-<other slot>.img`, the kernel of the image this start comes from, so a
+  failed trial or a rollback to an image without its own `boot.img` gets its kernel back (`os-slot install`
+  deletes the copy of the slot it replaces). A write that does not read back puts the saved copy back.
+  `boot_size` only accepts a file that covers all of the FIT's data, so a copy cut short by a power cut is
+  never written.
+- **Bridge from an older /init**: a device whose boot partition still holds an `/init` from before 0.13
+  boots a new image on the old kernel. `boot-sync.service`, once that system is confirmed, saves the boot
+  partition (`os/boot-bridge.prev`), marks a kernel trial (`os/boot-bridge`, `os/boot-bridge.hdr`), writes
+  the image's `boot.img` and restarts. The new `/init` marks the trial tried; `boot-sync` confirms it when
+  `os-health` passes, or restarts, and `/init` then puts the saved partition back and records the image in
+  `os/boot-failed.hdr` so it is not tried again. Marks whose header the boot partition no longer holds (a
+  reflash) are dropped. `os-health` checks the kernel's modules only when the boot partition holds the
+  image's own kernel.
+- **Not covered**: a kernel that crashes before `/init` runs restarts into itself. The way out is the
+  vendor's U-Boot recovery (hold reset while powering on) and a new install. An image installed without a
+  signature, after the warning, can also bring a kernel. On the next reboot the trial starts once; when kvmd, nginx and
   extras are active, answer on their sockets and stay up a minute without a restart (`os-health`),
   `os-commit.service` confirms it. If the trial mark cannot be saved, `/init` boots the active image. Any reboot before that (by hand, by `os-trial-guard` after 10 minutes without
   confirmation, by a kernel panic with `panic=10` or by the chip's watchdog, 30 s) returns to the previous
