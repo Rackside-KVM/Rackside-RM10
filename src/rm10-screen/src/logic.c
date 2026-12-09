@@ -509,3 +509,9 @@ bool update_pending(const struct update_view *u)
 {
 	return u->known && u->available[0] && u->avail_image;
 }
+
+bool update_busy(const struct update_view *u)
+{
+	return u->known && (u->checking || !strcmp(u->job, "downloading") || !strcmp(u->job, "uploading") ||
+			    !strcmp(u->job, "verifying") || !strcmp(u->job, "installing"));
+}

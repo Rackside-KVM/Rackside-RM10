@@ -351,11 +351,13 @@ static void test_update_status(void)
 	struct update_view u = { 0 };
 
 	CHECK(update_status(&u) == UPS_UNKNOWN);
+	CHECK(!update_busy(&u));
 	u.known = true;
 	strcpy(u.job, "idle");
 	strcpy(u.current, "0.2.0");
 	CHECK(update_status(&u) == UPS_CURRENT);
 	CHECK(!update_pending(&u));
+	CHECK(!update_busy(&u));
 	strcpy(u.available, "0.3.0");
 	CHECK(update_status(&u) == UPS_NO_IMAGE);   /* a tag with no image yet: nothing to install */
 	CHECK(!update_pending(&u));
@@ -364,6 +366,7 @@ static void test_update_status(void)
 	CHECK(update_pending(&u));
 	u.checking = true;
 	CHECK(update_status(&u) == UPS_CHECKING);
+	CHECK(update_busy(&u));
 	u.checking = false;
 	u.check_failed = u.needs_token = true;
 	CHECK(update_status(&u) == UPS_TOKEN);       /* the reason that has a fix comes first */
@@ -372,8 +375,10 @@ static void test_update_status(void)
 	/* What is happening wins over the last check. */
 	strcpy(u.job, "downloading");
 	CHECK(update_status(&u) == UPS_DOWNLOADING);
+	CHECK(update_busy(&u));
 	strcpy(u.job, "verifying");
 	CHECK(update_status(&u) == UPS_VERIFYING);
+	CHECK(update_busy(&u));
 	strcpy(u.job, "ready");
 	u.job_release = true;
 	CHECK(update_status(&u) == UPS_UNSIGNED);
@@ -381,10 +386,12 @@ static void test_update_status(void)
 	CHECK(update_status(&u) == UPS_CHECK_FAILED);
 	strcpy(u.job, "installing");
 	CHECK(update_status(&u) == UPS_RESTARTING);
+	CHECK(update_busy(&u));
 	strcpy(u.job, "restarting");
 	CHECK(update_status(&u) == UPS_RESTARTING);
 	strcpy(u.job, "installed");
 	CHECK(update_status(&u) == UPS_INSTALLED);
+	CHECK(!update_busy(&u));
 	strcpy(u.job, "error");
 	CHECK(update_status(&u) == UPS_FAILED);
 }

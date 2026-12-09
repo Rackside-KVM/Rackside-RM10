@@ -15,6 +15,7 @@
 #define SETUP_PATH "/api/extras/setup/code"
 #define STATE_EVERY 5           /* seconds between state reads while idle */
 #define PHONE_EVERY 2           /* while the own Wi-Fi is on: a phone joining shows soon */
+#define UPDATE_EVERY 1          /* while a check or an update step runs: the bar moves */
 #define PHONE_PATH "/api/extras/phone"
 #define UPDATE_PATH "/api/extras/update/screen"
 #define JOB_LIMIT 90            /* seconds to wait for a join */
@@ -404,7 +405,7 @@ static void *worker(void *arg)
 
 		pthread_mutex_lock(&lock);
 		clock_gettime(CLOCK_REALTIME, &until);
-		until.tv_sec += view.phone.on ? PHONE_EVERY : STATE_EVERY;
+		until.tv_sec += update_busy(&view.update) ? UPDATE_EVERY : view.phone.on ? PHONE_EVERY : STATE_EVERY;
 		while (!want.scan && !want.connect && !want.join && !want.serial && !want.ssh && !want.zones && !want.tz &&
 		       !want.phone && !want.up_check && !want.up_apply && !want.up_cancel)
 			if (pthread_cond_timedwait(&wake, &lock, &until))

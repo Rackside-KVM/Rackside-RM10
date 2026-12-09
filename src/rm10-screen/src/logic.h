@@ -92,6 +92,8 @@ enum update_status {
 enum update_status update_status(const struct update_view *u);
 /* A newer release is known: the amber marks on Menu and Device. */
 bool update_pending(const struct update_view *u);
+/* A check or an update step is running: the screen reads the state every second, so the bar moves. */
+bool update_busy(const struct update_view *u);
 
 struct wifi_view {
 	bool scanning, scanned, scan_failed;
