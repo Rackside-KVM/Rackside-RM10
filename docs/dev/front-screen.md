@@ -42,8 +42,8 @@ WebRTC show up as one.
 second, so changing the time zone shows in the clock without a restart.
 
 **Wake.** With no signal on the HDMI input, the Preview (Prévia) button becomes Wake (Acordar), as in the
-app: kvmd moves the mouse a little and back (`send_mouse_nudge`, kvmd patch `0005`, around the last
-position, like the jiggler) and presses Shift. The screen says it was sent and waits for the image for
+app: kvmd moves the mouse back and forth for about a second around the last position, once, as its jiggler
+does (`send_mouse_jiggle`, Maxim Devaev's commit in kvmd patch `0005`), and presses Shift. The screen says it was sent and waits for the image for
 3 s. As in the app, no signal only counts after 1.5 s without it (the input drops for a moment when the
 resolution changes).
 

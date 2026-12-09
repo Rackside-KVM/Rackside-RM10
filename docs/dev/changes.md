@@ -239,7 +239,7 @@ in PiKVM: the cloud, GL.iNet's network manager, its VPN pages and more ([parity.
 | `0002` | Accepts no `vcgencmd`, which only exists on a Raspberry Pi |
 | `0003` | Lists the extras correctly without systemd (from the early tests) |
 | `0004` | Reconnects USB when the attached image changes type (CD or flash drive): a computer reads the type only on connect |
-| `0005` | A one-shot mouse nudge, used by the front screen's Wake button |
+| `0005` | Maxim Devaev's single jiggle API (`send_mouse_jiggle`, PiKVM commit `77c65cf`, unchanged until a kvmd release brings it), used by the front screen's Wake button |
 | `0006` | A notification bell in the top bar: new version, a version that did not boot, clock not set |
 
 The Comet's platform settings, the part PiKVM keeps in its `kvmd-platform-*` packages, live in
