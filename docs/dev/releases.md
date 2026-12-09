@@ -38,9 +38,12 @@
   build reads). That is what the GPL asks of whoever ships the binaries. The Image workflow does this;
   by hand, after the build of the tag's commit:
 
+  Always in `/b/out`, the folder CI uses: Buildroot reproduces an image only with the same output path,
+  which ends up in several files (`OUT_DIR` is for comparing builds, never for a release).
+
   ```sh
-  OUT_DIR=/b/rel scripts/build-os.sh all legal-info
-  podman run --rm -v rs-br:/b:z -v "$PWD/out:/o" debian:trixie-slim cp -a /b/rel/legal-info /b/rel/images/rootfs.squashfs /b/rel/images/boot.img /o/
+  scripts/build-os.sh all legal-info
+  podman run --rm -v rs-br:/b:z -v "$PWD/out:/o" debian:trixie-slim cp -a /b/out/legal-info /b/out/images/rootfs.squashfs /b/out/images/boot.img /o/
   scripts/release-image.sh out/rootfs.squashfs out/boot.img out/legal-info
   ```
 - **Installer**: owners install from GL.iNet's firmware over SSH ([docs/user/install.md](../user/install.md))

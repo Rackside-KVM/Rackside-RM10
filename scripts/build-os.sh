@@ -7,7 +7,8 @@
 #                 os-release says VARIANT_ID=dev, and scripts/release-image.sh refuses it.
 # Buildroot, downloads and output live in the podman volume rs-br (/b/buildroot, /b/dl, /b/out).
 # Buildroot gets the patches in patches/buildroot before it builds.
-# OUT_DIR=/b/<folder> builds in another folder of the volume (to compare two builds from scratch).
+# OUT_DIR=/b/<folder> builds in another folder of the volume (to compare two builds from scratch). Never for a
+#   release: the output path ends up in the image, and releases are built in /b/out, like in CI.
 # The image is /b/out/images/rootfs.squashfs; scripts/release-image.sh signs and publishes it.
 set -eu
 
