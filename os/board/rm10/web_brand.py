@@ -4,13 +4,14 @@ PiKVM is a trademark of its authors: the pages keep crediting the PiKVM project 
 own products such as PiKVM Switch), but this device is not called PiKVM. Every string below must be found,
 so a kvmd update that changes one stops the build instead of leaving the old name on a page.
 
-The start page, the login and the KVM page's top bar show the system's mark (brand-mark.svg, next to
-this file) where PiKVM's logo was; the start page and the login credit PiKVM next to the name, and the
-start page's copyright line moves to the Open source page (/legal/, credits.py), with the licence and
-warranty notice, and the start page links to it. At the bottom of the start page, the system's own links
-(its site, the guides, the source, the releases, the legal notices) go above PiKVM's credits line, which
-stays as it is. PiKVM's About window in the KVM page keeps its own credits. PiKVM's
-own About window keeps PiKVM's logo.
+The design is the "Web: Rackside on PiKVM's pages" board of the design canvas. The start page's title is
+text only: the system's name, crediting PiKVM in the same line. At its bottom each project's links sit
+next to its own logo: PiKVM's first (kvmd's logo.svg, gray as kvmd shows it, its links and its GitHub,
+which its developer asked to be credited with), then the system's mark (brand-mark.svg, next to this
+file) with its site, guides, source, releases and legal notices. PiKVM's copyright line moves to the Open
+source page (/legal/, credits.py), with the licence and warranty notice. The login shows both logos at
+the top, the system's mark first, and the same links under the form. The KVM page's top bar shows the
+mark where PiKVM's logo was; PiKVM's own About window keeps PiKVM's logo and credits.
 
 Usage: web_brand.py <web folder> [<kvmd's own web folder>]   (BRAND_NAME, BRAND_URL and BRAND_SITE in the environment)
   With kvmd's own folder (its build tree), each file is first copied back from it: an incremental build
@@ -22,29 +23,49 @@ import sys
 
 MARK = "share/svg/brand-mark.svg"
 
+SEP = "&nbsp; | &nbsp;"
+# PiKVM's credits line on kvmd's start page, and the same links with PiKVM's GitHub added.
+KVMD_LINKS = SEP.join(['<a target="_blank" href="https://pikvm.org">PiKVM Project</a>',
+                       '<a target="_blank" href="https://docs.pikvm.org">Documentation</a>',
+                       '<a target="_blank" href="https://pikvm.org/support">Support</a>'])
+PIKVM_LINKS = KVMD_LINKS + SEP + '<a target="_blank" href="https://github.com/pikvm/pikvm">GitHub</a>'
+# The system's own links; {legal} is the Open source page, relative to each page.
+OWN_LINKS = SEP.join(['<a target="_blank" href="{s}">{b}</a>', '<a target="_blank" href="{s}docs/">Guides</a>',
+                      '<a target="_blank" href="{u}">Source</a>', '<a target="_blank" href="{u}/releases">Releases</a>',
+                      '<a href="{legal}">Legal notices</a>'])
+
 # (file, text in kvmd, text here); {b} is the system's name, {u} its source repository, {s} its website.
 SWAPS = [
     ("index.html", "<title>PiKVM Index</title>", "<title>{b} Index</title>"),
     ("index.html",
-     '<a href="https://pikvm.org" target="_blank"><img class="svg-gray" src="./share/svg/logo.svg" alt="PiKVM" height="40"></a>',
-     '<a href="{u}" target="_blank"><img src="./' + MARK + '" alt="{b}" height="40"></a>'),
+     '<td class="logo"><a href="https://pikvm.org" target="_blank"><img class="svg-gray" src="./share/svg/logo.svg" alt="PiKVM" height="40"></a></td>',
+     "<!-- PiKVM's logo: with its links, at the bottom -->"),
     ("index.html",
      '<td class="title" colspan="2">The Open Source KVM over IP</td>',
      '<td class="title" colspan="2"><b>{b}</b> &middot; based on PiKVM, the Open Source KVM over IP</td>'),
     ("login/index.html",
      '<td><img class="svg-gray" id="login-logo" src="../share/svg/logo.svg" alt="&amp;pi;-kvm"></td>\n              <td></td>',
-     '<td colspan="2"><img id="login-logo" src="../' + MARK + '" alt="" style="vertical-align: middle;">'
-     '<span style="display: inline-block; vertical-align: middle; margin-left: 10px; line-height: 1.2;">'
-     '<b>{b}</b><br><span style="font-size: 0.75em;">based on PiKVM</span></span></td>'),
+     '<td colspan="2" style="text-align: center;"><img id="login-logo" src="../' + MARK + '" alt="{b}" style="vertical-align: middle;">'
+     '<span style="display: inline-block; height: 30px; margin: 0 14px; border-left: var(--border-default-thin); vertical-align: middle;"></span>'
+     '<img class="svg-gray" src="../share/svg/logo.svg" alt="PiKVM" style="height: 30px;"></td>'),
+    ("login/index.html",
+     '<button class="key" id="login-button" type="submit">Login</button>\n              </td>\n            </tr>\n',
+     '<button class="key" id="login-button" type="submit">Login</button>\n              </td>\n            </tr>\n'
+     '            <tr>\n              <td colspan="2">\n                <hr>\n              </td>\n            </tr>\n'
+     '            <tr>\n              <td colspan="2" class="credits" style="text-align: center; line-height: 1.7;">'
+     + PIKVM_LINKS + '<br>' + OWN_LINKS.replace("{legal}", "../legal/").replace(">Legal notices<", ">Legal<") + '</td>\n            </tr>\n'),
     ("kvm/index.html",
      '<img class="svg-gray" src="../share/svg/logo.svg" alt="&amp;pi;-kvm" style="height: 25px;">',
      '<img src="../' + MARK + '" alt="{b}" style="height: 25px;">'),
     ("index.html",
-     '<p class="text credits"><a target="_blank" href="https://pikvm.org">PiKVM Project</a>',
-     '<p class="text credits"><a target="_blank" href="{s}">{b}</a>&nbsp; | &nbsp;<a target="_blank" href="{s}docs/">Guides</a>'
-     '&nbsp; | &nbsp;<a target="_blank" href="{u}">Source</a>&nbsp; | &nbsp;<a target="_blank" href="{u}/releases">Releases</a>'
-     '&nbsp; | &nbsp;<a href="./legal/">Legal notices</a></p>\n'
-     '        <p class="text credits"><a target="_blank" href="https://pikvm.org">PiKVM Project</a>'),
+     '<p class="text credits">' + KVMD_LINKS + '</p>',
+     '<table class="credits" style="margin: 0 auto; border-collapse: collapse;">\n'
+     '          <tr><td style="padding: 3px 12px 3px 0;"><a href="https://pikvm.org" target="_blank">'
+     '<img class="svg-gray" src="./share/svg/logo.svg" alt="PiKVM" height="18"></a></td><td>' + PIKVM_LINKS + '</td></tr>\n'
+     '          <tr><td style="padding: 3px 12px 3px 0;"><a href="{s}" target="_blank">'
+     '<img src="./' + MARK + '" alt="{b}" height="18" style="vertical-align: middle;"></a></td><td>'
+     + OWN_LINKS.replace("{legal}", "./legal/") + '</td></tr>\n'
+     '        </table>'),
     ("index.html",
      '                <tr>\n                  <td class="copyright" colspan="2">Copyright &copy; 2018-2026 '
      '<a target="_blank" href="mailto:mdevaev@gmail.com">Maxim Devaev</a></td>\n                </tr>\n',
