@@ -76,6 +76,13 @@ rest (seen on the device: 3840x2160 with a total width of 131070 at 9 frames per
 now takes as no signal; it takes a mode, or no signal, only when two readings in a row agree. Reported by
 wstock in #8.
 
+### Room for a 4K keyframe (2026-12-10)
+
+`0004-memsink-room-for-a-4k-h264-keyframe.patch`: the H.264 sink held 2 MiB, and a 4K keyframe from the
+MPP encoder can pass that (2.2 to 2.7 MiB on a detailed desktop). A frame too big for the sink is dropped,
+so after a glitch the browser kept asking for keyframes that never came. The sink now holds 8 MiB; the
+size comes from one function that ustreamer, the Janus plugin and the Python module share.
+
 ## kvmd
 
 On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:
