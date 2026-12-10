@@ -129,6 +129,8 @@ jobs:
         run: |
           # The full log goes to a file (it is uploaded only when the build fails); the job log shows the
           # package steps. Outside the checkout, or the image would count as built with uncommitted changes.
+          # pipefail: without it the pipeline's status is grep's, and a failed build would pass.
+          set -o pipefail
           log=$RUNNER_TEMP/build.log
           scripts/build-os.sh all legal-info 2>&1 | tee "$log" | grep --line-buffered '^>>>' \
             || { tail -n 300 "$log"; exit 1; }
