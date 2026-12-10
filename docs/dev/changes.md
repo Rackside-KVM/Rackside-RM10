@@ -182,7 +182,7 @@ Janus ran too, for the Rackside app.
   (`rockchip-linux/mpp`), with frames passed from capture to encoder by DMA and no copy. It also adds NV12
   capture, which is what this chip delivers, and `--subdev`, which reads the resolution from the capture
   chip's subdevice and checks it once per second, since the chip does not signal a change. While there is
-  no signal, the "NO LIVE VIDEO" frame is encoded to H.264 too, so WebRTC viewers see it.
+  no signal, the "no signal" frame ustreamer draws is encoded to H.264 too, so WebRTC viewers see it.
 - **WebRTC.** Janus, built at the commit and with the options PiKVM uses, with PiKVM's one patch.
   `gl-pion` is gone. The one thing only it did was the virtual webcam (the browser's camera shown to the
   controlled computer as a USB webcam). That is left out for now, and noted in [parity.md](parity.md).
