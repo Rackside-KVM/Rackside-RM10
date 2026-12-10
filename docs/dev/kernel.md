@@ -147,7 +147,8 @@ rewrite (`lt6911uxc.c`, derived from it) leaves the image.
 | Measured input (`0xD283`) | `0x10`: on the RM10 the totals come out wrong and the resolution change interrupt does not arrive | `0x11`, the HDMI input |
 | Signal already present at boot | only reads after an interrupt | reads once at the end of probe |
 | Resolution query without signal | returns the last one | `-ENOLINK` |
-| Measurement right after a loss | takes part of the last mode and noise as a mode (3840x2160 at 9 Hz, 131070 wide in total) | below 20 frames per second, or totals not larger than the picture: no signal |
+| Measurement right after a loss | takes part of the last mode and noise as a mode (3840x2160 at 9 Hz, 131070 wide in total) | below 20 frames per second, totals not larger than the picture, or past the chip's limits (pixel clock over 400 MHz): no signal |
+| Readings after an interrupt | one, 50 ms after it | that one, then while it is not settled (no signal, noise, or a mode not kept before) again every 500 ms, at most six more, stopping at the first that confirms the mode; interrupts during a series do not lengthen it, and user space hears of the rechecks only when they change something |
 | Frame interval | that of the list mode | that of the measured signal |
 
 The chip's device tree is also ours: interrupt on `gpio4 PA3`, reset on `gpio4 PA2`. The cable detect pin

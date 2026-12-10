@@ -12,12 +12,23 @@ still says it has no signal through QUERY_DV_TIMINGS on its subdevice
 its once a second check. A bridge without that ioctl is handled as
 before, by its format alone.
 
-Reported by @wstock (wstock/glkvm-open) in Rackside-KVM/Rackside-RM10#8.
+Reported by wstock (wstock/glkvm-open) in Rackside-KVM/Rackside-RM10#8.
 ---
 diff --git a/src/libs/capture.c b/src/libs/capture.c
-index 6a84b21..fc4d594 100644
+index 6a84b21..27bdef1 100644
 --- a/src/libs/capture.c
 +++ b/src/libs/capture.c
+@@ -213,8 +213,8 @@ int us_capture_open(us_capture_s *cap) {
+ 	}
+ 
+ 	if (cap->dv_timings && us_str_is_ok(cap->subdev_path)) {
+-		// Some HDMI bridges (like LT6911C on Rockchip) don't implement QUERY_DV_TIMINGS,
+-		// but report the detected mode as the active format of their subdevice.
++		// Some HDMI bridges (like LT6911C on Rockchip) don't answer QUERY_DV_TIMINGS on the capture
++		// device, but report the detected mode as the active format of their subdevice.
+ 		if ((run->subdev_fd = open(cap->subdev_path, O_RDWR | O_NONBLOCK)) < 0) {
+ 			_LOG_PERROR("Can't open subdevice %s", cap->subdev_path);
+ 			goto error_no_device;
 @@ -589,6 +589,13 @@ static int _capture_check_subdev_format(us_capture_s *cap) {
  	}
  	run->subdev_next_check_ts = now_ts + 1;

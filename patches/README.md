@@ -73,7 +73,7 @@ viewers kept the last picture. The driver still says so through `QUERY_DV_TIMING
 (`ENOLINK`), and `--subdev` now asks that when it opens the capture and once a second while capturing.
 The kernel side is in `0005`: right after a loss the chip can read part of the last mode and noise for the
 rest (seen on the device: 3840x2160 with a total width of 131070 at 9 frames per second), which the driver
-now takes as no signal. Reported by @wstock in #8.
+now takes as no signal, and it measures again for 3 s after each interrupt. Reported by wstock in #8.
 
 ## kvmd
 

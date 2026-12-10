@@ -8,7 +8,23 @@
  #include <linux/rk-camera-module.h>
  #include <linux/rk_hdmirx_config.h>
  #include <linux/slab.h>
-@@ -56,6 +57,8 @@
+@@ -43,6 +44,15 @@
+ 
+ #define I2C_MAX_XFER_SIZE	128
+ #define POLL_INTERVAL_MS	1000
++/*
++ * While a reading after an interrupt is not settled (no signal, noise, or a
++ * mode not seen before), measure again RECHECK_MS later, at most RECHECKS
++ * times: one reading can still show the old mode or noise while the signal
++ * settles, and no other interrupt may come. Each reading takes the chip
++ * over for a moment, so it stops as soon as a reading confirms the mode.
++ */
++#define RECHECKS		6
++#define RECHECK_MS		500
+ 
+ #define LT6911C_LINK_FREQ	400000000
+ #define LT6911C_PIXEL_RATE	400000000
+@@ -56,6 +66,8 @@
  
  #define AD_HALF_PIX_CLK         0x21
  #define SOURCE_DP_RX            0x10
@@ -17,7 +33,7 @@
  #define RECEIVED_INT		1
  
  #define HTOTAL_H		0xd289
-@@ -109,6 +112,7 @@
+@@ -109,6 +121,7 @@
  	struct delayed_work delayed_work_res_change;
  	struct v4l2_dv_timings timings;
  	struct clk *xvclk;
@@ -25,7 +41,16 @@
  	struct gpio_desc *reset_gpio;
  	struct gpio_desc *plugin_det_gpio;
  	struct gpio_desc *hpd_ctl_gpio;
-@@ -162,6 +166,24 @@
+@@ -120,6 +133,8 @@
+ 	const char *len_name;
+ 	const struct lt6911c_mode *cur_mode;
+ 	bool nosignal;
++	int rechecks;
++	bool irq_pending;
+ 	bool enable_hdcp;
+ 	bool is_audio_present;
+ 	int plugin_irq;
+@@ -162,6 +177,24 @@
  
  static const struct lt6911c_mode supported_modes[] = {
  	{
@@ -50,7 +75,16 @@
  		.width = 1920,
  		.height = 1080,
  		.max_fps = {
-@@ -409,22 +431,13 @@
+@@ -200,7 +233,7 @@
+ 	},
+ };
+ 
+-static void lt6911c_format_change(struct v4l2_subdev *sd);
++static bool lt6911c_format_change(struct v4l2_subdev *sd, bool notify_always);
+ static int lt6911c_s_ctrl_detect_tx_5v(struct v4l2_subdev *sd);
+ static int lt6911c_s_dv_timings(struct v4l2_subdev *sd,
+ 				struct v4l2_dv_timings *timings);
+@@ -409,22 +442,13 @@
  static bool lt6911c_rcv_supported_res(struct v4l2_subdev *sd, u32 width,
  		u32 height)
  {
@@ -76,7 +110,7 @@
  }
  
  static int lt6911c_get_detected_timings(struct v4l2_subdev *sd,
-@@ -449,7 +462,7 @@
+@@ -449,7 +473,7 @@
  	halt_pix_clk = (((clk_h & 0xf) << 16) | (clk_m << 8) | clk_l);
  	pixel_clock = halt_pix_clk * 2 * 1000;
  
@@ -85,7 +119,7 @@
  	mdelay(10);
  	val_h = i2c_rd8(sd, HTOTAL_H);
  	val_l = i2c_rd8(sd, HTOTAL_L);
-@@ -487,8 +500,6 @@
+@@ -487,8 +511,6 @@
  		return -EINVAL;
  	}
  
@@ -94,16 +128,18 @@
  	timings->type = V4L2_DV_BT_656_1120;
  	bt->interlaced = V4L2_DV_PROGRESSIVE;
  	bt->width = hact;
-@@ -502,6 +513,22 @@
+@@ -502,6 +524,23 @@
  	bt->vbackporch = vbp;
  	fps = fps_calc(bt);
  
 +	/*
 +	 * Right after the signal goes, the chip can keep part of the last
 +	 * measurement and read the rest as noise (seen: 1920x1080 at 4.59 Hz,
-+	 * 16382 pixels wide in total). No source sends that: no signal.
++	 * 16382 pixels wide in total; a frequency meter reading all ones gives
++	 * a pixel clock over 2 GHz). No source sends that: no signal.
 +	 */
-+	if (fps < 20 || htotal <= hact || vtotal <= vact) {
++	if (fps < 20 || htotal <= hact || vtotal <= vact ||
++	    !v4l2_valid_dv_timings(timings, &lt6911c_timings_cap, NULL, NULL)) {
 +		lt6911c->nosignal = true;
 +		v4l2_err(sd, "%s: implausible %dx%d, total %dx%d, fps %d: no signal\n",
 +			 __func__, hact, vact, htotal, vtotal, fps);
@@ -111,13 +147,109 @@
 +		return -EINVAL;
 +	}
 +
-+	lt6911c->nosignal = false;
 +	lt6911c->is_audio_present = true;
 +
  	v4l2_info(sd, "act:%dx%d, total:%dx%d, pixclk:%d, fps:%d\n",
  			hact, vact, htotal, vtotal, pixel_clock, fps);
  	v4l2_info(sd, "hfp:%d, hs:%d, hbp:%d, vfp:%d, vs:%d, vbp:%d\n",
-@@ -745,6 +772,9 @@
+@@ -544,8 +583,21 @@
+ 	struct lt6911c_state *lt6911c = container_of(dwork,
+ 			struct lt6911c_state, delayed_work_res_change);
+ 	struct v4l2_subdev *sd = &lt6911c->sd;
++	bool irq = READ_ONCE(lt6911c->irq_pending);
++	int left;
+ 
+-	lt6911c_format_change(sd);
++	WRITE_ONCE(lt6911c->irq_pending, false);
++	/* A reading for an interrupt tells user space as before; a recheck only on a change. */
++	if (lt6911c_format_change(sd, irq)) {
++		WRITE_ONCE(lt6911c->rechecks, 0);
++		return;
++	}
++	left = READ_ONCE(lt6911c->rechecks);
++	if (left > 0) {
++		WRITE_ONCE(lt6911c->rechecks, left - 1);
++		schedule_delayed_work(&lt6911c->delayed_work_res_change,
++				      msecs_to_jiffies(RECHECK_MS));
++	}
+ }
+ 
+ static int lt6911c_s_ctrl_detect_tx_5v(struct v4l2_subdev *sd)
+@@ -589,10 +641,14 @@
+ 			__func__, enable ? "en" : "dis");
+ }
+ 
+-static void lt6911c_format_change(struct v4l2_subdev *sd)
++/* True when the reading is settled: the mode it measured was already the one kept. */
++static bool lt6911c_format_change(struct v4l2_subdev *sd, bool notify_always)
+ {
+ 	struct lt6911c_state *lt6911c = to_state(sd);
+ 	struct v4l2_dv_timings timings;
++	const struct v4l2_dv_timings before = lt6911c->timings;
++	const bool nosignal_before = lt6911c->nosignal;
++	bool settled = false;
+ 	const struct v4l2_event lt6911c_ev_fmt = {
+ 		.type = V4L2_EVENT_SOURCE_CHANGE,
+ 		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
+@@ -602,26 +658,41 @@
+ 		enable_stream(sd, false);
+ 
+ 		v4l2_dbg(1, debug, sd, "%s: No signal\n", __func__);
+-	} else {
+-		if (!v4l2_match_dv_timings(&lt6911c->timings, &timings, 0, false)) {
+-			enable_stream(sd, false);
+-			/* automatically set timing rather than set by user */
+-			lt6911c_s_dv_timings(sd, &timings);
++	} else if (!v4l2_match_dv_timings(&lt6911c->timings, &timings, 0, false)) {
++		enable_stream(sd, false);
++		/* automatically set timing rather than set by user */
++		if (lt6911c_s_dv_timings(sd, &timings)) {
++			/* Not kept: the stored mode is not the source's, so it has none. */
++			lt6911c->nosignal = true;
++			v4l2_err(sd, "%s: timings refused: no signal\n", __func__);
++		} else {
++			/* Only now: a query in between would get the old mode as the source's. */
++			lt6911c->nosignal = false;
+ 			v4l2_print_dv_timings(sd->name,
+ 					"Format_change: New format: ",
+ 					&timings, false);
+ 		}
++	} else {
++		lt6911c->nosignal = false;
++		settled = !nosignal_before;
+ 	}
+ 
+-	if (sd->devnode)
++	if (sd->devnode && (notify_always || lt6911c->nosignal != nosignal_before ||
++			    !v4l2_match_dv_timings(&before, &lt6911c->timings, 0, false)))
+ 		v4l2_subdev_notify_event(sd, &lt6911c_ev_fmt);
++
++	return settled;
+ }
+ 
+ static int lt6911c_isr(struct v4l2_subdev *sd, u32 status, bool *handled)
+ {
+ 	struct lt6911c_state *lt6911c = to_state(sd);
+ 
+-	schedule_delayed_work(&lt6911c->delayed_work_res_change, HZ / 20);
++	WRITE_ONCE(lt6911c->irq_pending, true);
++	/* A series already running keeps its count: interrupts do not make it longer. */
++	if (!READ_ONCE(lt6911c->rechecks))
++		WRITE_ONCE(lt6911c->rechecks, RECHECKS);
++	mod_delayed_work(system_wq, &lt6911c->delayed_work_res_change, HZ / 20);
+ 	*handled = true;
+ 
+ 	return 0;
+@@ -664,7 +735,7 @@
+ 			struct lt6911c_state, work_i2c_poll);
+ 	struct v4l2_subdev *sd = &lt6911c->sd;
+ 
+-	lt6911c_format_change(sd);
++	lt6911c_format_change(sd, true);
+ }
+ 
+ static int lt6911c_subscribe_event(struct v4l2_subdev *sd, struct v4l2_fh *fh,
+@@ -745,6 +816,9 @@
  {
  	struct lt6911c_state *lt6911c = to_state(sd);
  
@@ -127,7 +259,7 @@
  	*timings = lt6911c->timings;
  	if (debug)
  		v4l2_print_dv_timings(sd->name,
-@@ -932,8 +962,16 @@
+@@ -932,8 +1006,16 @@
  	struct lt6911c_state *lt6911c = to_state(sd);
  	const struct lt6911c_mode *mode = lt6911c->cur_mode;
  
@@ -145,7 +277,7 @@
  	mutex_unlock(&lt6911c->confctl_mutex);
  
  	return 0;
-@@ -1191,6 +1229,14 @@
+@@ -1191,6 +1273,14 @@
  	}
  
  	return 0;
@@ -160,7 +292,7 @@
  }
  
  #ifdef CONFIG_OF
-@@ -1266,6 +1312,27 @@
+@@ -1266,6 +1356,27 @@
  		goto free_endpoint;
  	}
  
@@ -188,12 +320,14 @@
  	lt6911c->xvclk = devm_clk_get(dev, "xvclk");
  	if (IS_ERR(lt6911c->xvclk)) {
  		dev_err(dev, "failed to get xvclk\n");
-@@ -1438,6 +1505,10 @@
+@@ -1438,6 +1549,12 @@
  	}
  
  	lt6911c_config_hpd(sd);
 +	/* A source may already be connected: read its timings once, no interrupt will come. */
 +	lt6911c->nosignal = true;
++	lt6911c->rechecks = RECHECKS;
++	lt6911c->irq_pending = true;
 +	schedule_delayed_work(&lt6911c->delayed_work_res_change,
 +			      msecs_to_jiffies(500));
  	v4l2_info(sd, "%s found @ 0x%x (%s)\n", client->name,
