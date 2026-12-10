@@ -19,6 +19,17 @@ chmod 0600 "$C"
 N=/userdata/system/network
 mkdir -p "$N" /run/systemd/network
 chmod 0755 "$N"
+# A cable change never confirmed on the network page (the device restarted inside its two minutes): its
+# rollback timer lived in /run and is gone, so the settings from before it come back here.
+c="$N/20-eth0.network"
+if [ -e "$c.prev" ]; then
+	mv -f "$c.prev" "$c"
+	rm -f "$c.prev-none"
+	echo "network-state: unconfirmed cable change undone" >&2
+elif [ -e "$c.prev-none" ]; then
+	rm -f "$c" "$c.prev-none"
+	echo "network-state: unconfirmed cable change undone (back to DHCP)" >&2
+fi
 for f in "$N"/*.network; do
 	[ -e "$f" ] && cp "$f" /run/systemd/network/
 done

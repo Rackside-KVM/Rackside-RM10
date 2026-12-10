@@ -12,7 +12,8 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
 - **Wi‑Fi**: scan, join a network (or a hidden one by its name), and see the saved ones. If a new network
   does not connect in 30 seconds or the password is wrong, the device goes back to the network it had.
 - **Cable**: automatic (the usual), or a fixed address with gateway and DNS servers. A fixed address
-  that cuts the page off undoes itself after 2 minutes, so a typo cannot lock you out.
+  that cuts the page off undoes itself after 2 minutes, so a typo cannot lock you out. A restart before
+  the page confirms it undoes it too.
 - **Device name**: the name on your network. With `rackside`, the page is at `https://rackside.local`.
 - **Time zone**: one tap takes your browser's zone.
 

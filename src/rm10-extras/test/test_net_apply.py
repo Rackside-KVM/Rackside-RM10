@@ -3,7 +3,10 @@
 import importlib.machinery
 import importlib.util
 import os
+import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
 _PATH = os.path.join(os.path.dirname(__file__), "..", "helpers", "net-apply")
 _LOADER = importlib.machinery.SourceFileLoader("net_apply", _PATH)
@@ -77,6 +80,71 @@ class NetApplyTest(unittest.TestCase):
             for bad in ("America/Nowhere", "../etc/passwd", "America/../UTC", "Europe/Lisbon", "", "UTC\n"):
                 with self.assertRaises(net_apply.Refused, msg=repr(bad)):
                     net_apply.zone_path(bad, zi)
+
+
+class CableTest(unittest.TestCase):
+    """A cable change is never live without its rollback timer (issue #3)."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = os.path.join(tmp.name, "network")
+        self.run_dir = os.path.join(tmp.name, "run")
+        self.cur = os.path.join(self.dir, net_apply.CABLE)
+        for name, value in (("DIR", self.dir), ("RUN", self.run_dir),
+                            ("PREV", self.cur + ".prev"), ("NONE", self.cur + ".prev-none")):
+            patcher = mock.patch.object(net_apply, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.calls: list[str] = []
+
+    @staticmethod
+    def read(path: str) -> str:
+        with open(path) as file:
+            return file.read()
+
+    def fake_run(self, fail_timer: bool = False):
+        def run(cmd, check=False, **_):
+            self.calls.append(cmd[0] + " " + cmd[1])
+            if cmd[0] == "systemd-run":
+                # The change must not be written yet when the timer is armed.
+                self.calls.append("file:" + (self.read(self.cur).split("\n")[0] if os.path.exists(self.cur) else "none"))
+                if fail_timer:
+                    raise subprocess.CalledProcessError(1, cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+        return run
+
+    def test_timer_before_change(self) -> None:
+        with mock.patch.object(net_apply.subprocess, "run", self.fake_run()):
+            net_apply.cable(["static", "192.168.1.50/24", "-", "-"])
+        self.assertIn("file:none", self.calls)
+        self.assertLess(self.calls.index("systemd-run --quiet"), self.calls.index("networkctl reload"))
+        self.assertIn("Address=192.168.1.50/24", self.read(self.cur))
+        self.assertTrue(os.path.exists(net_apply.NONE))
+
+    def test_no_timer_no_change(self) -> None:
+        os.makedirs(self.dir)
+        with open(self.cur, "w") as file:
+            file.write("confirmed\n")
+        with mock.patch.object(net_apply.subprocess, "run", self.fake_run(fail_timer=True)):
+            with self.assertRaises(subprocess.CalledProcessError):
+                net_apply.cable(["dhcp"])
+        self.assertEqual(self.read(self.cur), "confirmed\n")
+        self.assertFalse(os.path.exists(net_apply.PREV))
+        self.assertFalse(os.path.exists(net_apply.NONE))
+
+    def test_second_try_keeps_first_state(self) -> None:
+        os.makedirs(self.dir)
+        with open(self.cur, "w") as file:
+            file.write("confirmed\n")
+        with mock.patch.object(net_apply.subprocess, "run", self.fake_run()):
+            net_apply.cable(["static", "192.168.1.50/24", "-", "-"])
+            net_apply.cable(["static", "192.168.1.60/24", "-", "-"])
+        self.assertEqual(self.read(net_apply.PREV), "confirmed\n")
+        with mock.patch.object(net_apply.subprocess, "run", self.fake_run(fail_timer=True)):
+            with self.assertRaises(subprocess.CalledProcessError):
+                net_apply.cable(["dhcp"])
+        self.assertEqual(self.read(self.cur), "confirmed\n")
 
 
 if __name__ == "__main__":

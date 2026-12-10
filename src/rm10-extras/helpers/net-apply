@@ -115,18 +115,26 @@ def cable(args: list[str]) -> None:
     os.makedirs(DIR, exist_ok=True)
     cur = os.path.join(DIR, CABLE)
     # Keep what was there before the first unconfirmed change, so a second try still rolls back to it.
+    # The timer lives in /run: after a restart network-state puts this back instead (it is unconfirmed).
     if not os.path.exists(PREV) and not os.path.exists(NONE):
         if os.path.exists(cur):
             shutil.copyfile(cur, PREV)
         else:
             write(NONE, "")
+    # The rollback is armed before the change is applied: a change is never live without it.
+    for unit in (f"{TIMER}.timer", f"{TIMER}.service"):
+        subprocess.run(["systemctl", "stop", unit], check=False, stderr=subprocess.DEVNULL)
+        subprocess.run(["systemctl", "reset-failed", unit], check=False, stderr=subprocess.DEVNULL)
+    try:
+        subprocess.run([
+            "systemd-run", "--quiet", f"--unit={TIMER}", f"--on-active={ROLLBACK_SECONDS}",
+            "--timer-property=AccuracySec=1s", os.path.realpath(sys.argv[0]), "rollback",
+        ], check=True)
+    except (OSError, subprocess.CalledProcessError):
+        rollback()  # No timer: back to the confirmed settings now, an earlier unconfirmed try included
+        raise
     write(cur, text)
     reload_cable()
-    subprocess.run(["systemctl", "stop", f"{TIMER}.timer"], check=False, stderr=subprocess.DEVNULL)
-    subprocess.run([
-        "systemd-run", "--quiet", f"--unit={TIMER}", f"--on-active={ROLLBACK_SECONDS}",
-        "--timer-property=AccuracySec=1s", os.path.realpath(sys.argv[0]), "rollback",
-    ], check=True)
 
 
 def confirm() -> None:

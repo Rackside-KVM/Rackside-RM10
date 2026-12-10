@@ -13,7 +13,7 @@ Entre na página do aparelho. Ao lado de **KVM**, a página inicial tem as pági
   não conectar em 30 segundos ou a senha estiver errada, o aparelho volta para a rede que tinha.
 - **Cabo**: automático (o mais comum), ou um endereço fixo com gateway e servidores DNS. Um endereço fixo
   que derrube o acesso à página se desfaz sozinho em 2 minutos, para que um erro de digitação não deixe
-  você trancado do lado de fora.
+  você trancado do lado de fora. Reiniciar antes de a página confirmar também desfaz a mudança.
 - **Nome do aparelho**: o nome dele na sua rede. Com `rackside`, a página fica em
   `https://rackside.local`.
 - **Fuso horário**: um toque pega o fuso do seu navegador.
