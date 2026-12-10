@@ -9,10 +9,10 @@ encoder took only NV12 and dropped it, so WebRTC viewers got no picture
 at all. It now converts RGB24 to NV12 (BT.601 limited range, as the
 capture) before encoding, and the error for any other format names it.
 
-Reported by @wstock (wstock/glkvm-open), Rackside-KVM/Rackside-RM10#1.
+Reported by wstock (wstock/glkvm-open on GitHub), Rackside-KVM/Rackside-RM10#1.
 ---
 diff --git a/src/ustreamer/mpp.c b/src/ustreamer/mpp.c
-index 04f82f3..2955aa4 100644
+index 04f82f3..316c124 100644
 --- a/src/ustreamer/mpp.c
 +++ b/src/ustreamer/mpp.c
 @@ -45,6 +45,7 @@ struct us_mpp_encoder_s {
@@ -31,7 +31,7 @@ index 04f82f3..2955aa4 100644
  
  
  us_mpp_encoder_s *us_mpp_h264_encoder_init(uint bitrate, uint gop) {
-@@ -74,23 +76,32 @@ us_mpp_encoder_s *us_mpp_h264_encoder_init(uint bitrate, uint gop) {
+@@ -74,23 +76,46 @@ us_mpp_encoder_s *us_mpp_h264_encoder_init(uint bitrate, uint gop) {
  	enc->bitrate = bitrate * 1000; // From Kbps
  	enc->gop = gop;
  	enc->last_online = -1;
@@ -54,7 +54,7 @@ index 04f82f3..2955aa4 100644
 -			reported = true;
 +		// The capture is NV12; the "NO LIVE VIDEO" frame the stream draws
 +		// while there is no signal is RGB24 (frametext.c).
-+		if (src->format != V4L2_PIX_FMT_RGB24 || _rgb24_to_nv12(src, enc->conv) < 0) {
++		if (src->format != V4L2_PIX_FMT_RGB24) {
 +			static bool reported = false;
 +			if (!reported) {
 +				char fourcc[8];
@@ -65,11 +65,25 @@ index 04f82f3..2955aa4 100644
 +			return -1;
  		}
 -		return -1;
++		static bool told = false;
++		if (!told) {
++			_LOG_INFO("Converting RGB24 input to NV12 on the CPU: right for the no-signal frame, slow for a capture");
++			told = true;
++		}
++		if (_rgb24_to_nv12(src, enc->conv) < 0) {
++			static bool bad_reported = false;
++			if (!bad_reported) {
++				_LOG_ERROR("Can't convert a %ux%u RGB24 frame (stride %u, %zu bytes) to NV12",
++					src->width, src->height, src->stride, src->used);
++				bad_reported = true;
++			}
++			return -1;
++		}
 +		src = enc->conv;
  	}
  
  	if (
-@@ -307,6 +318,62 @@ static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBu
+@@ -307,6 +332,66 @@ static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBu
  	return 0;
  }
  
@@ -95,7 +109,6 @@ index 04f82f3..2955aa4 100644
 +	dest->stride = stride;
 +	dest->format = V4L2_PIX_FMT_NV12;
 +	dest->used = size;
-+	memset(dest->data, 0, size); // The padding past the width
 +
 +	u8 *const uv_plane = dest->data + (uz)stride * height;
 +	for (uint y = 0; y < height; y += 2) {
@@ -104,6 +117,11 @@ index 04f82f3..2955aa4 100644
 +		u8 *const y0 = dest->data + (uz)stride * y;
 +		u8 *const y1 = y0 + stride;
 +		u8 *const uv = uv_plane + (uz)stride * (y / 2);
++		if (stride > width) { // The padding past the width
++			memset(y0 + width, 0, stride - width);
++			memset(y1 + width, 0, stride - width);
++			memset(uv + width, 128, stride - width);
++		}
 +		for (uint x = 0; x < width; x += 2) {
 +			int r = 0, g = 0, b = 0;
 +			for (uint i = 0; i < 2; ++i) {
