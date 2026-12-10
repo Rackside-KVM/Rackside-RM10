@@ -24,7 +24,10 @@
   public sources and this repository; nothing in it comes from the vendor image. The build job has no
   secrets and a read-only token, since it runs the build scripts of every package; a separate job, in the
   environment `release` that only `main` can use, holds the key, signs, deletes the key file and only then
-  gets the token that uploads. Every log of the workflow is public and none prints the key or a token.
+  gets the token that uploads. It treats the build's output as untrusted: it refuses any link or special
+  file in it (one could lead to the key file), reads it all (the image, the sources archive) before the
+  key is written, and with the key on disk only signs `manifest.json` (`release-image.sh --no-sign`, then
+  `--sign`). Every log of the workflow is public and none prints the key or a token.
   Two Actions caches make the next build faster and change nothing in the image: the downloads (each file
   is checked against its hash) and the compiler cache (`BR2_CCACHE`, in the build volume at `/b/ccache`),
   which only this workflow saves, on `main`. Both start over when `scripts/build-os.sh` changes (Buildroot

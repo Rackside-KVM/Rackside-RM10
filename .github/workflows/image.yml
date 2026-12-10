@@ -202,14 +202,20 @@ jobs:
           dir=$RUNNER_TEMP/out
           mkdir -p "$dir" && tar -C "$dir" -xf "$RUNNER_TEMP/image.tar"
           [ -n "$RELEASE_KEY_B64" ] || { echo "The release environment has no RELEASE_KEY_B64." >&2; exit 1; }
+          # The build's output is untrusted: only plain files and folders, so nothing in it can lead to
+          # the key file. Everything that reads it (the image, the sources archive) runs before the key
+          # exists; with the key on disk, only manifest.json is signed.
+          bad=$(find "$dir" ! -type f ! -type d -print -quit)
+          [ -z "$bad" ] || { echo "The build output holds a link or a special file: ${bad#"$dir"/}" >&2; exit 1; }
+          scripts/release-image.sh "$dir/rootfs.squashfs" "$dir/boot.img" "$dir/legal-info" --no-sign
+          version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$dir/manifest.json")
+          [ "v$version" = "$TAG" ] || { echo "The image is $version, the tag $TAG." >&2; exit 1; }
           umask 077
           key=$RUNNER_TEMP/release-key.pem
           trap 'rm -f "$key"' EXIT
           printf '%s' "$RELEASE_KEY_B64" | base64 -d > "$key"
           unset RELEASE_KEY_B64
-          RELEASE_KEY=$key scripts/release-image.sh "$dir/rootfs.squashfs" "$dir/boot.img" "$dir/legal-info" --no-upload
-          version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$dir/manifest.json")
-          [ "v$version" = "$TAG" ] || { echo "The image is $version, the tag $TAG." >&2; exit 1; }
+          RELEASE_KEY=$key scripts/release-image.sh --sign "$dir"
           cat "$dir/manifest.json"
       - name: Upload
         env:
