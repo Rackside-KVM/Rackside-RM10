@@ -361,10 +361,10 @@ index 366eb45..61d3ee8 100644
  
 diff --git a/src/ustreamer/mpp.c b/src/ustreamer/mpp.c
 new file mode 100644
-index 0000000..3b9eb1b
+index 0000000..16db019
 --- /dev/null
 +++ b/src/ustreamer/mpp.c
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,386 @@
 +/*****************************************************************************
 +#                                                                            #
 +#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
@@ -412,6 +412,7 @@ index 0000000..3b9eb1b
 +	MppBufferGroup	copy_grp;
 +	MppBuffer		copy_buf;
 +	uz				copy_size;
++	us_frame_s		*conv; // NV12 copy of a frame that came in RGB24
 +
 +	uint	p_width;
 +	uint	p_height;
@@ -432,6 +433,7 @@ index 0000000..3b9eb1b
 +static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame);
 +static void _mpp_encoder_cleanup(us_mpp_encoder_s *enc);
 +static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBuffer *buf, bool *imported);
++static int _mpp_rgb24_to_nv12(const us_frame_s *src, us_frame_s *dest);
 +static bool _has_idr(const u8 *data, uz size);
 +
 +
@@ -447,14 +449,25 @@ index 0000000..3b9eb1b
 +void us_mpp_encoder_destroy(us_mpp_encoder_s *enc) {
 +	_LOG_INFO("Destroying encoder ...");
 +	_mpp_encoder_cleanup(enc);
++	US_DELETE(enc->conv, us_frame_destroy);
 +	free(enc);
 +}
 +
 +int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key) {
-+	if (src->format != V4L2_PIX_FMT_NV12) {
++	if (src->format == V4L2_PIX_FMT_RGB24) {
++		// The "NO LIVE VIDEO" frame the stream draws once a second while
++		// there is no signal is RGB24, whatever --format says
++		if (enc->conv == NULL) {
++			enc->conv = us_frame_init();
++		}
++		if (_mpp_rgb24_to_nv12(src, enc->conv) < 0) {
++			return -1;
++		}
++		src = enc->conv;
++	} else if (src->format != V4L2_PIX_FMT_NV12) {
 +		static bool reported = false;
 +		if (!reported) {
-+			_LOG_ERROR("Only NV12 input is supported, use --format=NV12");
++			_LOG_ERROR("Only NV12 capture is supported, use --format=NV12");
 +			reported = true;
 +		}
 +		return -1;
@@ -671,6 +684,57 @@ index 0000000..3b9eb1b
 +	memcpy(mpp_buffer_get_ptr(enc->copy_buf), src->data, US_MIN(size, src->used));
 +	*buf = enc->copy_buf;
 +	*imported = false;
++	return 0;
++}
++
++static int _mpp_rgb24_to_nv12(const us_frame_s *src, us_frame_s *dest) {
++	// BT.601 limited range, chroma averaged over each 2x2 block. Plain C:
++	// this runs once a second, for the blank frame only.
++	const uint width = src->width;
++	const uint height = src->height;
++	if (width < 2 || height < 2 || (width & 1) || (height & 1) || src->used < (uz)src->stride * height) {
++		return -1;
++	}
++	const uint stride = (width + 15) & ~15u;
++	const uz size = (uz)stride * height * 3 / 2;
++
++	US_FRAME_COPY_META(src, dest);
++	dest->format = V4L2_PIX_FMT_NV12;
++	dest->stride = stride;
++	dest->dma_fd = -1;
++	us_frame_realloc_data(dest, size);
++	dest->used = size;
++	memset(dest->data, 0, size); // Padding columns included
++
++	for (uint y = 0; y < height; y += 2) {
++		const u8 *const rgb0 = src->data + (uz)src->stride * y;
++		const u8 *const rgb1 = rgb0 + src->stride;
++		u8 *const luma0 = dest->data + (uz)stride * y;
++		u8 *const luma1 = luma0 + stride;
++		u8 *const chroma = dest->data + (uz)stride * height + (uz)stride * (y / 2);
++		for (uint x = 0; x < width; x += 2) {
++			int r_sum = 0;
++			int g_sum = 0;
++			int b_sum = 0;
++#			define PIXEL(x_rgb, x_luma, x_off) { \
++					const int m_r = (x_rgb)[(x + (x_off)) * 3]; \
++					const int m_g = (x_rgb)[(x + (x_off)) * 3 + 1]; \
++					const int m_b = (x_rgb)[(x + (x_off)) * 3 + 2]; \
++					(x_luma)[x + (x_off)] = ((66 * m_r + 129 * m_g + 25 * m_b + 128) >> 8) + 16; \
++					r_sum += m_r; g_sum += m_g; b_sum += m_b; \
++				}
++			PIXEL(rgb0, luma0, 0);
++			PIXEL(rgb0, luma0, 1);
++			PIXEL(rgb1, luma1, 0);
++			PIXEL(rgb1, luma1, 1);
++#			undef PIXEL
++			const int r = (r_sum + 2) / 4;
++			const int g = (g_sum + 2) / 4;
++			const int b = (b_sum + 2) / 4;
++			chroma[x] = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
++			chroma[x + 1] = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
++		}
++	}
 +	return 0;
 +}
 +
