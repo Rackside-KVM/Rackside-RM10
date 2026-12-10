@@ -92,9 +92,9 @@ for v in "$name" "$build"; do
 	! printf '%s' "$v" | LC_ALL=C grep -q '[[:cntrl:]]' \
 		|| { echo "NAME or BUILD_ID in the image's os-release has a control character, refused" >&2; exit 1; }
 done
-case "$build" in
-	*+) echo "the image was built with uncommitted changes" >&2; exit 1 ;;
-esac
+[ "$name" = "$BRAND_NAME" ] || { echo "the image's NAME is not $BRAND_NAME" >&2; exit 1; }
+printf '%s\n' "$build" | grep -qxE '[0-9a-f]{7,40}' \
+	|| { echo "the image's BUILD_ID is not a commit (built with uncommitted changes, or not from git)" >&2; exit 1; }
 # Never the development image (DEV=1 scripts/build-os.sh): a root shell with no password on the USB serial
 # port, and SSH keys that survive a factory reset. Checked by its marker and by its files.
 [ "$(field VARIANT_ID)" != dev ] || { echo "this is the development image (VARIANT_ID=dev)" >&2; exit 1; }
@@ -125,9 +125,11 @@ echo "$name $version ($build): $file, $size bytes"
 #   legal-info.sha256 lists only the files that are in the archive.
 # - This repository at the release's tag (git archive): the kernel config, the brand, the board files and
 #   our own sources the build reads, so the image can be built again.
+# The commit checked out, not the tag by name (it could have moved since the build): the tag must name it.
+[ "$(git -C "$repo" rev-parse -q --verify "refs/tags/v$version^{commit}")" = "$(git -C "$repo" rev-parse HEAD)" ] \
+	|| { echo "the tag v$version does not point at the commit checked out" >&2; exit 1; }
 repo_tar=$(mktemp)
-git -C "$repo" archive --format=tar.gz --prefix="$BRAND_FILE-$version-repository/" "v$version" > "$repo_tar" \
-	|| { echo "no tag v$version in this repository" >&2; exit 1; }
+git -C "$repo" archive --format=tar.gz --prefix="$BRAND_FILE-$version-repository/" HEAD > "$repo_tar"
 python3 -I - "$legal" "$dir/$sources" "$repo_tar" "$BRAND_FILE-$version-repository.tar.gz" <<'PY'
 import io, os, sys, tarfile
 legal, out, repo_tar, repo_name = sys.argv[1:]

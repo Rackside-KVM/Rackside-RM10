@@ -11,11 +11,14 @@ name: Image
 #   image, so it is treated as untrusted: no secrets, a read-only token, no saved git credentials.
 # - prepare: reads what the build made (the image with unsquashfs, the sources archive) and writes the
 #   release files and manifest.json (release-image.sh --no-sign). No secret, not in the environment
-#   "release": whatever a crafted image does to this machine, it finds nothing to steal.
+#   "release": a crafted image that takes this machine over finds no key here (it could still write the
+#   build caches, as the build job itself can).
 # - sign: the only job that sees the private key, in the environment "release", which only main can use.
 #   It takes only prepare's finished files and runs no tool on the image: it checks the folder (plain
 #   files only, exactly the expected names, size and SHA-256 recomputed against the manifest, version
-#   the tag's, build the tag's commit) in steps that have no secret. Only then the key comes, a one-line
+#   the tag's, build the tag's commit) in steps that have no secret in their environment (the job's
+#   secrets still reach the runner, so these steps run nothing but Python's json and hashlib on the files,
+#   and the artifact download). Only then the key comes, a one-line
 #   base64 secret (GitHub masks it whole in the logs) written to a 0600 file that is deleted when the step
 #   ends, and never printed, and only manifest.json is signed. The token that uploads the files comes in
 #   a later step, after the key file is gone. Runs in Debian trixie for OpenSSL 3.5 (ML-DSA).

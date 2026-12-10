@@ -10,7 +10,7 @@ Each release carries:
 | `<name>-X.Y.Z-boot.img` | The boot partition of the same build (kernel, device tree, the start of the system), which the installer writes |
 | `manifest.json` | Name, version, build (commit), image file name, size and SHA-256, and the boot image's name, size and SHA-256 |
 | `manifest.json.sig` | ML-DSA-65 signature of `manifest.json` (post-quantum, NIST FIPS 204) |
-| `<name>-X.Y.Z-sources.tar` | Source, patches and licences of every open-source package in the image (Buildroot legal-info), and this repository at the tag |
+| `<name>-X.Y.Z-sources.tar` | Source, patches and licences of every open-source package in the image (Buildroot legal-info), and this repository at the tag (not signed: not in the manifest) |
 
 The device verifies the signature with the project's public key, built into every image at
 `/usr/share/rm10/release-key.pub.pem` (from [config/release-key.pub.pem](config/release-key.pub.pem)),

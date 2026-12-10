@@ -29,7 +29,9 @@
   checks, the sources archive) and uploads the finished files as the artifact `release`; `sign`, in the
   environment `release` that only `main` can use, holds the key. A crafted image can run code only in
   `build` and `prepare`, where there is no key to read. `sign` runs no tool on the image. First it checks
-  the tag still points at the commit, then `scripts/verify-release.py` (in steps with no secret): the
+  the tag still points at the commit, then `scripts/verify-release.py` (in steps with no secret in their
+  environment; the job's secrets still reach its runner, so what runs there is kept to the artifact
+  download and Python's `json` and `hashlib`): the
   folder holds exactly the four files, all plain; the manifest has the expected keys and file names, the
   tag's version and a build that starts the tag's commit; the size and SHA-256 of the image and of the boot
   image, recomputed there, are those in the manifest. Only then does the step that has the key write it to
@@ -38,7 +40,9 @@
   honest (the reproducible build is how anyone checks that), and the sources archive is not in the
   manifest, so its content is not covered by the signature. The `apt` packages of `sign` (openssl, gh,
   python3, git) are not pinned to versions, because Debian drops old ones from its mirror; the container
-  is pinned by digest. Every log of the workflow is public and none prints the key or a token.
+  is pinned by digest. Every log of the workflow is public and none prints the key or a token. The jobs run
+  the scripts of the release's own commit, so a tag made before this flow (before `scripts/verify-release.py`
+  existed) cannot be released by it.
   Two Actions caches make the next build faster and change nothing in the image: the downloads (each file
   is checked against its hash) and the compiler cache (`BR2_CCACHE`, in the build volume at `/b/ccache`),
   which only this workflow saves, on `main`. Both start over when `scripts/build-os.sh` changes (Buildroot
