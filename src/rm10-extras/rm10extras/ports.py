@@ -34,6 +34,56 @@ USB_DEFAULT = {  # PiKVM's own (kvmd/apps/_scheme.py), what the computer sees un
     "cdrom_product": "Optical Drive",
     "flash_vendor": "",
     "flash_product": "Flash Drive",
+    "mouse_mode": "dual",
+    "msd_enabled": "true",
+    "non_hid_disabled": "false",
+    "jiggler_mode": "classic",
+    "usb_version": "",
+    "device_version": "",
+    "max_power": "",
+    "max_speed": "",
+    "config_str": "",
+    "kbd_protocol": "",
+    "kbd_subclass": "",
+    "kbd_report_length": "",
+    "kbd_report_desc": "",
+    "mouse_protocol": "",
+    "mouse_subclass": "",
+    "mouse_report_length": "",
+    "mouse_report_desc": "",
+}
+USB_REQUIRED_KEYS = (
+    "manufacturer", "product", "vendor_id", "product_id", "serial",
+    "cdrom_vendor", "cdrom_product", "flash_vendor", "flash_product",
+)
+USB_PRESETS = {
+    "default": {**USB_DEFAULT},
+    "hid_combo": {
+        **USB_DEFAULT,
+        "manufacturer": "Generic",
+        "product": "USB Wireless Receiver",
+        "serial": "",
+        "usb_version": "0200",
+        "device_version": "0100",
+        "max_power": "98",
+        "max_speed": "full-speed",
+        "mouse_mode": "relative",
+        "msd_enabled": "false",
+        "non_hid_disabled": "true",
+        "jiggler_mode": "natural",
+    },
+    "hid_dual": {
+        **USB_DEFAULT,
+        "manufacturer": "Generic",
+        "product": "USB Composite HID",
+        "serial": "",
+        "max_power": "100",
+        "max_speed": "full-speed",
+        "mouse_mode": "dual",
+        "msd_enabled": "false",
+        "non_hid_disabled": "true",
+        "jiggler_mode": "classic",
+    },
 }
 
 
@@ -68,8 +118,8 @@ def _usb() -> dict:
         with open(USB_VALUES) as file:
             saved = json.load(file)
     except (OSError, ValueError):
-        return {**USB_DEFAULT, "custom": False}
-    return {**USB_DEFAULT, **{k: v for (k, v) in saved.items() if k in USB_DEFAULT}, "custom": True}
+        return {**USB_DEFAULT, "custom": False, "presets": USB_PRESETS}
+    return {**USB_DEFAULT, **{k: v for (k, v) in saved.items() if k in USB_DEFAULT}, "custom": True, "presets": USB_PRESETS}
 
 
 def _privacy() -> int:
@@ -219,7 +269,12 @@ def setup(app: web.Application) -> None:
         else:
             values = []
             for key in USB_DEFAULT:
-                value = body.get(key)
+                if key in body:
+                    value = body[key]
+                elif key in USB_REQUIRED_KEYS:
+                    value = None
+                else:
+                    value = USB_DEFAULT[key]
                 if not isinstance(value, str):
                     raise BadRequest(f"{key} must be text")
                 values.append(f"{key}={value.strip()}")
