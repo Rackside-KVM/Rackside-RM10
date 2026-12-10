@@ -1004,6 +1004,7 @@ static bool loopout_allowed(void)
 	static bool open_ = true;
 	static int prev_mode = -1, seen = 0;
 	static bool was_open = true;
+	int count = usr_count;               /* read once: a signal arriving later is seen next time */
 	int mode = privacy_mode();
 	if (mode == 2) {
 		open_ = false;
@@ -1013,7 +1014,7 @@ static bool loopout_allowed(void)
 		} else {
 			if (prev_mode == 1)
 				open_ = false;
-			if (usr_count != seen)
+			if (count != seen)
 				open_ = usr_event == 2;
 		}
 	} else {
@@ -1025,7 +1026,7 @@ static bool loopout_allowed(void)
 		logmsg(LOG_INFO, "loop-out %s", open_ ? "open" : "closed (privacy)");
 	was_open = open_;
 	prev_mode = mode;
-	seen = usr_count;
+	seen = count;
 	return open_;
 }
 
@@ -1065,6 +1066,7 @@ static int tx_mask(void)
 struct state {
 	unsigned mask;             /* connected TX ports */
 	bool have_rx_edid;
+	bool edid_failing;         /* the last EDID from the capture chip could not be read or used */
 	uint8_t rx_edid[256];
 	bool tune_pending;
 };
@@ -1087,7 +1089,10 @@ static void refresh_edid(struct state *s, bool force)
 	if (cap_blocks != 2) {
 		if (s->have_rx_edid && !force)
 			return;                      /* keep the last good EDID */
-		logmsg(LOG_ERR, "capture chip EDID unreadable, computer keeps the chip's previous EDID");
+		if (!s->edid_failing)            /* once, not at every retry */
+			logmsg(LOG_ERR, s->have_rx_edid ? "capture chip EDID unreadable, computer keeps the previous EDID"
+			                                : "capture chip EDID unreadable, trying again");
+		s->edid_failing = true;
 		if (!s->have_rx_edid)
 			return;
 		memcpy(rx, s->rx_edid, 256);
@@ -1095,9 +1100,12 @@ static void refresh_edid(struct state *s, bool force)
 		bool allow_4k = !monitor || (mon_blocks == 2 && sink_takes_4k30(mon, mon_blocks));
 		bool hdr = false;
 		if (build_rx_edid(cap, allow_4k, (monitor && mon_blocks == 2) ? mon : NULL, rx, &hdr)) {
-			logmsg(LOG_ERR, "cannot build EDID from the capture chip's EDID");
+			if (!s->edid_failing)
+				logmsg(LOG_ERR, "cannot build EDID from the capture chip's EDID");
+			s->edid_failing = true;
 			return;
 		}
+		s->edid_failing = false;
 		if (monitor)
 			logmsg(LOG_INFO, "monitor %s 4K30, HDR %s", allow_4k ? "accepts" : "does not accept",
 			       hdr ? "passed to the computer" : "not offered");
@@ -1227,7 +1235,8 @@ static int run(void)
 
 		while (!stop_requested) {
 			struct pollfd p = { irq_fd, POLLPRI, 0 };
-			int left = (int)(next > now_ms() ? next - now_ms() : 0);
+			uint64_t now = now_ms();     /* read once: a second read could pass next and wrap */
+			int left = next > now ? (int)(next - now) : 0;
 			if (poll(&p, 1, s.tune_pending ? 20 : left) > 0) {
 				lseek(irq_fd, 0, SEEK_SET);
 				if (read(irq_fd, junk, sizeof(junk)) < 0)
@@ -1244,6 +1253,10 @@ static int run(void)
 				continue;
 			next = now_ms() + CYCLE_MS;
 			if (reload_identity() && s.mask)
+				refresh_edid(&s, false);
+			/* No EDID yet (the capture chip's could not be read at start): try again every cycle,
+			 * since without one the computer sends nothing and nothing else would retry. */
+			else if (!s.have_rx_edid && (s.mask & (1u << PORT_CAPTURE)))
 				refresh_edid(&s, false);
 
 			int now_src = source_connected();
