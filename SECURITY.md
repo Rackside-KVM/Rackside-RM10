@@ -24,11 +24,15 @@ shasum -a 256 <name>-X.Y.Z.squashfs     # must match "sha256" in manifest.json
 ```
 
 The private key is never in the repository. Releases are built and signed by GitHub Actions
-([image.yml](.github/workflows/image.yml)): the image builds in a job with no secrets, and only a separate
-signing job, in a protected environment that only the `main` branch can use, reads the key. It writes the
-key to a private temporary file, signs, and deletes it before the release files are uploaded; no log
-prints it. Because the build is reproducible, anyone can build a release's tag and compare the SHA-256 with
-its manifest.
+([image.yml](.github/workflows/image.yml)) in separate jobs: the image builds in a job with no secrets, a
+second job with no secrets reads the build's output and prepares the release files, and only a separate
+signing job, in a protected environment that only the `main` branch can use, reads the key. The signing
+job runs no tool on the image: it checks that the files are plain, that their size and SHA-256 are those in
+the manifest and that the manifest is for the tag, and only then writes the key to a private temporary
+file, signs `manifest.json`, and deletes the file before the release files are uploaded; no log prints it.
+The signature says that the files are those the build job made; because the build is reproducible, anyone
+can build a release's tag and compare the SHA-256 with its manifest. The sources archive is not in the
+manifest and is not covered by the signature.
 
 **What the signature protects.** The device installs an update through `rm10-extras`, the service behind
 the web pages and the front screen, and a root helper (`sys-apply install-update`) moves the image into the

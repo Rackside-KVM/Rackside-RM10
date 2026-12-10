@@ -4,14 +4,21 @@ name: Image
 # release. semantic-release makes each release as a draft (.releaserc.json), so no one sees a release
 # without its image: it is published here, once the signed files are on it.
 #
-# Three jobs, so the signing key never shares a machine with the build:
-# - tag: finds the release tag semantic-release just made (or takes the one given by hand).
+# Four jobs, so the signing key never shares a machine with anything that reads the build's output:
+# - tag: finds the release tag semantic-release just made (or takes the one given by hand), and the
+#   commit it points at, which every later job checks out (by commit, never by the tag name).
 # - build: Buildroot on an arm64 runner, natively. It runs the build scripts of every package in the
 #   image, so it is treated as untrusted: no secrets, a read-only token, no saved git credentials.
+# - prepare: reads what the build made (the image with unsquashfs, the sources archive) and writes the
+#   release files and manifest.json (release-image.sh --no-sign). No secret, not in the environment
+#   "release": whatever a crafted image does to this machine, it finds nothing to steal.
 # - sign: the only job that sees the private key, in the environment "release", which only main can use.
-#   The key is a one-line base64 secret (GitHub masks it whole in the logs), written to a 0600 file that
-#   is deleted when the step ends, and never printed. The token that uploads the files comes in a later
-#   step, after the key file is gone. Runs in Debian trixie for OpenSSL 3.5 (ML-DSA).
+#   It takes only prepare's finished files and runs no tool on the image: it checks the folder (plain
+#   files only, exactly the expected names, size and SHA-256 recomputed against the manifest, version
+#   the tag's, build the tag's commit) in steps that have no secret. Only then the key comes, a one-line
+#   base64 secret (GitHub masks it whole in the logs) written to a 0600 file that is deleted when the step
+#   ends, and never printed, and only manifest.json is signed. The token that uploads the files comes in
+#   a later step, after the key file is gone. Runs in Debian trixie for OpenSSL 3.5 (ML-DSA).
 #
 # Every log of this workflow is public. Nothing here prints the key, the token or the environment.
 on:
@@ -53,6 +60,7 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.t.outputs.tag }}
+      sha: ${{ steps.t.outputs.sha }}
       upload: ${{ steps.t.outputs.upload }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -76,9 +84,13 @@ jobs:
           fi
           grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+' <<< "$tag" || { echo "Not a release tag." >&2; exit 1; }
           git rev-parse -q --verify "refs/tags/$tag" > /dev/null || { echo "No tag $tag." >&2; exit 1; }
-          git merge-base --is-ancestor "$tag" origin/main || { echo "$tag is not on main." >&2; exit 1; }
-          echo "Building $tag (upload: $upload)."
+          # The commit the tag points at, checked once here; every job after this one checks out this
+          # commit, so a tag moved later cannot change what is built or signed.
+          sha=$(git rev-parse "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$sha" origin/main || { echo "$tag is not on main." >&2; exit 1; }
+          echo "Building $tag at $sha (upload: $upload)."
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           [ "$upload" = true ] && echo "upload=true" >> "$GITHUB_OUTPUT" || echo "upload=false" >> "$GITHUB_OUTPUT"
 
   build:
@@ -98,7 +110,7 @@ jobs:
           [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -ge 30 ] || { echo "Less than 30 GB free." >&2; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ needs.tag.outputs.tag }}
+          ref: ${{ needs.tag.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Podman
@@ -167,8 +179,60 @@ jobs:
           path: ${{ runner.temp }}/build.log
           retention-days: 7
 
-  sign:
+  prepare:
     needs: [tag, build]
+    if: needs.tag.outputs.upload == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # No environment, no secret: this job reads the build's output, which is untrusted.
+    permissions:
+      contents: read
+    container: docker.io/library/debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tools
+        run: apt-get -qq update && apt-get -qq install -y --no-install-recommends ca-certificates git squashfs-tools python3 perl > /dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.tag.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Prepare
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          SHA: ${{ needs.tag.outputs.sha }}
+        run: |
+          set +x
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          in=$RUNNER_TEMP/in
+          out=$RUNNER_TEMP/release
+          mkdir -p "$in" "$out" && tar -C "$in" -xf "$RUNNER_TEMP/image.tar"
+          bad=$(find "$in" ! -type f ! -type d -print -quit)
+          [ -z "$bad" ] || { echo "The build output holds a link or a special file: ${bad#"$in"/}" >&2; exit 1; }
+          scripts/release-image.sh "$in/rootfs.squashfs" "$in/boot.img" "$in/legal-info" --no-sign
+          . config/brand.env
+          name=$BRAND_FILE-${TAG#v}
+          cp "$in/$name.squashfs" "$in/$name-boot.img" "$in/$name-sources.tar" "$in/manifest.json" "$out/"
+          # The same check the sign job makes, here to fail before anyone is asked to approve it.
+          python3 -I scripts/verify-release.py "$out" "$TAG" "$SHA"
+      # Only the finished files. The name is taken by this job: an artifact called "release" made by the
+      # build job would make this upload fail (v4 does not overwrite), and sign would never run.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  sign:
+    needs: [tag, prepare]
     if: needs.tag.outputs.upload == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -181,42 +245,49 @@ jobs:
       run:
         shell: bash
     steps:
+      # Not pinned to package versions (Debian removes old ones from the mirror at each point release, so a
+      # pin would break the workflow); the container image is pinned by digest and apt checks the signed
+      # archive. Nothing here parses the image: python3 reads the manifest and hashes files, openssl signs it.
       - name: Tools
-        run: apt-get -qq update && apt-get -qq install -y --no-install-recommends ca-certificates git openssl squashfs-tools python3 perl gh > /dev/null
+        run: apt-get -qq update && apt-get -qq install -y --no-install-recommends ca-certificates git openssl python3 gh > /dev/null
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ needs.tag.outputs.tag }}
+          ref: ${{ needs.tag.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: image
-          path: ${{ runner.temp }}
-      - name: Sign
+      - name: Tag
         env:
           TAG: ${{ needs.tag.outputs.tag }}
+          SHA: ${{ needs.tag.outputs.sha }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          [ "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA" ] || { echo "$TAG no longer points at $SHA." >&2; exit 1; }
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "$SHA is not on main." >&2; exit 1; }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      # Before the key exists, and without it: what the artifact holds is the output of a job that read the
+      # build's output. Plain files only, the manifest's version the tag's, size and SHA-256 recomputed.
+      - name: Verify
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          SHA: ${{ needs.tag.outputs.sha }}
+        run: python3 -I scripts/verify-release.py "$RUNNER_TEMP/release" "$TAG" "$SHA"
+      # The only step with the secret. It touches no file of the artifact but manifest.json.
+      - name: Sign
+        env:
           RELEASE_KEY_B64: ${{ secrets.RELEASE_KEY_B64 }}
         run: |
           set +x
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          dir=$RUNNER_TEMP/out
-          mkdir -p "$dir" && tar -C "$dir" -xf "$RUNNER_TEMP/image.tar"
           [ -n "$RELEASE_KEY_B64" ] || { echo "The release environment has no RELEASE_KEY_B64." >&2; exit 1; }
-          # The build's output is untrusted: only plain files and folders, so nothing in it can lead to
-          # the key file. Everything that reads it (the image, the sources archive) runs before the key
-          # exists; with the key on disk, only manifest.json is signed.
-          bad=$(find "$dir" ! -type f ! -type d -print -quit)
-          [ -z "$bad" ] || { echo "The build output holds a link or a special file: ${bad#"$dir"/}" >&2; exit 1; }
-          scripts/release-image.sh "$dir/rootfs.squashfs" "$dir/boot.img" "$dir/legal-info" --no-sign
-          version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$dir/manifest.json")
-          [ "v$version" = "$TAG" ] || { echo "The image is $version, the tag $TAG." >&2; exit 1; }
           umask 077
           key=$RUNNER_TEMP/release-key.pem
           trap 'rm -f "$key"' EXIT
           printf '%s' "$RELEASE_KEY_B64" | base64 -d > "$key"
           unset RELEASE_KEY_B64
-          RELEASE_KEY=$key scripts/release-image.sh --sign "$dir"
-          cat "$dir/manifest.json"
+          RELEASE_KEY=$key scripts/release-image.sh --sign "$RUNNER_TEMP/release"
+          cat "$RUNNER_TEMP/release/manifest.json"
       - name: Upload
         env:
           TAG: ${{ needs.tag.outputs.tag }}
@@ -224,7 +295,7 @@ jobs:
         run: |
           [ ! -e "$RUNNER_TEMP/release-key.pem" ] || { echo "The key file is still there." >&2; exit 1; }
           . config/brand.env
-          dir=$RUNNER_TEMP/out
+          dir=$RUNNER_TEMP/release
           name=$BRAND_FILE-${TAG#v}
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \

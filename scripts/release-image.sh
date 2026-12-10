@@ -14,9 +14,10 @@
 #   and uploads them to the release (gh release upload, replacing any already there).
 #   <legal-info-folder> is /b/out/legal-info of the build volume, copied out (see docs/dev/releases.md).
 #   --no-upload  only writes and checks them, for a test.
-#   --no-sign    writes them all but the signature, and needs no key. CI runs this before the key exists,
-#                because it reads the build's output, which is untrusted (.github/workflows/image.yml).
+#   --no-sign    writes them all but the signature, and needs no key. CI runs this in a job that has no
+#                secret, because it reads the build's output, which is untrusted (.github/workflows/image.yml).
 #   --sign <folder>  signs <folder>/manifest.json and checks the signature; reads nothing else there.
+#                    CI checks the folder first (scripts/verify-release.py).
 # Links are refused in every input (the image, boot.img, legal-info): one could point at the key file and
 # carry it into the published sources archive.
 # Private key: RELEASE_KEY, or ~/.config/rackside/release-key-ml-dsa-65.pem. The public key the device checks
@@ -72,15 +73,27 @@ done
 [ "$(head -c 4 "$bootimg" | od -An -tx1 | tr -d ' \n')" = d00dfeed ] || { echo "$bootimg is not a FIT boot image" >&2; exit 1; }
 [ -f "$legal/manifest.csv" ] || { echo "$legal is not a Buildroot legal-info folder" >&2; exit 1; }
 
-field() { unsquashfs -cat "$image" usr/lib/os-release | sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p"; }
+# First matching line only: a second NAME= line cannot add anything.
+field() { unsquashfs -cat "$image" usr/lib/os-release | sed -n "/^$1=/{s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p;q;}"; }
 name=$(field NAME)
 version=$(field VERSION_ID)
 build=$(field BUILD_ID)
-case "$version" in
-	*-*|'') echo "the image is $version, not a release version: build it on the tag's commit" >&2; exit 1 ;;
-esac
+# The version goes into file names (rm, cp) and the tag name: only X.Y.Z, nothing else gets that far. The
+# image is untrusted, so what is said about a refusal is not printed from it.
+printf '%s\n' "$version" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' \
+	|| { echo "the image's VERSION_ID is not a release version (X.Y.Z): build it on the tag's commit" >&2; exit 1; }
+# Name and build go to the job log, which is public: no control characters, and nothing that starts with
+# "::" (a workflow command).
+for v in "$name" "$build"; do
+	[ -n "$v" ] || { echo "the image has no NAME or BUILD_ID in its os-release" >&2; exit 1; }
+	case "$v" in
+		::*) echo "NAME or BUILD_ID in the image's os-release starts with ::, refused" >&2; exit 1 ;;
+	esac
+	! printf '%s' "$v" | LC_ALL=C grep -q '[[:cntrl:]]' \
+		|| { echo "NAME or BUILD_ID in the image's os-release has a control character, refused" >&2; exit 1; }
+done
 case "$build" in
-	*+) echo "the image was built with uncommitted changes ($build)" >&2; exit 1 ;;
+	*+) echo "the image was built with uncommitted changes" >&2; exit 1 ;;
 esac
 # Never the development image (DEV=1 scripts/build-os.sh): a root shell with no password on the USB serial
 # port, and SSH keys that survive a factory reset. Checked by its marker and by its files.

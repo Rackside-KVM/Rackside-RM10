@@ -21,13 +21,24 @@
 - **Image in the release** (`.github/workflows/image.yml`): when Release makes a tag, the Image workflow
   builds the image from that tag on an arm64 runner (`scripts/build-os.sh all legal-info`), signs it and
   attaches it to the release with `scripts/release-image.sh`. It is a complete system built only from
-  public sources and this repository; nothing in it comes from the vendor image. The build job has no
-  secrets and a read-only token, since it runs the build scripts of every package; a separate job, in the
-  environment `release` that only `main` can use, holds the key, signs, deletes the key file and only then
-  gets the token that uploads. It treats the build's output as untrusted: it refuses any link or special
-  file in it (one could lead to the key file), reads it all (the image, the sources archive) before the
-  key is written, and with the key on disk only signs `manifest.json` (`release-image.sh --no-sign`, then
-  `--sign`). Every log of the workflow is public and none prints the key or a token.
+  public sources and this repository; nothing in it comes from the vendor image. Four jobs: `tag` finds
+  the tag and the commit it points at (on `main`), and every later job checks out that commit, never the
+  tag name; `build` has no secrets and a read-only token, since it runs the build scripts of every
+  package; `prepare` (no secret, not in the environment `release`) refuses links and special files in the
+  build's output, reads the image and the sources (`release-image.sh --no-sign`: unsquashfs, the dev-image
+  checks, the sources archive) and uploads the finished files as the artifact `release`; `sign`, in the
+  environment `release` that only `main` can use, holds the key. A crafted image can run code only in
+  `build` and `prepare`, where there is no key to read. `sign` runs no tool on the image. First it checks
+  the tag still points at the commit, then `scripts/verify-release.py` (in steps with no secret): the
+  folder holds exactly the four files, all plain; the manifest has the expected keys and file names, the
+  tag's version and a build that starts the tag's commit; the size and SHA-256 of the image and of the boot
+  image, recomputed there, are those in the manifest. Only then does the step that has the key write it to
+  a private file, sign `manifest.json` (`--sign`), and delete the file; the token that uploads comes in a
+  later step. What this does not give: `sign` signs what `build` made, so it does not prove the build is
+  honest (the reproducible build is how anyone checks that), and the sources archive is not in the
+  manifest, so its content is not covered by the signature. The `apt` packages of `sign` (openssl, gh,
+  python3, git) are not pinned to versions, because Debian drops old ones from its mirror; the container
+  is pinned by digest. Every log of the workflow is public and none prints the key or a token.
   Two Actions caches make the next build faster and change nothing in the image: the downloads (each file
   is checked against its hash) and the compiler cache (`BR2_CCACHE`, in the build volume at `/b/ccache`),
   which only this workflow saves, on `main`. Both start over when `scripts/build-os.sh` changes (Buildroot
