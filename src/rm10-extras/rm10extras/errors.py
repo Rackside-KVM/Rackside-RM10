@@ -1,6 +1,7 @@
-"""Errors the HTTP layer turns into answers, and the sudo call to the root helpers."""
+"""Errors the HTTP layer turns into answers, its same-origin check, and the sudo call to the root helpers."""
 
 import asyncio
+from collections.abc import Mapping
 
 
 class BadRequest(Exception):
@@ -9,6 +10,17 @@ class BadRequest(Exception):
 
 class HelperError(Exception):
     pass
+
+
+def same_origin(headers: Mapping[str, str]) -> bool:
+    """A change sent by this site's own pages: no Origin (the browser did not say), or one whose host and
+    port are the ones the browser asked for. nginx passes that as X-Extras-Host ($http_host): its Host
+    header carries $host, without the port, so a page on https://kvm:8443 would never match it."""
+    origin = headers.get("Origin")
+    if origin is None:
+        return True
+    host = headers.get("X-Extras-Host") or headers.get("Host")
+    return host is not None and origin.split("://", 1)[-1] == host
 
 
 async def run_helper(path: str, *args: str) -> None:

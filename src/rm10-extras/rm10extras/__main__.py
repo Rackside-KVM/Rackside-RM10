@@ -16,7 +16,7 @@ import socket
 from aiohttp import web
 
 from . import network, notices, phone, ports, setup, system, update
-from .errors import BadRequest, HelperError
+from .errors import BadRequest, HelperError, same_origin
 from .wpa import WpaError
 
 SOCKET = "/run/rm10-extras/extras.sock"
@@ -35,8 +35,7 @@ async def guard(request: web.Request, handler):  # type: ignore[no-untyped-def]
                and request.content_type == "application/octet-stream" and "Origin" in request.headers)
         if request.content_type != "application/json" and not raw:
             return _error(415, "Expected a JSON body")
-        origin = request.headers.get("Origin")
-        if origin is not None and origin.split("://", 1)[-1] != request.headers.get("Host"):
+        if not same_origin(request.headers):
             return _error(403, "Cross-site request refused")
     try:
         return await handler(request)
