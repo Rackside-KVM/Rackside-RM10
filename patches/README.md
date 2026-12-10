@@ -91,6 +91,14 @@ from the same page, so the frame now says to press a key or move the mouse, and 
 and the HDMI cable. English only, like the rest of the PiKVM pages. Every line is 22 characters or fewer
 (the title's width), so the text keeps its size.
 
+### The capture opens as soon as the signal is back (2026-12-10)
+
+`0006-open-the-capture-as-soon-as-the-signal-is-back.patch`, on top of 0003: with no signal the stream
+tried to open the capture again once a second, so a returning signal waited up to a second more (1.2 s
+measured on the Comet, between the driver taking the mode and the capture starting). With `--subdev` the
+wait now also asks the subdevice every 100 ms whether it has a signal; the driver answers from what it
+already knows, without touching the chip.
+
 ## kvmd
 
 On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:
