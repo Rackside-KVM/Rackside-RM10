@@ -9,7 +9,7 @@ encoder took only NV12 and dropped it, so WebRTC viewers got no picture
 at all. It now converts RGB24 to NV12 (BT.601 limited range, as the
 capture) before encoding, and the error for any other format names it.
 
-Reported by Will (wstock, wstock/glkvm-open), Rackside-KVM/Rackside-RM10#1.
+Reported by @wstock (wstock/glkvm-open), Rackside-KVM/Rackside-RM10#1.
 ---
 diff --git a/src/ustreamer/mpp.c b/src/ustreamer/mpp.c
 index 04f82f3..2955aa4 100644

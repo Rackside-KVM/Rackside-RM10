@@ -20,7 +20,7 @@ things, which may still become separate patches (for the contribution to PiKVM):
 
 `0002-mpp-encode-the-no-signal-frame.patch`, on top of 0001: while there is no signal, the stream draws its
 "NO LIVE VIDEO" frame as RGB24 once a second; the MPP encoder now converts it to NV12, so WebRTC viewers see
-it instead of no picture at all (issue #1, reported by the author of `wstock/glkvm-open`).
+it instead of no picture at all (issue #1, reported by @wstock).
 
 Measured on the device on 2026-12-06, with HDMI at 3840x2160 at 30 frames:
 
