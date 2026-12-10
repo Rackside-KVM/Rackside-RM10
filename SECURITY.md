@@ -48,7 +48,8 @@ refused, since it was damaged or altered on the way.
   each time, shown on the screen as a QR code. Its page and API need no web login, so nginx answers them
   only to addresses of that Wi-Fi's own network (10.42.0.0/24). A host on the wired LAN that routes to
   10.42.0.1 is refused, and one that fakes a 10.42.0.x source never sees the answers, so it cannot finish a
-  TCP connection. The device has no firewall, so that address check is the barrier: keep the window short
+  TCP connection. The API also answers only requests made to the name 10.42.0.1, so a page of another site
+  open on the phone cannot use it through the Wi-Fi's DNS, which gives every name the device's address. The device has no firewall, so that address check is the barrier: keep the window short
   and do not run it on a network you do not trust.
 - SSH is off by default and takes keys only, never a password. Keys are added on the Privacy page (behind
   the web login); it is switched on there or from the front screen behind its PIN, and a factory reset
