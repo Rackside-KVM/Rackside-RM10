@@ -65,6 +65,16 @@ name (`lt6911c`) when the system is assembled.
 - While the test runs, the vendor's web (443) has no video: `gl-pion` and `kvmd-media` only read
   version 8.
 
+### Signal lost in mid-stream (2026-12-10)
+
+`0003-subdev-notice-signal-loss.patch`, on top of 0001: the LT6911C keeps its last format after the signal
+goes, so `--subdev` reopened the capture with the old mode at every timeout and never said "no signal";
+viewers kept the last picture. The driver still says so through `QUERY_DV_TIMINGS` on its subdevice
+(`ENOLINK`), and `--subdev` now asks that when it opens the capture and once a second while capturing.
+The kernel side is in `0005`: right after a loss the chip can read part of the last mode and noise for the
+rest (seen on the device: 3840x2160 with a total width of 131070 at 9 frames per second), which the driver
+now takes as no signal. Reported by @wstock in #8.
+
 ## kvmd
 
 On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:

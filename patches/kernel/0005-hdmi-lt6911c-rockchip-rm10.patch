@@ -70,8 +70,7 @@
  		return false;
 -	} else {
 -		return true;
--	}
-+	}
+ 	}
 +
 +	return true;
  }
@@ -86,17 +85,49 @@
  	mdelay(10);
  	val_h = i2c_rd8(sd, HTOTAL_H);
  	val_l = i2c_rd8(sd, HTOTAL_L);
-@@ -744,6 +757,9 @@
- 				struct v4l2_dv_timings *timings)
+@@ -487,8 +500,6 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	lt6911c->nosignal = false;
+-	lt6911c->is_audio_present = true;
+ 	timings->type = V4L2_DV_BT_656_1120;
+ 	bt->interlaced = V4L2_DV_PROGRESSIVE;
+ 	bt->width = hact;
+@@ -502,6 +513,22 @@
+ 	bt->vbackporch = vbp;
+ 	fps = fps_calc(bt);
+ 
++	/*
++	 * Right after the signal goes, the chip can keep part of the last
++	 * measurement and read the rest as noise (seen: 1920x1080 at 4.59 Hz,
++	 * 16382 pixels wide in total). No source sends that: no signal.
++	 */
++	if (fps < 20 || htotal <= hact || vtotal <= vact) {
++		lt6911c->nosignal = true;
++		v4l2_err(sd, "%s: implausible %dx%d, total %dx%d, fps %d: no signal\n",
++			 __func__, hact, vact, htotal, vtotal, fps);
++		memset(timings, 0, sizeof(struct v4l2_dv_timings));
++		return -EINVAL;
++	}
++
++	lt6911c->nosignal = false;
++	lt6911c->is_audio_present = true;
++
+ 	v4l2_info(sd, "act:%dx%d, total:%dx%d, pixclk:%d, fps:%d\n",
+ 			hact, vact, htotal, vtotal, pixel_clock, fps);
+ 	v4l2_info(sd, "hfp:%d, hs:%d, hbp:%d, vfp:%d, vs:%d, vbp:%d\n",
+@@ -745,6 +772,9 @@
  {
  	struct lt6911c_state *lt6911c = to_state(sd);
-+
+ 
 +	if (lt6911c->nosignal)
 +		return -ENOLINK;
- 
++
  	*timings = lt6911c->timings;
  	if (debug)
-@@ -932,8 +948,16 @@
+ 		v4l2_print_dv_timings(sd->name,
+@@ -932,8 +962,16 @@
  	struct lt6911c_state *lt6911c = to_state(sd);
  	const struct lt6911c_mode *mode = lt6911c->cur_mode;
  
@@ -114,28 +145,25 @@
  	mutex_unlock(&lt6911c->confctl_mutex);
  
  	return 0;
-@@ -1193,6 +1217,14 @@
- 	return 0;
- }
+@@ -1191,6 +1229,14 @@
+ 	}
  
+ 	return 0;
++}
++
 +static void lt6911c_disable_supplies(void *data)
 +{
 +	struct lt6911c_state *lt6911c = data;
 +
 +	regulator_bulk_disable(ARRAY_SIZE(lt6911c->supplies),
 +			       lt6911c->supplies);
-+}
-+
+ }
+ 
  #ifdef CONFIG_OF
- static int lt6911c_probe_of(struct lt6911c_state *lt6911c)
- {
-@@ -1263,9 +1295,30 @@
- 			endpoint.bus.mipi_csi2.num_data_lanes == 0) {
- 		dev_err(dev, "missing CSI-2 properties in endpoint\n");
- 		ret = -EINVAL;
-+		goto free_endpoint;
-+	}
-+
+@@ -1266,6 +1312,27 @@
+ 		goto free_endpoint;
+ 	}
+ 
 +	lt6911c->supplies[0].supply = "avdd";
 +	lt6911c->supplies[1].supply = "dovdd";
 +	lt6911c->supplies[2].supply = "dvdd";
@@ -150,9 +178,9 @@
 +				    lt6911c->supplies);
 +	if (ret) {
 +		dev_err(dev, "failed to enable supplies\n");
- 		goto free_endpoint;
- 	}
- 
++		goto free_endpoint;
++	}
++
 +	ret = devm_add_action_or_reset(dev, lt6911c_disable_supplies, lt6911c);
 +	if (ret)
 +		goto free_endpoint;
@@ -160,7 +188,7 @@
  	lt6911c->xvclk = devm_clk_get(dev, "xvclk");
  	if (IS_ERR(lt6911c->xvclk)) {
  		dev_err(dev, "failed to get xvclk\n");
-@@ -1438,6 +1491,10 @@
+@@ -1438,6 +1505,10 @@
  	}
  
  	lt6911c_config_hpd(sd);
