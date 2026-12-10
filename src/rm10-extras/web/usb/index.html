@@ -24,19 +24,92 @@
 			<form id="usb-form">
 				<h2 data-i18n="usb-h">USB device</h2>
 				<div class="net-grid">
+					<label data-i18n="preset">Profile preset
+						<select id="usb-preset" name="preset">
+							<option value="custom" data-i18n="preset-custom">Custom</option>
+							<option value="default" data-i18n="preset-default">Default (PiKVM Composite)</option>
+							<option value="hid_combo" data-i18n="preset-hid-combo">Wireless Keyboard + Mouse Combo</option>
+							<option value="hid_dual" data-i18n="preset-hid-dual">HID-Only (Dual Mouse)</option>
+						</select>
+					</label>
+					<label data-i18n="mouse-mode">Mouse mode
+						<select name="mouse_mode">
+							<option value="dual" data-i18n="mouse-dual">Absolute + relative (default)</option>
+							<option value="relative" data-i18n="mouse-relative">Relative only</option>
+						</select>
+					</label>
+					<label data-i18n="jiggler-mode">Mouse jiggler style
+						<select name="jiggler_mode">
+							<option value="classic" data-i18n="jiggler-classic">Classic (default)</option>
+							<option value="natural" data-i18n="jiggler-natural">Natural (humanized)</option>
+						</select>
+					</label>
+				</div>
+				<div class="us-checks">
+					<label class="us-check"><input type="checkbox" name="msd_enabled" checked><span data-i18n="msd-enabled">Expose virtual drive (mass storage)</span></label>
+					<label class="us-check"><input type="checkbox" name="non_hid_disabled"><span data-i18n="non-hid-disabled">Disable other non-HID USB functions (serial, Ethernet, audio, camera)</span></label>
+				</div>
+				<div class="net-grid">
 					<label data-i18n="manufacturer">Manufacturer<input type="text" name="manufacturer" maxlength="64" autocomplete="off"></label>
 					<label data-i18n="product">Product<input type="text" name="product" maxlength="64" autocomplete="off"></label>
 					<label data-i18n="vendor-id">Vendor ID (hex)<input type="text" name="vendor_id" maxlength="4" autocomplete="off" spellcheck="false"></label>
 					<label data-i18n="product-id">Product ID (hex)<input type="text" name="product_id" maxlength="4" autocomplete="off" spellcheck="false"></label>
-					<label data-i18n="serial">Serial number<input type="text" name="serial" maxlength="32" autocomplete="off" spellcheck="false"></label>
+					<label data-i18n="serial">Serial number<input type="text" name="serial" maxlength="32" placeholder="Blank to omit" data-i18n-attr="placeholder:serial-omit" autocomplete="off" spellcheck="false"></label>
 				</div>
-				<h2 data-i18n="drives-h">Virtual drive names</h2>
-				<div class="net-grid">
-					<label data-i18n="cd-vendor">CD-ROM vendor (up to 8)<input type="text" name="cdrom_vendor" maxlength="8" placeholder="Same as manufacturer" data-i18n-attr="placeholder:same" autocomplete="off"></label>
-					<label data-i18n="cd-product">CD-ROM product (up to 16)<input type="text" name="cdrom_product" maxlength="16" autocomplete="off"></label>
-					<label data-i18n="flash-vendor">Flash drive vendor (up to 8)<input type="text" name="flash_vendor" maxlength="8" placeholder="Same as manufacturer" data-i18n-attr="placeholder:same" autocomplete="off"></label>
-					<label data-i18n="flash-product">Flash drive product (up to 16)<input type="text" name="flash_product" maxlength="16" autocomplete="off"></label>
+				<div id="drives-section">
+					<h2 data-i18n="drives-h">Virtual drive names</h2>
+					<div class="net-grid">
+						<label data-i18n="cd-vendor">CD-ROM vendor (up to 8)<input type="text" name="cdrom_vendor" maxlength="8" placeholder="Same as manufacturer" data-i18n-attr="placeholder:same" autocomplete="off"></label>
+						<label data-i18n="cd-product">CD-ROM product (up to 16)<input type="text" name="cdrom_product" maxlength="16" autocomplete="off"></label>
+						<label data-i18n="flash-vendor">Flash drive vendor (up to 8)<input type="text" name="flash_vendor" maxlength="8" placeholder="Same as manufacturer" data-i18n-attr="placeholder:same" autocomplete="off"></label>
+						<label data-i18n="flash-product">Flash drive product (up to 16)<input type="text" name="flash_product" maxlength="16" autocomplete="off"></label>
+					</div>
 				</div>
+				<details class="us-advanced" id="hid-advanced">
+					<summary data-i18n="hid-advanced-h">Advanced: USB gadget &amp; custom HID descriptors</summary>
+					<p class="net-text" data-i18n="hid-advanced-text">Leave blank to use the built-in defaults. All settings and custom descriptor files are saved on the persistent data partition and survive system updates.</p>
+					<h3 data-i18n="usb-gadget-h">USB gadget attributes</h3>
+					<div class="net-grid">
+						<label data-i18n="max-speed">USB speed
+							<select name="max_speed">
+								<option value="" data-i18n="speed-auto">Auto (default)</option>
+								<option value="full-speed" data-i18n="speed-full">Full-Speed (12 Mbps)</option>
+								<option value="high-speed" data-i18n="speed-high">High-Speed (480 Mbps)</option>
+								<option value="low-speed" data-i18n="speed-low">Low-Speed (1.5 Mbps)</option>
+							</select>
+						</label>
+						<label data-i18n="max-power">Max power (mA, 2–500)<input type="text" name="max_power" maxlength="3" inputmode="numeric" placeholder="Default (250)" data-i18n-attr="placeholder:default-250" autocomplete="off"></label>
+						<label data-i18n="usb-version">USB version / bcdUSB (hex)<input type="text" name="usb_version" maxlength="4" placeholder="Default (0200)" data-i18n-attr="placeholder:default-0200" autocomplete="off" spellcheck="false"></label>
+						<label data-i18n="device-version">Device version / bcdDevice (hex)<input type="text" name="device_version" maxlength="4" placeholder="Default (auto)" data-i18n-attr="placeholder:default-auto" autocomplete="off" spellcheck="false"></label>
+						<label data-i18n="config-str">Configuration string<input type="text" name="config_str" maxlength="64" placeholder="Blank to omit" data-i18n-attr="placeholder:serial-omit" autocomplete="off"></label>
+					</div>
+					<h3 data-i18n="hid-kbd-h">Keyboard HID</h3>
+					<div class="net-grid">
+						<label data-i18n="hid-protocol">Protocol (0–255)<input type="text" name="kbd_protocol" maxlength="3" inputmode="numeric" placeholder="Default (1)" data-i18n-attr="placeholder:default-1" autocomplete="off"></label>
+						<label data-i18n="hid-subclass">Subclass (0–255)<input type="text" name="kbd_subclass" maxlength="3" inputmode="numeric" placeholder="Default (1)" data-i18n-attr="placeholder:default-1" autocomplete="off"></label>
+						<label data-i18n="hid-report-len">Report length (1–64)<input type="text" name="kbd_report_length" maxlength="2" inputmode="numeric" placeholder="Default (8)" data-i18n-attr="placeholder:default-8" autocomplete="off"></label>
+					</div>
+					<label class="us-hex-label">
+						<span data-i18n="hid-report-desc">Report descriptor (hex bytes)</span>
+						<textarea name="kbd_report_desc" rows="3" spellcheck="false" placeholder="e.g. 05 01 09 06 A1 01 ..." data-i18n-attr="placeholder:hex-placeholder"></textarea>
+					</label>
+					<div class="us-file-row">
+						<input type="file" id="kbd-desc-file" accept=".bin,.hid,.desc,.dat,application/octet-stream">
+					</div>
+					<h3 data-i18n="hid-mouse-h">Mouse HID</h3>
+					<div class="net-grid">
+						<label data-i18n="hid-protocol">Protocol (0–255)<input type="text" name="mouse_protocol" maxlength="3" inputmode="numeric" placeholder="Default" data-i18n-attr="placeholder:default-auto" autocomplete="off"></label>
+						<label data-i18n="hid-subclass">Subclass (0–255)<input type="text" name="mouse_subclass" maxlength="3" inputmode="numeric" placeholder="Default" data-i18n-attr="placeholder:default-auto" autocomplete="off"></label>
+						<label data-i18n="hid-report-len">Report length (1–64)<input type="text" name="mouse_report_length" maxlength="2" inputmode="numeric" placeholder="Default" data-i18n-attr="placeholder:default-auto" autocomplete="off"></label>
+					</div>
+					<label class="us-hex-label">
+						<span data-i18n="hid-report-desc">Report descriptor (hex bytes)</span>
+						<textarea name="mouse_report_desc" rows="3" spellcheck="false" placeholder="e.g. 05 01 09 02 A1 01 ..." data-i18n-attr="placeholder:hex-placeholder-mouse"></textarea>
+					</label>
+					<div class="us-file-row">
+						<input type="file" id="mouse-desc-file" accept=".bin,.hid,.desc,.dat,application/octet-stream">
+					</div>
+				</details>
 				<div class="net-warn">
 					<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
 					<span data-i18n="usb-warn">Applying reconnects the keyboard, mouse and virtual drive on the controlled computer. A Vendor ID you do not own can clash with drivers for that vendor's products.</span>
