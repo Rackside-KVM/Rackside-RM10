@@ -83,6 +83,14 @@ MPP encoder can pass that (2.2 to 2.7 MiB on a detailed desktop). A frame too bi
 so after a glitch the browser kept asking for keyframes that never came. The sink now holds 8 MiB; the
 size comes from one function that ustreamer, the Janus plugin and the Python module share.
 
+### How to wake the computer, on the no-signal frame (2026-12-10)
+
+`0005-no-signal-frame-says-how-to-wake.patch`: the no-signal frame listed "video suspended" and "cable
+problems". On a KVM the usual reason is a computer that put its display to sleep, which the viewer fixes
+from the same page, so the frame now says to press a key or move the mouse, and then to check the power
+and the HDMI cable. English only, like the rest of the PiKVM pages. Every line is 22 characters or fewer
+(the title's width), so the text keeps its size.
+
 ## kvmd
 
 On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:
