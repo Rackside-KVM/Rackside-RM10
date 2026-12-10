@@ -8,11 +8,16 @@ frame once a second as RGB24 and hands it to the H.264 encoder. The MPP
 encoder took only NV12 and dropped it, so WebRTC viewers got no picture
 at all. It now converts RGB24 to NV12 (BT.601 limited range, as the
 capture) before encoding, and the error for any other format names it.
+The encoder starts again when the stream switches between that frame and
+the capture: tuned on the still frame, the rate control made the first
+keyframe of the returning picture larger than the H.264 sink (3.4 MB at
+4K against 2 MB), so it was dropped and WebRTC viewers saw a broken
+picture until they asked for a new keyframe.
 
 Reported by wstock (wstock/glkvm-open on GitHub), Rackside-KVM/Rackside-RM10#1.
 ---
 diff --git a/src/ustreamer/mpp.c b/src/ustreamer/mpp.c
-index 04f82f3..316c124 100644
+index 04f82f3..7cf9156 100644
 --- a/src/ustreamer/mpp.c
 +++ b/src/ustreamer/mpp.c
 @@ -45,6 +45,7 @@ struct us_mpp_encoder_s {
@@ -83,7 +88,17 @@ index 04f82f3..316c124 100644
  	}
  
  	if (
-@@ -307,6 +332,66 @@ static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBu
+@@ -98,6 +123,9 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+ 		|| enc->p_width != src->width
+ 		|| enc->p_height != src->height
+ 		|| enc->p_stride != src->stride
++		// Between the no-signal frame and the capture: the rate control tuned
++		// on the still frame makes the first keyframe too big for the sink.
++		|| (enc->last_online >= 0 && enc->last_online != (int)src->online)
+ 	) {
+ 		if (enc->failed && enc->p_width == src->width && enc->p_height == src->height) {
+ 			return -1; // Already tried with this geometry
+@@ -307,6 +335,66 @@ static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBu
  	return 0;
  }
  
