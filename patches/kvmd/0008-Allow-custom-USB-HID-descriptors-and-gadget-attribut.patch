@@ -1,0 +1,182 @@
+From 0a09fff085bd6e1af31c8fd17371c25b7a7ab88f Mon Sep 17 00:00:00 2001
+From: y6vkm89h6p-alt <367589564+y6vkm89h6p-alt@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 17:07:40 -0500
+Subject: [PATCH 8/9] Allow custom USB HID descriptors and gadget attributes in
+ kvmd-otg
+
+Add optional protocol, subclass, report_length, and report_desc file path overrides under otg.devices.hid.{keyboard,mouse,mouse_alt}, optional max_speed, device_class/subclass/protocol attributes, and widen max_power lower bound to 2 mA so users can configure realistic USB gadget profiles via configfs.
+---
+ kvmd/apps/_scheme.py      | 25 ++++++++++++++---
+ kvmd/apps/otg/__init__.py | 59 ++++++++++++++++++++++++++++++++++-----
+ kvmd/validators/hw.py     |  5 ++++
+ 3 files changed, 78 insertions(+), 11 deletions(-)
+
+diff --git a/kvmd/apps/_scheme.py b/kvmd/apps/_scheme.py
+index 100d533..2f2d741 100644
+--- a/kvmd/apps/_scheme.py
++++ b/kvmd/apps/_scheme.py
+@@ -88,6 +88,7 @@ from ..validators.hw import valid_tty_speed
+ from ..validators.hw import valid_otg_id
+ from ..validators.hw import valid_otg_ethernet
+ from ..validators.hw import valid_otg_serial
++from ..validators.hw import valid_otg_max_speed
+ 
+ 
+ # =====
+@@ -515,7 +516,11 @@ def make_config_scheme() -> dict:
+             "config":         Option(None,   type=valid_stripped_string, if_none=None),
+             "device_version": Option(-1,     type=valid_number.mk(min=-1, max=0xFFFF), hint=Hint.HEX),
+             "usb_version":    Option(0x0200, type=valid_otg_id, hint=Hint.HEX),
+-            "max_power":      Option(250,    type=valid_number.mk(min=50, max=500)),
++            "max_power":      Option(250,    type=valid_number.mk(min=2, max=500)),
++            "max_speed":      Option("",     type=valid_otg_max_speed, if_empty=""),
++            "device_class":    Option(None,  type=valid_number.mk(min=0, max=255), if_none=None),
++            "device_subclass": Option(None,  type=valid_number.mk(min=0, max=255), if_none=None),
++            "device_protocol": Option(None,  type=valid_number.mk(min=0, max=255), if_none=None),
+             "remote_wakeup":  Option(True,   type=valid_bool),
+ 
+             "udc":        Option("",     type=valid_printable_filename, if_empty=""),
+@@ -528,13 +533,25 @@ def make_config_scheme() -> dict:
+             "devices": {
+                 "hid": {
+                     "keyboard": {
+-                        "start": Option(True, type=valid_bool),
++                        "start":         Option(True, type=valid_bool),
++                        "protocol":      Option(None, type=valid_number.mk(min=0, max=255), if_none=None),
++                        "subclass":      Option(None, type=valid_number.mk(min=0, max=255), if_none=None),
++                        "report_length": Option(None, type=valid_number.mk(min=1, max=64),  if_none=None),
++                        "report_desc":   Option("",   type=valid_abs_path, if_empty=""),
+                     },
+                     "mouse": {
+-                        "start": Option(True, type=valid_bool),
++                        "start":         Option(True, type=valid_bool),
++                        "protocol":      Option(None, type=valid_number.mk(min=0, max=255), if_none=None),
++                        "subclass":      Option(None, type=valid_number.mk(min=0, max=255), if_none=None),
++                        "report_length": Option(None, type=valid_number.mk(min=1, max=64),  if_none=None),
++                        "report_desc":   Option("",   type=valid_abs_path, if_empty=""),
+                     },
+                     "mouse_alt": {
+-                        "start": Option(True, type=valid_bool),
++                        "start":         Option(True, type=valid_bool),
++                        "protocol":      Option(None, type=valid_number.mk(min=0, max=255), if_none=None),
++                        "subclass":      Option(None, type=valid_number.mk(min=0, max=255), if_none=None),
++                        "report_length": Option(None, type=valid_number.mk(min=1, max=64),  if_none=None),
++                        "report_desc":   Option("",   type=valid_abs_path, if_empty=""),
+                     },
+                 },
+ 
+diff --git a/kvmd/apps/otg/__init__.py b/kvmd/apps/otg/__init__.py
+index 74d367e..a6d25bc 100644
+--- a/kvmd/apps/otg/__init__.py
++++ b/kvmd/apps/otg/__init__.py
+@@ -295,12 +295,28 @@ class _GadgetConfig:
+             _symlink(self.__profile_path, join(self.__gadget_path, "os_desc", usb.G_PROFILE_NAME))
+         self.__setup_function(func, "Ethernet", 3, starter, start)
+ 
+-    def add_keyboard(self, starter: list[str], start: bool, remote_wakeup: bool) -> None:
+-        self.__add_hid("Keyboard", starter, start, remote_wakeup, make_keyboard_hid())
++    def add_keyboard(
++        self,
++        starter: list[str],
++        start: bool,
++        remote_wakeup: bool,
++        hid_cfg: (Section | None)=None,
++    ) -> None:
++        hid = _apply_hid_overrides(make_keyboard_hid(), hid_cfg)
++        self.__add_hid("Keyboard", starter, start, remote_wakeup, hid)
+ 
+-    def add_mouse(self, starter: list[str], start: bool, remote_wakeup: bool, absolute: bool, horizontal_wheel: bool) -> None:
++    def add_mouse(
++        self,
++        starter: list[str],
++        start: bool,
++        remote_wakeup: bool,
++        absolute: bool,
++        horizontal_wheel: bool,
++        hid_cfg: (Section | None)=None,
++    ) -> None:
+         desc = ("Absolute" if absolute else "Relative") + " Mouse"
+-        self.__add_hid(desc, starter, start, remote_wakeup, make_mouse_hid(absolute, horizontal_wheel))
++        hid = _apply_hid_overrides(make_mouse_hid(absolute, horizontal_wheel), hid_cfg)
++        self.__add_hid(desc, starter, start, remote_wakeup, hid)
+ 
+     def __add_hid(self, desc: str, starter: list[str], start: bool, remote_wakeup: bool, hid: Hid) -> None:
+         func = f"hid.usb{self.__hid_instance}"
+@@ -380,6 +396,27 @@ class _GadgetConfig:
+         }))
+ 
+ 
++def _apply_hid_overrides(hid: Hid, cfg: (Section | None)) -> Hid:
++    if cfg is None:
++        return hid
++    report_desc = hid.report_descriptor
++    if cfg.report_desc:
++        try:
++            with open(cfg.report_desc, "rb") as file:
++                data = file.read(4097)
++        except OSError as ex:
++            raise ValidatorError(f"Can't read HID report descriptor {cfg.report_desc!r}: {ex}") from ex
++        if not data or len(data) > 4096:
++            raise ValidatorError(f"HID report descriptor {cfg.report_desc!r} must be 1..4096 bytes")
++        report_desc = data
++    return Hid(
++        protocol=(hid.protocol if cfg.protocol is None else int(cfg.protocol)),
++        subclass=(hid.subclass if cfg.subclass is None else int(cfg.subclass)),
++        report_length=(hid.report_length if cfg.report_length is None else int(cfg.report_length)),
++        report_descriptor=report_desc,
++    )
++
++
+ def _check_config(config: Section) -> bool:
+     cod = config.otg.devices
+     return (
+@@ -416,6 +453,14 @@ def _cmd_start(config: Section) -> None:  # pylint: disable=too-many-statements,
+     _write(join(gadget_path, "idVendor"), f"0x{co.vendor_id:04X}")
+     _write(join(gadget_path, "idProduct"), f"0x{co.product_id:04X}")
+     _write(join(gadget_path, "bcdUSB"), f"0x{co.usb_version:04X}")
++    if co.max_speed:
++        _write(join(gadget_path, "max_speed"), co.max_speed, optional=True)
++    if co.device_class is not None:
++        _write(join(gadget_path, "bDeviceClass"), f"0x{co.device_class:02X}")
++    if co.device_subclass is not None:
++        _write(join(gadget_path, "bDeviceSubClass"), f"0x{co.device_subclass:02X}")
++    if co.device_protocol is not None:
++        _write(join(gadget_path, "bDeviceProtocol"), f"0x{co.device_protocol:02X}")
+ 
+     # bcdDevice should be incremented any time there are breaking changes
+     # to this script so that the host OS sees it as a new device
+@@ -451,15 +496,15 @@ def _cmd_start(config: Section) -> None:  # pylint: disable=too-many-statements,
+ 
+     if config.kvmd.hid.type == "otg":
+         logger.info("===== HID-Keyboard =====")
+-        gc.add_keyboard(["hid", "keyboard"], cod.hid.keyboard.start, co.remote_wakeup)
++        gc.add_keyboard(["hid", "keyboard"], cod.hid.keyboard.start, co.remote_wakeup, cod.hid.keyboard)
+         logger.info("===== HID-Mouse =====")
+         ckhm = config.kvmd.hid.mouse
+         gc.add_mouse(["hid", "mouse"], cod.hid.mouse.start,
+-                     co.remote_wakeup, ckhm.absolute, ckhm.horizontal_wheel)
++                     co.remote_wakeup, ckhm.absolute, ckhm.horizontal_wheel, cod.hid.mouse)
+         if config.kvmd.hid.mouse_alt.device:
+             logger.info("===== HID-Mouse-Alt =====")
+             gc.add_mouse(["hid", "mouse_alt"], cod.hid.mouse_alt.start,
+-                         co.remote_wakeup, (not ckhm.absolute), ckhm.horizontal_wheel)
++                         co.remote_wakeup, (not ckhm.absolute), ckhm.horizontal_wheel, cod.hid.mouse_alt)
+ 
+     def make_inquiry_string(isc: Section) -> str:
+         kwargs = isc._unpack()
+diff --git a/kvmd/validators/hw.py b/kvmd/validators/hw.py
+index 49937e9..1ec0c1c 100644
+--- a/kvmd/validators/hw.py
++++ b/kvmd/validators/hw.py
+@@ -60,3 +60,8 @@ def valid_otg_ethernet(arg: Any) -> str:
+ @add_validator_magic(16)
+ def valid_otg_serial(arg: Any) -> str:
+     return check_string_in_list(arg, "OTG Serial driver", ["acm", "gser"])
++
++
++@add_validator_magic(16)
++def valid_otg_max_speed(arg: Any) -> str:
++    return check_string_in_list(arg, "OTG max speed", ["low-speed", "full-speed", "high-speed", "super-speed"])
+-- 
+2.54.0 (Apple Git-157)
+
