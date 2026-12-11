@@ -21,6 +21,8 @@ Todo o resto acontece na sua própria rede, entre o seu navegador e o aparelho.
 
 - **A página web** exige a sua senha. Não existe senha padrão: ela é criada com um código que só a tela
   frontal mostra ([Primeiro uso](first-start.md)).
+- **O login em dois fatores** (opcional) faz o login pedir também um código de um aplicativo no seu
+  celular (veja abaixo).
 - **A tela frontal** pode ser bloqueada com um PIN ([A tela frontal](front-screen.md)).
 - **O Wi‑Fi de configuração** (**Pelo celular**) só liga pela tela frontal, usa uma senha nova a cada vez
   e fecha depois de 10 minutos.
@@ -29,6 +31,25 @@ Todo o resto acontece na sua própria rede, entre o seu navegador e o aparelho.
 - **As atualizações são assinadas.** O aparelho confere a assinatura de cada versão nova antes de
   instalar, e avisa você sobre um arquivo que não é assinado pelo projeto. Mesmo assim, deixa você
   instalar o seu: o aparelho é seu ([Atualizações](update.md)).
+
+## Login em dois fatores
+
+Com ele ligado, a senha sozinha não entra: o login pede também um código de 6 dígitos que um aplicativo
+autenticador no seu celular gera (Aegis, 2FAS, Google Authenticator, 1Password e outros).
+
+Para ligar, abra **Privacidade e portas**, ache **Login em dois fatores** e aperte **Ligar**. Leia o QR
+code com o aplicativo (ou digite a chave à mão), digite o código que o aplicativo mostra e aperte
+**Conferir e ligar**. Nada muda até um código conferir, então um engano não deixa você de fora.
+
+- Na página de login, digite o código no campo **2FA code**.
+- Aplicativos e scripts que entram com a senha (a API, o VNC com senha, o IPMI) colocam o código no fim da
+  senha: com a senha `minha-senha` e o código `123456`, eles enviam `minha-senha123456`.
+- O código depende do relógio. O aparelho acerta o relógio por um servidor de hora; a página avisa quando
+  isso ainda não aconteceu (veja os servidores de hora na página Sistema). Um relógio errado no celular
+  também faz os códigos falharem.
+- Para desligar, aperte **Desligar** na mesma página, com a sessão aberta.
+- Perdeu o celular e saiu da conta? Segure o botão reset por 10 segundos: o reset de fábrica apaga a
+  chave ([Recuperação](recovery.md)). Pelo SSH, `kvmd-totp del` desliga sem apagar mais nada.
 
 ## Mantenha seguro
 
