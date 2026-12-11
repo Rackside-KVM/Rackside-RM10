@@ -93,8 +93,9 @@ network.
 - **Two-factor login**: kvmd reads `/userdata/system/kvmd/totp.secret` at every login and, when it is not
   empty, takes the last 6 characters of the password as a code (RFC 6238, one step each way). The page
   (`twofa.py`, web socket only) makes a key with `secrets`, keeps one pending setup in memory (a new start
-  replaces it, 10 minutes) and draws the QR code with `qrcode` (imported only there). `start` also gives an id that `confirm` sends back (another tab that started again makes it "Start again"); `confirm` checks the
-  code itself and answers `wrong` without touching the helper; a right one runs `helpers/auth-apply
+  replaces it, 10 minutes) and draws the QR code with `qrcode` (imported only there). `start` also gives an
+  id that `confirm` sends back (another tab that started again makes it "Start again"); `confirm` checks
+  the code itself and answers `wrong` without touching the helper; a right one runs `helpers/auth-apply
   totp-set` (key and code on stdin, which checks both again, refuses when it is already on and writes the
   file atomically for `kvmd` only). `totp-off` empties the file in place. Nothing restarts. Neither the key
   nor a code is logged. The TOTP is the standard library's in both places, so the tests run without

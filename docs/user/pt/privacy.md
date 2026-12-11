@@ -43,8 +43,8 @@ code com o aplicativo (ou digite a chave à mão), digite o código que o aplica
 
 - Na página de login, digite o código no campo **2FA code**.
 - Aplicativos e scripts que entram na API com a senha, e o VNC com nome de usuário, colocam o código no
-  fim da senha: com a senha `minha-senha` e o código `123456`, eles enviam `minha-senha123456`. A senha
-  do VNC e o IPMI têm senhas próprias e não são cobertos pelo login em dois fatores.
+  fim da senha: com a senha `minha-senha` e o código `123456`, eles enviam `minha-senha123456`. O VNC com
+  senha e o IPMI usam senhas próprias e não são cobertos pelo login em dois fatores.
 - O código depende do relógio. O aparelho acerta o relógio por um servidor de hora; a página avisa quando
   isso ainda não aconteceu (veja os servidores de hora na página Sistema). Ele não tem relógio com
   bateria, então depois de reiniciar o login só aceita códigos quando um servidor de hora responde. Em

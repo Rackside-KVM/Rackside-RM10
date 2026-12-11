@@ -48,7 +48,7 @@ Nothing changes until a code matches, so a mistake cannot lock you out.
   `my-password123456`. A VNC password and IPMI have their own passwords and are not covered by two-factor
   login.
 - The code depends on the clock. The device sets its clock from a time server; the page warns you when it
-  has not done so yet (see the time servers on the System page). It has no battery-backed clock, so after
+  has not done so yet (see the time servers on the System page). The device has no battery-backed clock, so after
   a restart the login accepts codes only once a time server answers. On a network without internet
   access, set a local time server on the System page before turning this on. A wrong clock on the phone
   makes codes fail too.

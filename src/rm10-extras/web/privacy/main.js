@@ -237,6 +237,14 @@ async function tick() {
 	} catch (ex) {
 		showError(t("retrying", ex.message));
 	}
+	if (tfMode === "unknown") {  // The first two-factor read failed: try again, the setup panel is not open
+		try {
+			await readTwofa();
+			showTwofaError(null);
+		} catch {
+			// The error stays where the first try put it
+		}
+	}
 	setTimeout(tick, 3000);
 }
 
@@ -322,6 +330,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		$("tf-code").focus();
 	}));
 	$("tf-cancel").addEventListener("click", () => {
+		showTwofaError(null);
 		closeSetup();
 		tfMode = "off";
 		showTwofa();
@@ -340,14 +349,19 @@ document.addEventListener("DOMContentLoaded", () => {
 				if (ex.message.startsWith("Start again")) {  // Expired, or another tab started again
 					closeSetup();
 					tfMode = "off";
+					throw new Error(t("tf-ended"));
 				}
 				throw ex;
 			}
 			if (answer.wrong) {
-				// Hidden first, so a second wrong code is announced again
-				$("tf-wrong").hidden = true;
-				void $("tf-wrong").offsetWidth;
-				$("tf-wrong").hidden = false;
+				// Emptied first and filled a frame later, so a second wrong code is announced again
+				const wrong = $("tf-wrong");
+				const text = t("tf-wrong");
+				wrong.textContent = "";
+				wrong.hidden = false;
+				requestAnimationFrame(() => {
+					wrong.textContent = text;
+				});
 				$("tf-code").select();
 				return;
 			}
@@ -357,10 +371,12 @@ document.addEventListener("DOMContentLoaded", () => {
 		});
 	});
 	$("tf-ask-off").addEventListener("click", () => {
+		showTwofaError(null);
 		tfMode = "confirm-off";
 		showTwofa();
 	});
 	$("tf-keep").addEventListener("click", () => {
+		showTwofaError(null);
 		tfMode = "on";
 		showTwofa();
 	});
