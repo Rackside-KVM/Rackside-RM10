@@ -5,7 +5,8 @@ Checks every value itself.
 
   auth-apply has             exit 0 when the web has a password, 1 when not
   auth-apply first admin     sets the first password, read from stdin; refused once there is one
-  auth-apply totp-has        exit 0 when two-factor login is on (the secret file is not empty), 1 when not
+  auth-apply totp-has        exit 0 when two-factor login is on (the secret file is not empty), 3 when off;
+                             any other exit is an error
   auth-apply totp-set        turns two-factor login on: stdin has the secret, then a code from an app that
                              holds it; refused unless the code matches now, and once it is on
   auth-apply totp-off        turns it off: empties the secret file, as `kvmd-totp del` does
@@ -27,6 +28,7 @@ import time
 
 HTPASSWD = "/userdata/system/kvmd/htpasswd"
 FLAG = "/run/rm10/web-setup"  # kvmd-state makes it while there is no password; nginx sends /login to /setup/
+TOTP_OFF = 3  # totp-has: 0 is on, 3 is off, anything else is an error
 SECRET = "/userdata/system/kvmd/totp.secret"  # kvmd reads it at every login; empty is off
 OWNER: (str | None) = "kvmd"  # User and group of the secret file; None in the tests
 USER = "admin"
@@ -130,12 +132,16 @@ def totp_set(args: list[str]) -> None:
             file.flush()
             os.fsync(file.fileno())
         os.rename(temp, SECRET)
-    except BaseException:
+    finally:
         try:
-            os.unlink(temp)
+            os.unlink(temp)  # Still there only when something failed before the rename
         except FileNotFoundError:
             pass
-        raise
+    dir_fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 def totp_off(args: list[str]) -> None:
@@ -158,7 +164,7 @@ def main() -> None:
         elif cmd == "first":
             first(args)
         elif cmd == "totp-has" and not args:
-            sys.exit(0 if has_totp() else 1)
+            sys.exit(0 if has_totp() else TOTP_OFF)
         elif cmd == "totp-set":
             totp_set(args)
         elif cmd == "totp-off":

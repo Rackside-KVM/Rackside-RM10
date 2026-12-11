@@ -17,7 +17,7 @@ if "aiohttp" not in sys.modules:
     ))
 
 from rm10extras import twofa  # noqa: E402
-from rm10extras.errors import BadRequest  # noqa: E402
+from rm10extras.errors import BadRequest, HelperError  # noqa: E402
 
 RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 RFC_VECTORS = [(59, "287082"), (1111111109, "081804"), (1111111111, "050471"),
@@ -60,6 +60,43 @@ class TotpTest(unittest.TestCase):
                          "otpauth://totp/Some%20OS:kvm%201?secret=ABC&issuer=Some%20OS")
 
 
+class _Proc:
+    def __init__(self, code: int, err: bytes = b"") -> None:
+        self.returncode = code
+        self.err = err
+
+    async def communicate(self, _: (bytes | None) = None) -> tuple[bytes, bytes]:
+        return (b"", self.err)
+
+
+class HelperExitTest(unittest.TestCase):
+    def call(self, code: int, *args: str, err: bytes = b"") -> int:
+        async def spawn(*_: object, **__: object) -> _Proc:
+            return _Proc(code, err)
+        with mock.patch("asyncio.create_subprocess_exec", spawn):
+            return asyncio.run(twofa._helper(*args))
+
+    def test_has_is_on_at_0_and_off_at_3(self) -> None:
+        self.assertEqual(self.call(0, "totp-has"), 0)
+        self.assertEqual(self.call(3, "totp-has"), 3)
+
+    def test_has_errors_are_not_off(self) -> None:
+        for code in (1, 4, 127):  # 1 is also what a failing sudo and a traceback give
+            with self.assertRaises(HelperError, msg=code):
+                self.call(code, "totp-has")
+
+    def test_a_refusal_is_a_bad_request_with_its_line(self) -> None:
+        with self.assertRaisesRegex(BadRequest, "already on"):
+            self.call(2, "totp-set", err=b"Two-factor login is already on\n")
+
+    def test_set_and_off_take_only_0(self) -> None:
+        for command in ("totp-set", "totp-off"):
+            self.assertEqual(self.call(0, command), 0)
+            for code in (1, 3):
+                with self.assertRaises(HelperError):
+                    self.call(code, command)
+
+
 class TwoFactorTest(unittest.TestCase):
     def setUp(self) -> None:
         self.on = False
@@ -72,7 +109,7 @@ class TwoFactorTest(unittest.TestCase):
         async def helper(*args: str, stdin: (str | None) = None) -> int:
             self.calls.append((args, stdin))
             if args == ("totp-has",):
-                return 0 if self.on else 1
+                return 0 if self.on else 3
             if args == ("totp-set",):
                 self.on = True
             if args == ("totp-off",):
@@ -132,39 +169,52 @@ class TwoFactorTest(unittest.TestCase):
             self.run_(self.two.start())
 
     def test_a_new_start_replaces_the_pending_key(self) -> None:
-        first = self.run_(self.two.start())["secret"]
-        second = self.run_(self.two.start())["secret"]
+        one = self.run_(self.two.start())
+        two = self.run_(self.two.start())
+        (first, first_id, second, second_id) = (one["secret"], one["id"], two["secret"], two["id"])
         self.assertNotEqual(first, second)
-        self.assertEqual(self.run_(self.two.confirm(self.code_for(first))), {"on": False, "wrong": True})
-        self.assertEqual(self.run_(self.two.confirm(self.code_for(second))), {"on": True})
+        self.assertNotEqual(first_id, second_id)
+        with self.assertRaisesRegex(BadRequest, "Start again"):
+            self.run_(self.two.confirm(self.code_for(first), first_id))
+        self.assertEqual(self.run_(self.two.confirm(self.code_for(second), second_id)), {"on": True})
 
     def test_confirm_without_a_start(self) -> None:
         with self.assertRaisesRegex(BadRequest, "Start again"):
-            self.run_(self.two.confirm("123456"))
+            self.run_(self.two.confirm("123456", "x"))
 
     def test_the_pending_key_expires(self) -> None:
-        secret = self.run_(self.two.start())["secret"]
+        started = self.run_(self.two.start())
         self.now += twofa.PENDING_SECONDS + 1
         with self.assertRaisesRegex(BadRequest, "Start again"):
-            self.run_(self.two.confirm(self.code_for(secret)))
+            self.run_(self.two.confirm(self.code_for(started["secret"]), started["id"]))
 
     def test_wrong_code_does_not_call_the_helper(self) -> None:
-        secret = self.run_(self.two.start())["secret"]
-        good = self.code_for(secret)
+        started = self.run_(self.two.start())
+        good = self.code_for(started["secret"])
         bad = "000000" if good != "000000" else "111111"
         for code in (bad, "12345", "abcdef", ""):
-            self.assertEqual(self.run_(self.two.confirm(code)), {"on": False, "wrong": True}, code)
+            self.assertEqual(self.run_(self.two.confirm(code, started["id"])), {"on": False, "wrong": True}, code)
         self.assertNotIn("totp-set", [args[0] for (args, _) in self.calls if args])
         # The setup is still pending after a wrong code
-        self.assertEqual(self.run_(self.two.confirm(good)), {"on": True})
+        self.assertEqual(self.run_(self.two.confirm(good, started["id"])), {"on": True})
 
     def test_right_code_calls_the_helper_with_key_and_code_on_stdin(self) -> None:
-        secret = self.run_(self.two.start())["secret"]
+        started = self.run_(self.two.start())
+        secret = started["secret"]
         code = self.code_for(secret)
-        self.assertEqual(self.run_(self.two.confirm(f" {code[:3]} {code[3:]} ")), {"on": True})
+        self.assertEqual(self.run_(self.two.confirm(f" {code[:3]} {code[3:]} ", started["id"])), {"on": True})
         self.assertIn((("totp-set",), f"{secret}\n{code}\n"), self.calls)
         with self.assertRaisesRegex(BadRequest, "Start again"):  # The pending setup is gone
-            self.run_(self.two.confirm(code))
+            self.run_(self.two.confirm(code, started["id"]))
+
+    def test_a_stale_id_asks_to_start_again(self) -> None:
+        # Another tab started again: this page's key is gone, and a right code for it is no "wrong code"
+        mine = self.run_(self.two.start())
+        other = self.run_(self.two.start())
+        for setup_id in (mine["id"], "", "nope"):
+            with self.assertRaisesRegex(BadRequest, "Start again"):
+                self.run_(self.two.confirm(self.code_for(mine["secret"]), setup_id))
+        self.assertEqual(self.run_(self.two.confirm(self.code_for(other["secret"]), other["id"])), {"on": True})
 
     def test_off(self) -> None:
         self.on = True

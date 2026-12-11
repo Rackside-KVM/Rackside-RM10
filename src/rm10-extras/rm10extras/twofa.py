@@ -5,10 +5,12 @@ owner out.
 
 Web socket only (behind the web login):
   GET  /api/extras/privacy/twofa          {"on": bool, "clock_synced": bool}
-  POST /api/extras/privacy/twofa/start    {}: a new key and its QR code, kept in memory for 10 minutes (one at
-                                          a time; a new start replaces it); refused while it is on
-  POST /api/extras/privacy/twofa/confirm  {"code"}: {"on": true} when the code matches the key and the key is
-                                          saved, {"on": false, "wrong": true} when not
+  POST /api/extras/privacy/twofa/start    {}: a new key, its QR code and an "id", kept in memory for 10
+                                          minutes (one at a time; a new start replaces it); refused while it
+                                          is on
+  POST /api/extras/privacy/twofa/confirm  {"code", "id"}: {"on": true} when the code matches the key and the
+                                          key is saved, {"on": false, "wrong": true} when not; 400 "Start
+                                          again" when nothing is pending, it expired or the id is not its
   POST /api/extras/privacy/twofa/off      {}
 The key and the codes are never logged.
 """
@@ -29,11 +31,12 @@ from .errors import BadRequest, HelperError
 from .network import body_of, str_of
 from .setup import HELPER
 from .system import _out, properties
+from .update import OS_RELEASE, os_release
 
 BASE = "/api/extras/privacy/twofa"
-OS_RELEASE = "/usr/lib/os-release"
 PENDING_SECONDS = 600
 STEP = 30
+TOTP_OFF = 3  # auth-apply totp-has: 0 is on, 3 is off, anything else is an error
 
 
 def totp_code(secret: str, counter: int) -> str:
@@ -72,14 +75,7 @@ def qr_rows(text: str) -> list[str]:
 
 
 def _issuer(fallback: str) -> str:
-    try:
-        with open(OS_RELEASE) as file:
-            for line in file:
-                if line.startswith("NAME="):
-                    return line[5:].strip().strip('"') or fallback
-    except OSError:
-        pass
-    return fallback
+    return os_release(OS_RELEASE).get("NAME") or fallback
 
 
 async def _helper(*args: str, stdin: (str | None) = None) -> int:
@@ -92,13 +88,13 @@ async def _helper(*args: str, stdin: (str | None) = None) -> int:
     text = err.decode("utf-8", "replace").strip().splitlines()
     if proc.returncode == 2:
         raise BadRequest(text[-1] if text else "Refused")
-    if proc.returncode not in (0, 1) or (proc.returncode == 1 and args[0] != "totp-has"):
+    if proc.returncode not in ((0, TOTP_OFF) if args[0] == "totp-has" else (0,)):
         raise HelperError(text[-1] if text else f"The helper failed ({proc.returncode})")
     return proc.returncode
 
 
 async def _is_on() -> bool:
-    return await _helper("totp-has") == 0
+    return await _helper("totp-has") == 0  # 0 on, 3 off, anything else raised
 
 
 async def _clock_synced() -> bool:
@@ -113,6 +109,7 @@ class TwoFactor:
     def __init__(self) -> None:
         self.__lock = asyncio.Lock()
         self.__secret = ""
+        self.__id = ""
         self.__expires = 0.0
 
     def __pending(self) -> str:
@@ -134,19 +131,22 @@ class TwoFactor:
             uri = provisioning_uri(secret, name, issuer)
             rows = qr_rows(uri)
             self.__secret = secret
+            self.__id = secrets.token_hex(8)
             self.__expires = time.monotonic() + PENDING_SECONDS
-            return {"secret": secret, "uri": uri, "name": name, "issuer": issuer, "qr": rows}
+            return {"id": self.__id, "secret": secret, "uri": uri, "name": name, "issuer": issuer, "qr": rows}
 
-    async def confirm(self, code: str) -> dict:
+    async def confirm(self, code: str, setup_id: str) -> dict:
         async with self.__lock:
             secret = self.__pending()
-            if not secret:
+            # Another tab that started again has replaced the key this page shows
+            if not secret or not hmac.compare_digest(setup_id.encode(), self.__id.encode()):
                 raise BadRequest("Start again")
             code = "".join(code.split())
             if not (len(code) == 6 and code.isascii() and code.isdigit()) or not totp_matches(secret, code, time.time()):
                 return {"on": False, "wrong": True}
             await _helper("totp-set", stdin=f"{secret}\n{code}\n")
             self.__secret = ""
+            self.__id = ""
             return {"on": True}
 
     async def off(self) -> dict:
@@ -170,7 +170,8 @@ def setup(app: web.Application) -> TwoFactor:
 
     @routes.post(f"{BASE}/confirm")
     async def post_confirm(request: web.Request) -> web.Response:
-        return web.json_response(await two.confirm(str_of(await body_of(request), "code")))
+        body = await body_of(request)
+        return web.json_response(await two.confirm(str_of(body, "code"), str_of(body, "id")))
 
     @routes.post(f"{BASE}/off")
     async def post_off(request: web.Request) -> web.Response:

@@ -134,6 +134,32 @@ class TotpTest(unittest.TestCase):
         os.unlink(self.path)
         auth_apply.totp_off([])  # Nothing to empty is fine
 
+    def run_main(self, *argv: str) -> int:
+        with mock.patch.object(auth_apply.sys, "argv", ["auth-apply", *argv]):
+            with mock.patch.object(auth_apply.sys, "stderr", io.StringIO()):
+                try:
+                    auth_apply.main()
+                except SystemExit as ex:
+                    return int(ex.code or 0)
+        return -1
+
+    def test_has_exit_codes(self) -> None:
+        self.assertEqual(self.run_main("totp-has"), 3)  # No file: off
+        self.write("")
+        self.assertEqual(self.run_main("totp-has"), 3)
+        self.write(RFC_SECRET + "\n")
+        self.assertEqual(self.run_main("totp-has"), 0)
+        self.assertEqual(self.run_main("totp-has", "extra"), 2)  # Refused: usage
+        self.assertEqual(self.run_main("nonsense"), 2)
+
+    def test_set_fails_clean(self) -> None:
+        # Whatever fails before the rename leaves no temp file behind
+        with mock.patch.object(auth_apply.os, "rename", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                self.run_set(RFC_SECRET, "081804")
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), [])
+        self.assertFalse(auth_apply.has_totp())
+
     def test_commands_take_no_arguments(self) -> None:
         for fn in (auth_apply.totp_set, auth_apply.totp_off):
             with self.assertRaises(auth_apply.Refused):
