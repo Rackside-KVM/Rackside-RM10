@@ -3,8 +3,8 @@
 # override.yaml and the HTTPS certificate. The system image only points there.
 set -eu
 D=/userdata/system/kvmd
-mkdir -p "$D/ssl"
-chmod 0755 "$D" "$D/ssl"
+mkdir -p "$D/ssl" "$D/hid-descriptors"
+chmod 0755 "$D" "$D/ssl" "$D/hid-descriptors"
 # kvmd runs as its own users: they may cross /userdata/system (not list it) to reach their files.
 chmod 0711 /userdata/system
 

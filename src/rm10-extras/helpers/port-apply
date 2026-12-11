@@ -35,6 +35,7 @@ GETTY = "kvmd-otg-getty@ttyGS0.service"
 USB_SAVED = "/userdata/system/kvmd/usb-identity.yaml"
 USB_VALUES = "/userdata/system/kvmd/usb-identity.json"  # The same values, for the page
 USB_YAML = "/etc/kvmd/override.d/40-usb-identity.yaml"
+HID_DESC_DIR = "/userdata/system/kvmd/hid-descriptors"
 
 _TEXT = re.compile(r"[ -~]+")  # Printable ASCII: what USB string and SCSI inquiry fields take everywhere
 USB_KEYS = {
@@ -43,11 +44,48 @@ USB_KEYS = {
     "product": (_TEXT, 64, False),
     "vendor_id": (re.compile(r"[0-9a-fA-F]{4}"), 4, False),
     "product_id": (re.compile(r"[0-9a-fA-F]{4}"), 4, False),
-    "serial": (re.compile(r"[A-Za-z0-9._-]+"), 32, False),
+    "serial": (re.compile(r"[A-Za-z0-9._-]+"), 32, True),
     "cdrom_vendor": (_TEXT, 8, True),
     "cdrom_product": (_TEXT, 16, False),
     "flash_vendor": (_TEXT, 8, True),
     "flash_product": (_TEXT, 16, False),
+}
+
+USB_OPT_DEFAULTS = {
+    "mouse_mode": "dual",
+    "msd_enabled": "true",
+    "non_hid_disabled": "false",
+    "jiggler_mode": "classic",
+    "usb_version": "",
+    "device_version": "",
+    "max_power": "",
+    "max_speed": "",
+    "config_str": "",
+    "kbd_protocol": "",
+    "kbd_subclass": "",
+    "kbd_report_length": "",
+    "kbd_report_desc": "",
+    "mouse_protocol": "",
+    "mouse_subclass": "",
+    "mouse_report_length": "",
+    "mouse_report_desc": "",
+}
+
+_HEX4 = re.compile(r"[0-9a-fA-F]{4}")
+_USB_SPEEDS = ("", "low-speed", "full-speed", "high-speed", "super-speed")
+
+_HID_INT_LIMITS = {
+    "kbd_protocol": (0, 255),
+    "kbd_subclass": (0, 255),
+    "kbd_report_length": (1, 64),
+    "mouse_protocol": (0, 255),
+    "mouse_subclass": (0, 255),
+    "mouse_report_length": (1, 64),
+}
+
+_HID_DESC_FILES = {
+    "kbd_report_desc": "keyboard.bin",
+    "mouse_report_desc": "mouse.bin",
 }
 
 
@@ -133,51 +171,184 @@ def edid(args: list[str]) -> None:
         _write(EDID_FILE, edid_text(args), 0o644)
 
 
+def parse_hid_desc_hex(text: str) -> bytes:
+    """Parse a hex-encoded HID report descriptor (spaces, commas, and 0x prefixes allowed)."""
+    cleaned = re.sub(r"0[xX]", "", text)
+    cleaned = re.sub(r"[\s,;:]+", "", cleaned)
+    if not cleaned:
+        return b""
+    if len(cleaned) % 2 != 0 or not re.fullmatch(r"[0-9a-fA-F]+", cleaned):
+        raise Refused("HID report descriptor must be pairs of hex digits")
+    data = bytes.fromhex(cleaned)
+    if len(data) > 4096:
+        raise Refused("HID report descriptor: at most 4096 bytes")
+    return data
+
+
+def _format_hex(data: bytes) -> str:
+    return " ".join(f"{b:02X}" for b in data)
+
+
 def usb_values(args: list[str]) -> dict[str, str]:
     values: dict[str, str] = {}
+    allowed = set(USB_KEYS) | set(USB_OPT_DEFAULTS)
     for arg in args:
         (key, sep, value) = arg.partition("=")
-        if not sep or key not in USB_KEYS or key in values:
+        if not sep or key not in allowed or key in values:
             raise Refused(f"Unknown or repeated setting: {key[:20]}")
-        (pattern, size, may_be_empty) = USB_KEYS[key]
-        if value != value.strip():
-            raise Refused(f"{key}: no spaces at the ends")
-        if value == "" and may_be_empty:
+        if key in USB_KEYS:
+            (pattern, size, may_be_empty) = USB_KEYS[key]
+            if value != value.strip():
+                raise Refused(f"{key}: no spaces at the ends")
+            if value == "" and may_be_empty:
+                values[key] = value
+                continue
+            if not pattern.fullmatch(value) or len(value) > size:
+                raise Refused(f"{key}: up to {size} plain characters" if size > 4 else f"{key}: four hex digits")
             values[key] = value
-            continue
-        if not pattern.fullmatch(value) or len(value) > size:
-            raise Refused(f"{key}: up to {size} plain characters" if size > 4 else f"{key}: four hex digits")
-        values[key] = value
-    if set(values) != set(USB_KEYS):
+        elif key == "mouse_mode":
+            if value not in ("dual", "relative"):
+                raise Refused("mouse_mode must be dual or relative")
+            values[key] = value
+        elif key in ("msd_enabled", "non_hid_disabled"):
+            if value not in ("true", "false"):
+                raise Refused(f"{key} must be true or false")
+            values[key] = value
+        elif key == "jiggler_mode":
+            if value not in ("classic", "natural"):
+                raise Refused("jiggler_mode must be classic or natural")
+            values[key] = value
+        elif key in ("usb_version", "device_version"):
+            value = value.strip()
+            if value == "":
+                values[key] = ""
+            elif _HEX4.fullmatch(value):
+                values[key] = value.upper()
+            else:
+                raise Refused(f"{key}: four hex digits")
+        elif key == "max_power":
+            value = value.strip()
+            if value == "":
+                values[key] = ""
+            elif re.fullmatch(r"[0-9]+", value) and (2 <= int(value) <= 500):
+                values[key] = str(int(value))
+            else:
+                raise Refused("max_power must be an integer from 2 to 500")
+        elif key == "max_speed":
+            if value not in _USB_SPEEDS:
+                raise Refused("max_speed must be empty, low-speed, full-speed, high-speed or super-speed")
+            values[key] = value
+        elif key == "config_str":
+            if value != value.strip():
+                raise Refused("config_str: no spaces at the ends")
+            if value != "" and (not _TEXT.fullmatch(value) or len(value) > 64):
+                raise Refused("config_str: up to 64 plain characters")
+            values[key] = value
+        elif key in _HID_INT_LIMITS:
+            value = value.strip()
+            if value == "":
+                values[key] = ""
+            else:
+                (lo, hi) = _HID_INT_LIMITS[key]
+                if not re.fullmatch(r"[0-9]+", value) or not (lo <= int(value) <= hi):
+                    raise Refused(f"{key} must be an integer from {lo} to {hi}")
+                values[key] = str(int(value))
+        elif key in _HID_DESC_FILES:
+            data = parse_hid_desc_hex(value)
+            values[key] = _format_hex(data) if data else ""
+    if not set(USB_KEYS).issubset(values):
         raise Refused("Every setting must be given")
+    for (key, default) in USB_OPT_DEFAULTS.items():
+        values.setdefault(key, default)
     return values
 
 
-def usb_yaml(values: dict[str, str]) -> str:
+def usb_yaml(values: dict[str, str], desc_dir: str = HID_DESC_DIR) -> str:
     q = json.dumps  # A JSON string of printable ASCII is a valid YAML scalar
+    v = {**USB_OPT_DEFAULTS, **values}
 
     def inquiry(kind: str) -> str:
-        vendor = values[f"{kind}_vendor"]
+        vendor = v[f"{kind}_vendor"]
         return (
             f"                    {kind}:\n"
             f"                        vendor: {q(vendor) if vendor else 'null'}\n"
-            f"                        product: {q(values[kind + '_product'])}\n"
+            f"                        product: {q(v[kind + '_product'])}\n"
         )
 
-    return (
-        "# Written by the Privacy and ports page (port-apply usb): what the controlled computer sees.\n"
-        "otg:\n"
-        f"    manufacturer: {q(values['manufacturer'])}\n"
-        f"    product: {q(values['product'])}\n"
-        f"    vendor_id: 0x{values['vendor_id'].upper()}\n"
-        f"    product_id: 0x{values['product_id'].upper()}\n"
-        f"    serial: {q(values['serial'])}\n"
-        "    devices:\n"
-        "        msd:\n"
-        "            default:\n"
-        "                inquiry_string:\n"
-        + inquiry("cdrom") + inquiry("flash")
-    )
+    def hid_section(prefix: str, name: str) -> str:
+        lines = []
+        for field in ("protocol", "subclass", "report_length"):
+            raw = v[f"{prefix}_{field}"]
+            if raw != "":
+                lines.append(f"                {field}: {int(raw)}\n")
+        if v[f"{prefix}_report_desc"]:
+            desc_path = os.path.join(desc_dir, _HID_DESC_FILES[f"{prefix}_report_desc"])
+            lines.append(f"                report_desc: {q(desc_path)}\n")
+        if not lines:
+            return ""
+        return f"            {name}:\n" + "".join(lines)
+
+    out = [
+        "# Written by the Identity page (port-apply usb): what the controlled computer sees.\n",
+        "otg:\n",
+        f"    manufacturer: {q(v['manufacturer'])}\n",
+        f"    product: {q(v['product'])}\n",
+        f"    vendor_id: 0x{v['vendor_id'].upper()}\n",
+        f"    product_id: 0x{v['product_id'].upper()}\n",
+        f"    serial: {q(v['serial']) if v['serial'] else 'null'}\n",
+    ]
+    if v["usb_version"]:
+        out.append(f"    usb_version: 0x{v['usb_version'].upper()}\n")
+    if v["device_version"]:
+        out.append(f"    device_version: 0x{v['device_version'].upper()}\n")
+    if v["max_power"]:
+        out.append(f"    max_power: {int(v['max_power'])}\n")
+    if v["max_speed"]:
+        out.append(f"    max_speed: {q(v['max_speed'])}\n")
+    if v["config_str"]:
+        out.append(f"    config: {q(v['config_str'])}\n")
+
+    devices: list[str] = []
+    hid_blocks = hid_section("kbd", "keyboard") + hid_section("mouse", "mouse")
+    if hid_blocks:
+        devices.append("        hid:\n" + hid_blocks)
+    if v["msd_enabled"] == "true":
+        devices.append(
+            "        msd:\n"
+            "            default:\n"
+            "                inquiry_string:\n"
+            + inquiry("cdrom") + inquiry("flash")
+        )
+    if v["non_hid_disabled"] == "true":
+        for func in ("serial", "ethernet", "audio", "camera"):
+            devices.append(f"        {func}:\n            enabled: false\n")
+    if devices:
+        out.append("    devices:\n")
+        out.extend(devices)
+
+    kvmd_blocks: list[str] = []
+    hid_kvmd: list[str] = []
+    if v["mouse_mode"] == "relative":
+        hid_kvmd.append(
+            "        mouse:\n"
+            "            absolute: false\n"
+            "        mouse_alt:\n"
+            '            device: ""\n'
+        )
+    if v["jiggler_mode"] == "natural":
+        hid_kvmd.append(
+            "        jiggler:\n"
+            '            mode: "natural"\n'
+        )
+    if hid_kvmd:
+        kvmd_blocks.append("    hid:\n" + "".join(hid_kvmd))
+    if v["msd_enabled"] == "false":
+        kvmd_blocks.append('    msd:\n        type: "disabled"\n')
+    if kvmd_blocks:
+        out.append("kvmd:\n")
+        out.extend(kvmd_blocks)
+
+    return "".join(out)
 
 
 def usb(args: list[str]) -> None:
@@ -185,13 +356,22 @@ def usb(args: list[str]) -> None:
     if os.path.exists(USB_VALUES):
         with open(USB_VALUES) as file:
             previous = json.load(file)
+    prev_serial = os.path.exists(SERIAL_YAML)
     if args == ["reset"]:
         _usb_save(None)
     else:
-        _usb_save(usb_values(args))
+        parsed = usb_values(args)
+        _usb_save(parsed)
+        if parsed["non_hid_disabled"] == "true" and prev_serial and not os.path.exists(DEV_YAML):
+            subprocess.run(["systemctl", "stop", GETTY], check=False)
+            _write(SERIAL_FLAG, "0\n", 0o644)
+            _remove(SERIAL_YAML)
     if not _restart_usb():
         # kvmd refused it: the keyboard and mouse must keep working, so the old identity comes back.
         _usb_save(previous)
+        if prev_serial and not os.path.exists(SERIAL_YAML) and not os.path.exists(DEV_YAML):
+            _write(SERIAL_FLAG, "1\n", 0o644)
+            _write(SERIAL_YAML, "otg:\n    devices:\n        serial:\n            enabled: true\n", 0o644)
         _restart_usb()
         raise Refused("kvmd did not accept this identity; the previous one is back")
 
@@ -200,10 +380,22 @@ def _usb_save(values: (dict[str, str] | None)) -> None:
     if values is None:
         for path in (USB_SAVED, USB_VALUES, USB_YAML):
             _remove(path)
+        for filename in _HID_DESC_FILES.values():
+            _remove(os.path.join(HID_DESC_DIR, filename))
         return
-    text = usb_yaml(values)
+    merged = {**USB_OPT_DEFAULTS, **values}
+    has_desc = any(merged[key] for key in _HID_DESC_FILES)
+    if has_desc:
+        os.makedirs(HID_DESC_DIR, mode=0o755, exist_ok=True)
+    for (key, filename) in _HID_DESC_FILES.items():
+        path = os.path.join(HID_DESC_DIR, filename)
+        if merged[key]:
+            _write_bytes(path, parse_hid_desc_hex(merged[key]), 0o644)
+        else:
+            _remove(path)
+    text = usb_yaml(merged)
     _write(USB_SAVED, text, 0o644)
-    _write(USB_VALUES, json.dumps(values, indent=1) + "\n", 0o644)
+    _write(USB_VALUES, json.dumps(merged, indent=1) + "\n", 0o644)
     _write(USB_YAML, text, 0o644)
 
 
@@ -224,6 +416,16 @@ def _write(path: str, text: str, mode: int) -> None:
     tmp = path + ".new"
     with open(tmp, "w") as file:
         file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def _write_bytes(path: str, data: bytes, mode: int) -> None:
+    tmp = path + ".new"
+    with open(tmp, "wb") as file:
+        file.write(data)
         file.flush()
         os.fsync(file.fileno())
     os.chmod(tmp, mode)

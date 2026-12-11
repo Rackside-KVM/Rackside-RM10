@@ -60,6 +60,117 @@ class PortApplyTest(unittest.TestCase):
             with self.assertRaises(port_apply.Refused, msg=repr(case)):
                 port_apply.usb_values(case)
 
+    def test_usb_profiles_and_hid_descriptors(self) -> None:
+        # Relative-only mouse, MSD disabled, non-HID disabled, natural jiggler, optional gadget attributes, custom descriptors.
+        parsed = port_apply.usb_values(args(
+            serial="",
+            usb_version="0110",
+            device_version="1201",
+            max_power="98",
+            max_speed="full-speed",
+            config_str="USB Receiver",
+            mouse_mode="relative",
+            msd_enabled="false",
+            non_hid_disabled="true",
+            jiggler_mode="natural",
+            kbd_protocol="1",
+            kbd_subclass="1",
+            kbd_report_length="8",
+            kbd_report_desc="0x05, 0x01, 0x09 0x06 A1 01 C0",
+            mouse_protocol="2",
+            mouse_subclass="1",
+            mouse_report_length="4",
+            mouse_report_desc="05 01 09 02 A1 01 C0",
+        ))
+        self.assertEqual(parsed["kbd_report_desc"], "05 01 09 06 A1 01 C0")
+        text = port_apply.usb_yaml(parsed, desc_dir="/userdata/system/kvmd/hid-descriptors")
+        self.assertIn("    serial: null\n", text)
+        self.assertIn("    usb_version: 0x0110\n", text)
+        self.assertIn("    device_version: 0x1201\n", text)
+        self.assertIn("    max_power: 98\n", text)
+        self.assertIn('    max_speed: "full-speed"\n', text)
+        self.assertIn('    config: "USB Receiver"\n', text)
+        self.assertIn("        hid:\n            keyboard:\n                protocol: 1\n", text)
+        self.assertIn('                report_desc: "/userdata/system/kvmd/hid-descriptors/keyboard.bin"\n', text)
+        self.assertIn('                report_desc: "/userdata/system/kvmd/hid-descriptors/mouse.bin"\n', text)
+        self.assertNotIn("inquiry_string:", text)
+        self.assertIn("        serial:\n            enabled: false\n", text)
+        self.assertIn("        ethernet:\n            enabled: false\n", text)
+        self.assertIn("        audio:\n            enabled: false\n", text)
+        self.assertIn("        camera:\n            enabled: false\n", text)
+        self.assertIn('kvmd:\n    hid:\n        mouse:\n            absolute: false\n        mouse_alt:\n            device: ""\n        jiggler:\n            mode: "natural"\n    msd:\n        type: "disabled"\n', text)
+
+    def test_usb_extended_refused(self) -> None:
+        bad = [
+            args(mouse_mode="touch"),
+            args(msd_enabled="yes"),
+            args(non_hid_disabled="1"),
+            args(jiggler_mode="random"),
+            args(usb_version="020"),
+            args(device_version="ZZZZ"),
+            args(max_power="1"),
+            args(max_power="501"),
+            args(max_speed="ultra-speed"),
+            args(config_str=" bad"),
+            args(kbd_protocol="256"),
+            args(kbd_subclass="-1"),
+            args(kbd_report_length="0"),
+            args(mouse_report_length="65"),
+            args(kbd_report_desc="05 0"),          # odd hex digit count
+            args(mouse_report_desc="05 GG"),       # non-hex
+            args(kbd_report_desc="00" * 4097),     # > 4096 bytes
+        ]
+        for case in bad:
+            with self.assertRaises(port_apply.Refused, msg=repr(case)):
+                port_apply.usb_values(case)
+
+    def test_usb_save_and_rollback(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = (
+                port_apply.USB_SAVED, port_apply.USB_VALUES, port_apply.USB_YAML,
+                port_apply.HID_DESC_DIR, port_apply.SERIAL_YAML, port_apply.SERIAL_FLAG,
+                port_apply.DEV_YAML, port_apply._restart_usb,
+            )
+            port_apply.USB_SAVED = os.path.join(tmp, "usb-identity.yaml")
+            port_apply.USB_VALUES = os.path.join(tmp, "usb-identity.json")
+            port_apply.USB_YAML = os.path.join(tmp, "40-usb-identity.yaml")
+            port_apply.HID_DESC_DIR = os.path.join(tmp, "hid-descriptors")
+            port_apply.SERIAL_YAML = os.path.join(tmp, "50-serial.yaml")
+            port_apply.SERIAL_FLAG = os.path.join(tmp, "serial-flag")
+            port_apply.DEV_YAML = os.path.join(tmp, "90-dev.yaml")
+            try:
+                # 1. Save a valid profile with custom keyboard descriptor.
+                port_apply._restart_usb = lambda: True  # type: ignore[assignment]
+                port_apply.usb(args(mouse_mode="relative", kbd_report_desc="05 01 09 06"))
+                kbd_bin = os.path.join(port_apply.HID_DESC_DIR, "keyboard.bin")
+                self.assertTrue(os.path.isfile(kbd_bin))
+                with open(kbd_bin, "rb") as file:
+                    self.assertEqual(file.read(), b"\x05\x01\x09\x06")
+
+                # 2. Failed apply must roll back both YAML and descriptor binary.
+                calls = iter([False, True])
+                port_apply._restart_usb = lambda: next(calls)  # type: ignore[assignment]
+                with self.assertRaises(port_apply.Refused):
+                    port_apply.usb(args(mouse_mode="dual", kbd_report_desc="05 07", mouse_report_desc="05 01"))
+                with open(kbd_bin, "rb") as file:
+                    self.assertEqual(file.read(), b"\x05\x01\x09\x06")
+                self.assertFalse(os.path.exists(os.path.join(port_apply.HID_DESC_DIR, "mouse.bin")))
+
+                # 3. Reset removes all saved files and descriptors.
+                port_apply._restart_usb = lambda: True  # type: ignore[assignment]
+                port_apply.usb(["reset"])
+                self.assertFalse(os.path.exists(port_apply.USB_SAVED))
+                self.assertFalse(os.path.exists(port_apply.USB_VALUES))
+                self.assertFalse(os.path.exists(port_apply.USB_YAML))
+                self.assertFalse(os.path.exists(kbd_bin))
+            finally:
+                (
+                    port_apply.USB_SAVED, port_apply.USB_VALUES, port_apply.USB_YAML,
+                    port_apply.HID_DESC_DIR, port_apply.SERIAL_YAML, port_apply.SERIAL_FLAG,
+                    port_apply.DEV_YAML, port_apply._restart_usb,
+                ) = saved
+
     def test_edid(self) -> None:
         text = port_apply.edid_text(["vendor=ACM", "product=1a2b", "serial=0042", "name=Acme Display"])
         self.assertEqual(text, "vendor=ACM\nproduct=1A2B\nserial=42\nname=Acme Display\n")

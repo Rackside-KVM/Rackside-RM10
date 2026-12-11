@@ -36,7 +36,14 @@ Entre na página do aparelho. Ao lado de **KVM**, a página inicial tem as pági
 
 O que o outro computador enxerga do aparelho: um teclado, um mouse e um drive USB, e um monitor na porta
 HDMI dele. A maioria das pessoas nunca muda isso. Alguns computadores e programas tratam de outro jeito
-um aparelho chamado "PiKVM"; aqui você pode dar outros nomes. Com um monitor na saída HDMI do aparelho
+um aparelho chamado "PiKVM"; aqui você pode dar outros nomes, escolher um **Perfil pré-definido**,
+alternar o **Modo do mouse** entre **Absoluto + relativo (padrão)** e **Somente relativo**, desativar
+**Expor unidade virtual (armazenamento em massa)** ou outras funções USB não-HID, mudar o **Estilo do
+movimento automático (jiggler)** para **Natural (humanizado)** ou ajustar velocidade/potência/versão
+USB e descritores HID personalizados em **Avançado: Gadget USB e descritores HID personalizados**
+(deixar **Número de série** em branco omite o número). Todos os ajustes e arquivos de
+descritores ficam na partição de dados e sobrevivem a atualizações do sistema. Com um monitor na saída
+HDMI do aparelho
 e nenhum nome definido aqui, o computador vê o nome e as cores desse monitor e usa o perfil de cor dele.
 Aplicar reconecta o teclado e o mouse, ou
 deixa a tela do computador escura por um instante. **Voltar ao padrão** desfaz tudo.
