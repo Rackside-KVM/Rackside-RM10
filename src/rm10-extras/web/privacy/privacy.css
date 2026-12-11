@@ -27,6 +27,7 @@
 .net .pv-add textarea::placeholder { line-height: normal; text-align: left; }
 .net .pv-add textarea::-webkit-input-placeholder { line-height: normal; text-align: left; }
 .tf-confirm { margin-top: 8px; padding: 10px 12px; border-radius: 6px; background: #3b3e43; color: white; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.net button[hidden] { display: none; }
 .tf-confirm[hidden], .tf-setup[hidden] { display: none; }
 .tf-buttons { display: flex; gap: 8px; }
 .net button.tf-danger { background-color: #8a4343; color: white; }

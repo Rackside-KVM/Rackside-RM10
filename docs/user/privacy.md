@@ -43,12 +43,15 @@ code with the app (or type the key by hand), type the code the app shows and pre
 Nothing changes until a code matches, so a mistake cannot lock you out.
 
 - On the login page, type the code in the **2FA code** field.
-- Apps and scripts that log in with the password (the API, VNC with a password, IPMI) add the code to the
+- Apps and scripts that log in to the API with the password, and VNC with a user name, add the code to the
   end of the password: with the password `my-password` and the code `123456`, they send
-  `my-password123456`.
+  `my-password123456`. A VNC password and IPMI have their own passwords and are not covered by two-factor
+  login.
 - The code depends on the clock. The device sets its clock from a time server; the page warns you when it
-  has not done so yet (see the time servers on the System page). A wrong clock on the phone makes codes
-  fail too.
+  has not done so yet (see the time servers on the System page). It has no battery-backed clock, so after
+  a restart the login accepts codes only once a time server answers. On a network without internet
+  access, set a local time server on the System page before turning this on. A wrong clock on the phone
+  makes codes fail too.
 - To turn it off, press **Turn off** on the same page while you are logged in.
 - Lost the phone and logged out? Hold the reset button for 10 seconds: a factory reset erases the key
   ([Recovery](recovery.md)). Over SSH, `kvmd-totp del` turns it off without erasing anything else.

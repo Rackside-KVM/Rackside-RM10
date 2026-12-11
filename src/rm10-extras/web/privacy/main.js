@@ -138,7 +138,8 @@ function renderPin(pin) {
 // Two-factor login. mode: off, setup (the QR and the code field are open), confirm-off, on. The setup panel
 // is never redrawn from a read of the state, and the key lives in the page only while it is open.
 const SVG = "http://www.w3.org/2000/svg";
-let tfMode = "off";
+let tfMode = "unknown";  // Until the first read answers
+let tfId = "";
 let tfClockSynced = true;
 
 function qrSvg(rows) {
@@ -168,16 +169,25 @@ function qrSvg(rows) {
 
 function showTwofa() {
 	const on = (tfMode === "on" || tfMode === "confirm-off");
-	$("tf-title").textContent = on ? t("on") : t("off");
-	$("tf-detail").textContent = on ? t("tf-on-text") : (tfMode === "setup" ? t("tf-setting-text") : t("tf-off-text"));
+	const known = (tfMode !== "unknown");
+	$("tf-title").textContent = !known ? "\u2026" : (on ? t("on") : t("off"));
+	$("tf-detail").textContent = !known ? "" : (on ? t("tf-on-text") : (tfMode === "setup" ? t("tf-setting-text") : t("tf-off-text")));
 	$("tf-start").hidden = (tfMode !== "off");
 	$("tf-ask-off").hidden = (tfMode !== "on");
 	$("tf-confirm-off").hidden = (tfMode !== "confirm-off");
 	$("tf-setup").hidden = (tfMode !== "setup");
-	$("tf-clock").textContent = tfClockSynced ? t("tf-clock-ok") : t("tf-clock-bad");
+	$("tf-clock").textContent = !known ? "" : tfClockSynced ? t("tf-clock-ok") : t("tf-clock-bad");
+}
+
+// Two-factor errors stay in their section until the next two-factor action: the 3 s read of the page's
+// state clears the banner above, not this.
+function showTwofaError(text) {
+	$("tf-error").hidden = !text;
+	$("tf-error").textContent = text || "";
 }
 
 function closeSetup() {
+	tfId = "";
 	$("tf-qr").replaceChildren();
 	$("tf-key").textContent = "";
 	$("tf-code").value = "";
@@ -203,10 +213,10 @@ async function twofaAction(button, action) {
 	busy = true;
 	button.disabled = true;
 	try {
-		showError(null);
+		showTwofaError(null);
 		await action();
 	} catch (ex) {
-		showError(ex.message);
+		showTwofaError(ex.message);
 		await readTwofa().catch(() => null);
 	} finally {
 		button.disabled = false;
@@ -301,6 +311,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	});
 	$("tf-start").addEventListener("click", (ev) => twofaAction(ev.currentTarget, async () => {
 		const setup = await call("POST", "twofa/start", {});
+		tfId = setup.id;
 		$("tf-qr").replaceChildren(qrSvg(setup.qr));
 		$("tf-key").textContent = setup.secret.match(/.{1,4}/g).join(" ");
 		$("tf-as").textContent = `${setup.name} (${setup.issuer})`;
@@ -317,13 +328,25 @@ document.addEventListener("DOMContentLoaded", () => {
 	});
 	$("tf-form").addEventListener("submit", (ev) => {
 		ev.preventDefault();
-		const code = $("tf-code").value.trim();
+		const code = $("tf-code").value.replace(/\s+/g, "");
 		if (!code) {
 			return;
 		}
 		twofaAction($("tf-check"), async () => {
-			const answer = await call("POST", "twofa/confirm", {code: code});
+			let answer;
+			try {
+				answer = await call("POST", "twofa/confirm", {code: code, id: tfId});
+			} catch (ex) {
+				if (ex.message.startsWith("Start again")) {  // Expired, or another tab started again
+					closeSetup();
+					tfMode = "off";
+				}
+				throw ex;
+			}
 			if (answer.wrong) {
+				// Hidden first, so a second wrong code is announced again
+				$("tf-wrong").hidden = true;
+				void $("tf-wrong").offsetWidth;
 				$("tf-wrong").hidden = false;
 				$("tf-code").select();
 				return;
@@ -347,7 +370,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		await readTwofa();
 	}));
 	showTwofa();
-	readTwofa().catch((ex) => showError(ex.message));
+	readTwofa().catch((ex) => showTwofaError(ex.message));
 	call("GET", "screen-pin").then(renderPin).catch((ex) => showError(ex.message));
 	tick();
 });

@@ -42,11 +42,14 @@ code com o aplicativo (ou digite a chave à mão), digite o código que o aplica
 **Conferir e ligar**. Nada muda até um código conferir, então um engano não deixa você de fora.
 
 - Na página de login, digite o código no campo **2FA code**.
-- Aplicativos e scripts que entram com a senha (a API, o VNC com senha, o IPMI) colocam o código no fim da
-  senha: com a senha `minha-senha` e o código `123456`, eles enviam `minha-senha123456`.
+- Aplicativos e scripts que entram na API com a senha, e o VNC com nome de usuário, colocam o código no
+  fim da senha: com a senha `minha-senha` e o código `123456`, eles enviam `minha-senha123456`. A senha
+  do VNC e o IPMI têm senhas próprias e não são cobertos pelo login em dois fatores.
 - O código depende do relógio. O aparelho acerta o relógio por um servidor de hora; a página avisa quando
-  isso ainda não aconteceu (veja os servidores de hora na página Sistema). Um relógio errado no celular
-  também faz os códigos falharem.
+  isso ainda não aconteceu (veja os servidores de hora na página Sistema). Ele não tem relógio com
+  bateria, então depois de reiniciar o login só aceita códigos quando um servidor de hora responde. Em
+  uma rede sem acesso à internet, defina um servidor de hora local na página Sistema antes de ligar. Um
+  relógio errado no celular também faz os códigos falharem.
 - Para desligar, aperte **Desligar** na mesma página, com a sessão aberta.
 - Perdeu o celular e saiu da conta? Segure o botão reset por 10 segundos: o reset de fábrica apaga a
   chave ([Recuperação](recovery.md)). Pelo SSH, `kvmd-totp del` desliga sem apagar mais nada.

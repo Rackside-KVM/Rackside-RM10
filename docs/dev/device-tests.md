@@ -54,6 +54,10 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 
 - [ ] **Remove PIN** on the Privacy and ports page, with the front screen stuck on the PIN keyboard: it
   unlocks in about 3 s.
+- [ ] **Two-factor login** on the Privacy and ports page: turn it on (scan the QR code, type the code);
+  `/userdata/system/kvmd/totp.secret` stays `kvmd:kvmd` with mode 0600; log in with the code in the **2FA
+  code** field; a wrong code is refused; turn it off and log in without a code. After a restart with no
+  time server, codes are refused until the clock syncs.
 - [ ] **Screenshot** and **smooth 1080p60** in the browser; **automatic resolution** when
   changing the computer's resolution.
 - [ ] **Virtual media**: swap ISO and disk image from the web with the Mac unlocked.
