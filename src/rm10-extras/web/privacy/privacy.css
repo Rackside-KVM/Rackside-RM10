@@ -26,3 +26,25 @@
 .net-list + .net-warn { margin-top: 10px; }
 .net .pv-add textarea::placeholder { line-height: normal; text-align: left; }
 .net .pv-add textarea::-webkit-input-placeholder { line-height: normal; text-align: left; }
+.tf-confirm { margin-top: 8px; padding: 10px 12px; border-radius: 6px; background: #3b3e43; color: white; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tf-confirm[hidden], .tf-setup[hidden] { display: none; }
+.tf-buttons { display: flex; gap: 8px; }
+.net button.tf-danger { background-color: #8a4343; color: white; }
+.net button.tf-danger:hover:not(:disabled) { background-color: #a35252; }
+.tf-setup { margin-top: 8px; padding: 14px 12px; flex-direction: column; align-items: stretch; gap: 14px; }
+.tf-top { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+.tf-qr { flex: none; width: 184px; height: 184px; background: white; border-radius: 4px; line-height: 0; }
+.tf-qr svg { width: 100%; height: 100%; }
+.tf-side { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.tf-step { font-size: 13px; line-height: 1.45; color: #bfc4cb; }
+.tf-n { color: white; }
+.tf-label { color: #9aa1aa; margin: 0; }
+.tf-key { font: 15px "courier new", monospace; color: white; letter-spacing: 1px; word-break: break-all; }
+.tf-as { font-size: 14px; color: white; overflow-wrap: anywhere; }
+.tf-form { display: flex; flex-direction: column; gap: 6px; }
+.tf-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.net input.tf-code { flex: none; width: 120px; min-width: 0; font: 16px "courier new", monospace; letter-spacing: 2px; background: #2a2d31; }
+.tf-wrong { font-size: 13px; color: #ff9b8f; }
+.tf-wrong[hidden] { display: none; }
+.tf-clock { margin-top: 8px; color: #9aa1aa; }
+.net-card + .tf-confirm, .tf-confirm + .tf-setup { margin-top: 8px; }

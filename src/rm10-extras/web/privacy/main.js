@@ -135,6 +135,85 @@ function renderPin(pin) {
 	$("pin-remove").hidden = !pin.on;
 }
 
+// Two-factor login. mode: off, setup (the QR and the code field are open), confirm-off, on. The setup panel
+// is never redrawn from a read of the state, and the key lives in the page only while it is open.
+const SVG = "http://www.w3.org/2000/svg";
+let tfMode = "off";
+let tfClockSynced = true;
+
+function qrSvg(rows) {
+	const size = rows.length;
+	const quiet = 4;
+	let d = "";
+	rows.forEach((row, y) => {
+		for (const run of row.matchAll(/1+/g)) {
+			d += `M${run.index + quiet} ${y + quiet}h${run[0].length}v1h-${run[0].length}z`;
+		}
+	});
+	const svg = document.createElementNS(SVG, "svg");
+	svg.setAttribute("viewBox", `0 0 ${size + 2 * quiet} ${size + 2 * quiet}`);
+	svg.setAttribute("role", "img");
+	svg.setAttribute("aria-label", t("tf-qr"));
+	svg.setAttribute("shape-rendering", "crispEdges");
+	const back = document.createElementNS(SVG, "rect");
+	back.setAttribute("width", String(size + 2 * quiet));
+	back.setAttribute("height", String(size + 2 * quiet));
+	back.setAttribute("fill", "#fff");
+	const path = document.createElementNS(SVG, "path");
+	path.setAttribute("d", d);
+	path.setAttribute("fill", "#000");
+	svg.append(back, path);
+	return svg;
+}
+
+function showTwofa() {
+	const on = (tfMode === "on" || tfMode === "confirm-off");
+	$("tf-title").textContent = on ? t("on") : t("off");
+	$("tf-detail").textContent = on ? t("tf-on-text") : (tfMode === "setup" ? t("tf-setting-text") : t("tf-off-text"));
+	$("tf-start").hidden = (tfMode !== "off");
+	$("tf-ask-off").hidden = (tfMode !== "on");
+	$("tf-confirm-off").hidden = (tfMode !== "confirm-off");
+	$("tf-setup").hidden = (tfMode !== "setup");
+	$("tf-clock").textContent = tfClockSynced ? t("tf-clock-ok") : t("tf-clock-bad");
+}
+
+function closeSetup() {
+	$("tf-qr").replaceChildren();
+	$("tf-key").textContent = "";
+	$("tf-code").value = "";
+	$("tf-wrong").hidden = true;
+}
+
+function renderTwofa(state) {
+	tfClockSynced = state.clock_synced;
+	if (tfMode !== "setup") {
+		tfMode = state.on ? (tfMode === "confirm-off" ? "confirm-off" : "on") : "off";
+	} else if (state.on) {
+		closeSetup();
+		tfMode = "on";
+	}
+	showTwofa();
+}
+
+async function readTwofa() {
+	renderTwofa(await call("GET", "twofa"));
+}
+
+async function twofaAction(button, action) {
+	busy = true;
+	button.disabled = true;
+	try {
+		showError(null);
+		await action();
+	} catch (ex) {
+		showError(ex.message);
+		await readTwofa().catch(() => null);
+	} finally {
+		button.disabled = false;
+		busy = false;
+	}
+}
+
 async function refresh() {
 	render(await call("GET", "state"));
 }
@@ -220,6 +299,55 @@ document.addEventListener("DOMContentLoaded", () => {
 			button.disabled = false;
 		}
 	});
+	$("tf-start").addEventListener("click", (ev) => twofaAction(ev.currentTarget, async () => {
+		const setup = await call("POST", "twofa/start", {});
+		$("tf-qr").replaceChildren(qrSvg(setup.qr));
+		$("tf-key").textContent = setup.secret.match(/.{1,4}/g).join(" ");
+		$("tf-as").textContent = `${setup.name} (${setup.issuer})`;
+		$("tf-code").value = "";
+		$("tf-wrong").hidden = true;
+		tfMode = "setup";
+		showTwofa();
+		$("tf-code").focus();
+	}));
+	$("tf-cancel").addEventListener("click", () => {
+		closeSetup();
+		tfMode = "off";
+		showTwofa();
+	});
+	$("tf-form").addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		const code = $("tf-code").value.trim();
+		if (!code) {
+			return;
+		}
+		twofaAction($("tf-check"), async () => {
+			const answer = await call("POST", "twofa/confirm", {code: code});
+			if (answer.wrong) {
+				$("tf-wrong").hidden = false;
+				$("tf-code").select();
+				return;
+			}
+			closeSetup();
+			tfMode = "on";
+			await readTwofa();
+		});
+	});
+	$("tf-ask-off").addEventListener("click", () => {
+		tfMode = "confirm-off";
+		showTwofa();
+	});
+	$("tf-keep").addEventListener("click", () => {
+		tfMode = "on";
+		showTwofa();
+	});
+	$("tf-off").addEventListener("click", (ev) => twofaAction(ev.currentTarget, async () => {
+		await call("POST", "twofa/off", {});
+		tfMode = "off";
+		await readTwofa();
+	}));
+	showTwofa();
+	readTwofa().catch((ex) => showError(ex.message));
 	call("GET", "screen-pin").then(renderPin).catch((ex) => showError(ex.message));
 	tick();
 });

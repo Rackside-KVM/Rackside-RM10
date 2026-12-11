@@ -31,6 +31,55 @@
 			</fieldset>
 			<div class="net-small pv-now" id="hdmi-now" role="status"></div>
 
+			<h2 data-i18n="tf-h">Two-factor login</h2>
+			<p class="net-text" data-i18n="tf-text">The web login also asks for a 6-digit code from an app on your phone, so the password alone is not enough to get in.</p>
+			<div class="net-card pv-serial">
+				<div>
+					<div class="net-strong" id="tf-title">&hellip;</div>
+					<div class="net-small" id="tf-detail"></div>
+				</div>
+				<button type="button" class="primary" id="tf-start" data-i18n="tf-turn-on" hidden>Turn on</button>
+				<button type="button" id="tf-ask-off" data-i18n="tf-turn-off" hidden>Turn off</button>
+			</div>
+			<div class="tf-confirm" id="tf-confirm-off" hidden>
+				<span data-i18n="tf-off-ask">Turn off two-factor login? The login will ask only for the password.</span>
+				<span class="tf-buttons">
+					<button type="button" id="tf-keep" data-i18n="tf-keep">Keep it on</button>
+					<button type="button" class="tf-danger" id="tf-off" data-i18n="tf-turn-off">Turn off</button>
+				</span>
+			</div>
+			<div class="net-card tf-setup" id="tf-setup" hidden>
+				<div class="tf-top">
+					<div class="tf-qr" id="tf-qr"></div>
+					<div class="tf-side">
+						<div class="tf-step" data-i18n="tf-step-1"><span class="tf-n">1.</span> Scan the code with an authenticator app (Aegis, 2FAS, Google Authenticator, 1Password and others), or type the key by hand.</div>
+						<div>
+							<div class="net-small tf-label" data-i18n="tf-key">Key</div>
+							<div class="tf-key" id="tf-key"></div>
+						</div>
+						<div>
+							<div class="net-small tf-label" data-i18n="tf-as">Shows in the app as</div>
+							<div class="tf-as" id="tf-as"></div>
+						</div>
+					</div>
+				</div>
+				<form class="tf-form" id="tf-form">
+					<label class="tf-step" for="tf-code" data-i18n="tf-step-2"><span class="tf-n">2.</span> Type the 6-digit code the app shows now</label>
+					<div class="tf-row">
+						<input type="text" id="tf-code" class="tf-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456">
+						<button type="submit" class="primary" id="tf-check" data-i18n="tf-check">Check and turn on</button>
+						<button type="button" id="tf-cancel" data-i18n="tf-cancel">Cancel</button>
+					</div>
+					<div class="tf-wrong" id="tf-wrong" role="alert" hidden data-i18n="tf-wrong">That code does not match. Type the newest code; if it still fails, check that the phone's clock is right.</div>
+					<div class="net-small" data-i18n="tf-note">Nothing changes until a code matches. Leaving the page cancels.</div>
+				</form>
+			</div>
+			<div class="net-warn">
+				<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
+				<span data-i18n="tf-warn">Apps and scripts that log in with the password (the API, VNC with a password, IPMI) then need the code added to the end of the password. Lost the phone and logged out? Hold the reset button for 10 seconds: it erases all settings, this key included.</span>
+			</div>
+			<div class="net-small tf-clock" id="tf-clock" role="status"></div>
+
 			<h2 data-i18n="ssh-h">SSH</h2>
 			<p class="net-text" data-i18n="ssh-text">A command line on this device over the network, for people who know what to do with it. It accepts only the keys listed below, never a password.</p>
 			<div class="net-card pv-serial">
