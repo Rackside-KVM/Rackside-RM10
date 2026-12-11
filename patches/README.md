@@ -18,6 +18,10 @@ things, which may still become separate patches (for the contribution to PiKVM):
   do not answer `QUERY_DV_TIMINGS` (the Comet's LT6911C), and checks the format once per second, because
   the chip does not signal the change and keeps the old mode while there is no signal.
 
+`0002-mpp-encode-the-no-signal-frame.patch`, on top of 0001: while there is no signal, the stream draws its
+"NO LIVE VIDEO" frame as RGB24 once a second; the MPP encoder now converts it to NV12, so WebRTC viewers see
+it instead of no picture at all (issue #1, reported by @wstock).
+
 Measured on the device on 2026-12-06, with HDMI at 3840x2160 at 30 frames:
 
 | Measure | Result |
@@ -60,6 +64,40 @@ name (`lt6911c`) when the system is assembled.
 
 - While the test runs, the vendor's web (443) has no video: `gl-pion` and `kvmd-media` only read
   version 8.
+
+### Signal lost in mid-stream (2026-12-10)
+
+`0003-subdev-notice-signal-loss.patch`, on top of 0001: the LT6911C keeps its last format after the signal
+goes, so `--subdev` reopened the capture with the old mode at every timeout and never said "no signal";
+viewers kept the last picture. The driver still says so through `QUERY_DV_TIMINGS` on its subdevice
+(`ENOLINK`), and `--subdev` now asks that when it opens the capture and once a second while capturing.
+The kernel side is in `0005`: right after a loss the chip can read part of the last mode and noise for the
+rest (seen on the device: 3840x2160 with a total width of 131070 at 9 frames per second), which the driver
+now takes as no signal; it takes a mode, or no signal, only when two readings in a row agree. Reported by
+wstock in #8.
+
+### Room for a 4K keyframe (2026-12-10)
+
+`0004-memsink-room-for-a-4k-h264-keyframe.patch`: the H.264 sink held 2 MiB, and a 4K keyframe from the
+MPP encoder can pass that (2.2 to 2.7 MiB on a detailed desktop). A frame too big for the sink is dropped,
+so after a glitch the browser kept asking for keyframes that never came. The sink now holds 8 MiB; the
+size comes from one function that ustreamer, the Janus plugin and the Python module share.
+
+### How to wake the computer, on the no-signal frame (2026-12-10)
+
+`0005-no-signal-frame-says-how-to-wake.patch`: the no-signal frame listed "video suspended" and "cable
+problems". On a KVM the usual reason is a computer that put its display to sleep, which the viewer fixes
+from the same page, so the frame now says to press a key or move the mouse, and then to check the power
+and the HDMI cable. English only, like the rest of the PiKVM pages. Every line is 22 characters or fewer
+(the title's width), so the text keeps its size.
+
+### The capture opens as soon as the signal is back (2026-12-10)
+
+`0006-open-the-capture-as-soon-as-the-signal-is-back.patch`, on top of 0003: with no signal the stream
+tried to open the capture again once a second, so a returning signal waited up to a second more (1.2 s
+measured on the Comet, between the driver taking the mode and the capture starting). With `--subdev` the
+wait now also asks the subdevice every 100 ms whether it has a signal; the driver answers from what it
+already knows, without touching the chip.
 
 ## kvmd
 

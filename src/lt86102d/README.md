@@ -12,7 +12,7 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
 - passes the loop-out monitor's HDR to the computer: its HDR static metadata and colorimetry blocks and
   its 30-bit deep colour; the computer decides whether to send HDR;
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
-- writes the EDID again when the input has a picture and the capture chip has had none for 6 s (up to
+- writes the EDID again when the input has a picture and the capture chip has had none for 9 s (up to
   3 times, 30 s apart): a computer that switches HDR on or off can leave the capture chip without it;
 - tunes the receiver equaliser when the input clock changes and switches the outputs on and off;
 - gives the computer the loop-out monitor's identity (maker, product, serial, name) and colours (gamma

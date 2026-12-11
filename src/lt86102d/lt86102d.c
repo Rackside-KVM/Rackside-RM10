@@ -1169,13 +1169,18 @@ static int capture_locked(void)
 	return errno == ENOLINK ? 0 : -1;
 }
 
-#define RECOVER_AFTER_MS 6000
+#define RECOVER_AFTER_MS 9000
 #define RECOVER_TRIES    3
 
 /*
- * Capture recovery: the input has a picture and the capture chip has had none for 6 s. The EDID is
+ * Capture recovery: the input has a picture and the capture chip has had none for 9 s. The EDID is
  * written again, and its hot-plug pulse makes the computer resend the signal, as a replug would. Up
  * to 3 times, 30 s apart; then it waits until the capture chip has the picture again.
+ *
+ * 9 s because the capture driver needs up to about 7 s to take a mode it has to measure: it reads
+ * nothing for 1.5 s after each interrupt of its chip, and measuring can make the chip interrupt once
+ * more (seen at power-on: 6.7 s from the input's picture to the mode). At 6 s the recovery cut in just
+ * before the mode was taken and cost another 10 s.
  */
 static void recover_capture(struct state *s, bool picture)
 {
