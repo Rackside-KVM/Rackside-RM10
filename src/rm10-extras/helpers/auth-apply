@@ -5,15 +5,30 @@ Checks every value itself.
 
   auth-apply has             exit 0 when the web has a password, 1 when not
   auth-apply first admin     sets the first password, read from stdin; refused once there is one
+  auth-apply totp-has        exit 0 when two-factor login is on (the secret file is not empty), 1 when not
+  auth-apply totp-set        turns two-factor login on: stdin has the secret, then a code from an app that
+                             holds it; refused unless the code matches now, and once it is on
+  auth-apply totp-off        turns it off: empties the secret file, as `kvmd-totp del` does
+
+kvmd reads the secret file at every login, so none of these restarts anything.
 """
 
+import base64
+import hashlib
+import hmac
 import os
+import pwd
 import re
+import struct
 import subprocess
 import sys
+import tempfile
+import time
 
 HTPASSWD = "/userdata/system/kvmd/htpasswd"
 FLAG = "/run/rm10/web-setup"  # kvmd-state makes it while there is no password; nginx sends /login to /setup/
+SECRET = "/userdata/system/kvmd/totp.secret"  # kvmd reads it at every login; empty is off
+OWNER: (str | None) = "kvmd"  # User and group of the secret file; None in the tests
 USER = "admin"
 MIN_LENGTH = 8
 MAX_LENGTH = 128
@@ -62,6 +77,79 @@ def first(args: list[str]) -> None:
         pass
 
 
+# RFC 6238: HMAC-SHA1, 30 s steps, 6 digits, as pyotp (what kvmd checks with); the previous and the next
+# step count too, as kvmd's valid_window=1.
+STEP = 30
+SECRET_RE = re.compile(r"[A-Z2-7]{32}")
+
+
+def totp_code(secret: str, counter: int) -> str:
+    digest = hmac.new(base64.b32decode(secret), struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return f"{number % 1000000:06d}"
+
+
+def totp_matches(secret: str, code: str, at: float) -> bool:
+    counter = int(at // STEP)
+    found = False
+    for step in (counter - 1, counter, counter + 1):  # No early exit: the time taken says nothing
+        found |= hmac.compare_digest(totp_code(secret, step), code)
+    return found
+
+
+def has_totp(path: (str | None) = None) -> bool:
+    try:
+        with open(path or SECRET) as file:
+            return bool(file.read().strip())
+    except FileNotFoundError:
+        return False
+
+
+def totp_set(args: list[str]) -> None:
+    if args:
+        raise Refused("usage: auth-apply totp-set")
+    secret = sys.stdin.readline().rstrip("\n")
+    code = sys.stdin.readline().rstrip("\n")
+    if not SECRET_RE.fullmatch(secret):
+        raise Refused("The key must be 32 letters and digits (A to Z, 2 to 7)")
+    if not re.fullmatch(r"[0-9]{6}", code):
+        raise Refused("The code is 6 digits")
+    if has_totp():
+        raise Refused("Two-factor login is already on")
+    if not totp_matches(secret, code, time.time()):
+        raise Refused("The code does not match the key")
+    directory = os.path.dirname(SECRET)
+    fd, temp = tempfile.mkstemp(dir=directory, prefix=".totp.")  # Mode 0600
+    try:
+        with os.fdopen(fd, "w") as file:
+            if OWNER is not None:
+                ids = pwd.getpwnam(OWNER)
+                os.fchown(file.fileno(), ids.pw_uid, ids.pw_gid)
+            file.write(secret + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.rename(temp, SECRET)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def totp_off(args: list[str]) -> None:
+    if args:
+        raise Refused("usage: auth-apply totp-off")
+    try:
+        with open(SECRET, "r+") as file:  # In place: the owner and mode stay
+            file.truncate(0)
+            file.flush()
+            os.fsync(file.fileno())
+    except FileNotFoundError:
+        pass
+
+
 def main() -> None:
     (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
     try:
@@ -69,8 +157,14 @@ def main() -> None:
             sys.exit(0 if has_password() else 1)
         elif cmd == "first":
             first(args)
+        elif cmd == "totp-has" and not args:
+            sys.exit(0 if has_totp() else 1)
+        elif cmd == "totp-set":
+            totp_set(args)
+        elif cmd == "totp-off":
+            totp_off(args)
         else:
-            raise Refused("usage: auth-apply has|first ...")
+            raise Refused("usage: auth-apply has|first|totp-has|totp-set|totp-off ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)
