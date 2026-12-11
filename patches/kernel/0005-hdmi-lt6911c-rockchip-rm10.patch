@@ -8,95 +8,114 @@
  #include <linux/rk-camera-module.h>
  #include <linux/rk_hdmirx_config.h>
  #include <linux/slab.h>
-@@ -43,6 +44,73 @@
+@@ -43,6 +44,57 @@
  
  #define I2C_MAX_XFER_SIZE	128
  #define POLL_INTERVAL_MS	1000
 +/*
-+ * While the signal settles one reading can show the old mode, noise taken
-+ * for a mode, or none at all, and no other interrupt may come. So a state
-+ * (a mode, or no signal) is taken only when two readings in a row agree,
-+ * both begun IRQ_QUIET_MS or more after the interrupt before them, no more
-+ * than AGREE_MS apart and with no interrupt between them but the echo of a
-+ * reading (ECHO_WINDOW_MS): at 1920x1080 60 Hz a reading can bring one, and
-+ * no two readings would fit between those. An interrupt
-+ * starts a series of readings RECHECK_MS apart, until one confirms the
-+ * state kept, at most RECHECKS; one that comes during a series postpones
-+ * its next reading and, unless it is an echo, leaves it AFTER_IRQ readings
-+ * at least. A series that ends unsettled means no signal. No readings when
-+ * nothing changes.
++ * The chip's firmware watches the input itself: every 40 ms or so it checks
++ * the input clock and the active size, and on any change it locks again,
++ * sets up the MIPI output and only then says so. It keeps what it found in
++ * registers of its own: FW_STATUS (FW_STATUS_ON once the output runs, 0xff
++ * after a loss, 0x00 before the first lock since power-up), the input clock
++ * at lock (FW_CLK_*, in kHz) and the size of the output (OUT_*). Each change
++ * of FW_STATUS is written before a pulse of about 200 ms on the interrupt
++ * line: one when the input is lost, one when the output runs again.
 + *
-+ * Reading holds the chip's firmware, and for about a second after it
-+ * interrupts the firmware is at work on the picture it has just locked to
-+ * (it moves the frequency meter on its own some 0.5 s and 1.0 s after the
-+ * interrupt). Held then, it locks again, or goes on with no picture coming
-+ * out and no interrupt to say so: seen with eight reads in a row from 0.3 s
-+ * to 1.4 s after the interrupt, not from 1.2 s on. So nothing is read for
-+ * IRQ_QUIET_MS after an interrupt, however many come: a reading postponed
-+ * DEFERRALS times and still too soon reports no signal, with nothing read,
-+ * and keeps waiting for a pause. A reading that finds the meter moved stops
-+ * there, leaves the chip alone, and is not counted against the series.
++ * So the driver reads that state, and nothing the firmware measures with:
++ * the frequency meter (selected at 0xa034, read at 0xb8b1-0xb8b3) and the
++ * active size in the timing block are what its checks compare, and touching
++ * them made the chip lock again (one switch of the meter in three at
++ * 3840x2160 30 Hz; at 1920x1080 60 Hz, now and then, a read of the meter, of
++ * 0xd28b (the active width) or of 0xd299 (the back porch), and then
++ * an interrupt for every reading that followed). The totals, which tell
++ * apart modes of one size and clock (1080p50 and 1080p60), come from the
++ * timing block too: read alone, they never did that. Opening the registers
++ * holds the firmware, so a reading opens them for as few reads as it needs.
 + *
-+ * The chip's firmware keeps the frequency meter on a clock it watches the
-+ * input by (FM_WATCHED_CLK). Switching the meter to the pixel clock, as this
-+ * driver did at every reading, makes the chip lock again and interrupt about
-+ * one time in three, some 0.7 s later, and each interrupt asked for more
-+ * readings. So a reading leaves the meter where it is and takes the clock it
-+ * shows, which tells one mode from another. A mode that does not read as
-+ * the one kept takes that clock for its pixel clock when its frame is a
-+ * standard one at it; otherwise the pixel clock is measured, once, when two
-+ * readings agree on the mode, and the next reading waits ECHO_MS: the chip has interrupted by then
-+ * if it was going to lock again. Twice at most for the same reading: one
-+ * whose pixel clock cannot be believed then, or that is refused, counts as
-+ * no signal until an interrupt starts another series. So every write falls
-+ * inside a series, with a reading after it.
++ * From FW_STATUS_ON the status changes only to a loss, so a pulse while a
++ * mode is kept is taken as one with nothing read: the firmware is locking
++ * again then, and reads in that time made it lose the lock once more. Any
++ * other pulse is read FW_SETTLE_MS after it, and the loss FW_CHECK_MS after
++ * it, in case a pulse was missed. A reading is believed when every read
++ * worked, the status is FW_STATUS_ON before and after it and it gives a
++ * mode (a size the chip takes, totals larger than the picture, 20 to 61
++ * frames a second at one of the clocks below): a
++ * standard one (CEA-861 or DMT) of that size, totals and clock at once, with
++ * its porches and polarities; any other, with its totals alone, when the
++ * next reading shows it too (seen while a source switched to 1080p60: one
++ * reading of 1080 lines in 1687, the next right). Not believed, it is read
++ * again FW_RETRY_MS later, up to FW_RETRIES readings in all, and then the
++ * input counts as having no signal until the next pulse. A reading begun
++ * before a pulse is dropped: the pulse has its own.
++ *
++ * A loss right after the output ran again, while the pulse that said so is
++ * still high, has no edge of its own: so FW_VERIFY_MS after a reading that
++ * ends with a mode, the status alone is read once more.
++ *
++ * The clock is the firmware's, of the input: the pixel clock at 8 bits a
++ * colour, 1.25, 1.5 or 2 times it with more. A mode no standard has is
++ * taken as sent at 8 bits.
 + */
-+#define RECHECKS		12
-+#define RECHECK_MS		500
-+#define IRQ_QUIET_MS		1500
-+/* Readings further apart than this do not agree. */
-+#define AGREE_MS		3000
-+#define DEFERRALS		6
-+/* Readings in a row that find the meter moved before it is taken for where this firmware keeps it. */
-+#define ELSEWHERE_MAX		3
-+/* After an interrupt, for a mode not known: two that agree, one that takes it, one that confirms. */
-+#define AFTER_IRQ		4
-+#define ECHO_MS			900
-+/*
-+ * At 1920x1080 60 Hz the chip, once in a while, locks again some 0.3 s
-+ * after it is read (seen after reads of the meter and of the timings, not
-+ * after opening its registers alone) and interrupts. Each interrupt asked
-+ * for a reading, and each reading brought the next interrupt: a frame lost
-+ * every 1.8 s, without end. An interrupt this soon after a reading is taken
-+ * for its echo. With no series under way and a mode kept, the first echo
-+ * since an interrupt that was not one starts a series, in case it was a
-+ * change after all, and the echoes after it ask for nothing; the capture
-+ * starting again then reads once more. During a series an echo postpones
-+ * the next reading but asks for no more readings than the series has left,
-+ * and two readings agree across it. Seen 0.3 s after the reading most of
-+ * the time, now and then up to 0.6 s: one missed costs a reading more.
-+ */
-+#define ECHO_WINDOW_MS		450
-+/* The frequency meter varies by a few kHz between readings of the same mode. */
-+#define PCLK_DELTA(t)		((t)->bt.pixelclock / 1000)
++#define FW_SETTLE_MS		100
++#define FW_RETRY_MS		300
++#define FW_RETRIES		6
++/* Read FW_CHECK_MS after a loss. */
++#define FW_CHECK_MS		1500
++#define FW_VERIFY_MS		500
  
  #define LT6911C_LINK_FREQ	400000000
  #define LT6911C_PIXEL_RATE	400000000
-@@ -55,7 +123,13 @@
+@@ -54,38 +106,21 @@
+ #define I2C_ENABLE	0x1
  #define I2C_DISABLE	0x0
  
- #define AD_HALF_PIX_CLK         0x21
-+/* Where the firmware keeps the meter: a clock of the input, in kHz like the others. */
-+#define FM_WATCHED_CLK          0x01
-+/* No input has a clock this slow (the slowest mode: 25 MHz); with none the meter showed 0.4 and 2.2 MHz. */
-+#define WATCHED_CLK_MIN		10000000
- #define SOURCE_DP_RX            0x10
-+/* Measure the HDMI receiver; 0x10 measures another block and the timings read back wrong. */
-+#define SOURCE_HDMI_RX          0x11
- #define RECEIVED_INT		1
- 
+-#define AD_HALF_PIX_CLK         0x21
+-#define SOURCE_DP_RX            0x10
+-#define RECEIVED_INT		1
+-
  #define HTOTAL_H		0xd289
-@@ -109,6 +183,7 @@
+ #define HTOTAL_L		0xd28a
+-#define HACT_H			0xd28b
+-#define HACT_L			0xd28c
+-#define HFP_H			0xd29c
+-#define HFP_L			0xd29d
+-#define HS_H			0xd294
+-#define HS_L			0xd295
+-#define HBP_H			0xd298
+-#define HBP_L			0xd299
+-
+ #define VTOTAL_H		0xd29e
+ #define VTOTAL_L		0xd29f
+-#define VACT_H			0xd296
+-#define VACT_L			0xd297
+-#define VBP			0xd287
+-#define VFP			0xd288
+-#define VS			0xd286
+ 
+-#define FM_CLK_SEL              0xa034
+-#define FREQ_METER_H		0xb8b1
+-#define FREQ_METER_M		0xb8b2
+-#define FREQ_METER_L		0xb8b3
+-#define RG_MK_PRESET_SEL        0xd283
+-
+-#define STREAM_CTL		0x900a
+-#define ENABLE_STREAM		0xbf
+-#define DISABLE_STREAM		0xbe
++/* Kept by the chip's firmware. */
++#define FW_STATUS		0xd211
++#define FW_STATUS_ON		0x55
++#define FW_CLK_H		0xd212
++#define FW_CLK_M		0xd214
++#define FW_CLK_L		0xd215
++#define OUT_HEIGHT_H		0xc206
++#define OUT_HEIGHT_L		0xc207
++#define OUT_WIDTH_H		0xc20c
++#define OUT_WIDTH_L		0xc20d
+ 
+ #define LT6911C_NAME			"LT6911C"
+ 
+@@ -109,6 +144,7 @@
  	struct delayed_work delayed_work_res_change;
  	struct v4l2_dv_timings timings;
  	struct clk *xvclk;
@@ -104,47 +123,19 @@
  	struct gpio_desc *reset_gpio;
  	struct gpio_desc *plugin_det_gpio;
  	struct gpio_desc *hpd_ctl_gpio;
-@@ -120,6 +195,39 @@
+@@ -120,6 +156,11 @@
  	const char *len_name;
  	const struct lt6911c_mode *cur_mode;
  	bool nosignal;
-+	struct mutex recheck_lock;
-+	int rechecks;
-+	unsigned int irq_seq;		/* interrupts so far */
-+	unsigned long read_at;		/* jiffies when the reading before began */
-+	unsigned long read_end;		/* jiffies when the last reading ended */
-+	bool echo_unread;		/* an echo let pass, nothing read since */
-+	bool echo_checked;		/* an echo read after, since the last interrupt that was not one */
-+	bool kept_signal;		/* the last series ended on a mode */
-+	unsigned int real_seq;		/* interrupts that were not echoes */
-+	unsigned int read_real_seq;	/* as it was when the reading before began */
-+	unsigned long irq_at;		/* jiffies: the last interrupt */
-+	int deferrals;			/* times the next reading was postponed */
-+	bool fresh;			/* a series has begun and has not read yet */
-+	int elsewhere;			/* readings in a row that found the meter moved */
-+	bool busy;			/* the last reading found it moved, and read nothing */
-+	bool last_valid;		/* the reading before may be agreed with */
-+	bool last_seen;			/* it had a mode */
-+	bool last_exact;		/* its clock is the pixel clock, not the one watched */
-+	struct v4l2_dv_timings last_timings;	/* and which */
-+	bool kept_valid;		/* the mode kept came from a reading */
-+	bool kept_exact;		/* as last_exact, for that reading */
-+	u64 kept_clock;			/* its clock */
-+	u64 kept_pix;			/* the pixel clock stored with it */
-+	bool pix_valid;			/* a pixel clock measured and believed */
-+	u64 pix_clock;			/* it */
-+	struct v4l2_dv_timings pix_timings;	/* the reading it was measured for */
-+	u64 pix_tried;			/* one measured and not believed yet */
-+	bool tried_valid;
-+	struct v4l2_dv_timings tried_timings;	/* the reading it was measured for */
-+	bool bad_valid;			/* a reading that is no mode: no signal */
-+	struct v4l2_dv_timings bad_timings;
-+	bool measured;			/* the last reading measured the pixel clock */
-+	int owed;			/* readings the last one needs after it */
++	int tries;			/* readings not believed since the last pulse */
++	unsigned int seq;		/* pulses so far */
++	bool verify;			/* a mode taken: its status to be read once more */
++	bool odd_valid;			/* the last reading was a mode no standard has */
++	struct v4l2_dv_timings odd;	/* it */
  	bool enable_hdcp;
  	bool is_audio_present;
  	int plugin_irq;
-@@ -162,6 +270,24 @@
+@@ -162,6 +203,24 @@
  
  static const struct lt6911c_mode supported_modes[] = {
  	{
@@ -169,18 +160,17 @@
  		.width = 1920,
  		.height = 1080,
  		.max_fps = {
-@@ -200,7 +326,9 @@
+@@ -200,8 +259,8 @@
  	},
  };
  
 -static void lt6911c_format_change(struct v4l2_subdev *sd);
-+static bool lt6911c_format_change(struct v4l2_subdev *sd, bool first,
-+				  const unsigned int *seq);
-+static void lt6911c_unsettled(struct v4l2_subdev *sd);
  static int lt6911c_s_ctrl_detect_tx_5v(struct v4l2_subdev *sd);
++static inline void enable_stream(struct v4l2_subdev *sd, bool enable);
  static int lt6911c_s_dv_timings(struct v4l2_subdev *sd,
  				struct v4l2_dv_timings *timings);
-@@ -210,7 +338,7 @@
+ 
+@@ -210,7 +269,7 @@
  	return container_of(sd, struct lt6911c_state, sd);
  }
  
@@ -189,7 +179,7 @@
  {
  	struct lt6911c_state *lt6911c = to_state(sd);
  	struct i2c_client *client = lt6911c->i2c_client;
-@@ -238,10 +366,11 @@
+@@ -238,10 +297,11 @@
  	if (err != ARRAY_SIZE(msgs)) {
  		v4l2_err(sd, "%s: reading register 0x%x from 0x%x failed\n",
  				__func__, reg, client->addr);
@@ -202,7 +192,7 @@
  
  	switch (n) {
  	case 1:
-@@ -260,6 +389,8 @@
+@@ -260,6 +320,8 @@
  		v4l2_info(sd, "I2C read %d bytes from address 0x%04x\n",
  			n, reg);
  	}
@@ -211,7 +201,7 @@
  }
  
  static void i2c_wr(struct v4l2_subdev *sd, u16 reg, u8 *values, u32 n)
-@@ -322,7 +453,7 @@
+@@ -322,7 +384,7 @@
  
  static u8 i2c_rd8(struct v4l2_subdev *sd, u16 reg)
  {
@@ -220,9 +210,14 @@
  
  	i2c_rd(sd, reg, (u8 __force *)&val, 1);
  	return val;
-@@ -409,47 +540,112 @@
- static bool lt6911c_rcv_supported_res(struct v4l2_subdev *sd, u32 width,
- 		u32 height)
+@@ -406,110 +468,158 @@
+ 			V4L2_DV_BT_FRAME_HEIGHT(t) * V4L2_DV_BT_FRAME_WIDTH(t));
+ }
+ 
+-static bool lt6911c_rcv_supported_res(struct v4l2_subdev *sd, u32 width,
+-		u32 height)
++/* The rate of a frame of these totals at this clock, in frames a second. */
++static u32 lt6911c_fps(u64 clock, u32 htotal, u32 vtotal)
  {
 -	u32 i;
 -
@@ -234,90 +229,38 @@
 -	}
 -
 -	if (i == ARRAY_SIZE(supported_modes)) {
-+	if (width < 640 || height < 480 || width > 3840 || height > 2160) {
- 		v4l2_err(sd, "%s do not support res wxh: %dx%d\n", __func__,
- 				width, height);
- 		return false;
+-		v4l2_err(sd, "%s do not support res wxh: %dx%d\n", __func__,
+-				width, height);
+-		return false;
 -	} else {
 -		return true;
- 	}
-+
-+	return true;
-+}
-+
-+/* With the chip's registers open: the frequency meter, in kHz. */
-+static u32 lt6911c_freq_meter(struct v4l2_subdev *sd)
-+{
-+	u8 clk_h, clk_m, clk_l;
-+
-+	clk_h = i2c_rd8(sd, FREQ_METER_H);
-+	clk_m = i2c_rd8(sd, FREQ_METER_M);
-+	clk_l = i2c_rd8(sd, FREQ_METER_L);
-+
-+	return ((clk_h & 0xf) << 16) | (clk_m << 8) | clk_l;
+-	}
++	return htotal && vtotal ?
++		(u32)div64_u64(clock, (u64)htotal * vtotal) : 0;
  }
  
-+/* With the chip's registers open: where the frequency meter is, or negative. */
-+static int lt6911c_meter_sel(struct v4l2_subdev *sd)
-+{
-+	u8 sel;
-+
-+	if (i2c_rd(sd, FM_CLK_SEL, &sel, 1))
-+		return -EIO;
-+
-+	return sel;
-+}
-+
-+/*
-+ * With the chip's registers open: the pixel clock, in Hz. This takes the meter
-+ * away from the clock the firmware watches for a moment, which can make the
-+ * chip lock again and interrupt. sel: where the meter was found, and where
-+ * it is put back.
-+ */
-+static u32 lt6911c_pixel_clock(struct v4l2_subdev *sd, u8 sel)
-+{
-+	u32 half_pix_clk;
-+
-+	i2c_wr8(sd, FM_CLK_SEL, AD_HALF_PIX_CLK);
-+	mdelay(10);
-+	half_pix_clk = lt6911c_freq_meter(sd);
-+	/* Back where the firmware had it. */
-+	i2c_wr8(sd, FM_CLK_SEL, sel);
-+
-+	return half_pix_clk * 2 * 1000;
-+}
-+
-+/*
-+ * One reading. *exact says which clock it carries: the usual case is the
-+ * clock the firmware watches, read without disturbing it. Seen equal to the
-+ * pixel clock (3840x2160 at 30 Hz, 8 bits a colour); if it is the clock of
-+ * the link, more bits a colour make it 1.25, 1.5 or 2 times that. Whatever it
-+ * is in other modes, it only has to stay the same while the mode does: a
-+ * frame that can be one is a reading even when this clock cannot be its
-+ * pixel clock, and the pixel clock measured for it decides. With the meter
-+ * found anywhere else ELSEWHERE_MAX times in a row, that is where this
-+ * firmware keeps it, and the pixel clock is measured as this driver always
-+ * did (*exact). -EBUSY: the meter was found moved and nothing was read.
-+ */
- static int lt6911c_get_detected_timings(struct v4l2_subdev *sd,
+-static int lt6911c_get_detected_timings(struct v4l2_subdev *sd,
 -				     struct v4l2_dv_timings *timings)
-+				     struct v4l2_dv_timings *timings,
-+				     bool *exact)
++/*
++ * The clock of the firmware's and the pixel clock of a mode: the same at 8
++ * bits a colour, 1.25, 1.5 or 2 times it with more. 1%.
++ */
++static bool lt6911c_clocks_fit(u64 wire, u64 pix, u8 quarters)
  {
- 	struct lt6911c_state *lt6911c = to_state(sd);
- 	struct v4l2_bt_timings *bt = &timings->bt;
- 	u32 hact, vact, htotal, vtotal;
- 	u32 hbp, hs, hfp, vbp, vs, vfp;
+-	struct lt6911c_state *lt6911c = to_state(sd);
+-	struct v4l2_bt_timings *bt = &timings->bt;
+-	u32 hact, vact, htotal, vtotal;
+-	u32 hbp, hs, hfp, vbp, vs, vfp;
 -	u32 pixel_clock, fps, halt_pix_clk;
 -	u8 clk_h, clk_m, clk_l;
-+	u32 clock, fps;
- 	u8 value, val_h, val_l;
-+	bool plausible;
-+	int sel;
+-	u8 value, val_h, val_l;
++	u64 got = wire * 4, want = pix * quarters;
  
- 	memset(timings, 0, sizeof(struct v4l2_dv_timings));
+-	memset(timings, 0, sizeof(struct v4l2_dv_timings));
++	return (got > want ? got - want : want - got) <= want / 100;
++}
  
- 	lt6911c_i2c_enable(sd);
+-	lt6911c_i2c_enable(sd);
 -	i2c_wr8(sd, FM_CLK_SEL, AD_HALF_PIX_CLK);
 -	mdelay(10);
 -	clk_h = i2c_rd8(sd, FREQ_METER_H);
@@ -325,571 +268,388 @@
 -	clk_l = i2c_rd8(sd, FREQ_METER_L);
 -	halt_pix_clk = (((clk_h & 0xf) << 16) | (clk_m << 8) | clk_l);
 -	pixel_clock = halt_pix_clk * 2 * 1000;
-+	sel = lt6911c_meter_sel(sd);
-+	if (sel < 0) {
-+		/* Nothing known, and nothing written on a guess. */
-+		lt6911c_i2c_disable(sd);
-+		return -EINVAL;
-+	}
-+	if (sel == FM_WATCHED_CLK) {
-+		lt6911c->elsewhere = 0;
-+	} else if (++lt6911c->elsewhere < ELSEWHERE_MAX) {
-+		/* The firmware is using the meter: not to be held now. */
-+		lt6911c_i2c_disable(sd);
-+		v4l2_info(sd, "%s: meter at 0x%02x, firmware at work: nothing read\n",
-+			  __func__, sel);
-+		return -EBUSY;
-+	}
-+	*exact = sel != FM_WATCHED_CLK;
-+	if (*exact)
-+		clock = lt6911c_pixel_clock(sd, sel);
-+	else
-+		clock = lt6911c_freq_meter(sd) * 1000;
++/*
++ * A standard mode (CEA-861 or DMT, 60 frames a second at most) of this
++ * size, these totals and this clock, taken with its porches, polarities
++ * and pixel clock. 8 bits a colour first: 1080p30 at 16 bits would have
++ * the clock and totals of 1080p60, and is not sent at these rates.
++ */
++static const struct v4l2_dv_timings *
++lt6911c_standard_mode(u32 width, u32 height, u32 htotal, u32 vtotal, u64 clock)
++{
++	static const u8 quarters[] = { 4, 5, 6, 8 };
++	const struct v4l2_dv_timings *std;
++	int i;
  
 -	i2c_wr8(sd, RG_MK_PRESET_SEL, SOURCE_DP_RX);
-+	/*
-+	 * The value the firmware holds, and still written at every reading:
-+	 * read without it, the sync widths come out wrong now and then while
-+	 * the chip locks (seen: 58, 70 and 72 for 88). It raises no interrupt.
-+	 */
-+	i2c_wr8(sd, RG_MK_PRESET_SEL, SOURCE_HDMI_RX);
- 	mdelay(10);
- 	val_h = i2c_rd8(sd, HTOTAL_H);
- 	val_l = i2c_rd8(sd, HTOTAL_L);
-@@ -482,28 +678,52 @@
- 	lt6911c_i2c_disable(sd);
+-	mdelay(10);
+-	val_h = i2c_rd8(sd, HTOTAL_H);
+-	val_l = i2c_rd8(sd, HTOTAL_L);
+-	htotal = ((val_h << 8) | val_l) * 2;
+-	val_h = i2c_rd8(sd, VTOTAL_H);
+-	val_l = i2c_rd8(sd, VTOTAL_L);
+-	vtotal = (val_h << 8) | val_l;
+-	val_h = i2c_rd8(sd, HACT_H);
+-	val_l = i2c_rd8(sd, HACT_L);
+-	hact = ((val_h << 8) | val_l) * 2;
+-	val_h = i2c_rd8(sd, VACT_H);
+-	val_l = i2c_rd8(sd, VACT_L);
+-	vact = (val_h << 8) | val_l;
+-	val_h = i2c_rd8(sd, HS_H);
+-	val_l = i2c_rd8(sd, HS_L);
+-	hs = ((val_h << 8) | val_l) * 2;
+-	value = i2c_rd8(sd, VS);
+-	vs = value;
+-	val_h = i2c_rd8(sd, HFP_H);
+-	val_l = i2c_rd8(sd, HFP_L);
+-	hfp = ((val_h << 8) | val_l) * 2;
+-	value = i2c_rd8(sd, VFP);
+-	vfp = value;
+-	val_h = i2c_rd8(sd, HBP_H);
+-	val_l = i2c_rd8(sd, HBP_L);
+-	hbp = ((val_h << 8) | val_l) * 2;
+-	value = i2c_rd8(sd, VBP);
+-	vbp = value;
++	for (i = 0; i < ARRAY_SIZE(quarters); i++)
++		for (std = v4l2_dv_timings_presets; std->bt.width; std++)
++			if (std->bt.width == width && std->bt.height == height &&
++			    !std->bt.interlaced &&
++			    V4L2_DV_BT_FRAME_WIDTH(&std->bt) == htotal &&
++			    V4L2_DV_BT_FRAME_HEIGHT(&std->bt) == vtotal &&
++			    fps_calc(&std->bt) <= 60 &&
++			    lt6911c_clocks_fit(clock, std->bt.pixelclock,
++					       quarters[i]))
++				return std;
  
- 	if (!lt6911c_rcv_supported_res(sd, hact, vact)) {
++	return NULL;
++}
++
++/* With the chip's registers open: one of them, a failure counted in *err. */
++static u8 lt6911c_rd_fw(struct v4l2_subdev *sd, u16 reg, int *err)
++{
++	u8 val = 0;
++
++	if (i2c_rd(sd, reg, &val, 1))
++		(*err)++;
++
++	return val;
++}
++
++/* 1: the firmware still says its output runs. 0: it no longer does. -EAGAIN: not read. */
++static int lt6911c_fw_on(struct v4l2_subdev *sd)
++{
++	int err = 0;
++	u8 status;
++
++	lt6911c_i2c_enable(sd);
++	status = lt6911c_rd_fw(sd, FW_STATUS, &err);
+ 	lt6911c_i2c_disable(sd);
++	if (err)
++		return -EAGAIN;
+ 
+-	if (!lt6911c_rcv_supported_res(sd, hact, vact)) {
 -		lt6911c->nosignal = true;
- 		v4l2_err(sd, "%s: rcv err res, return no signal!\n", __func__);
- 		return -EINVAL;
- 	}
+-		v4l2_err(sd, "%s: rcv err res, return no signal!\n", __func__);
+-		return -EINVAL;
+-	}
++	return status == FW_STATUS_ON;
++}
  
 -	lt6911c->nosignal = false;
 -	lt6911c->is_audio_present = true;
- 	timings->type = V4L2_DV_BT_656_1120;
- 	bt->interlaced = V4L2_DV_PROGRESSIVE;
- 	bt->width = hact;
- 	bt->height = vact;
- 	bt->vsync = vs;
- 	bt->hsync = hs;
+-	timings->type = V4L2_DV_BT_656_1120;
+-	bt->interlaced = V4L2_DV_PROGRESSIVE;
+-	bt->width = hact;
+-	bt->height = vact;
+-	bt->vsync = vs;
+-	bt->hsync = hs;
 -	bt->pixelclock = pixel_clock;
-+	bt->pixelclock = clock;
- 	bt->hfrontporch = hfp;
- 	bt->vfrontporch = vfp;
- 	bt->hbackporch = hbp;
- 	bt->vbackporch = vbp;
- 	fps = fps_calc(bt);
+-	bt->hfrontporch = hfp;
+-	bt->vfrontporch = vfp;
+-	bt->hbackporch = hbp;
+-	bt->vbackporch = vbp;
+-	fps = fps_calc(bt);
++/*
++ * The mode the firmware put out. 1: a standard mode, 2: another, in
++ * *timings. 0: no signal, as the firmware says (no lock since power-up, or
++ * the input lost). -EAGAIN: nothing to believe yet, to be read again.
++ */
++static int lt6911c_read_fw_mode(struct v4l2_subdev *sd,
++				struct v4l2_dv_timings *timings)
++{
++	struct v4l2_bt_timings *bt = &timings->bt;
++	const struct v4l2_dv_timings *std;
++	u32 width, height, htotal, vtotal, hb, vb, fps;
++	u8 status, after;
++	int err = 0;
++	u64 clock;
  
 -	v4l2_info(sd, "act:%dx%d, total:%dx%d, pixclk:%d, fps:%d\n",
 -			hact, vact, htotal, vtotal, pixel_clock, fps);
-+	/*
-+	 * Right after the signal goes, the chip can keep part of the last
-+	 * measurement and read the rest as noise (seen: 1920x1080 at 4.59 Hz,
-+	 * 16382 pixels wide in total; 3840x2160 with 131070, or with 3520; a
-+	 * frequency meter reading all ones gives a pixel clock over 2 GHz). No
-+	 * source sends that: no signal. With the watched clock, the frame is
-+	 * judged here, far inside what that noise showed, and that there is a
-+	 * clock at all.
-+	 */
-+	if (*exact)
-+		plausible = fps >= 20 && htotal > hact && vtotal > vact &&
-+			v4l2_valid_dv_timings(timings, &lt6911c_timings_cap,
-+					      NULL, NULL);
-+	else
-+		plausible = clock >= WATCHED_CLK_MIN &&
-+			htotal > hact && vtotal > vact &&
-+			htotal < 3 * hact && vtotal < 3 * vact;
-+	if (!plausible) {
-+		v4l2_err(sd, "%s: implausible %dx%d, total %dx%d, fps %d: no signal\n",
-+			 __func__, hact, vact, htotal, vtotal, fps);
-+		memset(timings, 0, sizeof(struct v4l2_dv_timings));
-+		return -EINVAL;
+-	v4l2_info(sd, "hfp:%d, hs:%d, hbp:%d, vfp:%d, vs:%d, vbp:%d\n",
+-			bt->hfrontporch, bt->hsync, bt->hbackporch,
+-			bt->vfrontporch, bt->vsync, bt->vbackporch);
+-	v4l2_info(sd, "inerlaced:%d,\n", bt->interlaced);
++	memset(timings, 0, sizeof(*timings));
+ 
+-	return 0;
++	lt6911c_i2c_enable(sd);
++	status = lt6911c_rd_fw(sd, FW_STATUS, &err);
++	if (err || status != FW_STATUS_ON) {
++		lt6911c_i2c_disable(sd);
++		if (err)
++			return -EAGAIN;
++		v4l2_info(sd, "firmware status 0x%02x: no signal\n", status);
++		return status == 0x00 || status == 0xff ? 0 : -EAGAIN;
 +	}
++	width = lt6911c_rd_fw(sd, OUT_WIDTH_H, &err) << 8 |
++		lt6911c_rd_fw(sd, OUT_WIDTH_L, &err);
++	height = lt6911c_rd_fw(sd, OUT_HEIGHT_H, &err) << 8 |
++		 lt6911c_rd_fw(sd, OUT_HEIGHT_L, &err);
++	clock = (u64)(lt6911c_rd_fw(sd, FW_CLK_H, &err) << 16 |
++		      lt6911c_rd_fw(sd, FW_CLK_M, &err) << 8 |
++		      lt6911c_rd_fw(sd, FW_CLK_L, &err)) * 1000;
++	htotal = (lt6911c_rd_fw(sd, HTOTAL_H, &err) << 8 |
++		  lt6911c_rd_fw(sd, HTOTAL_L, &err)) * 2;
++	vtotal = lt6911c_rd_fw(sd, VTOTAL_H, &err) << 8 |
++		 lt6911c_rd_fw(sd, VTOTAL_L, &err);
++	after = lt6911c_rd_fw(sd, FW_STATUS, &err);
++	lt6911c_i2c_disable(sd);
++	if (err)
++		return -EAGAIN;
 +
-+	lt6911c->is_audio_present = true;
++	fps = lt6911c_fps(clock, htotal, vtotal);
++	v4l2_info(sd, "act:%ux%u, total:%ux%u, clk:%llu, fps:%u, status 0x%02x 0x%02x\n",
++		  width, height, htotal, vtotal, clock, fps, status, after);
++	/*
++	 * The firmware moved on while it was read, or a frame no source sends:
++	 * fps is the rate at 8 bits a colour, half of it the rate at 16.
++	 */
++	if (after != FW_STATUS_ON || width < 640 || height < 480 ||
++	    width > 3840 || height > 2160 || htotal <= width ||
++	    vtotal <= height || htotal > 3 * width || vtotal > 3 * height ||
++	    fps < 20 || lt6911c_fps(clock / 2, htotal, vtotal) > 61)
++		return -EAGAIN;
 +
-+	v4l2_info(sd, "act:%dx%d, total:%dx%d, %s:%d, fps:%d\n",
-+			hact, vact, htotal, vtotal, *exact ? "pixclk" : "clk",
-+			clock, fps);
- 	v4l2_info(sd, "hfp:%d, hs:%d, hbp:%d, vfp:%d, vs:%d, vbp:%d\n",
- 			bt->hfrontporch, bt->hsync, bt->hbackporch,
- 			bt->vfrontporch, bt->vsync, bt->vbackporch);
-@@ -544,8 +764,86 @@
++	std = lt6911c_standard_mode(width, height, htotal, vtotal, clock);
++	if (std) {
++		*timings = *std;
++	} else {
++		/* Its totals alone: the porches are not read, the blanking is shared out. */
++		hb = htotal - width;
++		vb = vtotal - height;
++		timings->type = V4L2_DV_BT_656_1120;
++		bt->interlaced = V4L2_DV_PROGRESSIVE;
++		bt->width = width;
++		bt->height = height;
++		bt->pixelclock = clock;
++		bt->hfrontporch = hb / 4;
++		bt->hsync = hb / 4;
++		bt->hbackporch = hb - 2 * (hb / 4);
++		bt->vfrontporch = vb / 4;
++		bt->vsync = vb / 4;
++		bt->vbackporch = vb - 2 * (vb / 4);
++		if (fps > 61 ||
++		    !v4l2_valid_dv_timings(timings, &lt6911c_timings_cap,
++					   NULL, NULL))
++			return -EAGAIN;
++	}
++	to_state(sd)->is_audio_present = true;
++
++	return std ? 1 : 2;
+ }
+ 
+ static void lt6911c_config_hpd(struct v4l2_subdev *sd)
+@@ -544,8 +654,112 @@
  	struct lt6911c_state *lt6911c = container_of(dwork,
  			struct lt6911c_state, delayed_work_res_change);
  	struct v4l2_subdev *sd = &lt6911c->sd;
-+	unsigned long now, due;
++	const struct v4l2_event lt6911c_ev_fmt = {
++		.type = V4L2_EVENT_SOURCE_CHANGE,
++		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
++	};
++	struct v4l2_dv_timings timings;
++	bool changed = false, again = false, verify, kept = false;
++	unsigned long delay = FW_RETRY_MS;
 +	unsigned int seq;
-+	bool first, settled, again = false, give_up = false;
++	int ret;
  
 -	lt6911c_format_change(sd);
-+	mutex_lock(&lt6911c->recheck_lock);
-+	now = jiffies;
-+	due = lt6911c->irq_at + msecs_to_jiffies(IRQ_QUIET_MS);
-+	if (time_before(now, due)) {
-+		/* Too soon after an interrupt: the firmware is at work. */
-+		if (lt6911c->deferrals < DEFERRALS) {
-+			lt6911c->deferrals++;
-+			mutex_unlock(&lt6911c->recheck_lock);
-+			mod_delayed_work(system_wq,
-+					 &lt6911c->delayed_work_res_change,
-+					 due - now);
-+			return;
++	mutex_lock(&lt6911c->confctl_mutex);
++	seq = lt6911c->seq;
++	verify = lt6911c->verify && !lt6911c->nosignal;
++	lt6911c->verify = false;
++	mutex_unlock(&lt6911c->confctl_mutex);
++
++	if (verify) {
++		/* The status alone, once (FW_VERIFY_MS). */
++		ret = lt6911c_fw_on(sd);
++		mutex_lock(&lt6911c->confctl_mutex);
++		if (seq == lt6911c->seq && !lt6911c->nosignal) {
++			if (ret < 0 && ++lt6911c->tries < FW_RETRIES) {
++				lt6911c->verify = true;
++				again = true;
++			} else if (ret == 0) {
++				lt6911c->tries = 0;
++				lt6911c->nosignal = true;
++				changed = true;
++				again = true;
++				delay = FW_CHECK_MS;
++			} else {
++				lt6911c->tries = 0;
++			}
 +		}
-+		/*
-+		 * Interrupts with no pause between them: no picture to read for
-+		 * now. Still waiting for the pause, the chip interrupts no more
-+		 * once it has locked.
-+		 */
-+		lt6911c->deferrals = 0;
-+		if (lt6911c->rechecks < AFTER_IRQ)
-+			lt6911c->rechecks = AFTER_IRQ;
-+		mutex_unlock(&lt6911c->recheck_lock);
-+		lt6911c_unsettled(sd);
-+		mod_delayed_work(system_wq, &lt6911c->delayed_work_res_change,
-+				 due - now);
++		mutex_unlock(&lt6911c->confctl_mutex);
++		if (changed)
++			v4l2_info(sd, "the output stopped after the mode was taken: no signal\n");
++		goto out;
++	}
++
++	ret = lt6911c_read_fw_mode(sd, &timings);
++
++	mutex_lock(&lt6911c->confctl_mutex);
++	if (seq != lt6911c->seq) {
++		/* A pulse came while it was read: its own reading decides. */
++		mutex_unlock(&lt6911c->confctl_mutex);
 +		return;
 +	}
-+	lt6911c->deferrals = 0;
-+	seq = lt6911c->irq_seq;
-+	/* A reading before an interrupt that was not an echo, or too old, says nothing now. */
-+	first = lt6911c->real_seq != lt6911c->read_real_seq ||
-+		!time_before(now, lt6911c->read_at + msecs_to_jiffies(AGREE_MS));
-+	lt6911c->read_at = now;
-+	lt6911c->read_real_seq = lt6911c->real_seq;
-+	if (lt6911c->rechecks <= 0)
-+		lt6911c->rechecks = 1;
-+	/* What an earlier series found to be no mode gets its two tries again. */
-+	if (lt6911c->fresh) {
-+		lt6911c->bad_valid = false;
-+		lt6911c->elsewhere = 0;
-+	}
-+	lt6911c->fresh = false;
-+	mutex_unlock(&lt6911c->recheck_lock);
++	if (ret == 2) {
++		/* No standard mode: taken when the reading before showed it too. */
++		bool seen = lt6911c->odd_valid &&
++			v4l2_match_dv_timings(&lt6911c->odd, &timings,
++					      timings.bt.pixelclock / 1000, false);
 +
-+	settled = lt6911c_format_change(sd, first, &seq);
-+
-+	mutex_lock(&lt6911c->recheck_lock);
-+	lt6911c->read_end = jiffies;
-+	lt6911c->echo_unread = false;
-+	/* An interrupt since the reading began: the chip may be changing. */
-+	if (lt6911c->irq_seq != seq)
-+		settled = false;
-+	if (settled) {
-+		lt6911c->rechecks = 0;
-+		lt6911c->kept_signal = !READ_ONCE(lt6911c->nosignal);
++		lt6911c->odd = timings;
++		lt6911c->odd_valid = !seen;
++		if (!seen)
++			ret = -EAGAIN;
 +	} else {
-+		/*
-+		 * A mode measured or a state taken is not left half way, and a
-+		 * reading that read nothing does not count (ELSEWHERE_MAX bounds them).
-+		 */
-+		lt6911c->rechecks = max(lt6911c->rechecks - !lt6911c->busy,
-+					lt6911c->owed);
-+		if (lt6911c->rechecks > 0)
-+			again = true;
-+		else
-+			give_up = true;
-+		/* Before nosignal is set: an interrupt now is no echo of a mode. */
-+		lt6911c->kept_signal = false;
++		lt6911c->odd_valid = false;
 +	}
-+	mutex_unlock(&lt6911c->recheck_lock);
-+	if (give_up)
-+		lt6911c_unsettled(sd);
++	if (ret < 0 && ++lt6911c->tries < FW_RETRIES) {
++		again = true;
++	} else if (ret <= 0) {
++		if (ret < 0)
++			v4l2_err(sd, "%s: readings did not settle: no signal\n",
++				 __func__);
++		lt6911c->tries = 0;
++		changed = !lt6911c->nosignal;
++		lt6911c->nosignal = true;
++	} else {
++		lt6911c->tries = 0;
++		if (!lt6911c->nosignal &&
++		    v4l2_match_dv_timings(&lt6911c->timings, &timings,
++					  timings.bt.pixelclock / 1000, false)) {
++			kept = true;
++		} else {
++			enable_stream(sd, false);
++			/* automatically set timing rather than set by user */
++			kept = !lt6911c_s_dv_timings(sd, &timings);
++			/* Only now: a query in between would get the old mode as the source's. */
++			changed = kept || !lt6911c->nosignal;
++			lt6911c->nosignal = !kept;
++			if (kept)
++				v4l2_print_dv_timings(sd->name,
++						"Format_change: New format: ",
++						&timings, false);
++			else
++				v4l2_err(sd, "%s: timings refused: no signal\n",
++					 __func__);
++		}
++		if (kept) {
++			lt6911c->verify = true;
++			again = true;
++			delay = FW_VERIFY_MS;
++		}
++	}
++	mutex_unlock(&lt6911c->confctl_mutex);
++
++out:
++	/* Only on a change: a reading taken nothing from must not restart the capture. */
++	if (sd->devnode && changed)
++		v4l2_subdev_notify_event(sd, &lt6911c_ev_fmt);
 +	if (again)
 +		schedule_delayed_work(&lt6911c->delayed_work_res_change,
-+				      msecs_to_jiffies(lt6911c->measured ?
-+						       ECHO_MS : RECHECK_MS));
++				      msecs_to_jiffies(delay));
  }
  
  static int lt6911c_s_ctrl_detect_tx_5v(struct v4l2_subdev *sd)
-@@ -589,39 +887,358 @@
+@@ -589,39 +803,37 @@
  			__func__, enable ? "en" : "dis");
  }
  
 -static void lt6911c_format_change(struct v4l2_subdev *sd)
-+/* The clock of a reading and the pixel clock of the same mode: 8, 10, 12 or 16 bits a colour. */
-+static bool lt6911c_clocks_fit(u64 wire, u64 pix)
-+{
-+	static const u8 quarters[] = { 4, 5, 6, 8 };
-+	u64 want, got = wire * 4;
-+	int i;
-+
-+	for (i = 0; i < ARRAY_SIZE(quarters); i++) {
-+		want = pix * quarters[i];
-+		if ((got > want ? got - want : want - got) <= want / 100)
-+			return true;
-+	}
-+
-+	return false;
-+}
-+
-+/* The pixel clock is known for the mode this reading shows. */
-+static bool lt6911c_has_pixel_clock(struct lt6911c_state *lt6911c,
-+				    const struct v4l2_dv_timings *timings)
-+{
-+	return lt6911c->pix_valid &&
-+		v4l2_match_dv_timings(timings, &lt6911c->pix_timings,
-+				      PCLK_DELTA(timings), false);
-+}
-+
-+/*
-+ * A frame that is a standard one (CEA-861 or DMT) at the watched clock, at 60
-+ * frames a second or fewer: that clock is taken for its pixel clock, with no
-+ * measuring, so no write that can make the chip lock again. The watched clock
-+ * was the pixel clock at 8 bits a colour (3840x2160 at 30 Hz). With more bits
-+ * it would be 1.25, 1.5 or 2 times that, and the frame would then have to be a
-+ * standard one at that clock too, porches included: only 2 times does it, at
-+ * 16 bits a colour (1080p30 would read as 1080p60), which no source here sends
-+ * at these rates. Anything else is measured. 0.2%: 1000/1001 rates included.
-+ */
-+static bool lt6911c_standard_clock(struct lt6911c_state *lt6911c,
-+				   const struct v4l2_dv_timings *timings)
-+{
-+	const struct v4l2_dv_timings *std;
-+	struct v4l2_dv_timings probe = *timings;
-+
-+	for (std = v4l2_dv_timings_presets; std->bt.width; std++) {
-+		/* Not read from the chip. */
-+		probe.bt.polarities = std->bt.polarities;
-+		if (fps_calc(&std->bt) <= 60 &&
-+		    v4l2_match_dv_timings(&probe, std, std->bt.pixelclock / 500,
-+					  false)) {
-+			lt6911c->pix_valid = true;
-+			lt6911c->pix_clock = timings->bt.pixelclock;
-+			lt6911c->pix_timings = *timings;
-+			lt6911c->tried_valid = false;
-+			return true;
-+		}
-+	}
-+
-+	return false;
-+}
-+
-+/* A reading that is no mode: it and those like it count as no signal. */
-+static void lt6911c_no_mode(struct v4l2_subdev *sd,
-+			    const struct v4l2_dv_timings *timings)
++static int lt6911c_isr(struct v4l2_subdev *sd, u32 status, bool *handled)
  {
  	struct lt6911c_state *lt6911c = to_state(sd);
-+
-+	lt6911c->bad_timings = *timings;
-+	lt6911c->bad_valid = true;
-+	lt6911c->pix_valid = false;
-+	lt6911c->tried_valid = false;
-+	/* This one already was: the next may agree with it. */
-+	lt6911c->last_seen = false;
-+}
-+
-+/*
-+ * Measures the pixel clock for the mode a reading shows; true when believed.
-+ * One measurement has nothing to agree with, so it is believed when it makes
-+ * a mode with the frame and fits the watched clock of the reading, or when it
-+ * comes out the same the second time. Not believed the second time: the
-+ * reading is no mode. Negative: the firmware had the meter, nothing measured.
-+ */
-+static int lt6911c_measure_pixel_clock(struct v4l2_subdev *sd,
-+					const struct v4l2_dv_timings *timings)
-+{
-+	struct lt6911c_state *lt6911c = to_state(sd);
-+	struct v4l2_dv_timings probe = *timings;
-+	u64 wire = timings->bt.pixelclock, pix, was = lt6911c->pix_tried;
-+	bool again, mode;
-+	int sel;
-+
-+	lt6911c_i2c_enable(sd);
-+	sel = lt6911c_meter_sel(sd);
-+	if (sel != FM_WATCHED_CLK) {
-+		lt6911c_i2c_disable(sd);
-+		return -EBUSY;
-+	}
-+	pix = lt6911c_pixel_clock(sd, FM_WATCHED_CLK);
-+	lt6911c_i2c_disable(sd);
-+
-+	probe.bt.pixelclock = pix;
-+	mode = fps_calc(&probe.bt) >= 20 &&
-+		v4l2_valid_dv_timings(&probe, &lt6911c_timings_cap, NULL, NULL);
-+	again = lt6911c->tried_valid &&
-+		v4l2_match_dv_timings(timings, &lt6911c->tried_timings,
-+				      PCLK_DELTA(timings), false);
-+	lt6911c->pix_valid = mode && (lt6911c_clocks_fit(wire, pix) ||
-+		(again && (pix > was ? pix - was : was - pix) <= pix / 1000));
-+	if (lt6911c->pix_valid) {
-+		lt6911c->pix_clock = pix;
-+		lt6911c->pix_timings = *timings;
-+		lt6911c->tried_valid = false;
-+		v4l2_info(sd, "pixclk:%llu\n", pix);
-+	} else if (again) {
-+		lt6911c_no_mode(sd, timings);
-+		v4l2_err(sd, "%s: pixel clock %llu with %llu watched: no signal\n",
-+			 __func__, pix, wire);
-+	} else {
-+		lt6911c->pix_tried = pix;
-+		lt6911c->tried_timings = *timings;
-+		lt6911c->tried_valid = true;
-+		v4l2_err(sd, "%s: pixel clock %llu with %llu watched: measuring again\n",
-+			 __func__, pix, wire);
-+	}
-+
-+	return lt6911c->pix_valid;
-+}
-+
-+/* Under confctl_mutex: this reading shows the mode kept, as it read when taken. */
-+static bool lt6911c_reads_as_kept(struct lt6911c_state *lt6911c,
-+				  const struct v4l2_dv_timings *timings, bool exact)
-+{
-+	struct v4l2_dv_timings probe = *timings;
-+	u64 clock = timings->bt.pixelclock, kept = lt6911c->kept_clock;
-+
-+	if (!lt6911c->kept_valid || exact != lt6911c->kept_exact ||
-+	    (clock > kept ? clock - kept : kept - clock) > PCLK_DELTA(timings))
-+		return false;
-+
-+	/* Against the timings kept: user space may have set others. */
-+	if (lt6911c->timings.bt.pixelclock != lt6911c->kept_pix)
-+		return false;
-+	probe.bt.pixelclock = lt6911c->kept_pix;
-+	return v4l2_match_dv_timings(&lt6911c->timings, &probe, 0, false);
-+}
-+
-+/* Whether an interrupt came since seq was taken (never, when polled: seq NULL). */
-+static bool lt6911c_irq_since(struct lt6911c_state *lt6911c,
-+			      const unsigned int *seq)
-+{
-+	bool since;
-+
-+	if (!seq)
-+		return false;
-+	mutex_lock(&lt6911c->recheck_lock);
-+	since = lt6911c->irq_seq != *seq;
-+	mutex_unlock(&lt6911c->recheck_lock);
-+
-+	return since;
-+}
-+
-+/*
-+ * Measures, and takes a state only when this reading and the one before agree.
-+ * True when settled: the state they agree on was already the one kept.
-+ * first: not to be compared with the reading before. seq: the interrupt
-+ * count when the reading began (NULL when polled): if one came meanwhile the
-+ * reading is not trusted, so it takes nothing and the next is not compared
-+ * with it. One that found the firmware at work (->busy) read nothing: the
-+ * next two have to agree, and what the reading before was owed stays owed.
-+ * Sets ->measured when the reading measured the pixel clock (it takes nothing,
-+ * and the next has to wait ECHO_MS) and ->owed to the readings this one needs
-+ * after it: one to confirm a state taken, one more to take a mode measured,
-+ * one to measure again what was not believed.
-+ */
-+static bool lt6911c_format_change(struct v4l2_subdev *sd, bool first,
-+				  const unsigned int *seq)
-+{
-+	struct lt6911c_state *lt6911c = to_state(sd);
- 	struct v4l2_dv_timings timings;
-+	bool seen, exact = false, trusted, agree, kept, changed = false;
-+	int ret;
+-	struct v4l2_dv_timings timings;
  	const struct v4l2_event lt6911c_ev_fmt = {
  		.type = V4L2_EVENT_SOURCE_CHANGE,
  		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
  	};
++	bool lost;
  
 -	if (lt6911c_get_detected_timings(sd, &timings)) {
 -		enable_stream(sd, false);
-+	ret = lt6911c_get_detected_timings(sd, &timings, &exact);
-+	lt6911c->busy = ret == -EBUSY;
-+	if (lt6911c->busy) {
-+		lt6911c->last_valid = false;
-+		lt6911c->measured = false;
-+		if (lt6911c->owed)
-+			lt6911c->owed++;
-+		return false;
-+	}
-+	seen = !ret;
-+	if (seen && !exact && lt6911c->bad_valid &&
-+	    v4l2_match_dv_timings(&timings, &lt6911c->bad_timings,
-+				  PCLK_DELTA(&timings), false))
-+		seen = false;
-+	trusted = !lt6911c_irq_since(lt6911c, seq);
-+	agree = trusted && !first && lt6911c->last_valid &&
-+		seen == lt6911c->last_seen &&
-+		(!seen || (exact == lt6911c->last_exact &&
-+			   v4l2_match_dv_timings(&timings, &lt6911c->last_timings,
-+						 PCLK_DELTA(&timings), false)));
-+	lt6911c->last_valid = trusted;
-+	lt6911c->last_seen = seen;
-+	lt6911c->last_exact = exact;
-+	lt6911c->last_timings = timings;
-+	lt6911c->measured = false;
-+	lt6911c->owed = 0;
- 
+-
 -		v4l2_dbg(1, debug, sd, "%s: No signal\n", __func__);
 -	} else {
 -		if (!v4l2_match_dv_timings(&lt6911c->timings, &timings, 0, false)) {
-+	/* Two readings agree on a mode not known: its pixel clock, before it is taken. */
-+	if (agree && seen && !exact) {
-+		mutex_lock(&lt6911c->confctl_mutex);
-+		kept = lt6911c_reads_as_kept(lt6911c, &timings, exact);
-+		mutex_unlock(&lt6911c->confctl_mutex);
-+		if (!kept && !lt6911c_has_pixel_clock(lt6911c, &timings) &&
-+		    lt6911c_standard_clock(lt6911c, &timings))
-+			v4l2_info(sd, "pixclk:%llu, a standard mode: not measured\n",
-+				  timings.bt.pixelclock);
-+		else if (!kept && !lt6911c_has_pixel_clock(lt6911c, &timings)) {
-+			/* Not after an interrupt that came meanwhile: the firmware is at work. */
-+			ret = lt6911c_irq_since(lt6911c, seq) ? -EBUSY :
-+				lt6911c_measure_pixel_clock(sd, &timings);
-+			if (ret > 0)
-+				lt6911c->owed = 2;
-+			else if (ret < 0 || lt6911c->tried_valid)
-+				lt6911c->owed = 1;
-+			lt6911c->measured = ret >= 0;
-+			agree = false;
-+		}
-+	}
-+
-+	if (agree) {
-+		mutex_lock(&lt6911c->confctl_mutex);
-+		if (!seen) {
-+			changed = !lt6911c->nosignal;
-+			lt6911c->nosignal = true;
- 			enable_stream(sd, false);
+-			enable_stream(sd, false);
 -			/* automatically set timing rather than set by user */
 -			lt6911c_s_dv_timings(sd, &timings);
 -			v4l2_print_dv_timings(sd->name,
 -					"Format_change: New format: ",
 -					&timings, false);
-+			v4l2_dbg(1, debug, sd, "%s: No signal\n", __func__);
-+		} else if (lt6911c_reads_as_kept(lt6911c, &timings, exact)) {
-+			changed = lt6911c->nosignal;
-+			lt6911c->nosignal = false;
-+		} else if (!exact && !lt6911c_has_pixel_clock(lt6911c, &timings)) {
-+			/* Nothing taken: its pixel clock is not known. */
-+			agree = false;
-+		} else {
-+			if (!exact)
-+				timings.bt.pixelclock = lt6911c->pix_clock;
-+			if (v4l2_match_dv_timings(&lt6911c->timings, &timings,
-+						  PCLK_DELTA(&timings), false)) {
-+				/* The mode kept, read another way than when it was taken. */
-+				changed = lt6911c->nosignal;
-+				lt6911c->nosignal = false;
-+				kept = true;
-+			} else {
-+				enable_stream(sd, false);
-+				/* automatically set timing rather than set by user */
-+				kept = !lt6911c_s_dv_timings(sd, &timings);
-+				/* Only now: a query in between would get the old mode as the source's. */
-+				changed = kept || !lt6911c->nosignal;
-+				lt6911c->nosignal = !kept;
-+				if (kept)
-+					v4l2_print_dv_timings(sd->name,
-+							"Format_change: New format: ",
-+							&timings, false);
-+				else
-+					/* Not kept: the stored mode is not the source's, so it has none. */
-+					v4l2_err(sd, "%s: timings refused: no signal\n", __func__);
-+			}
-+			lt6911c->kept_valid = kept;
-+			if (kept) {
-+				lt6911c->kept_exact = exact;
-+				lt6911c->kept_clock = lt6911c->last_timings.bt.pixelclock;
-+				lt6911c->kept_pix = lt6911c->timings.bt.pixelclock;
-+			} else if (!exact) {
-+				lt6911c_no_mode(sd, &lt6911c->last_timings);
-+			}
- 		}
-+		mutex_unlock(&lt6911c->confctl_mutex);
- 	}
- 
--	if (sd->devnode)
-+	if (changed)
-+		lt6911c->owed = 1;
-+
-+	/* Only on a change: a reading taken nothing from must not restart the capture. */
-+	if (sd->devnode && changed)
- 		v4l2_subdev_notify_event(sd, &lt6911c_ev_fmt);
-+
-+	return agree && !changed;
- }
- 
-+/*
-+ * The readings never agreed on the state kept, or interrupts never left the
-+ * pause a reading needs: rather than keep a mode the source may no longer
-+ * send, no signal (lt86102d recovers a capture that stays without one while
-+ * the splitter has a picture).
-+ */
-+static void lt6911c_unsettled(struct v4l2_subdev *sd)
-+{
-+	struct lt6911c_state *lt6911c = to_state(sd);
-+	const struct v4l2_event lt6911c_ev_fmt = {
-+		.type = V4L2_EVENT_SOURCE_CHANGE,
-+		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
-+	};
-+	bool changed;
-+
+-		}
++	/*
++	 * A threaded handler: it may sleep. The firmware pulses after a
++	 * change of FW_STATUS, and from FW_STATUS_ON it changes only to a
++	 * loss: with a mode kept, the input is gone, and the chip is not
++	 * read while its firmware locks again. A pulse missed is made up
++	 * for by a reading FW_CHECK_MS later.
++	 */
 +	mutex_lock(&lt6911c->confctl_mutex);
-+	changed = !lt6911c->nosignal;
++	lt6911c->seq++;
++	lt6911c->tries = 0;
++	lt6911c->verify = false;
++	lt6911c->odd_valid = false;
++	lost = !lt6911c->nosignal;
 +	lt6911c->nosignal = true;
 +	mutex_unlock(&lt6911c->confctl_mutex);
-+	if (changed)
-+		v4l2_err(sd, "%s: readings did not settle: no signal\n", __func__);
-+	if (sd->devnode && changed)
-+		v4l2_subdev_notify_event(sd, &lt6911c_ev_fmt);
-+}
-+
- static int lt6911c_isr(struct v4l2_subdev *sd, u32 status, bool *handled)
- {
- 	struct lt6911c_state *lt6911c = to_state(sd);
-+	bool start = false, echo, let_pass = false;
- 
++	if (lost) {
++		v4l2_info(sd, "interrupt with a mode kept: the input lost\n");
++		if (sd->devnode)
++			v4l2_subdev_notify_event(sd, &lt6911c_ev_fmt);
+ 	}
+-
+-	if (sd->devnode)
+-		v4l2_subdev_notify_event(sd, &lt6911c_ev_fmt);
+-}
+-
+-static int lt6911c_isr(struct v4l2_subdev *sd, u32 status, bool *handled)
+-{
+-	struct lt6911c_state *lt6911c = to_state(sd);
+-
 -	schedule_delayed_work(&lt6911c->delayed_work_res_change, HZ / 20);
-+	/* A threaded handler: it may sleep. */
-+	mutex_lock(&lt6911c->recheck_lock);
-+	echo = time_before(jiffies, lt6911c->read_end +
-+			   msecs_to_jiffies(ECHO_WINDOW_MS));
-+	lt6911c->irq_seq++;
-+	lt6911c->irq_at = jiffies;
-+	if (!echo) {
-+		lt6911c->real_seq++;
-+		lt6911c->echo_checked = false;
-+	}
-+	/* A series under way waits for this one to pass before it reads again. */
-+	if (lt6911c->rechecks <= 0) {
-+		if (echo && lt6911c->kept_signal && lt6911c->echo_checked) {
-+			lt6911c->echo_unread = true;
-+			let_pass = true;
-+		} else {
-+			if (echo)
-+				lt6911c->echo_checked = true;
-+			lt6911c->rechecks = RECHECKS;
-+			lt6911c->fresh = true;
-+			start = true;
-+		}
-+	} else if (!echo && lt6911c->rechecks < AFTER_IRQ) {
-+		lt6911c->rechecks = AFTER_IRQ;
-+	}
-+	mutex_unlock(&lt6911c->recheck_lock);
-+	if (let_pass)
-+		v4l2_info(sd, "an interrupt just after a reading, the mode kept: its echo\n");
-+	if (start)
-+		mod_delayed_work(system_wq, &lt6911c->delayed_work_res_change,
-+				 msecs_to_jiffies(IRQ_QUIET_MS));
++	mod_delayed_work(system_wq, &lt6911c->delayed_work_res_change,
++			 msecs_to_jiffies(lost ? FW_CHECK_MS : FW_SETTLE_MS));
  	*handled = true;
  
  	return 0;
-@@ -664,7 +1281,12 @@
+@@ -662,9 +874,9 @@
+ {
+ 	struct lt6911c_state *lt6911c = container_of(work,
  			struct lt6911c_state, work_i2c_poll);
- 	struct v4l2_subdev *sd = &lt6911c->sd;
+-	struct v4l2_subdev *sd = &lt6911c->sd;
  
 -	lt6911c_format_change(sd);
-+	/*
-+	 * Without the interrupt line (not the RM10). No series here: what a
-+	 * poll finds to be no mode stays so, a mode measured is taken by a
-+	 * later poll, and the pause after an interrupt does not apply.
-+	 */
-+	lt6911c_format_change(sd, false, NULL);
++	/* Without the interrupt line (not the RM10): read now. */
++	mod_delayed_work(system_wq, &lt6911c->delayed_work_res_change, 0);
  }
  
  static int lt6911c_subscribe_event(struct v4l2_subdev *sd, struct v4l2_fh *fh,
-@@ -720,12 +1342,28 @@
+@@ -720,12 +932,28 @@
  	return 0;
  }
  
@@ -918,7 +678,7 @@
  
  	return 0;
  }
-@@ -745,7 +1383,13 @@
+@@ -745,7 +973,13 @@
  {
  	struct lt6911c_state *lt6911c = to_state(sd);
  
@@ -932,29 +692,7 @@
  	if (debug)
  		v4l2_print_dv_timings(sd->name,
  				"query_dv_timings: ", timings, false);
-@@ -785,7 +1429,21 @@
- 
- static int lt6911c_s_stream(struct v4l2_subdev *sd, int enable)
- {
-+	struct lt6911c_state *lt6911c = to_state(sd);
-+	bool start = false;
-+
- 	enable_stream(sd, enable);
-+	/* An echo let pass may have been a change after all: read once more (ECHO_WINDOW_MS). */
-+	mutex_lock(&lt6911c->recheck_lock);
-+	if (enable && lt6911c->echo_unread && lt6911c->rechecks <= 0) {
-+		lt6911c->echo_unread = false;
-+		lt6911c->rechecks = RECHECKS;
-+		lt6911c->fresh = true;
-+		start = true;
-+	}
-+	mutex_unlock(&lt6911c->recheck_lock);
-+	if (start)
-+		mod_delayed_work(system_wq, &lt6911c->delayed_work_res_change, 0);
- 
- 	return 0;
- }
-@@ -932,8 +1590,16 @@
+@@ -932,8 +1166,16 @@
  	struct lt6911c_state *lt6911c = to_state(sd);
  	const struct lt6911c_mode *mode = lt6911c->cur_mode;
  
@@ -972,7 +710,7 @@
  	mutex_unlock(&lt6911c->confctl_mutex);
  
  	return 0;
-@@ -1090,7 +1756,7 @@
+@@ -1090,7 +1332,7 @@
  
  static const struct v4l2_subdev_video_ops lt6911c_video_ops = {
  	.g_input_status = lt6911c_g_input_status,
@@ -981,7 +719,7 @@
  	.g_dv_timings = lt6911c_g_dv_timings,
  	.query_dv_timings = lt6911c_query_dv_timings,
  	.s_stream = lt6911c_s_stream,
-@@ -1191,6 +1857,14 @@
+@@ -1191,6 +1433,14 @@
  	}
  
  	return 0;
@@ -996,7 +734,7 @@
  }
  
  #ifdef CONFIG_OF
-@@ -1263,9 +1937,30 @@
+@@ -1263,9 +1513,30 @@
  			endpoint.bus.mipi_csi2.num_data_lanes == 0) {
  		dev_err(dev, "missing CSI-2 properties in endpoint\n");
  		ret = -EINVAL;
@@ -1027,37 +765,27 @@
  	lt6911c->xvclk = devm_clk_get(dev, "xvclk");
  	if (IS_ERR(lt6911c->xvclk)) {
  		dev_err(dev, "failed to get xvclk\n");
-@@ -1361,6 +2056,7 @@
- 	lt6911c_reset(lt6911c);
+@@ -1342,6 +1613,8 @@
+ 	lt6911c = devm_kzalloc(dev, sizeof(struct lt6911c_state), GFP_KERNEL);
+ 	if (!lt6911c)
+ 		return -ENOMEM;
++	/* Until a reading says otherwise, a pulse included. */
++	lt6911c->nosignal = true;
  
- 	mutex_init(&lt6911c->confctl_mutex);
-+	mutex_init(&lt6911c->recheck_lock);
- 	err = lt6911c_init_v4l2_ctrls(lt6911c);
- 	if (err)
- 		goto err_free_hdl;
-@@ -1438,6 +2134,13 @@
+ 	sd = &lt6911c->sd;
+ 	lt6911c->i2c_client = client;
+@@ -1438,6 +1711,10 @@
  	}
  
  	lt6911c_config_hpd(sd);
-+	/* A source may already be connected: read its timings once, no interrupt will come. */
++	/* A source may already be locked: its pulse may have come before the interrupt was taken. */
 +	lt6911c->nosignal = true;
-+	lt6911c->rechecks = RECHECKS;
-+	lt6911c->irq_at = jiffies;
-+	lt6911c->read_end = jiffies - msecs_to_jiffies(ECHO_WINDOW_MS) - 1;
 +	schedule_delayed_work(&lt6911c->delayed_work_res_change,
-+			      msecs_to_jiffies(500));
++			      msecs_to_jiffies(FW_SETTLE_MS));
  	v4l2_info(sd, "%s found @ 0x%x (%s)\n", client->name,
  			client->addr << 1, client->adapter->name);
  
-@@ -1455,6 +2158,7 @@
- err_free_hdl:
- 	v4l2_ctrl_handler_free(&lt6911c->hdl);
- 	mutex_destroy(&lt6911c->confctl_mutex);
-+	mutex_destroy(&lt6911c->recheck_lock);
- 	return err;
- }
- 
-@@ -1466,6 +2170,9 @@
+@@ -1466,6 +1743,9 @@
  	if (!lt6911c->i2c_client->irq) {
  		del_timer_sync(&lt6911c->timer);
  		flush_work(&lt6911c->work_i2c_poll);
@@ -1067,14 +795,6 @@
  	}
  	cancel_delayed_work_sync(&lt6911c->delayed_work_enable_hotplug);
  	cancel_delayed_work_sync(&lt6911c->delayed_work_res_change);
-@@ -1476,6 +2183,7 @@
- #endif
- 	v4l2_ctrl_handler_free(&lt6911c->hdl);
- 	mutex_destroy(&lt6911c->confctl_mutex);
-+	mutex_destroy(&lt6911c->recheck_lock);
- 	clk_disable_unprepare(lt6911c->xvclk);
- }
- 
 --- a/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10-cam.dtsi
 +++ b/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10-cam.dtsi
 @@ -81,37 +81,34 @@

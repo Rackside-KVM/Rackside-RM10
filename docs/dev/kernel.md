@@ -144,13 +144,65 @@ rewrite (`lt6911uxc.c`, derived from it) leaves the image.
 | :--- | :--- | :--- |
 | Resolution | fixed list up to 1920x1080 | any size from 640x480 to 3840x2160 (4K30 is the chip's limit, HDMI 1.4) |
 | Chip supplies (`avdd`, `dovdd`, `dvdd`) | does not turn on | turns on at probe |
-| Measured input (`0xD283`) | `0x10`: on the RM10 the totals come out wrong and the resolution change interrupt does not arrive | `0x11`, the HDMI input |
+| Measured input (`0xD283`) | `0x10`: on the RM10 the totals come out wrong and the resolution change interrupt does not arrive | not written: the chip's firmware keeps it on `0x11`, the HDMI input |
 | Signal already present at boot | only reads after an interrupt | reads at the end of probe, as after an interrupt (below) |
 | Resolution query without signal | returns the last one | `-ENOLINK` |
-| Measurement right after a loss | takes part of the last mode and noise as a mode (3840x2160 at 9 Hz, 131070 wide in total) | below 20 frames per second, totals not larger than the picture, or past the chip's limits (pixel clock over 400 MHz): no signal |
-| Readings after an interrupt | one, 50 ms after it, taken as the new state | a state (a mode, or no signal) is taken only when two readings in a row agree, both begun 1.5 s or more after the interrupt before them, no more than 3 s apart and with no interrupt between them but the echo of a reading (below); an interrupt starts a series whose readings come every 500 ms until one confirms the state kept, at most 12, and a series that ends unsettled means no signal; nothing is read for 1.5 s after an interrupt, because the firmware is then at work on the picture it has just locked to and reading holds it: eight reads in a row placed between 0.3 s and 1.4 s after the interrupt made the chip lock again or go on with no picture coming out and no interrupt to say so (2 of 7 tries ended with no picture), and from 1.2 s on none of 8 did; an interrupt during a series postpones the next reading by the same 1.5 s and, unless it is an echo, leaves the series four readings at least; a reading postponed six times and still too soon reports no signal, with nothing read, and keeps waiting for the pause, because the chip interrupts no more once it has locked; a reading during which one came neither settles nor is agreed with, and no pixel clock is measured after one; a mode measured or a state taken always gets the readings that finish it; user space hears of a reading only when it changes the state; at 1920x1080 60 Hz the chip, once in a while, locks again some 0.3 s after it is read and interrupts (seen after reads of the meter and of the timings, by hand: 3 of 3 and 5 of 5 with the chip in that state, none after opening its registers alone), and each interrupt asked for a reading, so a frame was lost every 1.8 s without end (13 interrupts and 51 capture errors in 30 s of a still picture); an interrupt within 0.45 s of a reading is taken for its echo (seen 0.3 s after it most of the time, now and then up to 0.6 s, and one missed costs a reading more): with no series under way and a mode kept, the first echo since an interrupt that was not one starts a series, in case it was a change, and the echoes after it ask for nothing (the capture starting again then reads once more), so a change costs one reading more and the loop ends after a reading or two (an echo later than 0.45 s counts as an interrupt, and starts a series of its own); during a series an echo postpones the next reading without adding readings, and two readings agree across it; with that, 60 s of a still 1080p60 picture brought no interrupt |
-| What a reading writes to the chip | at every reading, the frequency meter is switched to the pixel clock; the firmware keeps the meter on a clock it watches the input by, and the switch makes the chip lock again and interrupt about one time in three, some 0.7 s later (measured at 3840x2160: 24 of 80 tries with the switch, none of 46 without it) | a reading leaves the meter alone and takes the clock it shows, which tells one mode from another; a mode that does not read as the one kept takes the watched clock for its pixel clock when its frame, porches included, is a standard one (CEA-861 or DMT, 60 frames a second or fewer) at that clock within 0.2%, so the usual modes need no write at all (with more bits a colour the watched clock would be 1.25, 1.5 or 2 times the pixel clock, and only 16 bits a colour makes another standard frame: 1080p30 would read as 1080p60); any other mode has its pixel clock measured once, when two readings agree on it, and the next reading waits 0.9 s, so the chip has interrupted by then if it was going to lock again, and that interrupt brings its own 1.5 s pause before the mode is taken and the capture starts; a signal that comes back in the mode kept is taken with no write at all; the watched clock only has to stay the same while the mode does, so a frame that can be one, with a clock of 10 MHz or more, is a reading whatever that clock shows, and the pixel clock measured for it decides: believed when it makes a mode and fits the watched clock, or comes out the same the second time, and a reading not believed by then counts as no signal until the next series; so a write falls only inside a series, at most twice for a reading and with a reading after it, and a settled series writes nothing; when the chip does not answer where its meter is, the reading is one of no signal and nothing is written; after it interrupts the firmware moves the meter itself for a moment (seen: `0x40` about 0.5 s and `0x1a` about 1 s later), and a reading that finds it moved stops there, reads nothing more and writes nothing; it is not counted against the series, and what the reading before it was owed stays owed (measuring the old way only when three readings in a row of one series find it moved, and putting the meter back where it was found); the other write of a reading, which block the timings are measured on, stays: the firmware already holds that value, writing it raised no interrupt (none of 8), and without it the sync widths read wrong now and then while the chip locks (58, 70 and 72 for 88), so readings did not agree |
-| Frame interval | that of the list mode | that of the measured signal |
+| Measurement right after a loss | takes part of the last mode and noise as a mode (3840x2160 at 9 Hz, 131070 wide in total) | the firmware's status says when its output runs, and a reading is checked against it (below) |
+| Readings after an interrupt | one, 50 ms after it, taken as the new state | the state the chip's firmware keeps, 0.1 s after its interrupt, and nothing it measures with (below) |
+| What a reading writes to the chip | at every reading, the frequency meter is switched to the pixel clock; the firmware keeps the meter on a clock it watches the input by, and the switch makes the chip lock again and interrupt about one time in three, some 0.7 s later (measured at 3840x2160: 24 of 80 tries with the switch, none of 46 without it) | nothing |
+| Frame interval | that of the list mode | that of the standard mode of that size, totals and clock, or of the totals and clock |
+
+### Reading the firmware's state (2026-12-11)
+
+The chip runs its own firmware (an 8051 core, code in the chip's flash). Read back from the device and
+disassembled, it shows that the firmware watches the input itself: every 40 ms or so it checks the input
+clock (through the frequency meter, `0xA034` and `0xB8B1`-`0xB8B3`) and the active size (`0xD28B`,
+`0xD296`), and on any change it locks again, sets up the MIPI output and only then says so. What it found
+it keeps in registers of its own:
+
+| Register | What |
+| :--- | :--- |
+| `0xD211` | status: `0x55` once the output runs, `0xFF` after a loss, `0x00` before the first lock since power-up |
+| `0xD212`, `0xD214`, `0xD215` | the input clock at lock, in kHz |
+| `0xC20C`-`0xC20D`, `0xC206`-`0xC207` | width and height of the output |
+
+Each change of the status is written before a pulse of about 200 ms on the interrupt line: one on a
+loss (only from `0x55`), one when the output runs again, 1 to 1.5 s later. The registers the old
+readings used (the meter, `0xD28B`, `0xD299`) are those its checks compare, which is why touching them
+made it lock again (above, and at 1920x1080 60 Hz a read of them now and then started an interrupt for
+every reading that followed: a frame lost every 1.8 s). Other drivers for the chip seen
+(Rockchip's, Radxa's, CoolPi's) do as Rockchip's original; Sipeed's later one and NanoKVM-OS leave the
+meter alone and read the output size.
+
+So the driver reads the status, the output size, the clock and the totals (`0xD289`-`0xD28A`,
+`0xD29E`-`0xD29F`, which tell 1080p50 from 1080p60: same size, same clock), and nothing else:
+
+- A pulse while a mode is kept is a loss: no signal at once, with nothing read, because the firmware
+  is locking again then. 1.5 s later the status is read, in case a pulse was missed.
+- Any other pulse is read 0.1 s after it. A reading counts when every read worked, the status is
+  `0x55` before and after it, and it is a mode: a size the chip takes, totals larger than the picture,
+  20 to 61 frames a second. A standard mode (CEA-861 or DMT) of that size, totals and clock (at 8, 10,
+  12 or 16 bits a colour) is taken at once, with its porches; any other only when the next reading
+  shows it too (while a source switched to 1080p60 the firmware once said `0x55` with 1080 lines in a
+  total of 1687). Otherwise it is read again 0.3 s later, six readings in all, and then no signal until
+  the next pulse. A reading begun before a pulse is dropped.
+- 0.5 s after a mode is taken, the status alone is read once more: a loss while the pulse that said
+  the output runs is still high has no edge of its own.
+
+Tested on the device:
+
+| | Committed driver (`13c5cb6`) | Firmware state |
+| :--- | :--- | :--- |
+| 60 s still, 4K30 and 1080p60 | 0 interrupts | 0 interrupts, 0 capture errors |
+| Mode taken after the chip's pulse, 16 cuts | 1.5 s or more | 0.08 to 0.12 s, one pulse each |
+| First frame after the Mac's display wakes, 6 wakes | 4.5 to 7.3 s | 2.0 to 3.4 s |
+| 1080p60 to 1080p50 and back, 24 quick switches | 24 right | 24 right |
+| 4K30 to 1080p60 and back with the source connected, 8 | | right mode every time, 2.2 to 2.4 s after the switch (once 6.8 s) |
+
+Once, after the monitor on the splitter's output dropped its hot-plug, the input came back and the chip
+never locked (no pulse); `lt86102d`'s recovery (the EDID written again after 10 s) brought the picture
+back, as with the old driver.
+
 
 The chip's device tree is also ours: interrupt on `gpio4 PA3`, reset on `gpio4 PA2`. The cable detect pin
 (`gpio4 PA6`) stays with the splitter node, so the driver considers the cable always present.
