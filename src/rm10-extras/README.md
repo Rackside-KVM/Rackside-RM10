@@ -22,12 +22,8 @@ each.
 
 ## Languages
 
-The pages follow the browser: a `pt` in `navigator.languages` gives Brazilian Portuguese, anything else
-English. Each page's `text.js` has both dictionaries with the same keys; the HTML keeps the English and
-marks what changes (`data-i18n`, `data-i18n-attr`), and script builds the rest with `t()`, all through
-`web/share/js/i18n.js`. The phone page's server serves that one shared file and nothing else of `share/`.
-Use the front screen's words (`src/rm10-screen/src/i18n.c`) for the same things. Messages written by the
-service itself (errors of a join, a check, a download) are still English only.
+The web pages are English only, like PiKVM's own; only the front screen (`src/rm10-screen`) speaks
+Portuguese. Messages written by the service itself (errors of a join, a check, a download) are English too.
 
 ## Network
 

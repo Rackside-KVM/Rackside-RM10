@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title data-i18n="title">Privacy and ports</title>
+	<title>Privacy and ports</title>
 	<link rel="icon" type="image/png" sizes="32x32" href="../share/favicon-32x32.png">
 	<link rel="stylesheet" href="../share/css/vars.css">
 	<link rel="stylesheet" href="../share/css/main.css">
@@ -16,118 +16,118 @@
 <body>
 	<div class="start-box">
 		<div class="start net">
-			<a class="net-index" href="../">&nbsp;&nbsp;&larr;&nbsp;&nbsp; [ <span data-i18n="index">Index</span> ]</a>
+			<a class="net-index" href="../">&nbsp;&nbsp;&larr;&nbsp;&nbsp; [ <span>Index</span> ]</a>
 			<hr>
-			<h1 data-i18n="title">Privacy and ports</h1>
+			<h1>Privacy and ports</h1>
 			<div class="net-error" id="error" role="alert" hidden></div>
 
-			<h2 data-i18n="hdmi">HDMI output</h2>
-			<p class="net-text" data-i18n="hdmi-text">The HDMI OUT port repeats the controlled computer's screen to a local monitor. Close it so people near the rack do not see what you do remotely.</p>
+			<h2>HDMI output</h2>
+			<p class="net-text">The HDMI OUT port repeats the controlled computer's screen to a local monitor. Close it so people near the rack do not see what you do remotely.</p>
 			<fieldset class="pv-modes" id="modes">
-				<legend class="pv-hide" data-i18n="hdmi">HDMI output</legend>
-				<label class="pv-mode"><input type="radio" name="privacy" value="0"><span><span class="net-strong" data-i18n="mode-on">Always on</span><span class="net-small" data-i18n="mode-on-text">The local monitor always shows the screen.</span></span></label>
-				<label class="pv-mode"><input type="radio" name="privacy" value="3"><span><span class="net-strong" data-i18n="mode-watch">Off while someone is watching</span><span class="net-small" data-i18n="mode-watch-text">Closes while the web shows the video, opens again when nobody watches.</span></span></label>
-				<label class="pv-mode"><input type="radio" name="privacy" value="2"><span><span class="net-strong" data-i18n="mode-off">Always off</span><span class="net-small" data-i18n="mode-off-text">The local monitor never shows the screen.</span></span></label>
+				<legend class="pv-hide">HDMI output</legend>
+				<label class="pv-mode"><input type="radio" name="privacy" value="0"><span><span class="net-strong">Always on</span><span class="net-small">The local monitor always shows the screen.</span></span></label>
+				<label class="pv-mode"><input type="radio" name="privacy" value="3"><span><span class="net-strong">Off while someone is watching</span><span class="net-small">Closes while the web shows the video, opens again when nobody watches.</span></span></label>
+				<label class="pv-mode"><input type="radio" name="privacy" value="2"><span><span class="net-strong">Always off</span><span class="net-small">The local monitor never shows the screen.</span></span></label>
 			</fieldset>
 			<div class="net-small pv-now" id="hdmi-now" role="status"></div>
 
-			<h2 data-i18n="tf-h">Two-factor login</h2>
-			<p class="net-text" data-i18n="tf-text">The web login also asks for a 6-digit code from an app on your phone, so the password alone is not enough to get in.</p>
+			<h2>Two-factor login</h2>
+			<p class="net-text">The web login also asks for a 6-digit code from an app on your phone, so the password alone is not enough to get in.</p>
 			<div class="net-card pv-serial">
 				<div>
 					<div class="net-strong" id="tf-title">&hellip;</div>
 					<div class="net-small" id="tf-detail"></div>
 				</div>
-				<button type="button" class="primary" id="tf-start" data-i18n="tf-turn-on" hidden>Turn on</button>
-				<button type="button" id="tf-ask-off" data-i18n="tf-turn-off" hidden>Turn off</button>
+				<button type="button" class="primary" id="tf-start" hidden>Turn on</button>
+				<button type="button" id="tf-ask-off" hidden>Turn off</button>
 			</div>
 			<div class="net-error" id="tf-error" role="alert" hidden></div>
 			<div class="tf-confirm" id="tf-confirm-off" hidden>
-				<span data-i18n="tf-off-ask">Turn off two-factor login? The login will ask only for the password.</span>
+				<span>Turn off two-factor login? The login will ask only for the password.</span>
 				<span class="tf-buttons">
-					<button type="button" id="tf-keep" data-i18n="tf-keep">Keep it on</button>
-					<button type="button" class="tf-danger" id="tf-off" data-i18n="tf-turn-off">Turn off</button>
+					<button type="button" id="tf-keep">Keep it on</button>
+					<button type="button" class="tf-danger" id="tf-off">Turn off</button>
 				</span>
 			</div>
 			<div class="net-card tf-setup" id="tf-setup" hidden>
 				<div class="tf-top">
 					<div class="tf-qr" id="tf-qr"></div>
 					<div class="tf-side">
-						<div class="tf-step" data-i18n="tf-step-1"><span class="tf-n">1.</span> Scan the code with an authenticator app (Aegis, 2FAS, Google Authenticator, 1Password and others), or type the key by hand.</div>
+						<div class="tf-step"><span class="tf-n">1.</span> Scan the code with an authenticator app (Aegis, 2FAS, Google Authenticator, 1Password and others), or type the key by hand.</div>
 						<div>
-							<div class="net-small tf-label" data-i18n="tf-key">Key</div>
+							<div class="net-small tf-label">Key</div>
 							<div class="tf-key" id="tf-key"></div>
 						</div>
 						<div>
-							<div class="net-small tf-label" data-i18n="tf-as">Shows in the app as</div>
+							<div class="net-small tf-label">Shows in the app as</div>
 							<div class="tf-as" id="tf-as"></div>
 						</div>
 					</div>
 				</div>
 				<form class="tf-form" id="tf-form">
-					<label class="tf-step" for="tf-code" data-i18n="tf-step-2"><span class="tf-n">2.</span> Type the 6-digit code the app shows now</label>
+					<label class="tf-step" for="tf-code"><span class="tf-n">2.</span> Type the 6-digit code the app shows now</label>
 					<div class="tf-row">
 						<input type="text" id="tf-code" class="tf-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456">
-						<button type="submit" class="primary" id="tf-check" data-i18n="tf-check">Check and turn on</button>
-						<button type="button" id="tf-cancel" data-i18n="tf-cancel">Cancel</button>
+						<button type="submit" class="primary" id="tf-check">Check and turn on</button>
+						<button type="button" id="tf-cancel">Cancel</button>
 					</div>
-					<div class="tf-wrong" id="tf-wrong" role="alert" hidden data-i18n="tf-wrong">That code does not match. Type the newest code; if it still fails, check that the phone's clock is right.</div>
-					<div class="net-small" data-i18n="tf-note">Nothing changes until a code matches. Leaving the page cancels.</div>
+					<div class="tf-wrong" id="tf-wrong" role="alert" hidden>That code does not match. Type the newest code; if it still fails, check that the phone's clock is right.</div>
+					<div class="net-small">Nothing changes until a code matches. Leaving the page cancels.</div>
 				</form>
 			</div>
 			<div class="net-warn">
 				<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
-				<span data-i18n="tf-warn">Apps and scripts that log in to the API with the password, and VNC with a user name, then need the code added to the end of the password. A VNC password and IPMI have their own passwords and are not covered by two-factor login. Lost the phone and logged out? Hold the reset button for 10 seconds: it erases all settings, this key included.</span>
+				<span>Apps and scripts that log in to the API with the password, and VNC with a user name, then need the code added to the end of the password. A VNC password and IPMI have their own passwords and are not covered by two-factor login. Lost the phone and logged out? Hold the reset button for 10 seconds: it erases all settings, this key included.</span>
 			</div>
 			<div class="net-small tf-clock" id="tf-clock" role="status"></div>
 
-			<h2 data-i18n="ssh-h">SSH</h2>
-			<p class="net-text" data-i18n="ssh-text">A command line on this device over the network, for people who know what to do with it. It accepts only the keys listed below, never a password.</p>
+			<h2>SSH</h2>
+			<p class="net-text">A command line on this device over the network, for people who know what to do with it. It accepts only the keys listed below, never a password.</p>
 			<div class="net-card pv-serial">
 				<div>
 					<div class="net-strong" id="ssh-title">&hellip;</div>
 					<div class="net-small" id="ssh-detail"></div>
 				</div>
-				<button type="button" class="pv-switch" id="ssh" role="switch" aria-checked="false" aria-label="SSH" data-i18n-attr="aria-label:ssh-h"><span></span></button>
+				<button type="button" class="pv-switch" id="ssh" role="switch" aria-checked="false" aria-label="SSH"><span></span></button>
 			</div>
-			<h3 class="pv-keys-h" data-i18n="keys-h">Keys that can log in</h3>
+			<h3 class="pv-keys-h">Keys that can log in</h3>
 			<div class="net-list">
 				<div id="ssh-keys"></div>
 				<form class="pv-add" id="ssh-add">
-					<label class="net-small" for="ssh-key" data-i18n="key-label">Public key (one line, as in ~/.ssh/id_ed25519.pub)</label>
+					<label class="net-small" for="ssh-key">Public key (one line, as in ~/.ssh/id_ed25519.pub)</label>
 					<textarea id="ssh-key" rows="2" spellcheck="false" autocomplete="off" placeholder="ssh-ed25519 AAAA… you@laptop"></textarea>
-					<div class="pv-add-bar"><button type="submit" id="ssh-add-button" data-i18n="key-add">Add key</button></div>
+					<div class="pv-add-bar"><button type="submit" id="ssh-add-button">Add key</button></div>
 				</form>
 			</div>
 			<div class="net-warn">
 				<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
-				<span data-i18n="ssh-warn">Whoever holds one of these keys has full control of this device. Add only your own. Also on the front screen, in Access; a factory reset turns SSH off and erases the keys.</span>
+				<span>Whoever holds one of these keys has full control of this device. Add only your own. Also on the front screen, in Access; a factory reset turns SSH off and erases the keys.</span>
 			</div>
 
-			<h2 data-i18n="serial-h">Serial console over USB</h2>
-			<p class="net-text" data-i18n="serial-text">A serial port on the same USB cable as the keyboard and mouse, to reach this device when the network fails. It asks for the root password.</p>
+			<h2>Serial console over USB</h2>
+			<p class="net-text">A serial port on the same USB cable as the keyboard and mouse, to reach this device when the network fails. It asks for the root password.</p>
 			<div class="net-card pv-serial">
 				<div>
 					<div class="net-strong" id="serial-title">&hellip;</div>
 					<div class="net-small" id="serial-detail"></div>
 				</div>
-				<button type="button" class="pv-switch" id="serial" role="switch" aria-checked="false" aria-label="Serial console" data-i18n-attr="aria-label:serial"><span></span></button>
+				<button type="button" class="pv-switch" id="serial" role="switch" aria-checked="false" aria-label="Serial console"><span></span></button>
 			</div>
 			<div class="net-warn">
 				<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>
-				<span data-i18n="serial-warn">Anyone using the controlled computer can then try to log in to this device. Turn it on only if you trust that computer and root has a strong password. Changing it reconnects the keyboard, mouse and virtual media on that computer.</span>
+				<span>Anyone using the controlled computer can then try to log in to this device. Turn it on only if you trust that computer and root has a strong password. Changing it reconnects the keyboard, mouse and virtual media on that computer.</span>
 			</div>
 
-			<h2 data-i18n="pin-h">Front screen PIN</h2>
-			<p class="net-text" data-i18n="pin-text">Locks the touchscreen on the front of the device. It is set on the screen itself, in Display &rsaquo; Lock with PIN.</p>
+			<h2>Front screen PIN</h2>
+			<p class="net-text">Locks the touchscreen on the front of the device. It is set on the screen itself, in Display &rsaquo; Lock with PIN.</p>
 			<div class="net-card pv-serial">
 				<div>
 					<div class="net-strong" id="pin-title">&hellip;</div>
 					<div class="net-small" id="pin-detail"></div>
 				</div>
-				<button type="button" id="pin-remove" data-i18n="pin-remove" hidden>Remove PIN</button>
+				<button type="button" id="pin-remove" hidden>Remove PIN</button>
 			</div>
-			<p class="net-small pv-after" data-i18n="pin-after">Lost the web password too? Hold the reset button for 10 seconds: it erases all settings, the PIN included.</p>
+			<p class="net-small pv-after">Lost the web password too? Hold the reset button for 10 seconds: it erases all settings, the PIN included.</p>
 		</div>
 	</div>
 </body>

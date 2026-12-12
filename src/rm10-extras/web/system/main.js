@@ -1,9 +1,5 @@
 // System page: firmware images, updates, time servers, logs, restart and factory reset.
 
-import {init, t} from "../share/js/i18n.js";
-import TEXT from "./text.js";
-init(TEXT);
-
 const API = "../api/extras/system";
 const UP = "../api/extras/update";
 const $ = (id) => document.getElementById(id);
@@ -20,7 +16,7 @@ async function call(method, path, body) {
 	const resp = await fetch(path.startsWith("../") ? path : `${API}/${path}`, opts);
 	if (resp.status === 401) {
 		location.href = "../login";
-		throw new Error(t("not-logged"));
+		throw new Error("Not logged in");
 	}
 	let data = {};
 	try {
@@ -29,7 +25,7 @@ async function call(method, path, body) {
 		// nginx error pages are not JSON
 	}
 	if (!resp.ok) {
-		throw new Error(data.error || t("answered", resp.status));
+		throw new Error(data.error || `The device answered ${resp.status}`);
 	}
 	return data;
 }
@@ -56,20 +52,20 @@ function renderFirmware(fw) {
 		const slot = document.createElement("span");
 		slot.className = "sy-slot";
 		slot.textContent = im.slot;
-		title.append(slot, [im.name, im.version || im.build].filter(Boolean).join(" ") || t("unknown-version"));
+		title.append(slot, [im.name, im.version || im.build].filter(Boolean).join(" ") || "Unknown version");
 		const detail = document.createElement("div");
 		detail.className = "net-small";
 		if (running) {
-			detail.textContent = t("running");
+			detail.textContent = "Running";
 		} else if (im.slot === fw.failed) {
-			detail.textContent = t("did-not-start");
+			detail.textContent = "Did not start";
 		} else if (im.slot === fw.trial) {
-			detail.textContent = t("tried-next");
+			detail.textContent = "Tried at the next start";
 		} else {
-			detail.textContent = t("version-before");
+			detail.textContent = "The version before";
 		}
 		if (im.version && im.build) {
-			detail.textContent += t("build", im.build);
+			detail.textContent += ` · build ${im.build}`;
 		}
 		text.append(title, detail);
 		row.append(text);
@@ -77,7 +73,7 @@ function renderFirmware(fw) {
 		if (!running && (fw.booted === "a" || fw.booted === "b") && im.slot !== fw.failed && im.slot !== fw.trial) {
 			const button = document.createElement("button");
 			button.type = "button";
-			button.textContent = t("go-back");
+			button.textContent = "Go back to this version";
 			button.addEventListener("click", () => ask("rollback-ask"));
 			row.append(button);
 		}
@@ -89,10 +85,10 @@ function renderTime(time) {
 	offset = time.now * 1000 - Date.now();
 	zone = time.zone;
 	if (time.synced && time.server_name) {
-		$("sync").textContent = t("set-from", time.server_address || time.server_name) +
+		$("sync").textContent = `Set from ${time.server_address || time.server_name}` +
 			(time.server_address && time.server_address !== time.server_name ? ` (${time.server_name})` : "");
 	} else {
-		$("sync").textContent = time.synced ? t("set-from-network") : t("not-set");
+		$("sync").textContent = time.synced ? "Set from the network" : "Not set yet: no time server answered";
 	}
 	$("sync").style.color = time.synced ? "#8fcf9a" : "#e2c08d";
 	if (!editing) {
@@ -154,13 +150,13 @@ let autoInstall = false; // "Download and install": a verified download installs
 function since(seconds) {
 	const m = Math.round((Date.now() / 1000 - seconds) / 60);
 	if (m < 1) {
-		return t("just-now");
+		return "just now";
 	}
 	if (m < 60) {
-		return t("min-ago", m);
+		return `${m} min ago`;
 	}
 	const h = Math.round(m / 60);
-	return h < 36 ? t("h-ago", h) : t("days-ago", Math.round(h / 24));
+	return h < 36 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 }
 
 function upShow(id) {
@@ -171,14 +167,14 @@ function upShow(id) {
 
 function renderUpdate(s) {
 	const job = s.job || {state: "idle"};
-	const name = s.current.name || t("the-system");
+	const name = s.current.name || "The system";
 	$("up-auto").checked = s.auto;
-	$("up-token").placeholder = s.token ? t("token-saved") : "github_pat_...";
+	$("up-token").placeholder = s.token ? "Saved (type a new one to replace it, or save empty to remove)" : "github_pat_...";
 	if (BUSY.includes(job.state)) {
 		upShow("up-busy");
 		const what = {
-			downloading: t("downloading", job.version || "").trim(), uploading: t("uploading"),
-			verifying: t("verifying"), installing: t("installing"),
+			downloading: `Downloading ${job.version || ""}`.trim(), uploading: "Sending the file to the device",
+			verifying: "Checking the signature", installing: "Installing in the other copy",
 		}[job.state];
 		const pct = job.state === "installing" || job.state === "verifying" ? 100 : (job.pct || 0);
 		$("up-busy-text").textContent = what;
@@ -193,7 +189,7 @@ function renderUpdate(s) {
 	clearInterval(upPoll);
 	upPoll = null;
 	if (job.state === "ready" && job.signed) {
-		$("up-ready-text").textContent = t("is-verified", name, job.version);
+		$("up-ready-text").textContent = `${name} ${job.version} is verified`;
 		upShow("up-ready");
 		if (autoInstall) {
 			autoInstall = false;
@@ -201,14 +197,14 @@ function renderUpdate(s) {
 		}
 	} else if (job.state === "ready") {
 		autoInstall = false;
-		$("up-unsigned-what").textContent = job.source === "file" ? t("unsigned-file") :
-			t("unsigned-release");
+		$("up-unsigned-what").textContent = job.source === "file" ? "This file is not signed by the project." :
+			"This release is not signed by the project.";
 		$("up-unsigned-why").textContent = job.why ? `(${job.why}.)` : "";
 		$("up-trust").checked = false;
 		$("up-install-anyway").disabled = true;
 		upShow("up-unsigned");
 	} else if (job.state === "installed") {
-		$("up-installed-text").textContent = job.version ? t("is-installed", name, job.version) : t("new-installed");
+		$("up-installed-text").textContent = job.version ? `${name} ${job.version} is installed` : "The new version is installed";
 		upShow("up-installed");
 	} else if (job.state === "error") {
 		autoInstall = false;
@@ -216,11 +212,11 @@ function renderUpdate(s) {
 		upShow("up-error");
 	} else if (s.available) {
 		const a = s.available;
-		$("up-new").textContent = t("is-available", name, a.version);
+		$("up-new").textContent = `${name} ${a.version} is available`;
 		$("up-new-badge").className = "sy-badge " + (a.signed ? "ok" : "warn");
-		$("up-new-badge").textContent = a.signed ? t("signed") : t("not-signed");
-		const size = a.image ? ` \u00b7 ${Math.round(a.image.size / 1048576)} MB` : t("no-image");
-		$("up-new-info").textContent = (a.published_at ? t("released", since(Date.parse(a.published_at) / 1000)) : "") + size;
+		$("up-new-badge").textContent = a.signed ? "✓ Signed" : "Not signed";
+		const size = a.image ? ` \u00b7 ${Math.round(a.image.size / 1048576)} MB` : " · no image in this release";
+		$("up-new-info").textContent = (a.published_at ? `Released ${since(Date.parse(a.published_at) / 1000)}` : "") + size;
 		$("up-notes").replaceChildren(...(a.notes || []).map((n) => {
 			const li = document.createElement("li");
 			li.textContent = n;
@@ -231,11 +227,11 @@ function renderUpdate(s) {
 		$("up-download").disabled = !a.image;
 		upShow("up-available");
 	} else {
-		$("up-title").textContent = s.checked_at && !s.check_error ? t("latest") :
-			(s.check_error ? t("check-failed") : t("not-checked"));
-		const where = s.repo ? t("on-repo", s.repo) : "";
+		$("up-title").textContent = s.checked_at && !s.check_error ? "This is the latest version" :
+			(s.check_error ? "Could not check for updates" : "Not checked yet");
+		const where = s.repo ? ` on github.com/${s.repo}` : "";
 		$("up-checked").textContent = s.check_error ? s.check_error :
-			(s.checked_at ? t("checked", since(s.checked_at), where) : t("releases-from", s.repo || "?"));
+			(s.checked_at ? `Checked ${since(s.checked_at)}${where}` : `Releases come from github.com/${s.repo || "?"}`);
 		$("up-checked").classList.toggle("sy-red", !!s.check_error);
 		upShow("up-idle");
 	}
@@ -265,7 +261,7 @@ function install(unsigned) {
 function upload(file) {
 	showError(null);
 	if (!file.name.endsWith(".squashfs")) {
-		showError(t("pick-image"));
+		showError("Pick a system image: a .squashfs file from a release.");
 		return;
 	}
 	const xhr = new XMLHttpRequest();
@@ -289,13 +285,13 @@ function upload(file) {
 			// nginx error page
 		}
 		if (xhr.status >= 400) {
-			showError(data.error || t("answered", xhr.status));
+			showError(data.error || `The device answered ${xhr.status}`);
 			call("GET", `${UP}/state`).then(renderUpdate).catch(() => null);
 		} else {
 			renderUpdate(data);
 		}
 	});
-	xhr.addEventListener("error", () => showError(t("upload-stopped")));
+	xhr.addEventListener("error", () => showError("The upload stopped: the device could not be reached"));
 	xhr.send(file);
 }
 
@@ -312,11 +308,11 @@ document.addEventListener("DOMContentLoaded", () => {
 	$("restart").addEventListener("click", () => ask("restart-ask"));
 	$("reset").addEventListener("click", () => ask("reset-ask"));
 	$("restart-go").addEventListener("click", (ev) => act("restart", ev.currentTarget,
-		t("gone-restart")));
+		"Restarting. This page works again in about a minute; reload it then."));
 	$("rollback-go").addEventListener("click", (ev) => act("rollback", ev.currentTarget,
-		t("gone-rollback")));
+		"Restarting into the older version. This page works again in about a minute; reload it then."));
 	$("reset-go").addEventListener("click", (ev) => act("factory-reset", ev.currentTarget,
-		t("gone-reset")));
+		"Erasing and restarting. In about a minute the web asks for a new password, with a code from the front screen."));
 	$("ntp").addEventListener("input", () => editing = true);
 	$("ntp-form").addEventListener("submit", async (ev) => {
 		ev.preventDefault();
@@ -345,7 +341,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		b.addEventListener("click", (ev) => upAct("discard", {}, ev.currentTarget));
 	}
 	$("up-restart").addEventListener("click", (ev) => act("restart", ev.currentTarget,
-		t("gone-new")));
+		"Restarting into the new version. This page works again in about a minute; reload it then."));
 	$("up-file-pick").addEventListener("click", () => $("up-file").click());
 	$("up-file").addEventListener("change", () => {
 		if ($("up-file").files.length) {
