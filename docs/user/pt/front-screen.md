@@ -46,7 +46,7 @@ outro computador.
 
 - Crie em **Tela**, **Bloquear com PIN** (digitado duas vezes), ou pelo bloco **Bloquear**.
 - Depois de cinco PINs errados, a tela faz você esperar, e cada novo erro aumenta a espera.
-- Esqueceu? Entre na web e use **Remover PIN** na página **Privacidade e portas**.
+- Esqueceu? Entre na web e use **Remove PIN** na página **Privacy and ports**.
 
 ## O botão de reset
 

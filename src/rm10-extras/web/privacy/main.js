@@ -1,9 +1,5 @@
 // Privacy and ports page.
 
-import {init, t} from "../share/js/i18n.js";
-import TEXT from "./text.js";
-init(TEXT);
-
 const API = "../api/extras/privacy";
 const $ = (id) => document.getElementById(id);
 let busy = false;
@@ -17,7 +13,7 @@ async function call(method, path, body) {
 	const resp = await fetch(`${API}/${path}`, opts);
 	if (resp.status === 401) {
 		location.href = "../login";
-		throw new Error(t("not-logged"));
+		throw new Error("Not logged in");
 	}
 	let data = {};
 	try {
@@ -26,7 +22,7 @@ async function call(method, path, body) {
 		// nginx error pages are not JSON
 	}
 	if (!resp.ok) {
-		throw new Error(data.error || t("answered", resp.status));
+		throw new Error(data.error || `The device answered ${resp.status}`);
 	}
 	return data;
 }
@@ -42,9 +38,9 @@ function render(state) {
 		input.checked = (Number(input.value) === hdmi.mode);
 		input.closest("label").classList.toggle("on", input.checked);
 	}
-	let now = hdmi.open ? t("now-open") : t("now-dark");
+	let now = hdmi.open ? "Now: the local monitor shows the screen." : "Now: the local monitor is dark.";
 	if (hdmi.mode === 3) {
-		now += hdmi.watched ? t("watched") : t("not-watched");
+		now += hdmi.watched ? " Someone is watching." : " Nobody is watching.";
 	}
 	$("hdmi-now").textContent = now;
 
@@ -53,15 +49,15 @@ function render(state) {
 	const sw = $("serial");
 	sw.setAttribute("aria-checked", String(serial.on));
 	sw.disabled = serial.forced || (!serial.on && !serial.root_password);
-	$("serial-title").textContent = serial.on ? t("on") : t("off");
+	$("serial-title").textContent = serial.on ? "On" : "Off";
 	if (serial.forced) {
-		$("serial-detail").textContent = t("forced");
+		$("serial-detail").textContent = "Always on in the development image";
 	} else if (!serial.on && !serial.root_password) {
-		$("serial-detail").textContent = t("need-root");
+		$("serial-detail").textContent = "Set a root password first: turn SSH on with your key, log in and run passwd";
 	} else if (serial.on) {
-		$("serial-detail").textContent = t("serial-as");
+		$("serial-detail").textContent = "Shows on the controlled computer as /dev/ttyACM0 (Linux) or /dev/cu.usbmodem… (macOS)";
 	} else {
-		$("serial-detail").textContent = t("serial-none");
+		$("serial-detail").textContent = "No serial port on the USB cable";
 	}
 }
 
@@ -71,9 +67,9 @@ function renderSsh(ssh) {
 	const sw = $("ssh");
 	sw.setAttribute("aria-checked", String(ssh.on));
 	sw.disabled = ssh.forced || (!ssh.on && !ssh.has_keys);
-	$("ssh-title").textContent = ssh.on ? t("on") : t("off");
-	$("ssh-detail").textContent = ssh.forced ? t("ssh-forced")
-		: (!ssh.has_keys ? t("ssh-need-key") : (ssh.on ? t("ssh-on") : t("ssh-off")));
+	$("ssh-title").textContent = ssh.on ? "On" : "Off";
+	$("ssh-detail").textContent = ssh.forced ? "Always on in the development image"
+		: (!ssh.has_keys ? "Add a key below to turn it on" : (ssh.on ? "Port 22, with the keys below" : "Nothing listens on port 22"));
 	const now = JSON.stringify(ssh.keys);
 	if (now === shownKeys) {
 		return;
@@ -84,7 +80,7 @@ function renderSsh(ssh) {
 	if (!ssh.keys.length) {
 		const empty = document.createElement("div");
 		empty.className = "net-empty";
-		empty.textContent = t("keys-none");
+		empty.textContent = "No keys yet.";
 		list.append(empty);
 	}
 	for (const key of ssh.keys) {
@@ -94,15 +90,15 @@ function renderSsh(ssh) {
 		name.className = "net-name";
 		const strong = document.createElement("div");
 		strong.className = "net-strong";
-		strong.textContent = key.comment || t("key-no-comment");
+		strong.textContent = key.comment || "Key without a name";
 		const small = document.createElement("div");
 		small.className = "net-small";
 		small.textContent = `${key.type} · ${key.fp}`;
 		name.append(strong, small);
 		const remove = document.createElement("button");
 		remove.type = "button";
-		remove.textContent = t("key-remove");
-		remove.setAttribute("aria-label", t("key-remove-label", key.comment || key.fp));
+		remove.textContent = "Remove";
+		remove.setAttribute("aria-label", `Remove the key ${key.comment || key.fp}`);
 		remove.addEventListener("click", () => sshKeys({remove: key.fp}, remove));
 		row.append(name, remove);
 		list.append(row);
@@ -128,11 +124,100 @@ async function sshKeys(body, button) {
 
 // The front screen's PIN: read when the page opens and after a removal (each read is a root helper call).
 function renderPin(pin) {
-	$("pin-title").textContent = pin.on ? t("pin-set") : t("pin-none");
+	$("pin-title").textContent = pin.on ? "PIN set" : "No PIN";
 	$("pin-detail").textContent = pin.on
-		? t("pin-set-text")
-		: t("pin-none-text");
+		? "The screen asks for it when it wakes. Removing it unlocks the screen."
+		: "Anyone at the rack can use the screen.";
 	$("pin-remove").hidden = !pin.on;
+}
+
+// Two-factor login. mode: off, setup (the QR and the code field are open), confirm-off, on. The setup panel
+// is never redrawn from a read of the state, and the key lives in the page only while it is open.
+const SVG = "http://www.w3.org/2000/svg";
+let tfMode = "unknown";  // Until the first read answers
+let tfId = "";
+let tfClockSynced = true;
+
+function qrSvg(rows) {
+	const size = rows.length;
+	const quiet = 4;
+	let d = "";
+	rows.forEach((row, y) => {
+		for (const run of row.matchAll(/1+/g)) {
+			d += `M${run.index + quiet} ${y + quiet}h${run[0].length}v1h-${run[0].length}z`;
+		}
+	});
+	const svg = document.createElementNS(SVG, "svg");
+	svg.setAttribute("viewBox", `0 0 ${size + 2 * quiet} ${size + 2 * quiet}`);
+	svg.setAttribute("role", "img");
+	svg.setAttribute("aria-label", "QR code to scan with the authenticator app");
+	svg.setAttribute("shape-rendering", "crispEdges");
+	const back = document.createElementNS(SVG, "rect");
+	back.setAttribute("width", String(size + 2 * quiet));
+	back.setAttribute("height", String(size + 2 * quiet));
+	back.setAttribute("fill", "#fff");
+	const path = document.createElementNS(SVG, "path");
+	path.setAttribute("d", d);
+	path.setAttribute("fill", "#000");
+	svg.append(back, path);
+	return svg;
+}
+
+function showTwofa() {
+	const on = (tfMode === "on" || tfMode === "confirm-off");
+	const known = (tfMode !== "unknown");
+	$("tf-title").textContent = !known ? "\u2026" : (on ? "On" : "Off");
+	$("tf-detail").textContent = !known ? "" : (on ? "The login asks for the password and a code from the app." : (tfMode === "setup" ? "Setting up: scan the code below." : "The login asks only for the password."));
+	$("tf-start").hidden = (tfMode !== "off");
+	$("tf-ask-off").hidden = (tfMode !== "on");
+	$("tf-confirm-off").hidden = (tfMode !== "confirm-off");
+	$("tf-setup").hidden = (tfMode !== "setup");
+	$("tf-clock").textContent = !known ? "" : tfClockSynced ? "Codes depend on the clock: this device’s clock is set by a time server. The device has no battery-backed clock, so after a restart the login accepts codes only once a time server answers. On a network without internet access, set a local time server on the System page before turning this on." : "This device’s clock is not set yet, so codes may not match. The device has no battery-backed clock: after every restart the login accepts codes only once a time server answers. Set the time servers on the System page.";
+}
+
+// Two-factor errors stay in their section until the next two-factor action: the 3 s read of the page's
+// state clears the banner above, not this.
+function showTwofaError(text) {
+	$("tf-error").hidden = !text;
+	$("tf-error").textContent = text || "";
+}
+
+function closeSetup() {
+	tfId = "";
+	$("tf-qr").replaceChildren();
+	$("tf-key").textContent = "";
+	$("tf-code").value = "";
+	$("tf-wrong").hidden = true;
+}
+
+function renderTwofa(state) {
+	tfClockSynced = state.clock_synced;
+	if (tfMode !== "setup") {
+		tfMode = state.on ? (tfMode === "confirm-off" ? "confirm-off" : "on") : "off";
+	} else if (state.on) {
+		closeSetup();
+		tfMode = "on";
+	}
+	showTwofa();
+}
+
+async function readTwofa() {
+	renderTwofa(await call("GET", "twofa"));
+}
+
+async function twofaAction(button, action) {
+	busy = true;
+	button.disabled = true;
+	try {
+		showTwofaError(null);
+		await action();
+	} catch (ex) {
+		showTwofaError(ex.message);
+		await readTwofa().catch(() => null);
+	} finally {
+		button.disabled = false;
+		busy = false;
+	}
 }
 
 async function refresh() {
@@ -146,7 +231,15 @@ async function tick() {
 			showError(null);
 		}
 	} catch (ex) {
-		showError(t("retrying", ex.message));
+		showError(`${ex.message}. Still trying…`);
+	}
+	if (tfMode === "unknown") {  // The first two-factor read failed: try again, the setup panel is not open
+		try {
+			await readTwofa();
+			showTwofaError(null);
+		} catch {
+			// The error stays where the first try put it
+		}
 	}
 	setTimeout(tick, 3000);
 }
@@ -173,8 +266,8 @@ document.addEventListener("DOMContentLoaded", () => {
 		const on = (sw.getAttribute("aria-checked") !== "true");
 		busy = true;
 		sw.disabled = true;
-		$("serial-title").textContent = on ? t("turning-on") : t("turning-off");
-		$("serial-detail").textContent = t("reconnect");
+		$("serial-title").textContent = on ? "Turning on…" : "Turning off…";
+		$("serial-detail").textContent = "The USB devices reconnect on the controlled computer";
 		try {
 			showError(null);
 			await call("POST", "serial", {on: on});
@@ -190,7 +283,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		const on = (sw.getAttribute("aria-checked") !== "true");
 		busy = true;
 		sw.disabled = true;
-		$("ssh-title").textContent = on ? t("turning-on") : t("turning-off");
+		$("ssh-title").textContent = on ? "Turning on…" : "Turning off…";
 		try {
 			showError(null);
 			renderSsh(await call("POST", "ssh", {on: on}));
@@ -220,6 +313,76 @@ document.addEventListener("DOMContentLoaded", () => {
 			button.disabled = false;
 		}
 	});
+	$("tf-start").addEventListener("click", (ev) => twofaAction(ev.currentTarget, async () => {
+		const setup = await call("POST", "twofa/start", {});
+		tfId = setup.id;
+		$("tf-qr").replaceChildren(qrSvg(setup.qr));
+		$("tf-key").textContent = setup.secret.match(/.{1,4}/g).join(" ");
+		$("tf-as").textContent = `${setup.name} (${setup.issuer})`;
+		$("tf-code").value = "";
+		$("tf-wrong").hidden = true;
+		tfMode = "setup";
+		showTwofa();
+		$("tf-code").focus();
+	}));
+	$("tf-cancel").addEventListener("click", () => {
+		showTwofaError(null);
+		closeSetup();
+		tfMode = "off";
+		showTwofa();
+	});
+	$("tf-form").addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		const code = $("tf-code").value.replace(/\s+/g, "");
+		if (!code) {
+			return;
+		}
+		twofaAction($("tf-check"), async () => {
+			let answer;
+			try {
+				answer = await call("POST", "twofa/confirm", {code: code, id: tfId});
+			} catch (ex) {
+				if (ex.message.startsWith("Start again")) {  // Expired, or another tab started again
+					closeSetup();
+					tfMode = "off";
+					throw new Error("This setup ended: it expired after 10 minutes or was started again in another tab. Turn it on again.");
+				}
+				throw ex;
+			}
+			if (answer.wrong) {
+				// Emptied first and filled a frame later, so a second wrong code is announced again
+				const wrong = $("tf-wrong");
+				const text = "That code does not match. Type the newest code; if it still fails, check that the phone's clock is right.";
+				wrong.textContent = "";
+				wrong.hidden = false;
+				requestAnimationFrame(() => {
+					wrong.textContent = text;
+				});
+				$("tf-code").select();
+				return;
+			}
+			closeSetup();
+			tfMode = "on";
+			await readTwofa();
+		});
+	});
+	$("tf-ask-off").addEventListener("click", () => {
+		showTwofaError(null);
+		tfMode = "confirm-off";
+		showTwofa();
+	});
+	$("tf-keep").addEventListener("click", () => {
+		showTwofaError(null);
+		tfMode = "on";
+		showTwofa();
+	});
+	$("tf-off").addEventListener("click", (ev) => twofaAction(ev.currentTarget, async () => {
+		await call("POST", "twofa/off", {});
+		tfMode = "off";
+		await readTwofa();
+	}));
+	showTwofa();
+	readTwofa().catch((ex) => showTwofaError(ex.message));
 	call("GET", "screen-pin").then(renderPin).catch((ex) => showError(ex.message));
 	tick();
 });

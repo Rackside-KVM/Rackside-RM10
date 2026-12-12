@@ -22,6 +22,8 @@ Everything else happens on your own network, between your browser and the device
 
 - **The web page** needs your password. There is no default password: it is created with a code that only
   the front screen shows ([First start](first-start.md)).
+- **Two-factor login** (optional) makes the login ask for a code from an app on your phone as well
+  (see below).
 - **The front screen** can be locked with a PIN ([The front screen](front-screen.md)).
 - **The setup Wi‑Fi** (**By phone**) only turns on from the front screen, uses a new password each
   time, and closes after 10 minutes.
@@ -30,6 +32,29 @@ Everything else happens on your own network, between your browser and the device
 - **Updates are signed.** The device checks each new version's signature before it installs it, and
   warns you about a file that is not signed by the project. It still lets you install your own: it is
   your device ([Updates](update.md)).
+
+## Two-factor login
+
+With it on, the password alone does not log in: the login also asks for a 6-digit code that an
+authenticator app on your phone makes (Aegis, 2FAS, Google Authenticator, 1Password and others).
+
+To turn it on, open **Privacy and ports**, find **Two-factor login** and press **Turn on**. Scan the QR
+code with the app (or type the key by hand), type the code the app shows and press **Check and turn on**.
+Nothing changes until a code matches, so a mistake cannot lock you out.
+
+- On the login page, type the code in the **2FA code** field.
+- Apps and scripts that log in to the API with the password, and VNC with a user name, add the code to the
+  end of the password: with the password `my-password` and the code `123456`, they send
+  `my-password123456`. A VNC password and IPMI have their own passwords and are not covered by two-factor
+  login.
+- The code depends on the clock. The device sets its clock from a time server; the page warns you when it
+  has not done so yet (see the time servers on the System page). The device has no battery-backed clock, so after
+  a restart the login accepts codes only once a time server answers. On a network without internet
+  access, set a local time server on the System page before turning this on. A wrong clock on the phone
+  makes codes fail too.
+- To turn it off, press **Turn off** on the same page while you are logged in.
+- Lost the phone and logged out? Hold the reset button for 10 seconds: a factory reset erases the key
+  ([Recovery](recovery.md)). Over SSH, `kvmd-totp del` turns it off without erasing anything else.
 
 ## Keep it safe
 

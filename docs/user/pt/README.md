@@ -18,8 +18,8 @@ o sistema operacional dele iniciar. Estes guias são para quem usa o aparelho; n
 
 - [Usando o KVM](using-the-kvm.md): veja e controle o outro computador pelo navegador.
 - [A tela frontal](front-screen.md): o que a telinha de toque mostra e o que ela faz.
-- [Configurações](settings.md): as páginas Rede, Privacidade e portas,
-  Identidade e Sistema.
+- [Configurações](settings.md): as páginas Network, Privacy and ports,
+  Identity e System.
 
 ## Mantendo tudo funcionando
 
@@ -34,8 +34,7 @@ o sistema operacional dele iniciar. Estes guias são para quem usa o aparelho; n
 ## O que você precisa
 
 - O Comet Pro, a fonte de alimentação e os cabos que vieram com ele.
-- Um computador, tablet ou celular com navegador, na mesma rede do aparelho. As páginas do próprio
-  aparelho aparecem em português quando o navegador está em português; a página do KVM, que vem do
-  PiKVM, fica em inglês.
+- Um computador, tablet ou celular com navegador, na mesma rede do aparelho. As páginas web do aparelho
+  e a página do KVM, que vem do PiKVM, ficam em inglês; só a tela frontal fala português.
 - Só para a instalação: o aparelho com o firmware da GL.iNet e internet, e um computador na mesma rede
   com um terminal (`ssh`).

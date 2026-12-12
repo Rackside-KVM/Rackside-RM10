@@ -22,12 +22,8 @@ each.
 
 ## Languages
 
-The pages follow the browser: a `pt` in `navigator.languages` gives Brazilian Portuguese, anything else
-English. Each page's `text.js` has both dictionaries with the same keys; the HTML keeps the English and
-marks what changes (`data-i18n`, `data-i18n-attr`), and script builds the rest with `t()`, all through
-`web/share/js/i18n.js`. The phone page's server serves that one shared file and nothing else of `share/`.
-Use the front screen's words (`src/rm10-screen/src/i18n.c`) for the same things. Messages written by the
-service itself (errors of a join, a check, a download) are still English only.
+The web pages are English only, like PiKVM's own; only the front screen (`src/rm10-screen`) speaks
+Portuguese. Messages written by the service itself (errors of a join, a check, a download) are English too.
 
 ## Network
 
@@ -90,6 +86,16 @@ network.
 - **HDMI output**: the loop-out mode (always on, off while someone watches, always off) in
   `/userdata/system/kvmd/privacy`, through `helpers/port-apply`; `lt86102d` applies it within 500 ms. The page
   shows whether the local monitor has the picture now. Tested on the device (2026-12-07).
+- **Two-factor login**: kvmd reads `/userdata/system/kvmd/totp.secret` at every login and, when it is not
+  empty, takes the last 6 characters of the password as a code (RFC 6238, one step each way). The page
+  (`twofa.py`, web socket only) makes a key with `secrets`, keeps one pending setup in memory (a new start
+  replaces it, 10 minutes) and draws the QR code with `qrcode` (imported only there). `start` also gives an
+  id that `confirm` sends back (another tab that started again makes it "Start again"); `confirm` checks
+  the code itself and answers `wrong` without touching the helper; a right one runs `helpers/auth-apply
+  totp-set` (key and code on stdin, which checks both again, refuses when it is already on and writes the
+  file atomically for `kvmd` only). `totp-off` empties the file in place. Nothing restarts. Neither the key
+  nor a code is logged. The TOTP is the standard library's in both places, so the tests run without
+  `pyotp`.
 - **SSH**: the keys that can log in (`/userdata/system/ssh/authorized_keys`, root's) and the switch, through
   `helpers/port-apply ssh`. A key is checked field by field (type, sizes; no options such as `command=`)
   before it is written; on needs a key, and removing the last key turns SSH off. `sshd` starts only while
