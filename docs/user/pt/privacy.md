@@ -37,20 +37,20 @@ Todo o resto acontece na sua própria rede, entre o seu navegador e o aparelho.
 Com ele ligado, a senha sozinha não entra: o login pede também um código de 6 dígitos que um aplicativo
 autenticador no seu celular gera (Aegis, 2FAS, Google Authenticator, 1Password e outros).
 
-Para ligar, abra **Privacidade e portas**, ache **Login em dois fatores** e aperte **Ligar**. Leia o QR
+Para ligar, abra **Privacy and ports**, ache **Two-factor login** e aperte **Turn on**. Leia o QR
 code com o aplicativo (ou digite a chave à mão), digite o código que o aplicativo mostra e aperte
-**Conferir e ligar**. Nada muda até um código conferir, então um engano não deixa você de fora.
+**Check and turn on**. Nada muda até um código conferir, então um engano não deixa você de fora.
 
 - Na página de login, digite o código no campo **2FA code**.
 - Aplicativos e scripts que entram na API com a senha, e o VNC com nome de usuário, colocam o código no
   fim da senha: com a senha `minha-senha` e o código `123456`, eles enviam `minha-senha123456`. O VNC com
   senha e o IPMI usam senhas próprias e não são cobertos pelo login em dois fatores.
 - O código depende do relógio. O aparelho acerta o relógio por um servidor de hora; a página avisa quando
-  isso ainda não aconteceu (veja os servidores de hora na página Sistema). Ele não tem relógio com
+  isso ainda não aconteceu (veja os servidores de hora na página **System**). Ele não tem relógio com
   bateria, então depois de reiniciar o login só aceita códigos quando um servidor de hora responde. Em
-  uma rede sem acesso à internet, defina um servidor de hora local na página Sistema antes de ligar. Um
+  uma rede sem acesso à internet, defina um servidor de hora local na página **System** antes de ligar. Um
   relógio errado no celular também faz os códigos falharem.
-- Para desligar, aperte **Desligar** na mesma página, com a sessão aberta.
+- Para desligar, aperte **Turn off** na mesma página, com a sessão aberta.
 - Perdeu o celular e saiu da conta? Segure o botão reset por 10 segundos: o reset de fábrica apaga a
   chave ([Recuperação](recovery.md)). Pelo SSH, `kvmd-totp del` desliga sem apagar mais nada.
 
