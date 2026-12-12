@@ -9,8 +9,8 @@ description: Com quem o aparelho conversa na internet, o que protege a página w
 
 O Rackside OS não tem conta de fabricante nem nuvem. Por conta própria, o aparelho só fala com:
 
-- **Servidores de hora**, para manter o relógio certo. Você pode trocá-los na página **Sistema**.
-- **GitHub**, uma vez por dia, para ver se há uma versão nova, e só enquanto **Verificar atualizações uma vez por dia e mostrar nas notificações** estiver ligado. Você pode desligar na página **Sistema**.
+- **Servidores de hora**, para manter o relógio certo. Você pode trocá-los na página **System**.
+- **GitHub**, uma vez por dia, para ver se há uma versão nova, e só enquanto **Check for updates once a day and show them in the notifications** estiver ligado. Você pode desligar na página **System**.
 - **O servidor STUN do Google**, a cada 10 segundos enquanto o aparelho está ligado, como o PiKVM faz.
   Ele só informa ao aparelho o endereço público dele, para que o vídeo chegue até você passando pelo
   roteador. O seu navegador também consulta esse servidor quando você abre o vídeo.
