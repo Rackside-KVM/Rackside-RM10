@@ -1,5 +1,7 @@
 #include "http.h"
 
+#include "logic.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -145,10 +147,10 @@ int http_unix_get_bytes(const char *sock, const char *path, unsigned char **body
 			break;
 		len += (size_t)n;
 	}
-	if (!resp || len < 12 || sscanf((char *)resp, "HTTP/%*d.%*d %d", &status) != 1) {
-		status = -1;
+	/* resp is binary and has no NUL after len bytes: read the status line within them, not with sscanf */
+	status = resp ? http_status_line(resp, len) : -1;
+	if (status < 0)
 		goto out;
-	}
 	for (p = NULL, i = 0; i + 3 < len; i++)
 		if (!memcmp(resp + i, "\r\n\r\n", 4)) {
 			p = resp + i + 4;

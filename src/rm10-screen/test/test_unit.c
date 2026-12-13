@@ -679,8 +679,29 @@ static void test_pvshm(void)
 	CHECK(torn == 0);
 }
 
+static void test_http_status(void)
+{
+	/* Not NUL-terminated: the buffer holds exactly the bytes read, with other bytes right after it. */
+	static const unsigned char ok[] = "HTTP/1.0 200 OKXXXX";
+	static const unsigned char noreply[] = "HTTP/1.0 404";
+
+	CHECK(http_status_line(ok, 15) == 200);
+	CHECK(http_status_line((const unsigned char *)"HTTP/1.1 503 Busy\r\n", 19) == 503);
+	CHECK(http_status_line(noreply, 12) == 404);
+	CHECK(http_status_line(noreply, 11) == -1);  /* The last digit is not there */
+	CHECK(http_status_line(ok, 0) == -1);
+	CHECK(http_status_line(ok, 8) == -1);
+	CHECK(http_status_line((const unsigned char *)"HTTP/1.0 2000 X", 15) == -1);
+	CHECK(http_status_line((const unsigned char *)"HTTP/1.0 20x OK", 15) == -1);
+	CHECK(http_status_line((const unsigned char *)"HTTP/1.0 -20 OK", 15) == -1);
+	CHECK(http_status_line((const unsigned char *)"HTTP/1.0  200 OK", 16) == -1);
+	CHECK(http_status_line((const unsigned char *)"\xff\xd8\xff\xe0 JFIF 200", 15) == -1);  /* A JPEG */
+	CHECK(http_status_line((const unsigned char *)"XTTP/1.0 200 OK", 15) == -1);
+}
+
 int main(void)
 {
+	test_http_status();
 	test_wifi_qr();
 	test_zones();
 	test_blank();
