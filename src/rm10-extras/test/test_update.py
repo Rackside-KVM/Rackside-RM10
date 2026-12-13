@@ -163,6 +163,8 @@ class SignatureTest(unittest.TestCase):
     def test_signed_for_this_release(self) -> None:
         job = self._staged("0.3.0", "0.2.0")
         self.assertEqual((job["state"], job["signed"], job["version"]), ("ready", True, "0.3.0"))
+        manifest = json.loads(self.manifest)
+        self.assertEqual((job["sha256"], job["size"]), (manifest["sha256"], manifest["size"]))  # For a code, if root wants one
         # Root takes the manifest and its signature beside the image and checks them itself
         with open(os.path.join(self.tmp.name, "manifest.json"), "rb") as file:
             self.assertEqual(file.read(), self.manifest)
@@ -276,6 +278,11 @@ class UpdatesTest(unittest.TestCase):
         self.assertEqual((self.up.job["state"], self.up.job["signed"]), ("ready", False))
         self.assertEqual(self.up.job["why"], "The image has a lower access policy")
         self.assertEqual(self.up.job["source"], "release")
+        # The page shows the hash it was verified with, and the yes that sends it back goes on to the code
+        self.assertEqual((self.up.job["sha256"], self.up.job["size"]), (SHA, 4))
+        self._helpers(out=self.ASKED)
+        asyncio.run(self.up.install(True, sha256=SHA))
+        self.assertEqual((self.up.job["state"], self.up.job["id"]), ("approving", ID))
 
     def test_unsigned_asks_root_for_a_code(self) -> None:
         calls = self._helpers(out=self.ASKED)

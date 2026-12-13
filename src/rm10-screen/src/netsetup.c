@@ -290,15 +290,19 @@ static void read_update(struct wifi_view *v)
  * kept. Without the code (the request was replaced, or expired) the install is cancelled. */
 static void approve_own(struct wifi_view *v)
 {
+	/* The request this screen already answered (or cancelled): the job may still say approving while the
+	 * install runs, and that one must not be cancelled. */
+	static char handled[sizeof(v->update.job_id)];
 	char code[7], req[64];
 	bool armed;
 	double at, now = boot_seconds();
 
 	pthread_mutex_lock(&lock);
-	own_arm_job(&own, v->update.job, now);   /* the 60 s start when the job first shows copying or approving */
+	own_arm_job(&own, v->update.job, now);   /* the 60 s start when the job first shows approving */
 	pthread_mutex_unlock(&lock);
-	if (strcmp(v->update.job, "approving") || !v->update.job_id[0])
+	if (strcmp(v->update.job, "approving") || !v->update.job_id[0] || !strcmp(v->update.job_id, handled))
 		return;
+	snprintf(handled, sizeof(handled), "%s", v->update.job_id);
 	/* A job that says "approving" is not enough (the extras service could say it): the person must have held
 	 * Install a moment ago, once, and the request must be the one that hold made, for the image the job names. */
 	pthread_mutex_lock(&lock);
@@ -306,8 +310,12 @@ static void approve_own(struct wifi_view *v)
 	at = own.at;
 	own_arm_disarm(&own);
 	pthread_mutex_unlock(&lock);
-	if (!armed)
+	if (!armed) {
+		/* No hold behind it, or it came too late: nothing installs, and the job does not hang at approving. */
+		http_unix(SOCK, "POST", UPDATE_PATH "/cancel", "{}", body, sizeof(body));
+		read_update(v);
 		return;
+	}
 	if (webreq_code_of(v->update.job_id, at, v->update.job_sha, v->update.job_size, code)) {
 		snprintf(req, sizeof(req), "{\"id\":\"%s\",\"code\":\"%s\"}", v->update.job_id, code);
 		/* A refusal (a wrong code, an id gone) leaves the job at approving: cancel it, as without a code. */

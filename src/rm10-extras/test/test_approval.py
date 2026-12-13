@@ -254,6 +254,16 @@ class RequestConfirmTest(Base):
         self.assertEqual(seen, [True])
         self.assertNotIn(signal.SIGTERM, signal.pthread_sigmask(signal.SIG_BLOCK, set()))  # Unblocked after
 
+    def test_signals_are_unblocked_after_a_wrong_code_and_a_burn(self) -> None:
+        import signal
+        req = self.ask()
+        self.assertEqual("wrong", self.reason(req, "000000"))
+        self.assertNotIn(signal.SIGTERM, signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+        self.assertEqual("wrong", self.reason(req, "000001"))
+        self.assertEqual("burnt", self.reason(req, "000002"))  # The last try burns the request
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT):
+            self.assertNotIn(sig, signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+
     def test_the_guess_is_counted_before_it_is_compared(self) -> None:
         req = self.ask()
         with mock.patch.object(self.core, "_save_budget", side_effect=OSError("disk full")):

@@ -443,7 +443,7 @@ class Updates:
             info = result["manifest"]
             self.job = {"state": "ready", "signed": True, "version": info.get("version", ""),
                         "build": info.get("build", ""), "source": self.job.get("source", ""),
-                        "sha256": info.get("sha256", "")}
+                        "sha256": info.get("sha256", ""), "size": info.get("size", 0)}
         elif required and manifest and sig:
             self._clear()
             self.job = {"state": "error", "error": result["why"] + ". Nothing was installed.",
@@ -483,8 +483,11 @@ class Updates:
             if NEEDS_CODE in str(ex):
                 # Root is stricter than the check here (the access policy, say): the image goes the way of one
                 # that is not signed, with the reason, and the code.
+                # verify() checked the file against the manifest's hash and size: the page shows them and sends the
+                # hash back with its yes.
                 self.job = {"state": "ready", "signed": False, "why": str(ex).split(NEEDS_CODE)[0], "version": version,
-                            "size": before.get("size", 0), "source": before.get("source", "")}
+                            "size": before.get("size", 0), "sha256": before.get("sha256", ""),
+                            "source": before.get("source", "")}
                 return
             self.job = {"state": "error", "error": "The install failed; the running version stays", "version": version}
             raise

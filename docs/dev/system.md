@@ -483,9 +483,9 @@ not shown either, because root copies the image before the id exists. If the cod
 replaced or expired) the screen posts `screen/cancel`, which discards the job. A request the web made is not the
 screen's: `screen_state` shows it as an image that is ready, not verified (no id), and the screen's own hold makes a
 new request that replaces it. The screen's own hold also works through a new download: the hold arms the
-screen for a window of 60 s counted from the first `copying` or `approving` the job shows after it (a download that
+screen for a window of 60 s counted from the first `approving` the job shows after it (a download that
 starts after the hold moves the start of the window with it), and never more than 10 min after the hold itself.
-Past either limit the hold is spent and the person holds again.
+Past either limit the hold is spent: the screen cancels that install, and the person holds again.
 
 **Who can read the panel.** `kvmd` is in group `video` (`kvmd.mk`: it needs `video` for `/dev/mpp_service` and
 `dma_heap`, which `99-kvmd.rules` gives to that group). The kernel has `CONFIG_FB=y` and

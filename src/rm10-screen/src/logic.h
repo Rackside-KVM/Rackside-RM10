@@ -325,11 +325,11 @@ void web_own_expect(double until);
 #define WEB_ARM_MAX_S 600
 bool web_own_accept(const struct web_request *r, double armed_at, double now, const char *sha256, long long size);
 /* The hold on Install of an image that is not signed, as netsetup.c keeps it. The 60 s (WEB_ARM_S) to read the
- * code count from the moment the job first shows copying or approving after the hold (a download and a copy of a
+ * code count from the moment the job first shows approving after the hold (a download and a copy of a
  * big image take minutes), and never past WEB_ARM_MAX_S since the hold. */
 struct own_arm {
 	bool armed;
-	double at, started;     /* boot seconds: the hold; the job's first copying or approving (0: not yet) */
+	double at, started;     /* boot seconds: the hold; the job's first approving (0: not yet) */
 };
 void own_arm_hold(struct own_arm *a, double now);
 void own_arm_disarm(struct own_arm *a);

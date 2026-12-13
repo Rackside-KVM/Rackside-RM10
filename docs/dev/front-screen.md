@@ -214,7 +214,7 @@ screen reads it itself, so the extras service never has the code.
 - **The screen's own requests**: `web_own_id_set(id)` marks a request the screen itself made (the unsigned install
   from the Update screen); it is not shown as a web request. The screen reads that request's code only when a hold on
   Install armed it (`own` in `netsetup.c`, `own_arm` in `logic.c`), once, within 60 s counted from the moment the
-  job first shows copying or approving after the hold (a download and the copy of a 512 MB image take minutes) and
+  job first shows approving after the hold (the screen sees the copy as verifying; a download and the copy of a 512 MB image take minutes) and
   never more than 10 min after the hold, for a request made after the hold (`expires_at - 300`), and for the image
   (sha256 and size) the job names (`web_own_accept`); see "Install flow" in system.md. If the approve post does
   not answer 200, the screen posts `/cancel`.
