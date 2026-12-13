@@ -88,3 +88,8 @@ unsigned pv_step(uint64_t now, bool have_map, bool got_new, uint64_t last_new, u
 		act |= PV_FALLBACK;
 	return act;
 }
+
+bool pvshm_same_file(const struct stat *mapped, const struct stat *now)
+{
+	return mapped->st_dev == now->st_dev && mapped->st_ino == now->st_ino;
+}

@@ -308,6 +308,7 @@ static bool still_wanted(void)
 struct shm {
 	const void *map;        /* read only: nothing the streamer's group can do reaches what we write */
 	size_t size;
+	struct stat id;         /* of the file mapped: its st_dev and st_ino */
 };
 
 static void shm_close(struct shm *shm)
@@ -363,6 +364,7 @@ static bool shm_open_file(struct shm *shm)
 	}
 	shm->map = map;
 	shm->size = need;
+	shm->id = st;
 	return true;
 }
 
@@ -428,12 +430,29 @@ static void *worker(void *arg)
 			unsigned act;
 
 			client_touch(&client, start);
-			if (!shm.map && shm_open_file(&shm))
+			if (!shm.map && shm_open_file(&shm)) {
 				opened = start;
+				last_seq = 0;   /* a new file counts its frames from the start */
+			}
 			/* The picture only when the streamer made a new one: a still screen is still a frame a second
 			 * at least, so the live rate is the streamer's. */
 			if (shm.map && pvshm_read(shm.map, PREVIEW_W, PREVIEW_H, work, session, &seq, NULL) && seq != last_seq)
 				got_new = true;
+			if (shm.map && !got_new) {
+				/* Each run of the streamer makes a new file: when the path leads to another one, take it now,
+				 * not after the wait for a frame that will never come in the old one. */
+				struct stat now_st;
+
+				if (lstat(PREVIEW_FILE, &now_st) < 0 || !pvshm_same_file(&shm.id, &now_st)) {
+					shm_close(&shm);
+					if (shm_open_file(&shm)) {
+						opened = start;
+						last_seq = 0;
+						if (pvshm_read(shm.map, PREVIEW_W, PREVIEW_H, work, session, &seq, NULL))
+							got_new = true;
+					}
+				}
+			}
 			act = pv_step(start, shm.map != NULL, got_new, last_new, opened);
 			if (act & PV_PUBLISH) {
 				last_seq = seq;

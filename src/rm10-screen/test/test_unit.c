@@ -464,6 +464,18 @@ static void pv_tear_once(void *map)
 		((struct pvshm_header *)map)->seq += 2;
 }
 
+static void test_pvshm_same_file(void)
+{
+	struct stat a = { .st_dev = 7, .st_ino = 100 }, b = a;
+
+	CHECK(pvshm_same_file(&a, &b));
+	b.st_ino = 101;                                 /* the streamer started again: another file */
+	CHECK(!pvshm_same_file(&a, &b));
+	b = a;
+	b.st_dev = 8;
+	CHECK(!pvshm_same_file(&a, &b));
+}
+
 static void test_pv_step(void)
 {
 	/* A new frame: show it, nothing else */
@@ -595,6 +607,7 @@ int main(void)
 	test_formats();
 	test_update_status();
 	test_pv_step();
+	test_pvshm_same_file();
 	test_pvshm_file();
 	test_pvshm();
 	if (failures) {

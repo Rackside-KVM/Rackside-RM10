@@ -36,6 +36,10 @@ bool pvshm_valid(const void *map, size_t size, uint32_t w, uint32_t h);
  * least need bytes. (The screen does not trust what it finds in a folder, even its own.) */
 bool pvshm_file_ok(const struct stat *st, uid_t owner, size_t need);
 
+/* The path still leads to the file that was mapped (st_dev and st_ino of both): a run of the streamer makes
+ * a new file, and a frame will never come in the old one. */
+bool pvshm_same_file(const struct stat *mapped, const struct stat *now);
+
 /* The two ends of the seqlock read. begin: the seq to read the frame at, 0 when there is no whole frame now
  * (none yet, or the streamer is writing). same: the seq is still that one after the copy. */
 uint32_t pvshm_seq_begin(const void *map);
