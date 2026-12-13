@@ -176,7 +176,7 @@ void phone_update(const struct wifi_view *v)
 	lv_obj_set_hidden(ph.keys, step2 || !v->phone.on);
 	lv_obj_set_hidden(ph.page_row, !step2);
 	if (!v->phone.on) {
-		lv_label_set_text(ph.text, tx(v->phone.failed ? T_PHONE_FAILED : T_PHONE_STARTING));
+		lv_label_set_text(ph.text, tx(v->phone.failed ? (v->phone.clash ? T_PHONE_CLASH : T_PHONE_FAILED) : T_PHONE_STARTING));
 		qr_show("");
 		lv_obj_set_hidden(ph.spin, v->phone.failed);
 		lv_obj_set_hidden(ph.fail, !v->phone.failed);

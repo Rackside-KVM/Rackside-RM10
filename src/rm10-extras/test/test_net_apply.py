@@ -43,20 +43,24 @@ class NetApplyTest(unittest.TestCase):
 
     def test_dns_scope_id_and_injection(self) -> None:
         payload = "fe80::1%x\n[Match]\nName=*\n[Network]\nDHCPServer=yes"
-        for dns in (payload, "fe80::1%eth0", "fe80::1%1", "1.1.1.1,fe80::1%x\nDNS=6.6.6.6", "::FFFF:1.2.3.4"):
+        for dns in (payload, "fe80::1%eth0", "fe80::1%1", "1.1.1.1,fe80::1%x\nDNS=6.6.6.6", "fe80::1%"):
             with self.assertRaises(net_apply.Refused, msg=repr(dns)):
                 net_apply.static_text("192.168.1.50/24", "-", dns)
         text = net_apply.static_text("192.168.1.50/24", "-", "2620:fe::fe,9.9.9.9")
         self.assertIn("DNS=2620:fe::fe\n", text)
         self.assertEqual(text.count("[Match]"), 1)
 
-    def test_gateway_and_address_must_be_plain(self) -> None:
-        for args in (
-            ("192.168.1.50/255.255.255.0", "-", "-"),
-            ("192.168.1.50/24", "192.168.1.1%x", "-"),
-            ("192.168.1.50/24", "192.168.1.01", "-"),
-            ("192.168.1.50/24", " 192.168.1.1", "-"),
-        ):
+    def test_the_file_is_canonical(self) -> None:
+        text = net_apply.static_text("192.168.1.50/255.255.255.0", "192.168.1.1",
+                                      "2001:DB8:0:0:0:0:0:1 , 2001:0db8::0001")
+        self.assertIn("Address=192.168.1.50/24\n", text)
+        self.assertIn("Gateway=192.168.1.1\n", text)
+        self.assertEqual([line for line in text.splitlines() if line.startswith("DNS=")],
+                         ["DNS=2001:db8::1", "DNS=2001:db8::1"])
+        for line in text.splitlines():
+            self.assertRegex(line, r"^(#.*|\[\w+\]|[A-Za-z]+=[0-9a-f.:/]+|[A-Za-z]+=[A-Za-z0-9]+|)$")
+        for args in (("192.168.1.50/24", "192.168.1.1%x", "-"), ("192.168.1.50/24", " 192.168.1.1", "-"),
+                     ("192.168.1.50/24", "192.168.1.01", "-")):
             with self.assertRaises(net_apply.Refused, msg=repr(args)):
                 net_apply.static_text(*args)
 
@@ -81,6 +85,8 @@ class NetApplyTest(unittest.TestCase):
             lan,
             "3: wlan0    inet 10.42.0.5/16 brd 10.42.255.255 scope global wlan0\n",
             "2: eth0    inet 192.168.1.5/24 scope global eth0\n3: wlan0    inet 10.42.0.9/24 scope global wlan0\n",
+            "5: usb0    inet 10.42.0.3/24 scope global usb0\n",  # Any interface but ap0 and lo
+            "6: br0    inet 10.42.0.3/24 scope global br0\n",
             "2: eth0    inet 10.0.0.5/8 scope global eth0\n",  # A wider network that holds it
             "2: eth0    inet 10.42.0.200/25 scope global eth0\n",
         ):
@@ -98,7 +104,7 @@ class NetApplyTest(unittest.TestCase):
         run = mock.Mock(return_value=mock.Mock(returncode=0, stdout="2: eth0    inet 10.42.0.77/24 scope global eth0\n"))
         with mock.patch.object(net_apply.subprocess, "run", run), \
                 mock.patch.object(net_apply.os, "makedirs") as makedirs:
-            with self.assertRaisesRegex(net_apply.Refused, "already uses"):
+            with self.assertRaisesRegex(net_apply.Refused, "ap-clash: .*already uses"):
                 net_apply.ap(["start"])
         makedirs.assert_not_called()
         self.assertEqual(run.call_count, 1)  # Only `ip`: no unit restarted

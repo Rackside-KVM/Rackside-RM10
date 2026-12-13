@@ -322,6 +322,13 @@ int main(int argc, char **argv)
 		settle();
 		snprintf(path, sizeof(path), "%s/PhoneFailed-%s.bmp", argv[2], lang_code((enum lang)lang));
 		write_bmp(path);
+		wv.phone.clash = true;
+		ui_wifi_update(&wv);
+		ui_show(SCR_PHONE);
+		settle();
+		snprintf(path, sizeof(path), "%s/PhoneClash-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		wv.phone.clash = false;
 		wv.phone.failed = false;
 		wv.phone.on = true;
 		ui_wifi_update(&wv);

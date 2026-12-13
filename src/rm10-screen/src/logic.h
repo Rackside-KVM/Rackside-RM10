@@ -131,6 +131,7 @@ struct wifi_view {
 	/* The setup by phone: the device's own Wi-Fi. busy while it starts or stops; failed when it could not. */
 	struct {
 		bool on, busy, failed;
+		bool clash;  /* failed because the network around uses 10.42.0.x, which the own Wi-Fi needs */
 		char ssid[33], password[64], page[32];
 		int phones, left;
 	} phone;

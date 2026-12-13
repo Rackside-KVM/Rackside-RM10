@@ -10,8 +10,9 @@ itself: the caller is the extras service, not someone trusted.
   net-apply timezone <Region/City>   a zone of the system's zone table, or UTC
   net-apply ntp [server...]          time servers (names or addresses, up to 4); none: the defaults
   net-apply ap start       the own Wi-Fi for the setup by phone, with a new password; prints
-                           {"ssid", "password", "frequency"} as JSON. Refused (exit 2) while eth0 or wlan0
-                           has an address in 10.42.0.0/24, ap0's own network
+                           {"ssid", "password", "frequency"} as JSON. Refused (exit 2) while an interface other than
+                           ap0 and lo has an address in 10.42.0.0/24, ap0's own network; the message starts
+                           with "ap-clash:"
   net-apply ap stop
 
 Settings live in /userdata/system/network; network-state copies them to /run/systemd/network at boot,
@@ -53,14 +54,15 @@ class Refused(Exception):
 
 
 def plain_ip(text: str) -> (ipaddress.IPv4Address | ipaddress.IPv6Address):
-    """An address written the way str() writes it. ip_address() takes an IPv6 scope id ("fe80::1%x") with
-    anything in it, a line break included, and str() gives it back: it would write more lines into the file."""
+    """An address, with no scope id. ip_address() takes an IPv6 scope id ("fe80::1%x") with anything in it, a
+    line break included, and str() gives it back: it would write more lines into the file. Without one, str()
+    is the canonical form and nothing else."""
     try:
         addr = ipaddress.ip_address(text)
     except ValueError as ex:
         raise Refused(f"Not an IP address: {text[:40]!r}") from ex
-    if getattr(addr, "scope_id", None) is not None or str(addr) != text:
-        raise Refused(f"Not an IP address, written plainly: {text[:40]!r}")
+    if getattr(addr, "scope_id", None) is not None:
+        raise Refused(f"An address with a scope id is not taken: {text[:40]!r}")
     return addr
 
 
@@ -69,8 +71,6 @@ def static_text(address: str, gateway: str, dns: str) -> str:
         iface = ipaddress.IPv4Interface(address)
     except ValueError as ex:
         raise Refused("The address must look like 192.168.1.50/24") from ex
-    if iface.with_prefixlen != address:
-        raise Refused("The address must look like 192.168.1.50/24")
     if not 8 <= iface.network.prefixlen <= 30 or iface.ip in (iface.network.network_address,
                                                              iface.network.broadcast_address):
         raise Refused("The address does not fit its network")
@@ -83,8 +83,6 @@ def static_text(address: str, gateway: str, dns: str) -> str:
             gw = ipaddress.IPv4Address(gateway)
         except ValueError as ex:
             raise Refused("The gateway must be an IPv4 address") from ex
-        if str(gw) != gateway:
-            raise Refused("The gateway must be an IPv4 address")
         if gw not in iface.network or gw == iface.ip:
             raise Refused("The gateway must be another address in the same network")
         lines.append(f"Gateway={gw}")
@@ -264,15 +262,16 @@ AP_UNIT = "rm10-ap.service"
 AP_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"  # No 0/o, 1/l/i: read off the screen and typed by hand
 AP_FALLBACK_MHZ = 2437
 AP_NET = ipaddress.IPv4Network("10.42.0.0/24")  # ap0's own network (30-ap0.network); nginx lets it in unlogged
-AP_CLASH = "The own Wi-Fi needs 10.42.0.x, which the network already uses"
+AP_CLASH = "ap-clash: The own Wi-Fi needs 10.42.0.x, which this network already uses"  # The marker is read
 
 
 def ap_clash(addresses: str) -> bool:
-    """`ip -4 -o addr show` output: eth0 or wlan0 holds an address inside the own Wi-Fi's network. Then the
-    LAN's hosts would match nginx's `allow 10.42.0.0/24` for the setup by phone, which takes no login."""
+    """`ip -4 -o addr show` output: an interface other than ap0 (its own) and lo holds an address inside the
+    own Wi-Fi's network. Then hosts of that network would match nginx's `allow 10.42.0.0/24` for the setup by
+    phone, which takes no login. Every interface counts (eth0, wlan0, a USB network, a bridge)."""
     for line in addresses.splitlines():
         m = re.match(r"\d+:\s+(\S+?)(?::\S*)?\s+inet\s+(\S+)", line)
-        if m and m.group(1) in ("eth0", "wlan0"):
+        if m and m.group(1) not in ("ap0", "lo"):
             try:
                 if ipaddress.IPv4Interface(m.group(2)).network.overlaps(AP_NET):
                     return True

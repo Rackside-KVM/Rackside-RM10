@@ -16,6 +16,7 @@ logged-in server does not route them). Each answers 409 while the own Wi-Fi is o
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
 import time
@@ -37,6 +38,28 @@ RETRY_STOP_EVERY = 8.0
 
 class Refused(Exception):
     pass
+
+
+AP_CLASH_MARK = "ap-clash:"  # net-apply ap start refuses with this at the start of its line
+AP_NET = ipaddress.IPv4Network("10.42.0.0/24")  # ap0's own network
+
+
+class ApClash(HelperError):
+    """The network around the device uses the own Wi-Fi's addresses: it cannot start."""
+
+
+def clash(addresses: dict[str, list[dict]]) -> bool:
+    """An interface other than ap0 and lo has an address in the own Wi-Fi's network (see net-apply)."""
+    for (name, found) in addresses.items():
+        if name in ("ap0", "lo"):
+            continue
+        for item in found:
+            try:
+                if ipaddress.IPv4Interface(f"{item['address']}/{item['prefix']}").network.overlaps(AP_NET):
+                    return True
+            except (ValueError, KeyError):
+                continue
+    return False
 
 
 class Phone:
@@ -116,7 +139,13 @@ class Phone:
                 self.__phones = await self.__count_phones()
             except WpaError:
                 pass
-            if time.monotonic() >= self.__until:
+            try:
+                gone = clash(await _addresses())  # A network joined while it is on can be the one it needs
+            except OSError:
+                gone = False
+            if gone:
+                logging.error("The network around uses the own Wi-Fi's addresses (10.42.0.x): closing it")
+            if gone or time.monotonic() >= self.__until:
                 try:
                     async with self.__lock:
                         await self.__stop()
@@ -161,6 +190,8 @@ async def _helper_out(*args: str, json_out: bool = True) -> dict:
     (out, err) = await proc.communicate()
     if proc.returncode != 0:
         text = err.decode("utf-8", "replace").strip().splitlines()
+        if proc.returncode == 2 and text and text[-1].startswith(AP_CLASH_MARK):
+            raise ApClash(text[-1])
         raise HelperError(text[-1] if text else "Could not change the device's own Wi-Fi")
     if not json_out:
         return {}
@@ -183,7 +214,10 @@ def setup_screen(app: web.Application, phone: Phone) -> None:
 
     @routes.post(f"{BASE}/start")
     async def post_start(_: web.Request) -> web.Response:
-        return web.json_response(await phone.start())
+        try:
+            return web.json_response(await phone.start())
+        except ApClash as ex:  # The screen shows its own text for this one, not the failure's
+            return web.json_response({"error": str(ex), "clash": True}, status=409)
 
     @routes.post(f"{BASE}/stop")
     async def post_stop(_: web.Request) -> web.Response:
