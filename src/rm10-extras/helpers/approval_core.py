@@ -498,6 +498,15 @@ def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:
         raise Refused(f"Wrong code: {req['tries']} tries left", "wrong")
 
 
+def tick() -> None:
+    """The timer's look at the budget, so the time left of a wait is on disk at least every few minutes (a reboot
+    resumes from it). Root typing or running it (no sudo): the pages and the screen never get to call it."""
+    if not is_root_direct():
+        raise Refused("tick is for root, directly", "invalid")
+    with _Lock():
+        _budget()
+
+
 def reset() -> None:
     """Forget the wrong codes and every wait. Root typing it (SSH, console) only: never through sudo."""
     if not is_root_direct():

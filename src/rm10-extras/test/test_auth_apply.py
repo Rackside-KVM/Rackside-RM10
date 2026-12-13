@@ -254,6 +254,37 @@ class TotpTest(unittest.TestCase):
         (self.boot, self.mono) = ("boot-2", 1.0)
         self.assertEqual(0.0, auth_apply._load_wrong()["span"])  # A reboot finds nothing to resume
 
+    def tick(self, root: bool = True) -> None:
+        with mock.patch.object(auth_apply, "direct_root", lambda: root):
+            auth_apply.totp_tick([])
+
+    def test_the_timer_keeps_the_time_left_when_nobody_looks(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for _ in range(auth_apply.FREE_TRIES + 2):  # A wait of 60 s
+            self.mono += 1000
+            with self.assertRaises(auth_apply.WrongCode):
+                self.off_through_sudo("000000\n")
+        self.mono += 50
+        self.tick()
+        (self.boot, self.mono) = ("boot-2", 3.0)
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 10 s"):
+            self.off_through_sudo("081804\n")
+
+    def test_the_timer_clears_a_served_wait_before_a_reboot(self) -> None:
+        with open(auth_apply.WRONG, "w") as file:
+            json.dump({"wrong": 6, "until": self.mono - 1, "span": 30.0, "boot_id": "boot-1"}, file)
+        self.tick()
+        (self.boot, self.mono) = ("boot-2", 1.0)
+        self.assertEqual(0.0, auth_apply._load_wrong()["span"])
+
+    def test_tick_is_for_root_without_sudo_and_does_nothing_without_a_count(self) -> None:
+        self.tick()  # No file: no file is made
+        self.assertFalse(os.path.exists(auth_apply.WRONG))
+        with open(auth_apply.WRONG, "w") as file:
+            json.dump({"wrong": 6, "until": self.mono + 30, "span": 30.0, "boot_id": "boot-1"}, file)
+        with self.assertRaises(auth_apply.Refused):
+            self.tick(root=False)
+
     def test_a_damaged_counter_is_the_longest_wait(self) -> None:
         self.write(RFC_SECRET + "\n")
         for text in ("", "not json", "[1]", '{"wrong": -1, "until": 0, "span": 0, "boot_id": ""}',

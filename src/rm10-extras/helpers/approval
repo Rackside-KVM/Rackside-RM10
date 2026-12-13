@@ -40,8 +40,11 @@ def main() -> None:
         elif args == ["reset"]:
             core.reset()
             out = {"state": "none"}
+        elif args == ["tick"]:
+            core.tick()
+            out = {"state": "none"}
         else:
-            raise core.Refused("usage: approval status | refuse <id> | reset")
+            raise core.Refused("usage: approval status | refuse <id> | reset | tick")
         print(json.dumps(out))
     except core.Refused as ex:
         print(ex, file=sys.stderr)

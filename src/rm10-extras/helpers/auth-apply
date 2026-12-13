@@ -18,6 +18,9 @@ Checks every value itself.
                              over ("Wait N s"), and nothing was compared; exit 1 when the try cannot be
                              written down (then nothing is compared either)
 
+  auth-apply totp-tick       the timer's look at the wrong-code count, so the time left of a wait is on disk
+                             (a reboot resumes from it). Root without sudo only: refused through sudo
+
 kvmd reads the secret file at every login, so none of these restarts anything.
 """
 
@@ -298,6 +301,21 @@ def totp_off(args: list[str]) -> None:
         pass
 
 
+def totp_tick(args: list[str]) -> None:
+    if args:
+        raise Refused("usage: auth-apply totp-tick")
+    if not direct_root():
+        raise Refused("totp-tick is for root, directly")
+    if not os.path.lexists(WRONG):
+        return  # No count, no wait
+    lock = os.open(WRONG + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # As a try holds it: the look and the try never write at once
+        _load_wrong()
+    finally:
+        os.close(lock)
+
+
 def _check_code() -> None:
     code = sys.stdin.readline().rstrip("\n")
     state = _load_wrong()
@@ -341,8 +359,10 @@ def main() -> None:
             totp_set(args)
         elif cmd == "totp-off":
             totp_off(args)
+        elif cmd == "totp-tick":
+            totp_tick(args)
         else:
-            raise Refused("usage: auth-apply has|first|totp-has|totp-set|totp-off ...")
+            raise Refused("usage: auth-apply has|first|totp-has|totp-set|totp-off|totp-tick ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

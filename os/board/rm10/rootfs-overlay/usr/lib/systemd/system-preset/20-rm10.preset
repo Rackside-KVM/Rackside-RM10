@@ -19,6 +19,7 @@ enable kvmd-janus.service
 enable rm10-extras.socket
 enable rm10-extras-screen.socket
 enable rm10-extras.service
+enable rm10-extras-tick.timer
 enable rm10-screen.service
 enable reset-button.service
 enable os-commit.service

@@ -81,7 +81,8 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   `kvmd/totp.wrong` (root's, 0600, in a directory `kvmd-state` makes root's at every boot, across restarts and reboots, erased by the factory reset): 5 free, then
   waits of 30 s doubling to 300 s, measured with CLOCK_BOOTTIME and the boot id, so a reboot resumes a running wait from
   the time left at the last look (never from less), and a wait that was served is cleared at the look and never comes
-  back. A wait compares nothing. Exit 4 is a wrong code and exit 5 a wait; `twofa.py` maps the exit codes.
+  back. The timer `rm10-extras-tick.timer` (2 min after boot, then every 10 min; `auth-apply totp-tick`, root without sudo
+  only) makes that look with no page open. A wait compares nothing. Exit 4 is a wrong code and exit 5 a wait; `twofa.py` maps the exit codes.
 
 ## Boot
 
@@ -352,8 +353,11 @@ Budget, across requests, expiry and restarts (a right code clears the count): a 
 wrong codes since the last right one, modulo 3. Each burn makes the next request wait 60 s, 120 s, 240 s and so
 on up to 1 h. From 10 burns in a row the wait is 24 h. Other waits: 10 s between two requests, 30 s after a
 Refuse. A reboot never clears a wait that is running: each look keeps the time left, and the first look after a reboot
-resumes from it (a wait nobody looked at since it began resumes whole). A wait that was served is cleared at the
-next look and never comes back at a reboot. After a served 24 h wait the burns drop to 8, so the next burn costs 1 h
+resumes from it. A wait that was served is cleared at the next look and never comes back at a reboot. Nobody
+needs to look: `rm10-extras-tick.timer` (preset-enabled; 2 min after boot, then every 10 min) runs
+`approval tick` and `auth-apply totp-tick`, which are root's own (refused through sudo, so neither the pages nor the
+screen can call them) and only do the look and save. A reboot then replays at most about 10 minutes of a served wait,
+and never shortens a running one. After a served 24 h wait the burns drop to 8, so the next burn costs 1 h
 (the ninth) and the tenth since then locks for 24 h again. A budget file that cannot be read (EIO) refuses that try
 and writes nothing; only a link in its place or text that does not parse is treated as tampering, and locks for 24 h.
 Root clears it with `approval reset`. The code never goes to stdout, stderr, logs or status (tested).

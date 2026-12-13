@@ -398,6 +398,41 @@ class BudgetTest(Base):
         self.burn()  # The tenth since the day was served: the lock again
         self.assertEqual(86400, self.core.status()["wait"])
 
+    def root_tick(self) -> None:
+        with mock.patch("os.geteuid", return_value=0), mock.patch.dict(os.environ):
+            os.environ.pop("SUDO_UID", None)
+            with mock.patch.object(self.core, "_mkdir"), mock.patch.object(self.core, "_screen_gid", return_value=None):
+                with mock.patch("os.fchown"):
+                    self.core.tick()
+
+    def test_the_timer_keeps_the_time_left_when_nobody_looks(self) -> None:
+        self.burn()
+        self.t += 50
+        self.root_tick()  # The timer's look, with no page open
+        self.boot = "boot-2"
+        self.t = 5.0
+        self.boot_up()
+        self.assertEqual(10, self.core.status()["wait"])
+
+    def test_the_timer_clears_a_served_day_before_a_reboot(self) -> None:
+        for _ in range(10):
+            self.t += 100000
+            self.burn()
+        self.t += 86400 + 5
+        self.root_tick()
+        self.boot = "boot-2"
+        self.t = 20.0
+        self.boot_up()
+        self.assertEqual(0, self.core.status()["wait"])
+
+    def test_tick_is_for_root_without_sudo(self) -> None:
+        self.burn()
+        with self.assertRaises(self.core.Refused):  # Not root at all
+            self.core.tick()
+        with mock.patch("os.geteuid", return_value=0), mock.patch.dict(os.environ, {"SUDO_UID": "1000"}):
+            with self.assertRaises(self.core.Refused):  # Root through sudo: the pages and the screen
+                self.core.tick()
+
     def test_a_read_error_refuses_the_try_and_writes_nothing(self) -> None:
         self.burn()
         path = os.path.join(self.dirs["RM10_APPROVAL_STATE"], "budget.json")
@@ -608,3 +643,30 @@ class CliTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TimerFilesTest(unittest.TestCase):
+    """The image's wiring of the tick. These files are outside src/rm10-extras: skipped on a copy of the folder."""
+
+    PKG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "os")
+
+    def text(self, *parts: str) -> str:
+        path = os.path.join(self.PKG, *parts)
+        if not os.path.exists(path):
+            self.skipTest("not in the repository")
+        with open(path) as file:
+            return file.read()
+
+    def test_the_timer_runs_both_ticks_and_is_installed_and_enabled(self) -> None:
+        service = self.text("package", "rm10-extras", "rm10-extras-tick.service")
+        self.assertIn("ExecStart=-/usr/libexec/rm10-extras/approval tick\n", service)
+        self.assertIn("ExecStart=-/usr/libexec/rm10-extras/auth-apply totp-tick\n", service)
+        self.assertIn("OnUnitActiveSec=10min", self.text("package", "rm10-extras", "rm10-extras-tick.timer"))
+        self.assertIn("rm10-extras-tick.timer", self.text("package", "rm10-extras", "rm10-extras.mk"))
+        preset = self.text("board", "rm10", "rootfs-overlay", "usr", "lib", "systemd", "system-preset", "20-rm10.preset")
+        self.assertIn("enable rm10-extras-tick.timer\n", preset)
+
+    def test_the_screen_may_only_refuse(self) -> None:
+        sudoers = self.text("package", "rm10-screen", "sudoers")
+        self.assertNotIn("tick", sudoers)
+        self.assertEqual(1, sudoers.count("rm10-extras/approval"))

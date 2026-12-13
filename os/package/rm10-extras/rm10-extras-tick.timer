@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 10 minutes, keep the time left of the approval and two-factor waits
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
