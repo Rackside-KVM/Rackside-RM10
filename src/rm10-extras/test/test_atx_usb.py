@@ -7,10 +7,12 @@ import os
 import select
 import sys
 import tempfile
+import termios
 import threading
 import time
 import types
 import unittest
+import unittest.mock
 
 from types import SimpleNamespace
 
@@ -200,14 +202,26 @@ class FakeBoard:
 
 def config(path: str, **change: object) -> SimpleNamespace:
     return SimpleNamespace(**{
-        "device": path, "poll_interval": 0.05, "retry_interval": 0.05, "timeout": 0.5,
+        "device": path, "poll_interval": 0.05, "retry_interval": 0.05, "retry_max": 0.2, "timeout": 0.5,
         "click_delay": 0.05, "long_click_delay": 0.6, **change,
     })
+
+
+def acm_like(fake: FakeBoard):  # type: ignore
+    """The pty is not a ttyACM: let the plugin's major number check accept this one."""
+    return unittest.mock.patch.object(usb, "_ACM_MAJORS", (os.major(os.stat(fake.path).st_rdev),))
+
+
+def open_fds() -> int:
+    return len(os.listdir("/dev/fd"))
 
 
 class BoardTest(unittest.TestCase):
     def setUp(self) -> None:
         self.fake = FakeBoard()
+        patch = acm_like(self.fake)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.addCleanup(self.fake.close)
         self.board = usb.Board(self.fake.path)
         self.addCleanup(self.board.close)
@@ -218,9 +232,10 @@ class BoardTest(unittest.TestCase):
             self.assertEqual(self.board.exchange(usb.Cmd.GET_POWER_STATE), number)
         self.assertEqual(self.fake.lines(), ["GET_POWER_STATE"] * 3)
 
-    def test_state_without_an_echo(self) -> None:
+    def test_a_number_without_the_echo_is_not_the_board(self) -> None:
         self.fake.echo = False
-        self.assertEqual(self.board.exchange(usb.Cmd.GET_POWER_STATE), 1)
+        with self.assertRaises(usb.BoardError):
+            self.board.exchange(usb.Cmd.GET_POWER_STATE, timeout=0.2)
 
     def test_junk_and_stale_echo_are_skipped(self) -> None:
         self.fake.power = 2
@@ -259,6 +274,71 @@ class BoardTest(unittest.TestCase):
         self.fake.silent = False
         self.fake.power = 0
         self.assertEqual(self.board.exchange(usb.Cmd.GET_POWER_STATE), 0)
+
+    def test_the_echo_of_another_command_does_not_count(self) -> None:
+        self.fake.extra_before = ["9"]
+        self.fake.echo = False
+        with self.assertRaises(usb.BoardError):
+            self.board.exchange(usb.Cmd.GET_POWER_STATE, timeout=0.2)
+
+    def test_the_total_read_is_bounded(self) -> None:
+        self.fake.extra_before = ["x" * 200] * 30
+        with self.assertRaises(usb.BoardError) as ctx:
+            self.board.exchange(usb.Cmd.GET_POWER_STATE, timeout=2)
+        self.assertIn("too much", str(ctx.exception))
+
+    def test_a_timeout_keeps_the_line_and_hupcl_is_off(self) -> None:
+        self.fake.silent = True
+        with unittest.mock.patch.object(usb.os, "open", wraps=os.open) as opened:
+            for _ in range(3):
+                with self.assertRaises(usb.BoardError):
+                    self.board.exchange(usb.Cmd.GET_POWER_STATE, timeout=0.1)
+            self.assertEqual(opened.call_count, 1)  # No close and open: DTR stays up
+        self.assertEqual(termios.tcgetattr(self.fake.slave)[2] & termios.HUPCL, 0)
+
+    def test_not_an_acm_device_is_refused(self) -> None:
+        with unittest.mock.patch.object(usb, "_ACM_MAJORS", (166,)):
+            with self.assertRaises(usb.BoardError):
+                self.board.exchange(usb.Cmd.GET_POWER_STATE)
+        self.assertEqual(self.fake.log, [])
+
+    def test_line_errors_close_the_line(self) -> None:
+        self.board.exchange(usb.Cmd.GET_POWER_STATE)
+        base = open_fds()
+        for (name, error) in (("tcflush", termios.error(5, "Input/output error")),
+                              ("tcgetattr", termios.error(25, "Inappropriate ioctl for device"))):
+            with self.subTest(name):
+                self.board.close()
+                before = open_fds()
+                with unittest.mock.patch.object(usb.termios, name, side_effect=error):
+                    with self.assertRaises(usb.BoardError):
+                        self.board.exchange(usb.Cmd.GET_POWER_STATE)
+                self.assertLessEqual(open_fds(), before)  # No descriptor left behind
+        self.board.close()
+        self.assertLessEqual(open_fds(), base)
+
+    def test_a_high_descriptor_works(self) -> None:
+        import fcntl
+        import resource
+        (soft, hard) = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if hard != resource.RLIM_INFINITY and hard < 1300:
+            self.skipTest("cannot raise the descriptor limit")
+        resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1300), hard))
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        real = os.open
+
+        def high(*args: object) -> int:
+            fd = real(*args)  # type: ignore
+            try:
+                return fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 1100)
+            finally:
+                os.close(fd)
+
+        with unittest.mock.patch.object(usb.os, "open", side_effect=high):
+            self.assertEqual(self.board.exchange(usb.Cmd.GET_POWER_STATE), 1)  # select() would raise ValueError
+        with unittest.mock.patch.object(usb.select, "poll", side_effect=ValueError("bad")):
+            with self.assertRaises(usb.BoardError):
+                self.board.exchange(usb.Cmd.GET_POWER_STATE)
 
     def test_device_outside_dev_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -318,6 +398,9 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         _BACKGROUND.clear()
         self.fake = FakeBoard()
+        patch = acm_like(self.fake)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.addCleanup(self.fake.close)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -405,6 +488,44 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         again.power = 0
         os.symlink(again.path, self.link)
         await self.until(plugin, lambda s: s["enabled"] and not s["leds"]["power"])
+
+    async def test_line_errors_end_in_a_clean_state(self) -> None:
+        plugin = await self.start()
+        await self.until(plugin, lambda s: s["enabled"])
+        before = open_fds()
+        for (name, error) in (("tcflush", termios.error(5, "Input/output error")),
+                              ("tcgetattr", termios.error(25, "Inappropriate ioctl for device"))):
+            with unittest.mock.patch.object(usb.termios, name, side_effect=error):
+                if name == "tcgetattr":
+                    plugin._Plugin__board.close()  # type: ignore  # The next poll opens the line again
+                await self.until(plugin, lambda s: not s["enabled"])
+                with self.assertRaises(AtxOperationError):  # Not a termios.error, not an HTTP 500
+                    await plugin.click_power(True)
+                with self.assertRaises(AtxOperationError):
+                    await plugin.power_off(True)
+            await self.until(plugin, lambda s: s["enabled"])
+        self.assertLessEqual(open_fds(), before)
+
+    async def test_a_device_that_never_answers_is_probed_less_and_less(self) -> None:
+        self.fake.silent = True
+        plugin = await self.start(timeout=0.05, retry_interval=0.05, retry_max=0.4)
+        await asyncio.sleep(1.5)
+        self.assertFalse((await plugin.get_state())["enabled"])
+        self.assertLess(len(self.fake.lines("GET_POWER_STATE")), 12)  # Every 0.05 s would be 30
+
+    async def test_a_cancelled_click_does_not_free_the_board_for_a_second_press(self) -> None:
+        plugin = await self.start()
+        await self.until(plugin, lambda s: s["enabled"])
+        self.fake.press_delay = 0.0
+        task = asyncio.create_task(plugin.click_power_long(True))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertTrue((await plugin.get_state())["busy"])  # The press still runs
+        with self.assertRaises(AtxIsBusyError):
+            await plugin.click_power(True)
+        await self.until(plugin, lambda s: not s["busy"])
+        self.assertEqual(self.fake.lines("POWER_"), ["POWER_SW_FORCE 600"])
 
     async def test_power_on_presses_only_when_off(self) -> None:
         plugin = await self.start()

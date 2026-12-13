@@ -14,7 +14,7 @@ KVMD_LICENSE_FILES = LICENSE
 # Users and groups of configs/os/sysusers.conf, made at build time (the image has no systemd-sysusers).
 define KVMD_USERS
 	- - kvmd-selfauth -1 - - - - -
-	kvmd -1 kvmd -1 * - - video,gpio,pwm,uucp,spi,systemd-journal,kvmd-media,kvmd-pst,kvmd-nbd PiKVM - The main daemon
+	kvmd -1 kvmd -1 * - - video,gpio,pwm,uucp,spi,systemd-journal,kvmd-media,kvmd-pst,kvmd-nbd,kvmd-atx PiKVM - The main daemon
 	kvmd-media -1 kvmd-media -1 * - - kvmd PiKVM - The media proxy
 	kvmd-pst -1 kvmd-pst -1 * - - kvmd PiKVM - Persistent storage
 	kvmd-nbd -1 kvmd-nbd -1 * - - kvmd PiKVM - NBD server

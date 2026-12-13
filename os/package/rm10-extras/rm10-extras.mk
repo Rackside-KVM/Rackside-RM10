@@ -7,12 +7,14 @@
 RM10_EXTRAS_VERSION = local
 RM10_EXTRAS_SITE = $(BR2_EXTERNAL_RM10_PATH)/../src/rm10-extras
 RM10_EXTRAS_SITE_METHOD = local
-RM10_EXTRAS_LICENSE = LicenseRef-PolyForm-Shield-1.0.0
-RM10_EXTRAS_LICENSE_FILES = LICENSE.md
+RM10_EXTRAS_LICENSE = LicenseRef-PolyForm-Shield-1.0.0, GPL-3.0+ (kvmd ATX plugin)
+RM10_EXTRAS_LICENSE_FILES = LICENSE.md kvmd-plugins/COPYING
 RM10_EXTRAS_DEPENDENCIES = kvmd host-python3
 
 # Its own user; netdev may drive wpa_supplicant through its control socket (network-state sets it).
+# kvmd-atx: a group only for kvmd, which owns the USB ATX board's serial device (99-kvmd.rules).
 define RM10_EXTRAS_USERS
+	- - kvmd-atx -1 - - - - -
 	rm10-extras -1 rm10-extras -1 * - - netdev Extras pages API
 endef
 

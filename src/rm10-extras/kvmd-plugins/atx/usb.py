@@ -16,6 +16,8 @@ reaches the wire as text: the commands are the members of `Cmd`, and no other co
 board's firmware-update command is deliberately not there.
 """
 
+from __future__ import annotations
+
 import asyncio
 import concurrent.futures
 import copy
@@ -63,8 +65,10 @@ class Cmd(enum.Enum):
 # The board's GET_POWER_STATE numbers; sleep is not "on" for the power LED (a power click wakes it)
 _POWER: Final[dict[int, bool]] = {0: False, 1: True, 2: False}
 
-_REPLY_MAX: Final[int] = 4096
+_ACM_MAJORS: Final[tuple[int, ...]] = (166,)  # The kernel's number for ttyACM
+_EXCHANGE_MAX: Final[int] = 4096  # Bytes read for one command
 _LOST_AFTER: Final[int] = 3  # Failed polls in a row before the board counts as gone
+_BACKOFF_MAX: Final[float] = 60.0
 _HOLD_MS_MIN: Final[int] = 500
 _HOLD_MS_MAX: Final[int] = 20000
 
@@ -83,22 +87,48 @@ def wire_line(cmd: Cmd, hold_ms: (int | None)=None) -> str:
     return cmd.value
 
 
+def _wait_fd(fd: int, write: bool, timeout: float) -> bool:
+    """poll(), not select(): select raises ValueError for a descriptor above 1023."""
+
+    poller = select.poll()
+    poller.register(fd, select.POLLOUT if write else select.POLLIN)
+    return bool(poller.poll(max(timeout, 0) * 1000))
+
+
 class Board:
     """The serial line of the board. Blocking, with a deadline on every call; the plugin runs it in a thread."""
 
     def __init__(self, path: str) -> None:
         self.__path = path
         self.__fd: (int | None) = None
+        self.__ident: (tuple[int, int] | None) = None
         self.__lock = threading.Lock()
+        self.__closing = False
 
-    def close(self) -> None:
-        with self.__lock:
-            self.__close()
+    def identity(self) -> (tuple[int, int] | None):
+        """Which node the path names now (it changes when the board is plugged again); None if there is none."""
+
+        try:
+            st = os.stat(self.__path)
+        except OSError:
+            return None
+        return (st.st_rdev, st.st_ino)
+
+    def close(self, wait: float=1.0) -> None:
+        """For the shutdown: if a call still holds the line, it closes the line when it ends."""
+
+        self.__closing = True
+        if self.__lock.acquire(timeout=wait):
+            try:
+                self.__close()
+            finally:
+                self.__lock.release()
 
     def exchange(self, cmd: Cmd, hold_ms: (int | None)=None, timeout: float=1.0) -> int:
         """Sends one command and waits for its answer: the power state number of GET_POWER_STATE, else 0 once
-        the board echoed the command. Raises BoardError for anything else, and closes the line, so the
-        next call opens it again."""
+        the board echoed the command. Raises BoardError for anything else. The line is kept open after a
+        timeout (closing and opening it toggles DTR, which resets some boards) and closed after any error
+        of the line itself, so the next call opens it again."""
 
         line = wire_line(cmd, hold_ms)
         with self.__lock:
@@ -109,48 +139,68 @@ class Board:
                 self.__write(fd, (line + "\n").encode("ascii"), deadline)
                 return self.__read(fd, cmd, line, deadline)
             except BoardError:
-                self.__close()
                 raise
-            except OSError as ex:
+            except (OSError, EOFError, ValueError, termios.error) as ex:
                 self.__close()
-                raise BoardError(f"serial line: {ex.strerror or ex}") from ex
+                raise BoardError(f"serial line: {getattr(ex, 'strerror', None) or ex}") from ex
+            finally:
+                if self.__closing:
+                    self.__close()
 
     # =====
 
     def __open(self) -> int:
+        ident = self.identity()
+        if ident is None:
+            self.__close()
+            raise BoardError("no such device")
         if self.__fd is not None:
-            return self.__fd
-        if not os.path.realpath(self.__path).startswith("/dev/"):
+            if ident == self.__ident:
+                return self.__fd
+            self.__close()  # Another node under the same name: the board was plugged again
+        path = self.__path
+        if not os.path.realpath(path).startswith("/dev/"):
             raise BoardError("the device is not under /dev")
-        fd = os.open(self.__path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK | os.O_CLOEXEC)
+        before = os.stat(path)
+        if not stat.S_ISCHR(before.st_mode) or os.major(before.st_rdev) not in _ACM_MAJORS:
+            raise BoardError("the device is not a serial ACM device")
+        fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK | os.O_CLOEXEC)
         try:
-            if not stat.S_ISCHR(os.fstat(fd).st_mode):
-                raise BoardError("the device is not a character device")
+            after = os.fstat(fd)
+            if (after.st_rdev, after.st_ino) != (before.st_rdev, before.st_ino) or not stat.S_ISCHR(after.st_mode):
+                raise BoardError("the device changed while it was opened")
+            if os.path.isdir("/proc/self/fd") and not os.readlink(f"/proc/self/fd/{fd}").startswith("/dev/"):
+                raise BoardError("the device is not under /dev")
             attrs = termios.tcgetattr(fd)
             tty.cfmakeraw(attrs)  # Raw, and no echo (stty -echo)
-            attrs[2] |= termios.CLOCAL | termios.CREAD
+            attrs[2] = (attrs[2] | termios.CLOCAL | termios.CREAD) & ~termios.HUPCL  # No DTR drop on close
             termios.tcsetattr(fd, termios.TCSANOW, attrs)
         except BaseException:
             os.close(fd)
             raise
         self.__fd = fd
+        self.__ident = (after.st_rdev, after.st_ino)
         return fd
 
     def __close(self) -> None:
         if self.__fd is not None:
             try:
+                termios.tcflush(self.__fd, termios.TCIOFLUSH)  # Nothing to drain, so close() cannot wait
+            except (OSError, termios.error):
+                pass
+            try:
                 os.close(self.__fd)
             except OSError:
                 pass
             self.__fd = None
+            self.__ident = None
 
     def __write(self, fd: int, data: bytes, deadline: float) -> None:
         while data:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise BoardError("timeout writing to the board")
-            (_, ready, _) = select.select([], [fd], [], left)
-            if ready:
+            if _wait_fd(fd, True, left):
                 try:
                     data = data[os.write(fd, data):]
                 except BlockingIOError:
@@ -158,44 +208,38 @@ class Board:
 
     def __read(self, fd: int, cmd: Cmd, line: str, deadline: float) -> int:
         buf = b""
+        total = 0
+        echoed = False
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise BoardError(f"no answer to {cmd.value}")
-            (ready, _, _) = select.select([fd], [], [], left)
-            if not ready:
+            if not _wait_fd(fd, False, left):
                 continue
             try:
                 chunk = os.read(fd, 256)
             except BlockingIOError:
                 continue
             if not chunk:
-                raise BoardError("the board closed the line")
-            buf += chunk
-            if len(buf) > _REPLY_MAX:
+                raise EOFError("the board closed the line")
+            total += len(chunk)
+            if total > _EXCHANGE_MAX:
                 raise BoardError("too much data from the board")
+            buf += chunk
             (*lines, buf) = buf.split(b"\n")
             for raw in lines:
-                done = self.__answer(cmd, line, raw)
-                if done is not None:
-                    return done
-
-    @staticmethod
-    def __answer(cmd: Cmd, line: str, raw: bytes) -> (int | None):
-        text = " ".join(raw.decode("ascii", errors="ignore").split())
-        if not text:
-            return None
-        if text.startswith("RCV:"):
-            # The echo of a command; an echo of another one is stale
-            if " ".join(text[4:].split()) == line and cmd is not Cmd.GET_POWER_STATE:
-                return 0
-            return None
-        if cmd is Cmd.GET_POWER_STATE and re.fullmatch(r"[0-9]{1,3}", text):
-            value = int(text)
-            if value not in _POWER:
-                raise BoardError(f"unknown power state {value}")
-            return value
-        return None
+                text = " ".join(raw.decode("ascii", errors="ignore").split())
+                if text.startswith("RCV:"):
+                    # The echo of a command; an echo of another one is stale
+                    if " ".join(text[4:].split()) == line:
+                        if cmd is not Cmd.GET_POWER_STATE:
+                            return 0
+                        echoed = True
+                elif echoed and re.fullmatch(r"[0-9]{1,3}", text):
+                    value = int(text)
+                    if value not in _POWER:
+                        raise BoardError(f"unknown power state {value}")
+                    return value
 
 
 # =====
@@ -222,6 +266,7 @@ class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
 
         self.__poll_interval: Final[float] = c.poll_interval
         self.__retry_interval: Final[float] = c.retry_interval
+        self.__retry_max: Final[float] = max(c.retry_max, c.retry_interval)
         self.__timeout: Final[float] = c.timeout
         self.__click_delay: Final[float] = c.click_delay
         self.__hold_ms: Final[int] = int(round(c.long_click_delay * 1000))
@@ -237,6 +282,7 @@ class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
         self.__present = False  # The board answered lately
         self.__power: (bool | None) = None
         self.__fails = 0
+        self.__backoff = self.__retry_interval
 
     @classmethod
     def get_plugin_options(cls) -> dict:
@@ -245,7 +291,8 @@ class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
         return {
             "device": Option("/dev/ttyACM0", type=_valid_dev_path),
             "poll_interval": Option(1.5, type=_valid_float(0.5, 30)),
-            "retry_interval": Option(5.0, type=_valid_float(1, 60)),  # While no board answers
+            "retry_interval": Option(5.0, type=_valid_float(0.05, 60)),  # While no board answers, doubled up to retry_max
+            "retry_max": Option(_BACKOFF_MAX, type=_valid_float(0.05, 600)),
             "timeout": Option(1.0, type=_valid_float(0.2, 5)),
             "click_delay": Option(0.5, type=_valid_float(0.1, 5)),  # Busy time of a short press
             "long_click_delay": Option(6.5, type=_valid_float(1, 20)),
@@ -281,15 +328,31 @@ class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
 
     async def systask(self) -> None:
         while True:
+            ident = self.__board.identity()
             try:
                 await self.__probe()
             except Exception:
                 get_logger(0).exception("ATX board poll failed")
-            await asyncio.sleep(self.__poll_interval if self.__present else self.__retry_interval)
+            await self.__sleep(ident)
+
+    async def __sleep(self, ident: (tuple[int, int] | None)) -> None:
+        """Between polls. While no board answers the wait doubles up to retry_max, so a device that is not the
+        board is not written to all the time; another node under the path (a plug) ends the wait."""
+
+        delay = (self.__poll_interval if self.__present else self.__backoff)
+        end = time.monotonic() + delay
+        while (left := end - time.monotonic()) > 0:
+            await asyncio.sleep(min(left, 1.0))
+            if not self.__present and self.__board.identity() != ident:
+                self.__backoff = self.__retry_interval
+                return
 
     async def cleanup(self) -> None:
         self.__executor.shutdown(wait=False, cancel_futures=True)
-        self.__board.close()
+        try:
+            await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(None, self.__board.close), 5)
+        except Exception:
+            pass
 
     # =====
 
@@ -350,8 +413,11 @@ class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
                 get_logger(0).warning("ATX board lost: %s", ex)
                 self.__present = False
                 self.__power = None
+            if not self.__present:
+                self.__backoff = min(self.__backoff * 2, self.__retry_max)
         else:
             self.__fails = 0
+            self.__backoff = self.__retry_interval
             if not self.__present:
                 get_logger(0).info("ATX board found")
             self.__present = True
@@ -359,6 +425,7 @@ class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
         if (self.__present, self.__power) != before:
             self.__notifier.notify()
 
+    @aiotools.atomic_fg
     async def __click(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         name: str,
