@@ -120,25 +120,20 @@ jobs:
         id: volume
         run: |
           command -v podman > /dev/null || { sudo apt-get -qq update && sudo apt-get -qq install -y podman > /dev/null; }
-          # The build volume, made here so the caches can go straight into it: /b/dl and /b/ccache.
+          # The build volume, made here so the download cache can go straight into it: /b/dl.
           podman volume create rs-br > /dev/null
           echo "dir=$(podman volume inspect rs-br --format '{{.Mountpoint}}')" >> "$GITHUB_OUTPUT"
-      # Two caches make a build faster and change nothing in the image. Downloads: Buildroot checks every
-      # file against its hash (BR2_DOWNLOAD_FORCE_CHECK_HASHES). Compiler cache: the build trusts it, and
-      # only this workflow writes it, on main (a cache saved by a pull request is not seen here). Both
-      # start over when Buildroot or its container changes (scripts/build-os.sh).
+      # Only the downloads are cached: Buildroot checks every file against its hash
+      # (BR2_DOWNLOAD_FORCE_CHECK_HASHES), so a poisoned entry cannot reach the image. There is no compiler
+      # cache here: the build job is untrusted and the build would trust whatever a past build left in it,
+      # so each release compiles from clean. The cache starts over when Buildroot or its container changes
+      # (scripts/build-os.sh).
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: dl
         with:
           path: ${{ steps.volume.outputs.dir }}/dl
           key: dl-${{ hashFiles('scripts/build-os.sh', 'os/configs/rm10_defconfig', 'os/package/**') }}
           restore-keys: dl-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        id: ccache
-        with:
-          path: ${{ steps.volume.outputs.dir }}/ccache
-          key: ccache-${{ hashFiles('scripts/build-os.sh') }}-${{ github.run_id }}
-          restore-keys: ccache-${{ hashFiles('scripts/build-os.sh') }}-
       - name: Build
         id: build
         run: |
@@ -154,12 +149,6 @@ jobs:
         with:
           path: ${{ steps.volume.outputs.dir }}/dl
           key: ${{ steps.dl.outputs.cache-primary-key }}
-      # Also after a failed build: what it compiled is still right, and the next try starts from there.
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: always() && steps.build.outcome != 'skipped'
-        with:
-          path: ${{ steps.volume.outputs.dir }}/ccache
-          key: ${{ steps.ccache.outputs.cache-primary-key }}
       - name: Collect
         run: |
           out=$RUNNER_TEMP/out
