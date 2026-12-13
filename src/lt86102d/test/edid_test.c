@@ -10,6 +10,14 @@ static int hex(const char *s, uint8_t *out)
 	return n;
 }
 
+/* find_ext on the CEA block of an EDID. */
+static const struct cea_block *find_ext_in(const uint8_t edid[256], uint8_t ext)
+{
+	static struct cea c;
+	cea_parse(edid + 128, &c);
+	return find_ext(&c, ext);
+}
+
 static int load(const char *path, uint8_t *out)
 {
 	char buf[1024]; FILE *f = fopen(path, "r");
@@ -79,6 +87,78 @@ int main(int argc, char **argv)
 	}
 	if (build_rx_edid(cap, false, mon, out, &hdr) || !hdr || !block_sum_ok(out + 128)) { puts("HDR at 1080p failed"); fails++; }
 	else if (deep_colour(out)) { puts("deep colour declared at 1080p"); fails++; }
+	/* A monitor whose HDR or colorimetry block is not the size CTA-861 gives is a monitor without HDR. */
+	{
+		static const struct { uint8_t ext, len; const char *what; } bad_blocks[] = {
+			{ 0x06, 2, "HDR block too short" }, { 0x06, 1, "HDR block with only its tag" },
+			{ 0x05, 2, "colorimetry block too short" }, { 0x05, 1, "colorimetry block with only its tag" },
+		};
+		for (size_t t = 0; t < sizeof(bad_blocks) / sizeof(bad_blocks[0]); t++) {
+			uint8_t m2[256];
+			memcpy(m2, mon, 256);
+			struct cea mc;
+			cea_parse(m2 + 128, &mc);
+			struct cea_block *b = (struct cea_block *)find_ext(&mc, bad_blocks[t].ext);
+			if (!b) { puts("fixture has no block to make wrong"); fails++; continue; }
+			while (b->len < bad_blocks[t].len)
+				b->data[b->len++] = 0xff;
+			b->len = bad_blocks[t].len;
+			if (cea_build(&mc, m2 + 128)) { printf("fixture does not fit: %s\n", bad_blocks[t].what); fails++; continue; }
+			for (int k = 0; k < 2; k++) {
+				hdr = true;
+				if (build_rx_edid(cap, k == 0, m2, out, &hdr) || hdr || !block_sum_ok(out + 128) ||
+				    find_ext_in(out, 0x06) || find_ext_in(out, 0x05)) {
+					printf("HDR offered with a malformed monitor block: %s\n", bad_blocks[t].what); fails++;
+				}
+			}
+		}
+		/* Sizes that pass: HDR 3 to 6 as they are, longer cut to 6; colorimetry 3, longer cut to 3. Only the
+		   monitor's own first bytes reach the computer, never the bytes past the defined ones. */
+		static const struct { uint8_t ext, len, want; } good_blocks[] = {
+			{ 0x06, 3, 3 }, { 0x06, 4, 4 }, { 0x06, 5, 5 }, { 0x06, 6, 6 }, { 0x06, 7, 6 }, { 0x06, 8, 6 }, { 0x06, 31, 6 },
+			{ 0x05, 3, 3 }, { 0x05, 4, 3 }, { 0x05, 31, 3 },
+		};
+		for (size_t t = 0; t < sizeof(good_blocks) / sizeof(good_blocks[0]); t++) {
+			uint8_t m2[256];
+			memcpy(m2, mon, 256);
+			struct cea mc;
+			cea_parse(m2 + 128, &mc);
+			struct cea_block *b = (struct cea_block *)find_ext(&mc, good_blocks[t].ext);
+			if (!b) { puts("fixture has no block to resize"); fails++; continue; }
+			while (b->len < good_blocks[t].len)
+				b->data[b->len++] = 0xa5;
+			b->len = good_blocks[t].len;
+			uint8_t first[31];
+			memcpy(first, b->data, sizeof(first));
+			if (cea_build(&mc, m2 + 128)) { printf("fixture does not fit: ext %02x len %d\n", good_blocks[t].ext, good_blocks[t].len); fails++; continue; }
+			hdr = false;
+			if (build_rx_edid(cap, true, m2, out, &hdr) || !hdr || !block_sum_ok(out + 128)) {
+				printf("block refused: ext %02x len %d\n", good_blocks[t].ext, good_blocks[t].len); fails++; continue;
+			}
+			const struct cea_block *o = find_ext_in(out, good_blocks[t].ext);
+			if (!o || o->len != good_blocks[t].want || memcmp(o->data, first, good_blocks[t].want)) {
+				printf("block not copied as the monitor's first bytes: ext %02x len %d\n", good_blocks[t].ext, good_blocks[t].len); fails++;
+			}
+		}
+		/* HDR with no colorimetry block in the monitor: HDR is passed, and no colorimetry appears. */
+		{
+			uint8_t m2[256];
+			memcpy(m2, mon, 256);
+			struct cea mc;
+			cea_parse(m2 + 128, &mc);
+			for (int n = 0; n < mc.nblocks; n++)
+				if (mc.b[n].tag == 0xe0 && mc.b[n].data[0] == 0x05) {
+					memmove(&mc.b[n], &mc.b[n + 1], (size_t)(mc.nblocks - n - 1) * sizeof(mc.b[0]));
+					mc.nblocks--;
+					break;
+				}
+			hdr = false;
+			if (find_ext(&mc, 0x05) || cea_build(&mc, m2 + 128) || build_rx_edid(cap, true, m2, out, &hdr) || !hdr ||
+			    !find_ext_in(out, 0x06) || find_ext_in(out, 0x05) || !block_sum_ok(out + 128)) {
+				puts("HDR without a colorimetry block wrong"); fails++;
+			}
+		}
+	}
 	/* A capture chip firmware that declares deep colour itself: removed too, at 4K and at 1080p. */
 	{
 		uint8_t cap_dc[256];
@@ -119,6 +199,44 @@ int main(int argc, char **argv)
 		if (parse_identity("vendor=ACM\nproduct=1\nserial=1\nname=Acme\n", &mid) || apply_identity(out, &mid) ||
 		    memcmp(out + at + 5, "Acme\n", 5) || memcmp(out + 0x19, mon + 0x19, 10)) {
 			puts("Identity page name does not win over the monitor's"); fails++;
+		}
+	}
+
+	/* A monitor name that is not text (a control character, bytes after the padding, no text) is not copied:
+	   the computer keeps the capture chip's own name. */
+	{
+		static const struct { uint8_t raw[13]; bool ok; const char *want; } names[] = {
+			{ { 'A', 'c', 'm', 'e', 0x0a, ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' }, true, "Acme\n        " },
+			{ { 'P', 'M', '-', '1', '6', 0x0a, 0, 0, 0, 0, 0, 0, 0 }, true, "PM-16\n       " },
+			{ { 'A', 'c', 0x1b, 'e', 0x0a, ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' }, false, NULL },
+			{ { 'A', 'c', 'm', 'e', 0x80, ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' }, false, NULL },
+			{ { 'A', 'c', 'm', 'e', 0x0a, 'x', ' ', ' ', ' ', ' ', ' ', ' ', ' ' }, false, NULL },
+			{ { 0x0a, ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' }, false, NULL },
+			{ { 'P', 'M', '-', '1', '6', 0, 0, 0, 0, 0, 0, 0, 0 }, true, "PM-16\n       " },
+			{ { 'A', 'c', 'm', 'e', 0, 0, ' ', ' ', ' ', ' ', ' ', ' ', ' ' }, true, "Acme\n        " },
+			{ { 'A', 'c', 'm', 'e', 0, 'x', ' ', ' ', ' ', ' ', ' ', ' ', ' ' }, false, NULL },
+			{ { ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' }, false, NULL },
+			{ { ' ', 0x0a, ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' }, false, NULL },
+			{ { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, false, NULL },
+			{ { 'T', 'h', 'i', 'r', 't', 'e', 'e', 'n', ' ', 'c', 'h', 'a', 'r' }, true, "Thirteen char" },
+		};
+		for (size_t t = 0; t < sizeof(names) / sizeof(names[0]); t++) {
+			uint8_t m2[256], e2[256];
+			memcpy(m2, mon, 256);
+			memcpy(e2, ref, 256);
+			int at = -1, to = -1;
+			for (int i = 0x36; i <= 0x6c; i += 18) {
+				if (!m2[i] && !m2[i + 1] && m2[i + 3] == 0xfc) at = i;
+				if (!e2[i] && !e2[i + 1] && e2[i + 3] == 0xfc) to = i;
+			}
+			if (at < 0 || to < 0) { puts("fixture has no monitor name"); fails++; break; }
+			memcpy(m2 + at + 5, names[t].raw, 13);
+			apply_monitor(e2, m2);
+			bool same_as_chip = !memcmp(e2 + to + 5, ref + to + 5, 13);
+			if (names[t].ok ? memcmp(e2 + to + 5, names[t].want, 13) : !same_as_chip) {
+				printf("monitor name case %zu wrong\n", t); fails++;
+			}
+			if (!block_sum_ok(e2)) { printf("monitor name case %zu broke the checksum\n", t); fails++; }
 		}
 	}
 

@@ -28,6 +28,13 @@ jobs:
       - name: Front screen (unit tests)
         working-directory: src/rm10-screen
         run: make test BUILD=/tmp/screen-build
+      - name: lt86102d (warnings as errors, EDID tests under sanitizers)
+        working-directory: src/lt86102d
+        run: |
+          set -eu
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/lt86102d" lt86102d.c
+          cc -O2 -fsanitize=address,undefined -fno-sanitize-recover=all -o "$RUNNER_TEMP/edid_test" test/edid_test.c
+          "$RUNNER_TEMP/edid_test" test/edid-capture.hex test/edid-monitor-4k.hex test/edid-4k-expected.hex
       - name: ustreamer patches (apply, build, and the preview scaler under sanitizers)
         run: |
           set -eu

@@ -11,13 +11,19 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
   the loop-out or the monitor accepts 4K30, 1080p otherwise;
 - passes the loop-out monitor's HDR to the computer: its HDR static metadata and colorimetry blocks (not
   its deep colour, which lets the computer send more than the declared TMDS clock; a Mac sends HDR as
-  YCbCr 4:2:2, other computers may send 8 bits); the computer decides whether to send HDR;
+  YCbCr 4:2:2, other computers may send 8 bits); the computer decides whether to send HDR. The monitor's
+  EDID is not trusted: HDR is passed only when its HDR block has the 3 bytes CTA-861 needs at least and its
+  colorimetry block, when there is one, has 3 (longer blocks are cut to the 6 and 3 bytes that standard
+  defines); otherwise the computer sees a monitor without HDR;
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - writes the EDID again when the input has a picture and the capture chip has had none for 9 s (up to
   3 times, 30 s apart): a computer that switches HDR on or off can leave the capture chip without it;
 - tunes the receiver equaliser when the input clock changes and switches the outputs on and off;
 - gives the computer the loop-out monitor's identity (maker, product, serial, name) and colours (gamma
-  and chromaticity), so it sees that monitor and uses its colour profile;
+  and chromaticity), so it sees that monitor and uses its colour profile; the name is copied only when it
+  is printable ASCII text with something other than spaces in it, ended by a line feed or NUL and padded
+  with line feeds, NULs or spaces (it reaches the computer with a line feed and spaces), otherwise the
+  computer keeps the capture chip's name;
 - writes the name, maker code, product code and serial from the Identity page into the EDID (`-i`
   file, reread when it changes), over the monitor's, so the computer does not see a "Lontium semi" screen;
 - keeps the vendor program's interface: `SIGUSR1` and `SIGUSR2` close and open the loop-out in privacy

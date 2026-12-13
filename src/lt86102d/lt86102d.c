@@ -680,11 +680,26 @@ static bool add_hdr(struct cea *c, const uint8_t mon[256])
 	const struct cea_block *hdr = find_ext(&m, 0x06), *colo = find_ext(&m, 0x05);
 	if (!hdr || find_ext(c, 0x06))
 		return false;
+	/*
+	 * The monitor's EDID is not trusted, so only the bytes CTA-861 defines reach the computer. Lengths count
+	 * the extended tag byte. HDR static metadata is the tag, the EOTF byte, the metadata descriptors byte
+	 * and up to 3 luminance bytes: 3 to 6. Colorimetry is the tag and 2 bytes: 3. A longer block is cut (a
+	 * source ignores the bytes it does not know); a shorter one makes this a monitor without HDR.
+	 */
+	if (hdr->len < 3 || (colo && colo->len < 3))
+		return false;
+	struct cea_block h = *hdr, k;
+	if (h.len > 6)
+		h.len = 6;
+	if (colo) {
+		k = *colo;
+		k.len = 3;
+	}
 	if (colo && !find_ext(&t, 0x05) && t.nblocks < 32)
-		t.b[t.nblocks++] = *colo;
+		t.b[t.nblocks++] = k;
 	if (t.nblocks >= 32)
 		return false;
-	t.b[t.nblocks++] = *hdr;
+	t.b[t.nblocks++] = h;
 	if (cea_size(&t) > 127)
 		return false;
 	*c = t;
@@ -872,6 +887,36 @@ static int apply_identity(uint8_t e[256], const struct edid_identity *id)
 }
 
 /*
+ * The monitor name descriptor's 13 bytes as they should reach the computer. The text is printable ASCII and
+ * ends at the first line feed or NUL (monitors pad with either, or with spaces); after it only line feeds,
+ * NULs and spaces may follow. It needs one character that is not a space. out gets the text, a line feed
+ * (when there is room) and spaces, as the standard has it. False for anything else: the caller keeps the
+ * capture chip's own name.
+ */
+static bool clean_name(const uint8_t in[13], uint8_t out[13])
+{
+	int n = 0;
+	bool text = false;
+	while (n < 13 && in[n] != 0x0a && in[n] != 0x00) {
+		if (in[n] < 0x20 || in[n] > 0x7e)
+			return false;
+		if (in[n] != 0x20)
+			text = true;
+		n++;
+	}
+	if (!text)
+		return false;
+	for (int i = n; i < 13; i++)
+		if (in[i] != 0x0a && in[i] != 0x00 && in[i] != 0x20)
+			return false;
+	memset(out, ' ', 13);
+	memcpy(out, in, (size_t)n);
+	if (n < 13)
+		out[n] = 0x0a;
+	return true;
+}
+
+/*
  * The loop-out monitor's identity and colours into block 0: maker, product, serial, week and year
  * (bytes 8-17), gamma (0x17), the sRGB flag of the features byte (0x18), the chromaticity of red,
  * green, blue and white (0x19-0x22) and the monitor name descriptor. The timings stay the capture chip's.
@@ -890,8 +935,9 @@ static void apply_monitor(uint8_t e[256], const uint8_t mon[256])
 		if (!mon[i] && !mon[i + 1] && mon[i + 3] == 0xfc)
 			mname = mon + i;
 	}
-	if (name && mname)
-		memcpy(name + 5, mname + 5, 13);
+	uint8_t clean[13];
+	if (name && mname && clean_name(mname + 5, clean))
+		memcpy(name + 5, clean, 13);
 	edid_checksum(e);
 }
 

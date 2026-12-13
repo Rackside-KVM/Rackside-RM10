@@ -5,7 +5,12 @@
 #   DEV=1         the development image: adds os/board/rm10/overlay-dev (root shell on the USB serial
 #                 port with no password, SSH keys kept by a factory reset, journal saved at shutdown).
 #                 os-release says VARIANT_ID=dev, and scripts/release-image.sh refuses it.
+#   The output folder remembers the variant it was built as (.rs-variant: dev or release). Buildroot never
+#   removes a file an overlay put in target/ (its manual says a full "make clean all" is needed for that), so
+#   when the variant changes the target is cleaned first: target/ and the stamps that say it was installed
+#   (a target-only clean, checked against Buildroot's package/pkg-generic.mk), keeping the rest of the build.
 # Buildroot, downloads and output live in the podman volume rs-br (/b/buildroot, /b/dl, /b/out).
+# Our own packages (os/package, built from this repository) are built again from a fresh copy every time.
 # Buildroot gets the patches in patches/buildroot before it builds.
 # OUT_DIR=/b/<folder> builds in another folder of the volume (to compare two builds from scratch). Never for a
 #   release: the output path ends up in the image, and releases are built in /b/out, like in CI.
@@ -22,7 +27,15 @@ PACKAGES="build-essential file wget cpio unzip rsync bc python3 git ca-certifica
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 targets=${*:-all}
+variant=${DEV:+dev}
+variant=${variant:-release}
 out=${OUT_DIR:-/b/out}
+# It goes into the container's shell unquoted, and under an rm -rf: only plain names inside the volume.
+case $out in
+/b/*[!A-Za-z0-9._/-]* | */../* | */.. | */. | */./* | *//*) echo "OUT_DIR must be a plain folder inside /b: $out" >&2; exit 1 ;;
+/b/?*) ;;
+*) echo "OUT_DIR must be a plain folder inside /b: $out" >&2; exit 1 ;;
+esac
 # The build in os-release: the repository's commit, with "+" when there were uncommitted changes.
 build=$(git -C "$repo" rev-parse --short HEAD)
 [ -z "$(git -C "$repo" status --porcelain)" ] || build="$build+"
@@ -56,11 +69,28 @@ exec podman run --rm --arch arm64 \
         for p in /repo/patches/buildroot/*.patch; do git apply \"\$p\"; done
         # Always from the repository's defconfig: a change to it applies at the next build.
         make -s O=$out BR2_EXTERNAL=/repo/os rm10_defconfig
+        # Buildroot does not track overlay files: one that was copied into target/ stays after the overlay
+        # stops listing it, and the image would keep it (the root autologin of a DEV build, in a release).
+        # So when the variant changes (or is not known), target/ goes, and so do the stamps that say it was
+        # installed (the target-installed stamp of each package, one level down in build/), and the packages
+        # install into it again from their build folders.
+        if [ \"\$(cat $out/.rs-variant 2>/dev/null || true)\" != $variant ] && [ -d $out/build ]; then
+            echo 'build variant changed (or unknown): cleaning the target' >&2
+            rm -rf $out/target
+            find $out/build -mindepth 2 -maxdepth 2 -name .stamp_target_installed -delete
+        fi
+        echo $variant > $out/.rs-variant
         if [ \"${DEV:-}\" ]; then
             sed -i 's#^BR2_ROOTFS_OVERLAY=\"\\(.*\\)\"\$#BR2_ROOTFS_OVERLAY=\"\\1 \$(BR2_EXTERNAL_RM10_PATH)/board/rm10/overlay-dev\"#' $out/.config
             grep -q 'board/rm10/overlay-dev\"\$' $out/.config || { echo 'could not add overlay-dev' >&2; exit 1; }
             make -s O=$out olddefconfig
         fi
+        # Our own packages (SITE_METHOD local) are copied from the repository into build/ once, and the copy
+        # keeps any file newer than the repository's (rsync -u): a build would ship their old code. They are
+        # small, so every build starts them from a fresh copy.
+        for mk in /repo/os/package/*/*.mk; do
+            if grep -q '_SITE_METHOD = local\$' \"\$mk\"; then make -s O=$out \"\$(basename \"\$mk\" .mk)-dirclean\"; fi
+        done
         make O=$out $targets
         # legal-info leaves Buildroot itself out when it comes from git; the GPL also asks for the scripts that
         # control the build. So: Buildroot's source at this version, our patches to it and our external tree.
