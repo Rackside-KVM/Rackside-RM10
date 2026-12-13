@@ -33,8 +33,8 @@ Everything else happens on your own network, between your browser and the device
   tells you, so the connected computer cannot keep guessing.
 - **Virtual media** (the drives on the USB cable) can be taken off the cable on the front screen, with a PIN, or by an administrator over SSH. Not on the web.
 - **Updates are signed.** The device checks each new version's signature before it installs it, and
-  warns you about a file that is not signed by the project. It still lets you install your own: it is
-  your device ([Updates](update.md)).
+  warns you about a file that is not signed by the project. It still lets you install your own, with a
+  code shown on the device's screen so that a web login alone cannot do it: it is your device ([Updates](update.md)).
 
 ## Two-factor login
 

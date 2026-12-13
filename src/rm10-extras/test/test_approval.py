@@ -316,6 +316,19 @@ class BudgetTest(Base):
         self.t += 1
         self.ask()
 
+    def test_cancel_ends_only_its_own_request_and_pauses_nothing(self) -> None:
+        req = self.ask("install")
+        self.assertFalse(self.core.cancel("ssh-key", req["id"]))  # Another kind
+        self.assertFalse(self.core.cancel("install", "0" * 16))  # Another request
+        self.assertTrue(os.path.exists(self.run_path("request.json")))
+        self.assertTrue(self.core.cancel("install", req["id"]))
+        self.assertFalse(os.path.exists(self.run_path("request.json")))  # The code goes with it
+        self.assertEqual(self.core.status()["state"], "cancelled")
+        self.assertFalse(self.core.cancel("install", req["id"]))  # Once
+        self.assertEqual(self.reason(req, kind="install"), "none")
+        self.t += 10  # Only the minimum interval between requests, no pause as after a refusal
+        self.ask()
+
     def test_refuse_without_request_changes_nothing(self) -> None:
         self.assertEqual("none", self.core.refuse()["state"])
         self.ask()

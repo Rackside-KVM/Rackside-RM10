@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "http.h"
+#include "webreq.h"
 
 #define SOCK "/run/rm10-extras/screen.sock"
 #define BASE "/api/extras/network"
@@ -272,8 +273,31 @@ static void read_update(struct wifi_view *v)
 	v->update.pct = (int)json_integer_value(json_object_get(job, "pct"));
 	v->update.job_signed = json_is_true(json_object_get(job, "signed"));
 	v->update.job_release = !strcmp(str(job, "source"), "release");
+	snprintf(v->update.job_id, sizeof(v->update.job_id), "%s", str(job, "id"));
 	snprintf(v->update.job_version, sizeof(v->update.job_version), "%s", str(job, "version"));
 	json_decref(root);
+}
+
+/* The install this screen asked for, which is not signed, waits for its code. Root made it and shows it only to
+ * the screen: the request file is for this app's group, and the extras service, which relays what is typed on
+ * the web, cannot read it. The person held Install on the "not signed" warning, and stands at the device: that
+ * is what the code proves. So the screen reads the code itself and sends it back; it is never shown, printed or
+ * kept. Without the code (the request was replaced, or expired) the install is cancelled. */
+static void approve_own(struct wifi_view *v)
+{
+	char code[7], req[64];
+
+	if (strcmp(v->update.job, "approving") || !v->update.job_id[0])
+		return;
+	if (webreq_code_of(v->update.job_id, code)) {
+		snprintf(req, sizeof(req), "{\"id\":\"%s\",\"code\":\"%s\"}", v->update.job_id, code);
+		http_unix(SOCK, "POST", UPDATE_PATH "/approve", req, body, sizeof(body));
+	} else {
+		http_unix(SOCK, "POST", UPDATE_PATH "/cancel", "{}", body, sizeof(body));
+	}
+	memset(code, 0, sizeof(code));
+	memset(req, 0, sizeof(req));
+	read_update(v);
 }
 
 static void update_action(bool check, bool apply, bool unsigned_ok, bool cancel)
@@ -289,6 +313,7 @@ static void update_action(bool check, bool apply, bool unsigned_ok, bool cancel)
 		http_unix_wait(SOCK, "POST", UPDATE_PATH "/cancel", "{}", body, sizeof(body), 30);
 	memset(&v, 0, sizeof(v));
 	read_update(&v);
+	approve_own(&v);
 	pthread_mutex_lock(&lock);
 	view.update = v.update;
 	pthread_mutex_unlock(&lock);
@@ -557,6 +582,7 @@ static void *worker(void *arg)
 		read_setup(&v);
 		read_phone(&v);
 		read_update(&v);
+		approve_own(&v);
 		if (scan) {
 			do_scan(&v, saved, ids, n_saved, current);
 			v.scanned = true;

@@ -236,7 +236,7 @@ repeats the switch at boot; a factory reset erases the flag. Root's `/etc/kvmd/o
 | Level | The web cannot |
 | :--- | :--- |
 | 1 | change the USB identity or the serial console |
-| 2 | add an SSH key without the code shown on the front screen |
+| 2 | add an SSH key, or install an image that is not signed, without the code shown on the front screen |
 
  The web's rollback (`sys-apply rollback`) refuses an image
 whose level is lower than the running one's, or missing, or unreadable (it fails closed), so going back from the
@@ -424,14 +424,60 @@ has no signature). Root never trusts the service's own verdict:
   together while root works) plus the spare, so a download or upload that would leave `/userdata` almost full is
   refused. The copy is removed when copying fails (full disk).
 
-The web and screen flow around this (the "approving" state, the dialog, the screen's apply) comes after; until
-then `POST update/install` with `unsigned: true` is refused by root.
+- `sys-apply install-cancel` drops the pending copy and ends its request (`approval_core.cancel`: state
+  `cancelled`, the code file goes, no pause as after a Refuse). The page's Cancel and Discard call it; it only
+  ends the request whose id `incoming.json` holds, so it cannot end a key's request.
+
+### Install flow from the web and the screen
+
+`update.py` keeps one job. After the image is staged (`ready`), the paths are:
+
+- **Signed** (`signed: true` from the check made here): `POST update/install {"unsigned": ...}` runs
+  `sys-apply install-update` with **no arguments**, and root checks everything again. If root finds more than the
+  check made here did (a lower access policy, say) it answers "it needs the code from the screen": the job goes back to
+  `ready`, not signed, with root's reason in `why`, and the page offers the next path.
+- **Not signed** (and the person ticked "I trust where this file came from" and pressed Install anyway, which
+  sends `unsigned: true`; an uploaded file goes the same way): `install` runs `sys-apply install-request`
+  through `run_helper_out` (which keeps stdout) while the job is `copying` (root copies the image: a busy state,
+  the bar at 100%), then the job is `approving` with `id`, `kind`, `what` (`sha256 <16 hex>, <bytes> bytes`) and
+  `expires_in`. The staged files are gone by then (root took the copy), so a request that ends without an
+  install ends the job too (`error`: "Nothing was installed. Download or send the image again."). `state()` makes that
+  turn by reading root's `status.json` (`_reconcile`): expired, refused, cancelled, burnt, replaced, done. An
+  unreadable status file says nothing.
+- `POST update/install {"id": ..., "code": ...}` validates 16 hex and 6 digits first, then runs
+  `sys-apply install-update --id <id> --code -` with the code on **stdin**. Root's one-line refusals map to the job
+  by `approval.reason_of`: `wrong` keeps the request (the dialog shows the tries left), `burnt`, `expired`,
+  `refused`, `replaced`, `none` (no image waits) end it, `wait` is a request made too soon (an error, the image
+  stays `ready`), and anything else after the code was spent is an install failure (the running version stays).
+- `GET update/approval` is `ports.py`'s status for the SSH key, moved to `rm10extras/approval.py` and shared: the
+  page reads root's `status.json` (no sudo, no code, the time left from the boot clock) every 2 s only while its
+  dialog is open.
+- **Discard** (and starting a download or upload while a request waits) runs `install-cancel`, so root's copy
+  does not outlive the page's Cancel. When root cannot be reached the discard still happens; the copy then goes with
+  its request (expiry, the next `sys-apply` call's sweep, or the next start).
+
+**From the front screen** (Update, hold Install): a signed release installs as before and restarts. For one that is
+not signed the screen already shows the "not signed" warning, and the second hold on it is the person's yes
+(the screen has no separate "Install without verification?" dialog: that warning page is it). The screen route
+`screen/apply {"unsigned": true}` asks root for the code like the web does (job `approving`, `by: "screen"`). The
+web must not show a code to the person who just asked at the device, and the extras service cannot read the code,
+so the screen does both halves itself: it reads `/run/rm10-approval/request.json` (group `rm10-screen`, 0640) for
+the code of the id the job gave, and posts `{id, code}` to `screen/approve`, which runs the same
+`install-update --id --code -` and restarts. The person at the device is what the code proves. The screen
+marks that id as its own (`web_own_id_set`), so no "WEB REQUEST" screen shows for it; from the moment of the
+hold until the id arrives (at most 60 s, ended as soon as the id, an error or a restart shows) install requests are
+not shown either, because root copies the image before the id exists. If the code cannot be read (the request was
+replaced or expired) the screen posts `screen/cancel`, which discards the job. A request the web made is not the
+screen's: `screen_state` shows it as an image that is ready, not verified (no id), and the screen's own hold makes a
+new request that replaces it.
 
 ### Threat model and known limits
 
 In scope: a **web login** (any user of the web password, or a stolen session) must not reach root without someone
 at the device. Root makes, stores and checks the code, checks kind, subject and id again, and the screen reads it
-through its own group, so the unprivileged service never has it at rest.
+through its own group, so the unprivileged service never has it at rest. Two ways to root are closed for a web
+session by that code: adding an SSH key, and installing an image that is not signed by the project (or that root
+finds lower in access policy).
 
 Out of scope, and said plainly: the `rm10-extras` process itself. If code runs in it, it can do more than the web
 page:
@@ -441,13 +487,29 @@ page:
   truth: compare it);
 - it reaches the Wi-Fi supplicant's control socket (group `netdev`);
 - it serves the pages, so it decides what the page shows;
+- it writes the staged image and manifest, so it can swap them for others before root copies them; the person is
+  shown root's hash, which is what to compare;
 - a rollback to an older signed image of the same access level is allowed.
 
-Other things a web login can still do that lower a barrier, with no code: factory reset, restart, turning
-two-factor login off, removing the front screen's PIN, setting the time servers. The PIN removal matters most: the
-code is shown on a locked screen only after the PIN is entered, so a web login can remove the PIN, then ask.
-Whoever must be at the device is still at the device (the screen wakes and shows the code), but the PIN is not a
-second barrier against the web.
+What a web login can still do, with no code from the front screen (read from the routes of `ports.py`,
+`network.py`, `system.py`, `twofa.py`, `update.py` and the helpers behind them):
+
+- turn SSH on or off, and remove keys, with keys already present (a key someone approved earlier, or one added
+  before this version: review the list). Adding one needs the code;
+- take a **signed** update from the project's release (downloaded here, checked by root against the project key,
+  newer, same or higher access policy), restart, go back to the other image of the same or higher access policy,
+  and factory reset (which also erases the screen PIN, the two-factor key and the keys);
+- remove the front screen's PIN, which is what makes the code appear on a locked screen only after the PIN: a web
+  login can remove the PIN, then ask. Whoever must be at the device is still at the device (the screen wakes and
+  shows the code), but the PIN is not a second barrier against the web;
+- turn two-factor login off, set the time servers and the time zone, change the HDMI privacy mode, join, forget and
+  reorder Wi-Fi networks and set the cable and the device name (the network and the clock steer where updates come
+  from and whether codes of the two-factor login match);
+- save or remove the GitHub token, turn the daily check on or off, discard an image.
+
+What it cannot do from the web: the serial console and the virtual media switch (front screen, behind its PIN),
+the first password of a factory-fresh device (a code from the screen) and, since this change, add a key or install
+an unsigned image without the code on the front screen.
 
 Owner nuisance: a web session can replace the owner's request every 10 s (the minimum interval), so the code
 changes under them. It can annoy, never approve.

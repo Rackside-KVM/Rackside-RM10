@@ -107,6 +107,20 @@ bool webreq_poll(struct web_request *out)
 	return cached.kind != WEB_NONE;
 }
 
+bool webreq_code_of(const char *id, char code[7])
+{
+	struct web_request r;
+
+	if (!read_request(&r) || r.kind != WEB_INSTALL || strcmp(r.id, id) || !web_left(&r, boot_seconds()))
+	{
+		memset(&r, 0, sizeof(r));
+		return false;
+	}
+	memcpy(code, r.code, 7);
+	memset(&r, 0, sizeof(r));
+	return true;
+}
+
 /* Off the UI thread: sudo can take a moment. Only this one command is allowed to the app's user (sudoers). */
 static void *refuse_thread(void *arg)
 {

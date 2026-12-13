@@ -95,6 +95,53 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 - [ ] **The real word sequence when HDR is turned off** on the Mac: write down the words the file goes
   through (bt2020, unknown, which word after) and how long, to check that Auto's 2 s and the screen's 3 s fit.
 
+## Codes from the front screen (web actions that give root)
+
+Needs the web page and the front screen at hand, with a PIN set on the screen and one unlocked unit. Use a
+throwaway SSH key (`ssh-keygen -t ed25519 -f /tmp/rm10test`) and an image that is not signed (a build of your own, or
+a release image with one byte changed to be sure it is refused as a different image). Nothing here may print the
+code in a log: after the tests, `journalctl -b | grep -c <the code you saw>` must find no line.
+
+- [ ] **An SSH key with the code**: Privacy and ports, paste the public key, **Add key**. The front screen wakes
+  and shows "WEB REQUEST" with the code, the key's fingerprint start and end, and its comment; the page shows the
+  same fingerprint. Type the code on the page: the key is listed, `ssh -i /tmp/rm10test root@<device>` works after
+  turning SSH on. The screen goes back to where it was.
+- [ ] **A wrong code three times**: ask again, type a wrong code: the page says "2 tries left", then "1 try left";
+  the third wrong code ends the request ("Too many wrong codes"), the screen drops it, and asking again at once is
+  refused with "wait 60 seconds". After the wait the next request works; two burns in a row wait 120 s.
+- [ ] **Refuse on the screen**: ask for a key, tap **Refuse**. The page (within 2 s) says "Refused on the device" and
+  the code no longer works. Asking again at once waits 30 s.
+- [ ] **Expiry**: ask and wait 5 minutes without typing. The screen drops the code, the page says "The code
+  expired". The time left on the page agrees with the screen within a second, also after changing the time zone or
+  the clock.
+- [ ] **A locked screen**: with the PIN on and the screen locked, ask for a key. The screen shows only "Web request:
+  unlock to see the code" on the PIN pad, never the code; after the PIN it shows the code. A PIN or a Wi-Fi password
+  being typed is not interrupted.
+- [ ] **An unsigned install with the code**: System, **Install from a file** with the unsigned image, tick the box,
+  **Install anyway**. The page shows "Copying the image", then the dialog "Allow installing an image that is not
+  verified" with `sha256 <16 hex> · <size> MB`; the screen shows the same line and the code. Type it: the image
+  installs in the other copy, **Restart now** starts it as a trial. The wrong code and Refuse behave as above, and
+  after either the page says to send the image again (the copy is gone: `ls /userdata/system/os` has no
+  `incoming.*`).
+- [ ] **Cancel on the page**: ask for the install, press Cancel. The screen drops the code at once and
+  `/userdata/system/os` has no `incoming.*`.
+- [ ] **A signed install without a code**: download a signed release from System (or send its image). **Download and
+  install** installs it with no code and no screen change.
+- [ ] **A lower-policy signed install**: a signed image whose `ACCESS_POLICY` is lower than the running one. The
+  page shows it as "not signed by the project" with the reason, and it installs only with the code.
+- [ ] **A screen-initiated unsigned install**: Update on the front screen with a release the device sees as not
+  signed (or sent from the web and taken over), hold Install twice. No "WEB REQUEST" screen shows at any moment,
+  the screen goes on by itself (no code to type), the device installs and restarts. Afterwards
+  `journalctl -b -u rm10-extras` and the screen's log have no code.
+- [ ] **The sweep after a reboot**: ask for the install, restart the device from SSH before typing. After the boot
+  `/userdata/system/os` has no `incoming.*` and the page shows nothing waiting.
+- [ ] **ACCESS_POLICY=2 rollback refusal**: with this version running as the trial or the confirmed image, the
+  System page shows "cannot go back here" on an image of access policy 1 (or one with no policy), and
+  `sudo sys-apply rollback` run as root over SSH on that device is refused too (`os-slot try` directly still
+  works for root). The same image sent from a file is a "lower policy" install, which needs the code (above).
+- [ ] **Root over SSH**: `port-apply ssh add <key>` and `sys-apply install-update` typed by root over SSH need no
+  code; through `sudo -u rm10-extras sudo ...` they do.
+
 ## Network
 
 - [ ] **Cable** (#2, #23): plug in the cable with Wi-Fi active; the cable becomes the preferred route and

@@ -157,8 +157,8 @@ async function act(path, button, text) {
 
 // ---- Updates ----
 
-const BUSY = ["downloading", "uploading", "verifying", "installing"];
-const UP_BOXES = ["up-idle", "up-available", "up-busy", "up-unsigned", "up-ready", "up-installed", "up-error"];
+const BUSY = ["downloading", "uploading", "verifying", "installing", "copying"];
+const UP_BOXES = ["up-idle", "up-available", "up-busy", "up-unsigned", "up-approve", "up-ready", "up-installed", "up-error"];
 let upPoll = null;
 let autoInstall = false; // "Download and install": a verified download installs without a second click
 
@@ -190,8 +190,9 @@ function renderUpdate(s) {
 		const what = {
 			downloading: `Downloading ${job.version || ""}`.trim(), uploading: "Sending the file to the device",
 			verifying: "Checking the signature", installing: "Installing in the other copy",
+			copying: "Copying the image for the device to check",
 		}[job.state];
-		const pct = job.state === "installing" || job.state === "verifying" ? 100 : (job.pct || 0);
+		const pct = ["installing", "verifying", "copying"].includes(job.state) ? 100 : (job.pct || 0);
 		$("up-busy-text").textContent = what;
 		$("up-pct").textContent = `${pct}%`;
 		$("up-bar").setAttribute("aria-valuenow", pct);
@@ -203,6 +204,12 @@ function renderUpdate(s) {
 	}
 	clearInterval(upPoll);
 	upPoll = null;
+	if (job.state === "approving") {
+		openApproval(job);
+		upShow("up-approve");
+		return;
+	}
+	closeApproval();
 	if (job.state === "ready" && job.signed) {
 		$("up-ready-text").textContent = `${name} ${job.version} is verified`;
 		upShow("up-ready");
@@ -249,6 +256,153 @@ function renderUpdate(s) {
 			(s.checked_at ? `Checked ${since(s.checked_at)}${where}` : `Releases come from github.com/${s.repo || "?"}`);
 		$("up-checked").classList.toggle("sy-red", !!s.check_error);
 		upShow("up-idle");
+	}
+}
+
+// An image that is not verified installs only with the code the device shows on its front screen. Root made
+// the code and copied the image; this page asks (Install anyway), shows what was asked as the screen does, and
+// sends the request's id with the code the person typed. It reads the request's state every 2 s only while the
+// dialog is open. The code goes nowhere but to the device, as typed.
+const APPROVAL_ENDED = {
+	expired: "The code expired. Download or send the image again.",
+	refused: "Refused on the device.",
+	burnt: "Too many wrong codes: this request is spent. Wait a little, then download or send the image again.",
+	replaced: "A newer request replaced this one. Download or send the image again.",
+	cancelled: "This request was cancelled.",
+	done: "This request was already used.",
+	none: "This request is gone. Download or send the image again.",
+};
+let ia = null;  // {id, timer, sending, ended} while the dialog is open
+
+// As the front screen shows it: "sha256 ", the first 16 hex digits, then the size in MB with one decimal
+function shortImage(what) {
+	const m = /^sha256 ([0-9a-f]{16}), ([0-9]+) bytes$/.exec(String(what));
+	if (!m) {
+		return String(what);
+	}
+	const tenth = Math.floor((Number(m[2]) * 10 + 500000) / 1000000);
+	return `sha256 ${m[1]} · ${Math.floor(tenth / 10)}.${tenth % 10} MB`;
+}
+
+function showApprovalError(text) {
+	// Emptied first and filled a frame later, so a second message is announced again
+	const box = $("ia-error");
+	box.textContent = "";
+	box.hidden = !text;
+	if (text) {
+		requestAnimationFrame(() => {
+			box.textContent = text;
+		});
+	}
+}
+
+function approvalEnded(text) {
+	ia.ended = true;
+	clearInterval(ia.timer);
+	ia.timer = null;
+	$("ia-code").disabled = true;
+	$("ia-confirm").hidden = true;
+	$("ia-cancel").hidden = true;
+	$("ia-close").hidden = false;
+	$("ia-left").textContent = "";
+	showApprovalError(text);
+}
+
+function closeApproval() {
+	if (!ia) {
+		return;
+	}
+	clearInterval(ia.timer);
+	ia = null;
+	$("ia-code").value = "";
+	$("ia-what").textContent = "";
+	showApprovalError(null);
+}
+
+function openApproval(job) {
+	if (ia && ia.id === job.id) {
+		return;  // Already open: it is not redrawn, so what the person typed stays
+	}
+	closeApproval();
+	ia = {id: job.id, timer: null, sending: false, ended: false};
+	$("ia-what").textContent = shortImage(job.what);
+	$("ia-why").textContent = job.why ? `Not signed by the project: ${job.why}.` : "Not signed by the project.";
+	$("ia-code").disabled = false;
+	$("ia-code").value = "";
+	$("ia-confirm").hidden = false;
+	$("ia-confirm").disabled = false;
+	$("ia-cancel").hidden = false;
+	$("ia-close").hidden = true;
+	$("ia-left").textContent = "";
+	showApprovalError(null);
+	ia.timer = setInterval(pollApproval, 2000);
+	setTimeout(() => $("ia-code").focus(), 0);
+}
+
+// "" while the request waits for this dialog's code, else why it does not
+function approvalEnds(doc, mine) {
+	if (doc.id !== mine.id) {
+		return APPROVAL_ENDED[doc.state === "none" ? "none" : "replaced"];
+	}
+	return doc.state === "waiting" ? "" : (APPROVAL_ENDED[doc.state] || APPROVAL_ENDED.none);
+}
+
+async function pollApproval() {
+	const mine = ia;
+	if (!mine || mine.sending || mine.ended) {
+		return;
+	}
+	let doc;
+	try {
+		doc = await call("GET", `${UP}/approval`);
+	} catch {
+		return;  // The next poll tries again
+	}
+	if (ia !== mine || mine.sending) {
+		return;  // Closed, or a submit started meanwhile: its answer is the newer one
+	}
+	const ended = approvalEnds(doc, mine);
+	if (ended) {
+		approvalEnded(ended);
+		return;
+	}
+	const left = Math.max(0, Number(doc.expires_in) || 0);
+	$("ia-left").textContent = `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+		+ (doc.tries_left < 3 ? `. ${doc.tries_left} ${doc.tries_left === 1 ? "try" : "tries"} left.` : "");
+}
+
+async function sendInstallCode() {
+	const mine = ia;
+	const code = $("ia-code").value.replace(/\s+/g, "");
+	if (!mine || mine.ended) {
+		return;
+	}
+	if (!/^[0-9]{6}$/.test(code)) {
+		showApprovalError("The code is 6 digits.");
+		return;
+	}
+	mine.sending = true;
+	$("ia-confirm").disabled = true;
+	showApprovalError(null);
+	try {
+		renderUpdate(await call("POST", `${UP}/install`, {id: mine.id, code: code}));
+	} catch (ex) {
+		if (ia !== mine) {
+			return;
+		}
+		mine.sending = false;
+		$("ia-confirm").disabled = false;
+		$("ia-code").select();
+		showApprovalError(ex.message);
+		// The state says whether the request lives on (wrong code: tries left) or ended (spent, expired, refused)
+		try {
+			const ended = approvalEnds(await call("GET", `${UP}/approval`), mine);
+			if (ia === mine && ended) {
+				approvalEnded(ended);
+			}
+		} catch {
+			// The message above stands
+		}
 	}
 }
 
@@ -351,7 +505,14 @@ document.addEventListener("DOMContentLoaded", () => {
 	});
 	$("up-install").addEventListener("click", () => install(false));
 	$("up-trust").addEventListener("change", () => $("up-install-anyway").disabled = !$("up-trust").checked);
-	$("up-install-anyway").addEventListener("click", () => install(true));
+	$("up-install-anyway").addEventListener("click", (ev) => upAct("install", {unsigned: true}, ev.currentTarget));
+	$("ia-form").addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		sendInstallCode();
+	});
+	for (const id of ["ia-cancel", "ia-close"]) {
+		$(id).addEventListener("click", (ev) => upAct("discard", {}, ev.currentTarget));
+	}
 	for (const b of document.querySelectorAll(".up-discard")) {
 		b.addEventListener("click", (ev) => upAct("discard", {}, ev.currentTarget));
 	}
