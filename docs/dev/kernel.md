@@ -242,8 +242,11 @@ not known and stays at the default. `0xC016` also changes between the two (`0x03
 is, is unknown, and the driver does not read it.
 
 **What the driver does.** In the same window of host access in which it reads the mode (the firmware's
-status, size, clock and totals), it reads these four bytes with one more transfer, and nothing else. They are
-kept with the mode, under the driver's lock, and everything below comes from that copy:
+status, size, clock and totals), it reads these four bytes with one more transfer, and nothing else. It
+does so when a mode is taken and at the two readings of the status that follow (0.5 s and 2 s later), and
+never otherwise: no polling. A reading is believed only when it fits the mode and the one before it was the
+same (below). The bytes are kept with the mode, under the driver's lock, and everything below comes from that
+copy:
 
 - The subdevice format (`VIDIOC_SUBDEV_G_FMT`, so `v4l2-ctl` and `ustreamer --subdev` see it): `colorspace`,
   `ycbcr_enc`, `quantization` (RGB only, from Q, as for YCbCr it is YQ) and `xfer_func`. BT.2020 gives
@@ -255,6 +258,18 @@ kept with the mode, under the driver's lock, and everything below comes from tha
   these). A read does no I2C; there is no writable file.
 - One line in the log when a mode is taken or its colours change, for example
   `colorimetry bt2020 (AVI 32 e8 60 5f)`.
+
+**Readings in the middle of a lock are noise.** On the device, with the splitter's EDID rewritten and the
+Mac locking again four times in 9 s, two readings came back as `6b 99 39 bd` (Y=3, which HDMI 1.4 does not
+have) and `32 92 4c c8` (VIC 200 for a 3840x2160 mode at 30, which is VIC 95), and the cache said bt709
+while the Mac sent BT.2020. So a reading is dropped when Y is 3 or when the VIC (byte 4) is neither 0 nor one
+of a small table (640x480, 480p, 576p, 720p, 1080p at 24 to 60, 4K at 24 to 30) whose size and rate (within 1
+frame a second) are those of the mode taken. Colours replace the ones kept only after two such readings in a
+row are the same, and a dropped reading keeps what was there when the mode is the same. A new mode starts
+with `unknown`, so a mode taken off the table, or one that is never read twice alike, shows `unknown`
+and not a wrong word. The log line is written when the colours kept change, which is after the mode is
+taken (about 0.5 s). A change of colours alone is not a source change event, so the capture is not
+restarted.
 
 **PQ is assumed.** The chip does not show the packet that says the transfer function (the Dynamic Range and
 Mastering InfoFrame, type `0x87`; it was not found in bank `0xC0`), so PQ and HLG cannot be told apart. A
