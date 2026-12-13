@@ -25,12 +25,10 @@
 #define KVMD_SOCK "/run/kvmd/kvmd.sock"
 #define STREAMER_SOCK "/run/kvmd/ustreamer.sock"
 #define PERIOD_MS 500           /* the snapshot fallback: about 2 frames a second */
-#define PREVIEW_FILE "/run/kvmd/rm10-preview"  /* the small frame the streamer writes (--preview-sink) */
+#define PREVIEW_FILE "/run/rm10-preview/picture"  /* the small frame the streamer writes (--preview-sink) */
 #define CLIENT_FILE "/run/rm10-screen/preview-client"  /* our time, which the streamer reads (--preview-client-file) */
 #define STREAMER_USER "kvmd"   /* whose the picture file must be */
 #define SHM_PERIOD_MS 66        /* about 15 frames a second */
-#define SHM_STALE_MS 2000       /* no fresh frame for this long: open the file again */
-#define SHM_FALLBACK_MS 5000    /* no frame at all for this long: the streamer has no preview file, use /snapshot */
 #define JPEG_MAX (8u << 20)     /* a 4K frame is under 1 MB */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -348,7 +346,7 @@ static bool shm_open_file(struct shm *shm)
 
 	if (!streamer_uid(&uid))
 		return false;
-	fd = open(PREVIEW_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	fd = open(PREVIEW_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);  /* a FIFO there must not block us */
 	if (fd < 0)
 		return false;
 	if (fstat(fd, &st) < 0 || !pvshm_file_ok(&st, uid, need)) {
@@ -426,24 +424,29 @@ static void *worker(void *arg)
 			uint32_t seq;
 			int period = SHM_PERIOD_MS;
 
+			bool got_new = false;
+			unsigned act;
+
 			client_touch(&client, start);
 			if (!shm.map && shm_open_file(&shm))
 				opened = start;
-			if (shm.map) {
-				/* The picture only when the streamer made a new one: a still screen is still a frame a
-				 * second at least, so the live rate is the streamer's. */
-				if (pvshm_read(shm.map, PREVIEW_W, PREVIEW_H, work, session, &seq, NULL) && seq != last_seq) {
-					last_seq = seq;
-					last_new = start;
-					publish();
-				} else if (start - (last_new > opened ? last_new : opened) >= SHM_STALE_MS) {
-					/* The file may have been made again (another inode): open it again. */
-					shm_close(&shm);
-				}
+			/* The picture only when the streamer made a new one: a still screen is still a frame a second
+			 * at least, so the live rate is the streamer's. */
+			if (shm.map && pvshm_read(shm.map, PREVIEW_W, PREVIEW_H, work, session, &seq, NULL) && seq != last_seq)
+				got_new = true;
+			act = pv_step(start, shm.map != NULL, got_new, last_new, opened);
+			if (act & PV_PUBLISH) {
+				last_seq = seq;
+				last_new = start;
+				publish();
 			}
-			if (start - last_new >= SHM_FALLBACK_MS) {
+			if (act & PV_REOPEN)
+				shm_close(&shm);
+			if (act & PV_FALLBACK) {
 				/* No preview file, or no frames in it: this streamer is older. */
 				snapshot_step();
+				/* It can take seconds: the streamer must not think nobody watches meanwhile. */
+				client_touch(&client, now_ms());
 				period = PERIOD_MS;
 			}
 			/* The streamer takes a moment to start: wait on the websocket meanwhile (and answer pings). */

@@ -44,10 +44,11 @@ kvmd:
             - "--jpeg-sink-mode=0660"
             - "--h264-sink=kvmd::ustreamer::h264"
             - "--h264-sink-mode=0660"
-            # The front screen's picture (docs/dev/front-screen.md), in /run/kvmd, where only the group kvmd
-            # creates files (not /dev/shm, which is for everyone). Group read only: the picture is not for
-            # the group to change. The screen says it wants frames in a file of its own, which ustreamer reads.
-            - "--preview-sink=/run/kvmd/rm10-preview"
+            # The front screen's picture (docs/dev/front-screen.md), in a folder of its own that the group
+            # kvmd cannot write (/run/rm10-preview, made by tmpfiles). Not read-write for the group: the
+            # picture is not for it to change. The screen says it wants frames in a file of its own, which
+            # ustreamer reads.
+            - "--preview-sink=/run/rm10-preview/picture"
             - "--preview-sink-mode=0640"
             - "--preview-client-file=/run/rm10-screen/preview-client"
             - "--preview-client-user=rm10-screen"

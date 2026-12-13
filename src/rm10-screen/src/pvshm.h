@@ -33,13 +33,25 @@ _Static_assert(offsetof(struct pvshm_header, frame_ts) == 40, "frame_ts at 40");
 bool pvshm_valid(const void *map, size_t size, uint32_t w, uint32_t h);
 
 /* The file is one the streamer made: a regular file with one link, of the user the streamer runs as, with at
- * least need bytes. (/run/kvmd is not for everyone, but the screen does not trust what it finds there.) */
+ * least need bytes. (The screen does not trust what it finds in a folder, even its own.) */
 bool pvshm_file_ok(const struct stat *st, uid_t owner, size_t need);
 
 /* The two ends of the seqlock read. begin: the seq to read the frame at, 0 when there is no whole frame now
  * (none yet, or the streamer is writing). same: the seq is still that one after the copy. */
 uint32_t pvshm_seq_begin(const void *map);
 bool pvshm_seq_same(const void *map, uint32_t seq);
+
+/* What the preview thread does in one step (every 66 ms). now, last_new (when a new frame came, or the
+ * session began) and opened (when the file was last mapped, 0 for never) are in ms of one clock; have_map: the
+ * file is mapped; got_new: a frame with a new seq was read. The answer is the or of:
+ * PV_PUBLISH: show the frame; PV_REOPEN: no new frame for a while, map the file again (it may be another
+ * inode); PV_FALLBACK: no frame at all for longer, the streamer has no preview file, use /snapshot. */
+#define PV_PUBLISH 1u
+#define PV_REOPEN 2u
+#define PV_FALLBACK 4u
+#define PV_STALE_MS 2000
+#define PV_FALLBACK_MS 5000
+unsigned pv_step(uint64_t now, bool have_map, bool got_new, uint64_t last_new, uint64_t opened);
 
 /* For tests only: called after the copy and before the second read of seq. */
 extern void (*pvshm_between_hook)(void *map);

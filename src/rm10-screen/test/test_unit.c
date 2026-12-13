@@ -464,6 +464,27 @@ static void pv_tear_once(void *map)
 		((struct pvshm_header *)map)->seq += 2;
 }
 
+static void test_pv_step(void)
+{
+	/* A new frame: show it, nothing else */
+	CHECK(pv_step(10000, true, true, 9900, 9000) == PV_PUBLISH);
+	/* Quiet for less than 2 s: wait */
+	CHECK(pv_step(10000, true, false, 8500, 8000) == 0);
+	/* 2 s with no new frame since the last frame: map the file again */
+	CHECK(pv_step(10000, true, false, 8000, 7000) == PV_REOPEN);
+	/* Mapped a moment ago: the 2 s count from then */
+	CHECK(pv_step(10000, true, false, 6000, 9500) == 0);
+	CHECK(pv_step(11500, true, false, 5000, 9500) == (PV_REOPEN | PV_FALLBACK));
+	/* No file: nothing to reopen, the fallback after 5 s */
+	CHECK(pv_step(10000, false, false, 6000, 0) == 0);
+	CHECK(pv_step(11000, false, false, 6000, 0) == PV_FALLBACK);
+	/* A frame showing at the 5 s mark is not a reason for the fallback */
+	CHECK(pv_step(11000, true, true, 6000, 0) == PV_PUBLISH);
+	/* The session begins: last_new is its start, so the first 5 s wait for the streamer */
+	CHECK(pv_step(1004, false, false, 1000, 0) == 0);
+	CHECK(pv_step(6000, false, false, 1000, 0) == PV_FALLBACK);
+}
+
 static void test_pvshm_file(void)
 {
 	struct stat st = { .st_mode = S_IFREG | 0640, .st_nlink = 1, .st_uid = 996, .st_size = 1000 };
@@ -478,7 +499,13 @@ static void test_pvshm_file(void)
 	CHECK(!pvshm_file_ok(&st, 996, 1000));
 	st.st_mode = S_IFDIR | 0755;
 	CHECK(!pvshm_file_ok(&st, 996, 1000));
-	st.st_mode = S_IFREG | 0666;                    /* the mode is not ours to judge: the owner and the folder are */
+	st.st_mode = S_IFREG | 0666;                    /* one others can write is not used */
+	CHECK(!pvshm_file_ok(&st, 996, 1000));
+	st.st_mode = S_IFREG | 0660;
+	CHECK(!pvshm_file_ok(&st, 996, 1000));
+	st.st_mode = S_IFREG | 0604;
+	CHECK(pvshm_file_ok(&st, 996, 1000));
+	st.st_mode = S_IFREG | 0640;
 	CHECK(pvshm_file_ok(&st, 996, 1000));
 }
 
@@ -567,6 +594,7 @@ int main(void)
 	test_fb();
 	test_formats();
 	test_update_status();
+	test_pv_step();
 	test_pvshm_file();
 	test_pvshm();
 	if (failures) {

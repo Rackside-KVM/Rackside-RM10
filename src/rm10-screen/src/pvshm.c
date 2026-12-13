@@ -22,7 +22,8 @@ bool pvshm_valid(const void *map, size_t size, uint32_t w, uint32_t h)
 
 bool pvshm_file_ok(const struct stat *st, uid_t owner, size_t need)
 {
-	return S_ISREG(st->st_mode) && st->st_nlink == 1 && st->st_uid == owner &&
+	/* Not one anybody but the owner can write (a mode is not trusted for the rest, but this is cheap) */
+	return S_ISREG(st->st_mode) && !(st->st_mode & (S_IWGRP | S_IWOTH)) && st->st_nlink == 1 && st->st_uid == owner &&
 	       st->st_size >= 0 && (size_t)st->st_size >= need;
 }
 
@@ -71,4 +72,19 @@ bool pvshm_read(const void *map, uint32_t w, uint32_t h, uint32_t *dst, uint64_t
 		return true;
 	}
 	return false;
+}
+
+unsigned pv_step(uint64_t now, bool have_map, bool got_new, uint64_t last_new, uint64_t opened)
+{
+	unsigned act = 0;
+
+	if (have_map) {
+		if (got_new)
+			act |= PV_PUBLISH;
+		else if (now - (last_new > opened ? last_new : opened) >= PV_STALE_MS)
+			act |= PV_REOPEN;
+	}
+	if (!(act & PV_PUBLISH) && now - last_new >= PV_FALLBACK_MS)
+		act |= PV_FALLBACK;
+	return act;
 }
