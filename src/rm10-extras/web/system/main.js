@@ -290,6 +290,37 @@ function shortImage(what) {
 	return m ? [`sha256 ${m[1]}`, `${imageMb(m[2])} MB`] : [String(what), ""];
 }
 
+// The file the person chose, hashed here (the Web Crypto digest reads all of it into memory: fine up to this size).
+// Only an uploaded image has one; a download has no local file. The promise gives the hex digest, or "" if it
+// could not be made.
+const LOCAL_HASH_MAX = 512 * 1024 * 1024;
+let localHash = null;
+
+function hashLocalFile(file) {
+	if (file.size > LOCAL_HASH_MAX || !(window.crypto && crypto.subtle)) {
+		return Promise.resolve("");
+	}
+	return file.arrayBuffer().then((buf) => crypto.subtle.digest("SHA-256", buf)).then((digest) =>
+		Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")).catch(() => "");
+}
+
+// Next to the hash root shows: whether it is the hash of the file chosen in this page. Nothing when it could not
+// be made (too big, no Web Crypto) or when the image was downloaded.
+function showLocalMatch(job, my) {
+	const box = $("ia-match");
+	box.textContent = "";
+	const m = /^sha256 ([0-9a-f]{16}),/.exec(String(job.what));
+	if (job.source !== "file" || !localHash || !m) {
+		return;
+	}
+	localHash.then((hex) => {
+		if (!ia || ia !== my || !hex) {
+			return;
+		}
+		box.textContent = hex.startsWith(m[1]) ? "Matches the file you chose" : "Does not match the file you chose";
+	});
+}
+
 function showApprovalError(text) {
 	// Emptied first and filled a frame later, so a second message is announced again
 	const box = $("ia-error");
@@ -323,6 +354,7 @@ function closeApproval() {
 	$("ia-code").value = "";
 	$("ia-what").textContent = "";
 	$("ia-size").textContent = "";
+	$("ia-match").textContent = "";
 	showApprovalError(null);
 }
 
@@ -335,6 +367,7 @@ function openApproval(job) {
 	const [line1, line2] = shortImage(job.what);
 	$("ia-what").textContent = line1;
 	$("ia-size").textContent = line2;
+	showLocalMatch(job, ia);
 	$("ia-why").textContent = job.why ? `Not signed by the project: ${job.why}.` : "Not signed by the project.";
 	$("ia-code").disabled = false;
 	$("ia-code").value = "";
@@ -442,6 +475,7 @@ function upload(file) {
 		showError("Pick a system image: a .squashfs file from a release.");
 		return;
 	}
+	localHash = hashLocalFile(file);
 	const xhr = new XMLHttpRequest();
 	xhr.open("POST", `${UP}/upload`);
 	xhr.setRequestHeader("Content-Type", "application/octet-stream");
