@@ -12,7 +12,8 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 | Booting | boot steps: system, network, video, web | default route with an address, kvmd answering, port 443 open |
 | Main | brand, date, time; network (Wi-Fi with name and signal, cable with speed, or none), temperature, uptime; address, HDMI input, who is watching | `os-release`, clock, `/proc/net/route`, wireless extensions, `/proc/net/wireless`, `/sys/class/net`, `/sys/class/thermal`, HDMI chip, kvmd |
 | Panel | menu in 8 blocks, network and HDMI LEDs | the same data |
-| Device | system and build, serial number, uptime, web address | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
+| Device | system and build, serial number, uptime, web address (a link to WebAccess) | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
+| WebAccess | Device's WEB row opens it: password set or not, and a button held 2 s that resets web access (password, 2FA, sessions); five results: resetting, done, unchanged (password not changed), partial (did not finish) and failed (the web did not come back) | `/run/rm10/web-reset.json` and the flag `/run/rm10/web-setup` (read by the app); starts `rm10-web-reset.service` by sudo, see `system.md` Web reset |
 | Error | hardware failure, hold 1 s to restart | ready-made text; nothing triggers the screen yet |
 | HDMI input | signal, resolution and Hz with the HDR badge, who is watching, HDMI output, Preview (Prévia) button; with no signal, a Wake (Acordar) button | HDMI chip (timings), the driver's colorimetry word, kvmd, privacy mode in `/userdata/system/kvmd/privacy` |
 | HdmiPreview | the input image at 320x180, up to 15 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/run/rm10-preview/picture`; `/snapshot` as the fallback) |

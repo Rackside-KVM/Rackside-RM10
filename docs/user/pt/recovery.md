@@ -41,6 +41,27 @@ número de vezes que ela mostra, para provar que o navegador à sua frente é o 
 só então deixa definir uma nova senha. O gesto do botão chega na próxima versão; até lá, a senha da web pode
 ser recuperada com a restauração de fábrica (acima).
 
+## Apagar o acesso web
+
+Para quem perdeu a senha da web ou o celular com a chave de dois fatores e quer entrar de novo sem apagar o
+aparelho. Apaga só o acesso web: as senhas da web, do IPMI e do VNC, a chave de dois fatores e todas as sessões
+web abertas (a transmissão de vídeo inclusive), e qualquer aprovação esperando um código, com os códigos errados e
+as esperas das anteriores. Depois a web pede uma senha nova, com um código mostrado na tela frontal, como depois
+de uma restauração de fábrica.
+
+Fica tudo o mais: a rede e o Wi-Fi, o SSH e as chaves dele, o certificado HTTPS do aparelho (o navegador não avisa
+de novo), os ajustes e o PIN da tela frontal, as duas cópias do sistema e a identidade do aparelho.
+
+Só começa no aparelho, nunca pela web. Na tela frontal: toque no relógio, depois em **Aparelho** e na linha **WEB** (o
+endereço), e segure **SEGURE PARA APAGAR** por 2 segundos. A tela mostra **APAGANDO** por cerca de 20 segundos e
+depois **ACESSO WEB APAGADO**: abra o endereço, e a web pede uma senha nova com um código mostrado na tela
+frontal. Soltar antes de 2 segundos cancela. Se não terminar, a tela diz o motivo: **SENHA NÃO ALTERADA** (não deu para começar ou parou
+cedo; a senha e o 2FA ficaram; toque em **OK** e tente de novo, e se repetir, reinicie o aparelho), **NÃO TERMINOU** (parte do acesso web pode ter ficado; toque em **OK** e segure de
+novo) ou **A WEB NÃO VOLTOU** (reinicie o aparelho). A ação pelo botão de reset chega em uma versão futura.
+
+Se terminar com **NÃO TERMINOU** (por exemplo no passo da senha), o dois fatores já está desligado e a senha antiga
+pode ainda funcionar: toque em **OK** e segure **SEGURE PARA APAGAR** de novo para terminar.
+
 ## De volta ao firmware do fabricante
 
 O Rackside OS nunca muda o U-Boot do fabricante nem o modo de recuperação dele (só as imagens que o

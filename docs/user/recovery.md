@@ -64,11 +64,15 @@ reset.
 It keeps everything else: the network and Wi-Fi settings, SSH and its keys, the device's HTTPS certificate (the
 browser does not warn again), the front screen's settings and PIN, both system copies and the device's identity.
 
-It starts only at the device, never from the web. The action on the front screen and the one on the reset
-button arrive in later releases.
+It starts only at the device, never from the web. On the front screen: tap the clock, then **Device**, then the **WEB** row
+(the address), then hold **HOLD TO RESET** for 2 seconds. The screen shows **RESETTING** for about 20 seconds, then
+**WEB ACCESS RESET**: open the address, and the web asks for a new password with a code shown on the front screen.
+Letting go before 2 seconds cancels. If it ends without finishing, the screen says why: **PASSWORD NOT CHANGED** (it could not start or stopped
+early; the password and 2FA stay; tap **OK** and try again, and if it repeats, restart the device), **DID NOT FINISH** (part of the web access may remain; tap **OK** and hold again) or
+**THE WEB DID NOT COME BACK** (restart the device). The action on the reset button arrives in a later release.
 
-If it ends with a failure at the password step, two-factor is already off and the old password still works: run it
-again.
+If it ends with **DID NOT FINISH** (for example at the password step), two-factor is already off and the old password
+may still work: hold the button again to finish.
 
 ## Back to the vendor firmware
 

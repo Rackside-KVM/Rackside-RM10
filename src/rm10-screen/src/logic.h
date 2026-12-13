@@ -364,6 +364,65 @@ bool web_keeps_awake(double first_seen, double now);
  * screen stops saying it is erasing and tells the person to power-cycle the device. */
 #define RESET_GIVE_UP_MS 60000
 bool reset_gave_up(uint32_t erasing_ms);
+/* The Web access screen: hold to reset web access, then follow root's status file (rm10-web-reset.service writes
+ * /run/rm10/web-reset.json: result running, ok or failed, and "at", whole seconds since boot). */
+#define WEB_RESET_HOLD_MS 2000
+/* The unit gives up after 5 minutes (TimeoutStartSec) and a margin more: after that the screen says failed. */
+#define WEB_RESET_GIVE_UP_S 330
+/* A hold while a run is already going (root started it over SSH, say) joins that job: systemd writes no new running
+ * record. Only when a running record of an older run was read after the hold (that is what a run already active looks
+ * like, the file being polled every second), and after this many seconds without a record of its own, an end that came
+ * after the hold is taken as the result. Without that, the screen waits for its own record or gives up. */
+#define WEB_RESET_JOIN_S 5
+enum web_reset_result { WRR_NONE, WRR_RUNNING, WRR_OK, WRR_FAILED };
+/* The three ends that are not Done, by what the run left behind: UNCHANGED (nothing was touched), PARTIAL (some of
+ * the web access may remain) and FAILED (the web did not come back). */
+enum web_reset_state { WR_IDLE, WR_HOLDING, WR_WORKING, WR_DONE, WR_UNCHANGED, WR_PARTIAL, WR_FAILED };
+/* What the screen reads: root's status file (WRR_NONE: no file, or not valid) and whether the web has no password
+ * (the flag /run/rm10/web-setup exists). */
+struct web_reset_view {
+	enum web_reset_result result;
+	double started;         /* boot second of the run's own running record, the same in every record of the run */
+	double at;
+	char step[24];          /* the last step on ok, the first that failed on failed (web-reset's status file) */
+	bool no_password;
+};
+struct web_reset {
+	enum web_reset_state state;
+	double started_at;      /* boot seconds, read just before the start was asked */
+	double ended_at;        /* boot seconds, when the state became a result */
+	bool saw_own;           /* a record of this run's own was seen */
+	bool saw_foreign;       /* a running record of an older run was read after the hold: a run was already going */
+};
+enum web_reset_result web_reset_result_of(const char *text);
+/* The end a failed run is, from the step web-reset names: the first step that failed, except that a step that leaves the
+ * web down (start-sockets, restart-extras, start-web) wins over an earlier one. stop-web and totp stop before any file
+ * changes, and approval runs before the key (UNCHANGED for stop-web and totp; approval is PARTIAL, as its failure leaves
+ * an approval behind while the run goes on); passwords, flag, restart-kvmd and restart-others run after the key is gone
+ * and leave part of it (PARTIAL); os-commit is last and the web is back, so the reset is DONE; start-sockets,
+ * restart-extras, start-web, killed and any step not known are FAILED. */
+enum web_reset_state web_reset_end_of(const char *step);
+/* The status file's text, exactly as web-reset writes it ({"result":"..","step":"..","started":N,"at":N} and a newline):
+ * false, and out left with result WRR_NONE, for anything else (cut short, a sign or a fraction in a number, an unknown
+ * result, a missing or extra field). out->no_password is not touched. */
+bool web_reset_parse(const char *text, struct web_reset_view *out);
+/* A result stays in front this long before the screen may go home or to sleep. */
+#define WEB_RESET_RESULT_S 30
+/* The screen must not go home or to sleep: a hold, the reset running, or a result (of any kind) that is not yet
+ * WEB_RESET_RESULT_S old. */
+bool web_reset_busy(const struct web_reset *w, double now);
+/* 0..100: how much of the hold is done. */
+int web_reset_hold_pct(uint32_t held_ms);
+bool web_reset_hold_done(uint32_t held_ms);
+void web_reset_press(struct web_reset *w);
+void web_reset_release(struct web_reset *w);
+/* The start was asked at boot second now (read before the command ran): launched false (the command failed) is UNCHANGED at once. */
+void web_reset_launch(struct web_reset *w, double now, bool launched);
+/* Once a second while working, at boot second now. A record whose "started" is before the second of the start (a run
+ * before this one) says nothing. */
+void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now);
+/* OK on Done or Failed: back to idle. */
+void web_reset_ack(struct web_reset *w);
 /* factory-reset could not erase a credential and says so in a file: each start shows it for this long. */
 #define RESET_INCOMPLETE_MS 30000
 bool reset_incomplete_due(bool marker, uint32_t since_start_ms);

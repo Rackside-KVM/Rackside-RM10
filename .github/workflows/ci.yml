@@ -35,6 +35,26 @@ jobs:
       - name: Front screen (unit tests)
         working-directory: src/rm10-screen
         run: make test BUILD=/tmp/screen-build
+      - name: sudoers files of the packages (syntax, with classic sudo)
+        run: |
+          set -eu
+          # One syntax error in a sudoers file makes sudo refuse every rule, extras' auth-apply included, which would
+          # lock the web setup: check each file before it ships. With classic sudo, in a container: the runner's own
+          # visudo may be sudo-rs, which forbids the wildcard arguments the files use. The image's sudo is Buildroot's
+          # (2026.02.3, BR2_PACKAGE_SUDO), 1.9.17p2 on the device; Debian trixie's is the nearest in a
+          # container (pinned by digest; the check below fails if it is not classic sudo).
+          docker run --rm -v "$PWD":/w:ro -w /w debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 sh -c '
+            set -eu
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends sudo > /dev/null
+            sudo -V | head -1
+            sudo -V | head -1 | grep -q "^Sudo version 1\.9\."
+            n=0
+            for f in os/package/*/sudoers; do
+              visudo -cf "$f"
+              n=$((n + 1))
+            done
+            [ "$n" -gt 0 ]'
       - name: lt86102d (warnings as errors, EDID tests under sanitizers)
         working-directory: src/lt86102d
         run: |
