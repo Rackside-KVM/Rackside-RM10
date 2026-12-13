@@ -8,8 +8,12 @@
 #include "icons.h"
 #include "ui.h"
 
-#define QR_BOX 132
-#define QR_SIZE 116
+/* The Wi-Fi code is version 4 (33 modules) with the 14-character password: 132 px keeps each module at 4 px.
+ * The box adds 8 px (two modules) of quiet zone on each side, and fits the 156 px the screen leaves (180 minus
+ * 12 + 12), with 8 px to spare. Beside it the text column is 456 - 60 - 2 * 12 - 148 - 8 = 216 px: the English
+ * title "Join with your phone" (210 px) and "Scan with the phone camera." (207 px) stay on one line. */
+#define QR_BOX 148
+#define QR_SIZE 132
 
 struct ui_phone_ops ui_phone_ops;
 
@@ -94,8 +98,8 @@ void phone_build(void)
 	lv_obj_add_event_cb(back, close_clicked, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_set_style_pad_ver(content, 12, 0);
-	lv_obj_set_style_pad_hor(content, 14, 0);
-	ui_row(content, 14);
+	lv_obj_set_style_pad_hor(content, 12, 0);
+	ui_row(content, 8);
 	lv_obj_set_flex_align(content, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	box = ui_box(content);

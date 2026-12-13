@@ -257,8 +257,8 @@ def ap_name(os_id: str, mac: str) -> str:
 
 
 def ap_password() -> str:
-    pick = "".join(secrets.choice(AP_CHARS) for _ in range(8))
-    return f"{pick[:4]}-{pick[4:]}"
+    pick = "".join(secrets.choice(AP_CHARS) for _ in range(12))  # 31^12, about 59 bits
+    return f"{pick[:4]}-{pick[4:8]}-{pick[8:]}"
 
 
 def ap_frequency(link: str) -> int:

@@ -34,7 +34,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+      # From the lockfile, with no install scripts: this job holds a write token, so no package comes in that
+      # the lockfile does not name (npx would resolve the dependencies' ranges on every run).
+      - name: Install semantic-release
+        working-directory: .github/release
+        run: npm ci --ignore-scripts
+      # From the repository root: semantic-release looks for .releaserc.json in the working directory only.
       - name: semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 semantic-release
+        run: .github/release/node_modules/.bin/semantic-release

@@ -12,7 +12,10 @@
 # The image is /b/out/images/rootfs.squashfs; scripts/release-image.sh signs and publishes it.
 set -eu
 
+# A Buildroot bump changes both lines: the tag, and the commit it points to (git ls-remote ... refs/tags/<tag>^{}).
+# A tag can be moved; the commit cannot.
 BUILDROOT_VERSION=2026.02.3
+BUILDROOT_COMMIT=679b9ead7620bbf193620d1ebf56f53c1764d37a
 # debian:trixie-slim, pinned by the digest of the multi-architecture index.
 CONTAINER="docker.io/library/debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 PACKAGES="build-essential file wget cpio unzip rsync bc python3 git ca-certificates perl"
@@ -46,7 +49,8 @@ exec podman run --rm --arch arm64 \
         apt-get -qq update && apt-get -qq install -y --no-install-recommends $PACKAGES >/dev/null
         [ -d /b/buildroot ] || git clone -q --depth 1 -b $BUILDROOT_VERSION https://gitlab.com/buildroot.org/buildroot.git /b/buildroot
         cd /b/buildroot
-        [ \"\$(git describe --tags)\" = $BUILDROOT_VERSION ] || { echo 'Buildroot is not at $BUILDROOT_VERSION' >&2; exit 1; }
+        [ \"\$(git describe --tags)\" = $BUILDROOT_VERSION ] || { echo 'Buildroot is not at $BUILDROOT_VERSION: remove /b/buildroot from the rs-br volume and build again' >&2; exit 1; }
+        [ \"\$(git rev-parse HEAD)\" = $BUILDROOT_COMMIT ] || { echo 'Buildroot is not at commit $BUILDROOT_COMMIT (remove /b/buildroot from the rs-br volume and build again)' >&2; exit 1; }
         # Our fixes to Buildroot itself (patches/buildroot), applied on the clean version at every build.
         git checkout -q -- .
         for p in /repo/patches/buildroot/*.patch; do git apply \"\$p\"; done

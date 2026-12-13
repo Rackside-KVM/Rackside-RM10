@@ -314,11 +314,11 @@ static void test_wifi_qr(void)
 {
 	char buf[128];
 
-	wifi_qr_text(buf, sizeof(buf), "RACKSIDE-3C5A", "k7m2-q9xf");
-	CHECK_STR(buf, "WIFI:T:WPA;S:RACKSIDE-3C5A;P:k7m2-q9xf;;");
+	wifi_qr_text(buf, sizeof(buf), "RACKSIDE-3C5A", "k7m2-q9xf-h3pd");
+	CHECK_STR(buf, "WIFI:T:WPA;S:RACKSIDE-3C5A;P:k7m2-q9xf-h3pd;;");
 	wifi_qr_text(buf, sizeof(buf), "a;b:c", "p\"w\\,");
 	CHECK_STR(buf, "WIFI:T:WPA;S:a\\;b\\:c;P:p\\\"w\\\\\\,;;");
-	wifi_qr_text(buf, 20, "RACKSIDE-3C5A", "k7m2-q9xf");
+	wifi_qr_text(buf, 20, "RACKSIDE-3C5A", "k7m2-q9xf-h3pd");
 	CHECK(strlen(buf) < 20);
 }
 

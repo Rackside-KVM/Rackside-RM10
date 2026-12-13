@@ -148,7 +148,7 @@ int main(int argc, char **argv)
 		.serial = { .known = true, .on = false, .root_password = true },
 		.ssh = { .known = true, .on = false, .has_keys = true },
 		.setup_code = "481902", .setup_left = 540,
-		.phone = { .on = true, .ssid = "RACKSIDE-3C5A", .password = "k7m2-q9xf", .page = "http://10.42.0.1/",
+		.phone = { .on = true, .ssid = "RACKSIDE-3C5A", .password = "k7m2-q9xf-h3pd", .page = "http://10.42.0.1/",
 			   .left = 540 },
 		.tz_known = true, .tz_zone = "America/Sao_Paulo", .tz_offset = -180, .zones_seq = 1,
 		.nets = {
