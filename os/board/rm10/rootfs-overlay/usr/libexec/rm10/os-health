@@ -16,6 +16,7 @@ SSH_DEV=${OS_HEALTH_SSH_DEV:-/usr/lib/systemd/system/sshd.service.d/90-dev.conf}
 KVMD_SOCK=${OS_HEALTH_KVMD_SOCK:-/run/kvmd/kvmd.sock}
 EXTRAS_SOCK=${OS_HEALTH_EXTRAS_SOCK:-/run/rm10-extras/extras.sock}
 OS_DIR=${OS_HEALTH_DIR:-/userdata/system/os}
+OS_SLOT=${OS_HEALTH_SLOT:-/usr/libexec/rm10/os-slot}
 
 # The units that must be active and stay up, on one line. sshd counts only while SSH is on: switched on
 # (sshd.service.d keeps it from starting otherwise) or always on, in the development image.
@@ -27,15 +28,18 @@ units() {
 
 # What failed, for the person who sees the device go back: os/health-failed holds "<unit> <seconds since boot>",
 # and the web's System page and the front screen say which service it was. A trial that confirms, and a new
-# install, clear it. Never a reason to fail by itself.
-WHY=
+# install, clear it. Never a reason to fail by itself. Only while this boot is still the trial: an os-health
+# that outlives its trial (a new install, a confirmation by hand) must not write after the file was cleared.
+LAST=
 record() {
+	st=$("$OS_SLOT" status 2>/dev/null) || return 0
+	[ -n "$(echo "$st" | sed -n 's/^booted=\([ab]\) .* trial=\1 .*/x/p')" ] || return 0
 	mkdir -p "$OS_DIR" 2>/dev/null || return 0
 	printf '%s %s\n' "$1" "$(cut -d. -f1 /proc/uptime 2>/dev/null)" > "$OS_DIR/health-failed.new" 2>/dev/null &&
 		chmod 644 "$OS_DIR/health-failed.new" && mv "$OS_DIR/health-failed.new" "$OS_DIR/health-failed" 2>/dev/null || :
 }
-fail() { # <exit> : the last healthy() failure is in WHY
-	[ -z "$WHY" ] || record "$WHY"
+fail() { # <exit> : the last healthy() failure is in LAST
+	[ -z "$LAST" ] || record "$LAST"
 	exit "$1"
 }
 
@@ -78,18 +82,13 @@ healthy() {
 	# The kernel's modules in this image: without them the Wi-Fi and more are missing, though the rest runs.
 	if [ "$CHECK_MODULES" = 1 ]; then
 		[ -d "/lib/modules/$(uname -r)" ] || [ -d "/usr/lib/modules/$(uname -r)" ] || {
-			WHY=modules; echo "os-health: no modules for kernel $(uname -r)" >&2; return 1; }
+			LAST=modules; echo "os-health: no modules for kernel $(uname -r)" >&2; return 1; }
 	fi
-	# WHY names what is being looked at, so a kill in the middle of a slow check still says which
 	for u in $UNITS; do
-		WHY=$u
-		systemctl is-active -q "$u" || { echo "os-health: $u is not active" >&2; return 1; }
+		systemctl is-active -q "$u" || { LAST=$u; echo "os-health: $u is not active" >&2; return 1; }
 	done
-	WHY=kvmd.service
-	answers "$KVMD_SOCK" /info || { echo "os-health: kvmd does not answer" >&2; return 1; }
-	WHY=rm10-extras.service
-	answers "$EXTRAS_SOCK" /api/extras/update/state || { echo "os-health: the extras do not answer" >&2; return 1; }
-	WHY=
+	answers "$KVMD_SOCK" /info || { LAST=kvmd.service; echo "os-health: kvmd does not answer" >&2; return 1; }
+	answers "$EXTRAS_SOCK" /api/extras/update/state || { LAST=rm10-extras.service; echo "os-health: the extras do not answer" >&2; return 1; }
 }
 
 [ -n "${OS_HEALTH_CHECK_MODULES:-}" ] && CHECK_MODULES=$OS_HEALTH_CHECK_MODULES || { CHECK_MODULES=1; own_kernel || CHECK_MODULES=0; }
@@ -98,7 +97,7 @@ healthy() {
 # socket that accepts and never answers makes each try take 10 s or more. os-commit gives up at 8 minutes and
 # the guard reboots at 10, so a kill still records what was being waited for (TERM).
 now() { cut -d. -f1 /proc/uptime 2>/dev/null || date +%s; }
-trap 'WHY=${WHY:-os-health}; fail 1' TERM
+trap 'LAST=${LAST:-os-health}; fail 1' TERM
 deadline=$(($(now) + WAIT))
 UNITS=$(units)
 until healthy 2>/dev/null; do
@@ -110,7 +109,7 @@ until healthy 2>/dev/null; do
 	sleep "$POLL"
 	UNITS=$(units)
 done
-WHY=
+LAST=
 # From here the list is fixed: the same units are read before and after the hold. If SSH was switched on or
 # off during the hold, sshd is left out of both (the owner's own change is not the image's fault).
 before=$(restarts)
@@ -123,7 +122,7 @@ healthy || fail 1
 after=$(restarts)
 [ "$after" = "$before" ] || {
 	echo "os-health: a service restarted while it was watched" >&2
-	WHY=$(echo "$before" | while read -r u n; do
+	LAST=$(echo "$before" | while read -r u n; do
 		[ "$(echo "$after" | grep "^$u ")" = "$u $n" ] || { echo "$u"; break; }
 	done)
 	fail 1

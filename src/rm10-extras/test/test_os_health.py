@@ -63,6 +63,11 @@ class OsHealthTest(unittest.TestCase):
         with open(path, "w") as file:
             file.write(FAKE_SYSTEMCTL)
         os.chmod(path, 0o755)
+        # os-slot status: this boot is the trial (b) unless a test says otherwise
+        slot = os.path.join(bin_dir, "os-slot")
+        with open(slot, "w") as file:
+            file.write('#!/bin/sh\necho "$FAKE_SLOT"\n')
+        os.chmod(slot, 0o755)
         stop = threading.Event()
         self.addCleanup(stop.set)
         # Unix socket paths are short: they live in a directory of their own
@@ -80,7 +85,8 @@ class OsHealthTest(unittest.TestCase):
                     "OS_HEALTH_HOLD": "0.2", "OS_HEALTH_POLL": "0.1", "OS_HEALTH_WAIT": "1", "OS_HEALTH_CHECK_MODULES": "0",
                     "OS_HEALTH_SSH_ENABLED": self.ssh_enabled, "OS_HEALTH_SSH_DEV": os.path.join(root, "no-dev-conf"),
                     "OS_HEALTH_KVMD_SOCK": self.kvmd, "OS_HEALTH_EXTRAS_SOCK": self.extras,
-                    "OS_HEALTH_DIR": self.osdir}
+                    "OS_HEALTH_DIR": self.osdir, "OS_HEALTH_SLOT": slot,
+                    "FAKE_SLOT": "booted=b active=a trial=b tried=1 failed="}
 
     def mark(self, unit: str, kind: str, text: str = "") -> None:
         with open(os.path.join(self.state, f"{unit}.{kind}"), "w") as file:
@@ -160,10 +166,39 @@ x) :"""))
         serve(self.kvmd, self.stop, answer=False)
         self.env["OS_HEALTH_WAIT"] = "300"
         proc = subprocess.Popen(["sh", OS_HEALTH], env=self.env, stderr=subprocess.DEVNULL)
-        time.sleep(1)
+        time.sleep(7)  # the first try times out (5 s) and is a real failure
         proc.terminate()
         self.assertEqual(proc.wait(timeout=30), 1)
         self.assertEqual(self.recorded(), "kvmd.service")
+
+    def test_a_kill_that_is_not_a_failure_blames_no_service(self) -> None:
+        # The owner restarts during the trial: everything was healthy, so no unit is named
+        self.env["OS_HEALTH_HOLD"] = "3"
+        proc = subprocess.Popen(["sh", OS_HEALTH], env=self.env, stderr=subprocess.DEVNULL)
+        self.wait_watching()
+        proc.terminate()
+        self.assertEqual(proc.wait(timeout=30), 1)
+        self.assertEqual(self.recorded(), "os-health")
+
+    def test_nothing_is_written_when_this_boot_is_no_longer_the_trial(self) -> None:
+        # An install or a confirmation cleared the trial while an old os-health was still running
+        self.mark("rm10-extras.service", "dead")
+        for slot in ("booted=b active=a trial= tried=0 failed=", "booted=b active=a trial=a tried=0 failed=",
+                     "booted=dev active=a trial= tried=0 failed="):
+            self.env["FAKE_SLOT"] = slot
+            self.assertEqual(self.run_health().returncode, 1)
+            self.assertFalse(os.path.exists(self.health_failed), slot)
+
+    def test_a_unit_that_comes_up_at_the_deadline_confirms(self) -> None:
+        # kvmd is active only from the deadline on: the last look after it passes, goes on to the hold, confirms
+        fake_path = os.path.join(self.tmp.name, "bin", "systemctl")
+        with open(fake_path, "w") as file:
+            file.write(FAKE_SYSTEMCTL.replace("is-active) [", 'is-active) [ "$3" != kvmd.service ] || [ "$(date +%s)" -ge "$FAKE_AFTER" ] && ['))
+        self.env["OS_HEALTH_WAIT"] = "2"
+        self.env["FAKE_AFTER"] = str(int(time.time()) + 2)
+        run = self.run_health()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(os.path.exists(self.health_failed))
 
     def test_the_development_image_requires_sshd_always(self) -> None:
         dev = self.env["OS_HEALTH_SSH_DEV"]
