@@ -3,7 +3,9 @@
 # them fails, nothing is confirmed and os-trial-guard reboots into the previous image.
 [Unit]
 Description=Confirm the system image that booted
-Requires=kvmd.service kvmd-nginx.service rm10-extras.service
+# Wants, not Requires: os-health checks these three itself, and a stop of kvmd (the USB switches do one)
+# must not take this unit with it.
+Wants=kvmd.service kvmd-nginx.service rm10-extras.service
 After=kvmd.service kvmd-nginx.service rm10-extras.service
 
 [Service]

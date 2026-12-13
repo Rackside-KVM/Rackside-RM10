@@ -57,4 +57,4 @@ the way. See [SECURITY.md](../../SECURITY.md).
 
 The other copy stays on the device. **Go back to this version**, on the version before in System, starts
 it once and keeps it if it starts. A version older than the access rules of the running one (for example, from
-before the USB identity and the serial console left the web) cannot be reached from the web: the page says so.
+before the USB identity and the serial console left the web) cannot be reached from the web: the page says so. For the same reason **Restart** waits while a new version is still being checked (about a minute after it starts).

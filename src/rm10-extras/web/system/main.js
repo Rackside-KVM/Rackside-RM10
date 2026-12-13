@@ -36,6 +36,12 @@ function showError(text) {
 }
 
 function renderFirmware(fw) {
+	// A restart now would boot the older image back (the update is not confirmed yet): the helper refuses it too.
+	for (const id of ["restart", "up-restart"]) {
+		$(id).disabled = !!fw.restart_refused;
+	}
+	$("restart-note").hidden = !fw.restart_refused;
+	$("restart-note").textContent = fw.restart_refused || "";
 	const box = $("images");
 	box.replaceChildren();
 	$("failed").hidden = !fw.failed || fw.failed === fw.booted;

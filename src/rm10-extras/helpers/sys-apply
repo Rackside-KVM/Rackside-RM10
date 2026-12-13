@@ -55,10 +55,28 @@ def slot_state(text: str) -> dict:
     return out
 
 
+def _read_release_file(mnt: str) -> str:
+    """usr/lib/os-release of a mounted image, which is not trusted: it must stay inside the mount, be a plain
+    file (opened without following a link) and is read up to 64 KiB."""
+    root = os.path.realpath(mnt)
+    path = os.path.realpath(os.path.join(root, "usr/lib/os-release"))
+    if not path.startswith(root + "/"):
+        raise OSError("os-release leaves the image")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("os-release is not a plain file")
+        with os.fdopen(os.dup(fd), "rb") as file:
+            return file.read(64 * 1024).decode("utf-8", "replace")
+    finally:
+        os.close(fd)
+
+
 def _release_of(image: str) -> dict:
     """Reads os-release from an image that is not running, once per image (cached beside it)."""
     cache = image + ".release"
-    mtime = str(int(os.stat(image).st_mtime))
+    st = os.stat(image)
+    mtime = f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}"  # An image written again gets a new one
     try:
         with open(cache) as file:
             (stamp, _, text) = file.read().partition("\n")
@@ -67,11 +85,10 @@ def _release_of(image: str) -> dict:
     except OSError:
         pass
     with tempfile.TemporaryDirectory(dir="/run") as mnt:
-        subprocess.run(["mount", "-t", "squashfs", "-o", "ro,loop", image, mnt], check=True,
+        subprocess.run(["mount", "-t", "squashfs", "-o", "ro,loop,nodev,nosuid,noexec", image, mnt], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            with open(os.path.join(mnt, "usr/lib/os-release")) as file:
-                text = file.read()
+            text = _read_release_file(mnt)
         finally:
             subprocess.run(["umount", mnt], check=False)
     with open(cache + ".new", "w") as file:
@@ -108,9 +125,31 @@ def _other_release(booted: str) -> dict:
 
 def rollback_refusal(booted: str, other_release: dict) -> str:
     """Why the web may not go back to the other image, "" when it may."""
-    if booted in ("a", "b") and policy_level(other_release) < _running_level():
+    if booted not in ("a", "b"):
+        return ""  # The development path: os-slot decides
+    if not other_release:
+        return "Could not read this image"
+    if policy_level(other_release) < _running_level():
         return "This version is older than the running one's access rules"
     return ""
+
+
+RESTART_WAIT = "The update is still being checked; restart in a minute"
+
+
+def restart_refusal(state: dict) -> str:
+    """Why the web may not restart now, "" when it may. While the new image is a trial that is not confirmed
+    yet, a restart boots the active image; when that one has lower access rules it is the downgrade that
+    rollback refuses. An active image that cannot be read counts as lower."""
+    booted = state.get("booted", "")
+    active = state.get("active", "")
+    if booted not in ("a", "b") or state.get("trial", "") != booted or active not in ("a", "b") or active == booted:
+        return ""
+    try:
+        release = _release_of(os.path.join(OS_DIR, active + ".squashfs"))
+    except (OSError, subprocess.CalledProcessError):
+        release = {}
+    return RESTART_WAIT if policy_level(release) < _running_level() else ""
 
 
 def firmware() -> dict:
@@ -145,6 +184,7 @@ def firmware() -> dict:
         "trial": state.get("trial", ""),
         "failed": state.get("failed", ""),
         "slots": slots,
+        "restart_refused": restart_refusal(state),
     }
 
 
@@ -234,6 +274,10 @@ def main() -> None:
             subprocess.run(["sync"], check=False)
             os.execv(REBOOT, [REBOOT])
         elif args == ["restart"]:
+            why = restart_refusal(slot_state(subprocess.run([OS_SLOT, "status"], check=True, capture_output=True,
+                                                            text=True).stdout))
+            if why:
+                raise Refused(why)
             subprocess.run(["sync"], check=False)
             os.execv(REBOOT, [REBOOT])
         elif args == ["factory-reset"]:
