@@ -1034,86 +1034,202 @@ bool web_reset_parse(const char *text, struct web_reset_view *out)
 	return true;
 }
 
-/* A whole count from 0 to 9999. */
-static bool read_count(const char **p, int *out)
-{
+/* The view file is read as JSON of one flat object (and "last" one level down), in any key order and with any
+ * white space between the tokens, but with nothing else: strings are plain (no escapes, 15 bytes at most), numbers
+ * are whole digits (10 at most), a key is not repeated and an unknown key is not taken. */
+struct jv {
+	enum { J_NONE, J_STR, J_NUM, J_BOOL, J_NULL } t;
+	char s[16];
 	double n;
+	bool b;
+};
 
-	if (!read_seconds(p, &n) || n > 9999)
+static void json_ws(const char **p)
+{
+	while (**p == ' ' || **p == '\t' || **p == '\r' || **p == '\n')
+		(*p)++;
+}
+
+/* A string of the file: the opening quote is read here, the closing one too. */
+static bool json_string(const char **p, char *out, size_t max)
+{
+	size_t n = 0;
+
+	if (**p != '"')
 		return false;
-	*out = (int)n;
+	(*p)++;
+	while (**p != '"') {
+		if ((unsigned char)**p < 0x20 || **p == '\\' || n + 1 >= max)
+			return false;
+		out[n++] = *(*p)++;
+	}
+	out[n] = '\0';
+	(*p)++;
 	return true;
 }
 
-static bool read_flag(const char **p, bool *out)
+static bool json_scalar(const char **p, struct jv *v)
 {
-	if (skip_text(p, "true"))
-		*out = true;
-	else if (skip_text(p, "false"))
-		*out = false;
-	else
-		return false;
-	return true;
-}
-
-static bool br_last_parse(const char **p, struct button_recovery_view *v)
-{
-	char word[16];
-
+	memset(v, 0, sizeof(*v));
+	if (**p == '"') {
+		v->t = J_STR;
+		return json_string(p, v->s, sizeof(v->s));
+	}
 	if (skip_text(p, "null")) {
-		v->last = BRL_NULL;
+		v->t = J_NULL;
 		return true;
 	}
-	if (!skip_text(p, "{\"result\":\"") || !read_word(p, word, sizeof(word)))
+	if (skip_text(p, "true") || skip_text(p, "false")) {
+		v->t = J_BOOL;
+		v->b = (*p)[-1] == 'e' && (*p)[-2] == 'u';   /* "true", not "false" */
+		return true;
+	}
+	v->t = J_NUM;
+	return read_seconds(p, &v->n);
+}
+
+/* Reads "{ "key": value, ... }": every key must be one of keys, once. Calls take(index, value) for each scalar; a
+ * value that is an object goes to sub (only for nested[index]), which reads it the same way. */
+struct jmember {
+	const char *key;
+	struct jv v;
+	bool seen, is_object;
+};
+
+static bool json_members(const char **p, struct jmember *m, size_t count, bool (*nested)(const char **, void *),
+			 void *arg, size_t nested_index)
+{
+	char key[16];
+	size_t i;
+
+	json_ws(p);
+	if (*(*p)++ != '{')
 		return false;
-	if (!strcmp(word, "second"))
+	for (;;) {
+		json_ws(p);
+		if (!json_string(p, key, sizeof(key)))
+			return false;
+		for (i = 0; i < count && strcmp(key, m[i].key); i++)
+			;
+		if (i == count || m[i].seen)
+			return false;
+		m[i].seen = true;
+		json_ws(p);
+		if (*(*p)++ != ':')
+			return false;
+		json_ws(p);
+		if (**p == '{') {
+			if (i != nested_index || !nested || !nested(p, arg))
+				return false;
+			m[i].is_object = true;
+		} else if (!json_scalar(p, &m[i].v)) {
+			return false;
+		}
+		json_ws(p);
+		if (**p == ',') {
+			(*p)++;
+			continue;
+		}
+		return *(*p)++ == '}';
+	}
+}
+
+/* A whole count, 0 to 9999, from a number of the file. */
+static bool jv_count(const struct jv *v, int *out)
+{
+	if (v->t != J_NUM || v->n > 9999)
+		return false;
+	*out = (int)v->n;
+	return true;
+}
+
+static bool br_last_object(const char **p, void *arg)
+{
+	struct button_recovery_view *v = arg;
+	struct jmember m[] = { { .key = "result" }, { .key = "reason" }, { .key = "at" } };
+
+	if (!json_members(p, m, 3, NULL, NULL, 3) || !m[0].seen || !m[2].seen || m[0].v.t != J_STR ||
+	    m[2].v.t != J_NUM)
+		return false;
+	if (!strcmp(m[0].v.s, "second"))
 		v->last = BRL_SECOND;
-	else if (!strcmp(word, "confirmed"))
+	else if (!strcmp(m[0].v.s, "confirmed"))
 		v->last = BRL_CONFIRMED;
-	else if (!strcmp(word, "refused"))
+	else if (!strcmp(m[0].v.s, "refused"))
 		v->last = BRL_REFUSED;
-	else if (!strcmp(word, "none"))
+	else if (!strcmp(m[0].v.s, "none"))
 		v->last = BRL_NONE_RESULT;
 	else
 		return false;
-	if (skip_text(p, "\",\"reason\":\"")) {
-		if (!read_word(p, word, sizeof(word)))
+	v->reason = BRR_NONE;
+	if (m[1].seen) {
+		/* Missing, null and "" all mean no reason; any other word must be a known one. */
+		if (m[1].v.t == J_STR && m[1].v.s[0]) {
+			if (!strcmp(m[1].v.s, "two"))
+				v->reason = BRR_TWO;
+			else if (!strcmp(m[1].v.s, "count"))
+				v->reason = BRR_COUNT;
+			else if (!strcmp(m[1].v.s, "expired"))
+				v->reason = BRR_EXPIRED;
+			else
+				return false;
+		} else if (m[1].v.t != J_NULL && !(m[1].v.t == J_STR && !m[1].v.s[0])) {
 			return false;
-		if (!strcmp(word, "two"))
-			v->reason = BRR_TWO;
-		else if (!strcmp(word, "count"))
-			v->reason = BRR_COUNT;
-		else if (!strcmp(word, "expired"))
-			v->reason = BRR_EXPIRED;
-		else
-			return false;
+		}
 	}
-	return skip_text(p, "\",\"at\":") && read_seconds(p, &v->last_at) && skip_text(p, "}");
+	v->last_at = m[2].v.n;
+	return true;
 }
 
 bool button_recovery_parse(const char *text, struct button_recovery_view *out)
 {
 	struct button_recovery_view v;
-	char word[16];
+	struct jmember m[] = { { .key = "phase" },   { .key = "until" },     { .key = "presses" },
+			       { .key = "asking" },  { .key = "confirmed" }, { .key = "last" } };
 	const char *p = text;
+	size_t i;
 
 	memset(&v, 0, sizeof(v));
 	memset(out, 0, sizeof(*out));
-	if (!skip_text(&p, "{\"phase\":\"") || !read_word(&p, word, sizeof(word)))
+	if (!json_members(&p, m, 6, br_last_object, &v, 5))
 		return false;
-	if (!strcmp(word, "resetting"))
+	json_ws(&p);
+	if (*p)
+		return false;
+	for (i = 0; i < 6; i++)
+		if (!m[i].seen)
+			return false;
+	if (m[0].v.t != J_STR)
+		return false;
+	if (!strcmp(m[0].v.s, "resetting"))
 		v.phase = BRP_RESETTING;
-	else if (!strcmp(word, "open"))
+	else if (!strcmp(m[0].v.s, "open"))
 		v.phase = BRP_OPEN;
-	else if (!strcmp(word, "closed"))
+	else if (!strcmp(m[0].v.s, "closed"))
 		v.phase = BRP_CLOSED;
 	else
 		return false;
-	if (!skip_text(&p, "\",\"until\":") || !read_seconds(&p, &v.until) || !skip_text(&p, ",\"presses\":") ||
-	    !read_count(&p, &v.presses) || !skip_text(&p, ",\"asking\":") || !read_count(&p, &v.asking) ||
-	    !skip_text(&p, ",\"confirmed\":") || !read_flag(&p, &v.confirmed) || !skip_text(&p, ",\"last\":") ||
-	    !br_last_parse(&p, &v) || !skip_text(&p, "}") || (*p == '\n' && p[1]) || (*p && *p != '\n')) {
+	/* The end is a number only while open, and null otherwise. */
+	if (v.phase == BRP_OPEN) {
+		if (m[1].v.t != J_NUM)
+			return false;
+		v.until = m[1].v.n;
+		v.has_until = true;
+	} else if (m[1].v.t != J_NULL) {
 		return false;
+	}
+	if (!jv_count(&m[2].v, &v.presses) || !jv_count(&m[3].v, &v.asking) || m[4].v.t != J_BOOL)
+		return false;
+	v.confirmed = m[4].v.b;
+	/* Claims and a confirmation belong to an open window. */
+	if (v.phase != BRP_OPEN && (v.asking || v.confirmed))
+		return false;
+	if (!m[5].is_object) {
+		if (m[5].v.t != J_NULL)
+			return false;
+		v.last = BRL_NULL;
+		v.reason = BRR_NONE;
+		v.last_at = 0;
 	}
 	*out = v;
 	return true;
@@ -1129,10 +1245,11 @@ static bool br_refusal_recent(const struct button_recovery_view *v, double now)
 
 enum br_state button_recovery_state(const struct button_recovery_view *v, double now)
 {
-	if ((v->phase != BRP_RESETTING && v->phase != BRP_OPEN) || !(v->until > now))
-		return BR_HIDDEN;
+	/* Resetting has no end of its own (until is null); the end of an open window is the file's until. */
 	if (v->phase == BRP_RESETTING)
 		return BR_RESETTING;
+	if (v->phase != BRP_OPEN || !v->has_until || !(v->until > now))
+		return BR_HIDDEN;
 	if (v->confirmed)
 		return BR_CONFIRMED;
 	if (v->presses > 0)
@@ -1148,7 +1265,7 @@ int button_recovery_left(const struct button_recovery_view *v, double now)
 {
 	double left = v->until - now;
 
-	if (!(left > 0))
+	if (!v->has_until || !(left > 0))
 		return 0;
 	return left > BR_WINDOW_S ? BR_WINDOW_S : (int)(left + 0.999999);
 }

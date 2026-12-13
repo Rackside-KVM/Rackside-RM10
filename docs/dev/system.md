@@ -572,35 +572,31 @@ new ids come; the lock screen's note stays while a request waits. A web session 
 spend a request) also delays the screen's own unsigned install, because the waits (60 s doubling to 1 h, 24 h from
 10 burns in a row, and 1 h again for the next burn once a 24 h wait is served) are shared by every request: the person waits it out or runs `approval reset` over SSH.
 
-## Button recovery
+### Front screen view file
 
-An owner with no way in presses the reset button 3 times, quickly. The root daemon then runs the web reset and
-opens a 10 minute window, in which a browser on `/setup/` asks for two numbers and the owner confirms that
-browser by pressing the button that many times. The protocol and the daemon are in the root-side changes; this
-part is what the front screen reads.
-
-**The view file.** `/run/rm10/button-recovery.json`, `root:root 0644`, written atomically (a temporary file and a
-rename) by the reset button's daemon at each change: the phase, the press count while a burst goes on, the claims
-and the last result. It holds no secret, and never the numbers to press (they belong to one browser; the front
-screen never shows them either). One line, the keys in this order, numbers whole and not negative:
+`/run/rm10/button-recovery.json`, `root:root 0644`, written atomically (a temporary file and a rename) by the reset
+button's daemon at each change. It holds no secret, and never the numbers to press (they belong to one browser; the
+front screen never shows them either). JSON, one object:
 
 ```
-{"phase":"open","until":1600,"presses":0,"asking":1,"confirmed":false,"last":null}
-{"phase":"open","until":1600,"presses":0,"asking":2,"confirmed":false,"last":{"result":"refused","reason":"two","at":1550}}
+{"phase":"closed|resetting|open","until":null|<boot seconds>,"presses":0,"asking":0,"confirmed":false,
+ "last":null|{"result":"second|confirmed|refused|none","reason":"two|count|expired|","at":<boot seconds>}}
 ```
 
 | Key | Value |
 | :--- | :--- |
 | `phase` | `resetting` (the web reset runs), `open` (the window is open) or `closed` |
-| `until` | `CLOCK_BOOTTIME` second the window ends (`now + 600` from the gesture, in `resetting` too) |
+| `until` | `CLOCK_BOOTTIME` second the window ends: a number only while `open`, `null` otherwise |
 | `presses` | the burst in progress, 0 when none (at most 9999) |
-| `asking` | claims that are active, pending or in the second stage (at most 9999) |
-| `confirmed` | a claim is confirmed and not yet used |
-| `last` | `null`, or `{"result": "second"\|"confirmed"\|"refused"\|"none", "reason"?: "two"\|"count"\|"expired", "at": N}`, the last answer of `claim-confirm` and the boot second it came at |
+| `asking` | claims that are active (at most 9999); 0 unless `open` |
+| `confirmed` | a claim is confirmed and not yet used; `false` unless `open` |
+| `last` | `null`, or the last answer of `claim-confirm` and the boot second it came at; `reason` may be missing, `null` or `""` (no reason). A new gesture clears it |
 
-The file is deleted, or `phase` is `closed`, when the window ends or the password is set. The front screen
-reads it once a second (`btnread.c`: `O_NOFOLLOW`, nothing of 512 bytes or more, the exact text above) and takes
-anything else, an unknown word included, as no file. What it shows is in [front-screen.md](front-screen.md).
+When the window ends the file stays and says `closed`; it is not removed. `closed` and a missing file both mean
+the screen shows nothing. The front screen reads it once a second (`btnread.c`: `O_NOFOLLOW`, nothing of 512 bytes
+or more). The keys may come in any order and with white space between them, but the types are strict: whole
+numbers that are not negative, the three phases, the four results, a key once, no key that is not in the table. Anything
+else, an unknown word included, is taken as no file. What it shows is in [front-screen.md](front-screen.md).
 
 ## Web reset
 

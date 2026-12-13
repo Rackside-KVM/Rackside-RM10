@@ -80,8 +80,9 @@ static void refresh(void)
 	if (!br.title || s == BR_HIDDEN)
 		return;
 	say(s);
+	/* Resetting has no end yet: no countdown. */
 	snprintf(buf, sizeof(buf), tx(T_BR_LEFT), left / 60, left % 60);
-	lv_label_set_text(br.left, buf);
+	lv_label_set_text(br.left, view.has_until ? buf : "");
 }
 
 void btnrec_update(const struct button_recovery_view *v)

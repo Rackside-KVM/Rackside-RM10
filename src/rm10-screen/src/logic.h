@@ -433,7 +433,8 @@ enum br_last { BRL_NULL, BRL_SECOND, BRL_CONFIRMED, BRL_REFUSED, BRL_NONE_RESULT
 enum br_reason { BRR_NONE, BRR_TWO, BRR_COUNT, BRR_EXPIRED };
 struct button_recovery_view {
 	enum br_phase phase;        /* BRP_NONE: no file, or not valid */
-	double until;               /* boot seconds the window ends */
+	double until;               /* boot seconds the window ends: only while open (has_until) */
+	bool has_until;
 	int presses;                /* the burst in progress, 0 when none */
 	int asking;                 /* active claims */
 	bool confirmed;
@@ -442,17 +443,20 @@ struct button_recovery_view {
 	double last_at;             /* boot seconds */
 };
 enum br_state { BR_HIDDEN, BR_RESETTING, BR_OPEN, BR_ASKING, BR_PRESSING, BR_TWO, BR_COUNT, BR_CONFIRMED };
-/* The file's text, exactly as the daemon writes it, in this order and on one line:
- * {"phase":"open","until":N,"presses":N,"asking":N,"confirmed":false,"last":null} and a newline, where last is null or
- * {"result":"second|confirmed|refused|none","reason":"two|count|expired","at":N} (the reason is optional). Numbers
- * are whole and not negative, presses and asking at most 9999. False, and out left with phase BRP_NONE, for anything
- * else (cut short, an unknown word, a fraction or a sign, a missing or extra field). */
+/* The file's text, as the daemon writes it (JSON, one object, the keys in any order):
+ * {"phase":"closed|resetting|open","until":null|N,"presses":N,"asking":N,"confirmed":false,"last":null|
+ * {"result":"second|confirmed|refused|none","reason":"two|count|expired|","at":N}}
+ * until is a number while open and null otherwise; asking and confirmed are 0 and false unless open; the reason may
+ * be missing, null or "" (no reason). Numbers are whole and not negative, presses and asking at most 9999. False,
+ * and out left with phase BRP_NONE, for anything else (cut short, an unknown word or key, a repeated key, a wrong
+ * type, a missing field, text after the object). */
 bool button_recovery_parse(const char *text, struct button_recovery_view *out);
 /* A refusal is said for this long, then the screen says what is there now. */
 #define BR_REFUSAL_S 20
-/* What the screen says at boot second now. BR_HIDDEN: no window (closed, no file, or its end has passed). */
+/* What the screen says at boot second now. BR_HIDDEN: no window (closed, no file, or an open one whose end has passed). */
 enum br_state button_recovery_state(const struct button_recovery_view *v, double now);
-/* Whole seconds left of the window, rounded up, 0 once it ended, never more than the 10 minutes. */
+/* Whole seconds left of an open window, rounded up, 0 once it ended or with no end known (resetting), never more
+ * than the 10 minutes. */
 #define BR_WINDOW_S 600
 int button_recovery_left(const struct button_recovery_view *v, double now);
 /* Same phase and same last result: a Back hides the screen until this is false. */

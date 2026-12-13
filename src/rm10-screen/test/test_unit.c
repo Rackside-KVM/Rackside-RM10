@@ -1549,6 +1549,22 @@ static void test_button_recovery_parse(void)
 		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"refused\",\"reason\":\"two\",\"at\":1.5}"),
 		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"refused\",\"reason\":\"two\",\"at\":1500,\"x\":1}"),
 		BR_OPEN_TEXT("0", "0", "false", "nul"),
+		/* until is a number only while open, and null otherwise */
+		"{\"phase\":\"open\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"closed\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"resetting\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"closed\",\"until\":\"null\",\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"closed\",\"until\":nul,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		/* asking and confirmed are 0 and false unless open */
+		"{\"phase\":\"resetting\",\"until\":null,\"presses\":0,\"asking\":1,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"closed\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":true,\"last\":null}\n",
+		/* a key twice, a missing key, an object where a scalar is */
+		"{\"phase\":\"open\",\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null,\"extra\":1}\n",
+		"{\"phase\":\"open\",\"until\":{},\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":{\"result\":\"second\",\"at\":1,\"at\":2}}\n",
+		/* a reason is a known word or empty, never other */
+		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"refused\",\"reason\":\"Two\",\"at\":9}"),
 	};
 	struct button_recovery_view v;
 	size_t i;
@@ -1581,16 +1597,33 @@ static void test_button_recovery_parse(void)
 	CHECK(v.last == BRL_CONFIRMED);
 	CHECK(button_recovery_parse(BR_OPEN_TEXT("0", "1", "false", "{\"result\":\"none\",\"at\":9}"), &v));
 	CHECK(v.last == BRL_NONE_RESULT);
-	CHECK(button_recovery_parse("{\"phase\":\"resetting\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));
-	CHECK(v.phase == BRP_RESETTING);
-	CHECK(button_recovery_parse("{\"phase\":\"closed\",\"until\":0,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n", &v));
-	CHECK(v.phase == BRP_CLOSED && v.until == 0);
+	/* Resetting and closed have no end: until is null */
+	CHECK(button_recovery_parse("{\"phase\":\"resetting\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));
+	CHECK(v.phase == BRP_RESETTING && !v.has_until);
+	CHECK(button_recovery_parse("{\"phase\":\"closed\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n", &v));
+	CHECK(v.phase == BRP_CLOSED && !v.has_until);
+	/* A refusal with an empty reason is a refusal with no reason */
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":1,\"confirmed\":false,\"last\":{\"result\":\"refused\",\"reason\":\"\",\"at\":1590}}\n", &v));
+	CHECK(v.has_until && v.until == 1600 && v.last == BRL_REFUSED && v.reason == BRR_NONE && v.last_at == 1590);
+	/* Keys in any order, and white space between the tokens */
+	CHECK(button_recovery_parse("{\"last\":null,\"confirmed\":true,\"asking\":2,\"presses\":4,\"until\":1600,\"phase\":\"open\"}", &v));
+	CHECK(v.phase == BRP_OPEN && v.has_until && v.until == 1600 && v.presses == 4 && v.asking == 2 && v.confirmed &&
+	      v.last == BRL_NULL);
+	CHECK(button_recovery_parse("{ \"phase\" : \"open\",\n  \"until\": 1600, \"presses\": 0, \"asking\": 1,\n"
+				    "  \"confirmed\": false, \"last\": { \"at\": 1590, \"reason\": \"count\", \"result\": \"refused\" }\n}\n", &v));
+	CHECK(v.last == BRL_REFUSED && v.reason == BRR_COUNT && v.last_at == 1590);
+	/* A reason that is null or missing is no reason either */
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":1,\"confirmed\":false,\"last\":{\"result\":\"refused\",\"reason\":null,\"at\":1}}", &v));
+	CHECK(v.last == BRL_REFUSED && v.reason == BRR_NONE);
+	/* A closed window keeps its last result, and a new gesture clears it */
+	CHECK(button_recovery_parse("{\"phase\":\"closed\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":{\"result\":\"confirmed\",\"reason\":\"\",\"at\":1590}}\n", &v));
+	CHECK(v.phase == BRP_CLOSED && v.last == BRL_CONFIRMED);
 }
 
 static struct button_recovery_view brv(enum br_phase phase, int presses, int asking, bool confirmed)
 {
-	struct button_recovery_view v = { .phase = phase, .until = 1600, .presses = presses, .asking = asking,
-					  .confirmed = confirmed };
+	struct button_recovery_view v = { .phase = phase, .until = 1600, .has_until = phase == BRP_OPEN,
+					  .presses = presses, .asking = asking, .confirmed = confirmed };
 
 	return v;
 }
@@ -1610,7 +1643,10 @@ static void test_button_recovery_state(void)
 	CHECK(button_recovery_state(&v, 1700) == BR_HIDDEN);
 	v = brv(BRP_RESETTING, 0, 0, false);
 	CHECK(button_recovery_state(&v, 1000) == BR_RESETTING);
-	CHECK(button_recovery_state(&v, 1600) == BR_HIDDEN);
+	CHECK(button_recovery_state(&v, 5000) == BR_RESETTING);   /* no end of its own: the file says when it is over */
+	v = brv(BRP_OPEN, 0, 0, false);
+	v.has_until = false;                                      /* an open window with no end is not believed */
+	CHECK(button_recovery_state(&v, 1000) == BR_HIDDEN);
 	/* Open with nothing going on */
 	v = brv(BRP_OPEN, 0, 0, false);
 	CHECK(button_recovery_state(&v, 1000) == BR_OPEN);
@@ -1662,6 +1698,8 @@ static void test_button_recovery_left(void)
 	CHECK(button_recovery_left(&v, 2000) == 0);
 	v.until = 999999;
 	CHECK(button_recovery_left(&v, 0) == 600);        /* never more than the window */
+	v = brv(BRP_RESETTING, 0, 0, false);
+	CHECK(button_recovery_left(&v, 1000) == 0);       /* no end to count to */
 }
 
 /* "Back" hides the screen until the phase or the last result is another one. */

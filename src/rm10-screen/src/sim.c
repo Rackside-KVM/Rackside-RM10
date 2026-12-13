@@ -247,7 +247,7 @@ int main(int argc, char **argv)
 			setup_choose(&wv.nets[0], "minhasenha");
 			ui_wifi_update(&wv);
 			if (i == SCR_BUTTON_RECOVERY) {
-				struct button_recovery_view bv = { .phase = BRP_OPEN, .until = boot_seconds() + 580.5, .asking = 1 };
+				struct button_recovery_view bv = { .phase = BRP_OPEN, .has_until = true, .until = boot_seconds() + 580.5, .asking = 1 };
 
 				btnrec_sim(&bv, false);
 			}
@@ -466,6 +466,7 @@ int main(int argc, char **argv)
 			for (k = 0; k < sizeof(brs) / sizeof(brs[0]); k++) {
 				struct button_recovery_view bv = brs[k].v;
 
+				bv.has_until = bv.phase == BRP_OPEN;
 				bv.until = boot_seconds() + 580.5;
 				bv.last_at = boot_seconds() - 3;
 				ui_show(SCR_MAIN);
@@ -478,7 +479,7 @@ int main(int argc, char **argv)
 			}
 			/* Over the PIN pad, and gone with the window: back to the PIN pad. */
 			{
-				struct button_recovery_view bv = { .phase = BRP_OPEN, .until = boot_seconds() + 580.5, .asking = 1 };
+				struct button_recovery_view bv = { .phase = BRP_OPEN, .has_until = true, .until = boot_seconds() + 580.5, .asking = 1 };
 
 				ui_lock(true);
 				ui_show(SCR_LOCK);

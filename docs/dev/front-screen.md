@@ -14,7 +14,7 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 | Panel | menu in 8 blocks, network and HDMI LEDs | the same data |
 | Device | system and build, serial number, uptime, web address (a link to WebAccess) | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | WebAccess | Device's WEB row opens it: password set or not, and a button held 2 s that resets web access (password, 2FA, sessions); five results: resetting, done, unchanged (password not changed), partial (did not finish) and failed (the web did not come back) | `/run/rm10/web-reset.json` and the flag `/run/rm10/web-setup` (read by the app); starts `rm10-web-reset.service` by sudo, see `system.md` Web reset |
-| ButtonRecovery | the reset button pressed 3 times opened a window: what the person at the device does, a countdown ("9:41 left", "faltam 9:41") and the counters ASKING and PRESSES; seven states: resetting, open, asking, pressing, two (two browsers asked, both refused), count (the count did not match) and confirmed. It never shows the numbers to press | `/run/rm10/button-recovery.json`, see `system.md` Button recovery |
+| ButtonRecovery | the reset button pressed 3 times opened a window: what the person at the device does, a countdown ("9:41 left", "faltam 9:41") and the counters ASKING and PRESSES; seven states: resetting, open, asking, pressing, two (two browsers asked, both refused), count (the count did not match) and confirmed. It never shows the numbers to press | `/run/rm10/button-recovery.json`, see `system.md` Front screen view file |
 | ForgotPin | opened by the link on the PIN pad: the two ways back in (remove the PIN on the web; press the reset button 3 times) and Back to the PIN pad | ready-made text |
 | Error | hardware failure, hold 1 s to restart | ready-made text; nothing triggers the screen yet |
 | HDMI input | signal, resolution and Hz with the HDR badge, who is watching, HDMI output, Preview (Prévia) button; with no signal, a Wake (Acordar) button | HDMI chip (timings), the driver's colorimetry word, kvmd, privacy mode in `/userdata/system/kvmd/privacy` |
@@ -174,14 +174,14 @@ Without the web password too, the way out is the factory reset with the button.
 ## Button recovery
 
 Pressing the reset button 3 times, quickly, is the way back for an owner with no web password and no way in
-(`system.md`, Button recovery). The screen only draws what the root daemon's view file says.
+(`system.md`, Front screen view file). The screen only draws what the root daemon's view file says.
 
 - **File and states.** `btnread.c` reads `/run/rm10/button-recovery.json` once a second in the fast timer
-  (`O_NOFOLLOW`, under 512 bytes, `button_recovery_parse`: the exact text, an unknown word or a wrong type is no
-  file). `button_recovery_state` (`logic.c`, unit tested) maps it: phase `resetting` is resetting; phase `open` is
+  (`O_NOFOLLOW`, under 512 bytes, `button_recovery_parse`: keys in any order, strict types; an unknown word or a wrong
+  type is no file). `button_recovery_state` (`logic.c`, unit tested) maps it: phase `resetting` is resetting; phase `open` is
   confirmed, else pressing (`presses` above 0), else two or count (the last result refused for that reason, at most
-  `BR_REFUSAL_S` = 20 s old), else asking (`asking` 1 or more), else open. Phase `closed`, no file or `until` in the
-  past: not shown. ASKING shows `asking` and PRESSES the live count or "–".
+  `BR_REFUSAL_S` = 20 s old), else asking (`asking` 1 or more), else open. Phase `closed`, no file, or an open window
+  whose `until` has passed: not shown. Resetting has no `until` (null) and shows no countdown. ASKING shows `asking` and PRESSES the live count or "–".
 - **The numbers are never on the screen.** Each belongs to one browser; showing it would let whoever asked first,
   even a stranger on the network, have the owner press for them.
 - **Comes forward by itself** (`btnrec_update`), over the PIN pad too (it shows no secret and the person is at the
