@@ -1,6 +1,7 @@
 """Checks of the approval helper: request, confirm, the budget of wrong codes, files and the -I load."""
 
 import contextlib
+import errno
 import grp
 import importlib.util
 import io
@@ -348,22 +349,82 @@ class BudgetTest(Base):
         self.t += 1
         self.ask()
 
-    def test_wait_survives_a_restart_and_a_reboot_starts_it_again(self) -> None:
+    def test_wait_survives_a_restart_and_a_reboot_resumes_the_time_left(self) -> None:
         self.burn()
         self.t += 50
         self.boot_up()
-        with self.assertRaises(self.core.Refused):
+        with self.assertRaises(self.core.Refused):  # This look keeps the 10 s that are left
             self.ask()
-        # Reboot: the clock starts from near zero, the wait runs its whole length again
+        # Reboot: the clock starts from near zero, the wait goes on from what was left, not from 60 again
         self.boot = "boot-2"
         self.t = 5.0
         self.boot_up()
-        self.assertEqual(60, self.core.status()["wait"])
-        self.t += 59
+        self.assertEqual(10, self.core.status()["wait"])
+        self.t += 9
         with self.assertRaises(self.core.Refused):
             self.ask()
         self.t += 1
         self.ask()
+
+    def test_a_reboot_never_shortens_a_wait_that_nobody_looked_at(self) -> None:
+        self.burn()
+        self.t += 50  # No look since the burn: the file still says 60
+        self.boot = "boot-2"
+        self.t = 5.0
+        self.boot_up()
+        self.assertEqual(60, self.core.status()["wait"])
+
+    def test_a_served_wait_does_not_come_back_after_a_reboot(self) -> None:
+        for _ in range(10):
+            self.t += 100000
+            self.burn()
+        self.assertEqual(86400, self.core.status()["wait"])
+        self.t += 86400 + 5
+        self.assertEqual(0, self.core.status()["wait"])  # Served, and the look clears it
+        self.boot = "boot-2"
+        self.t = 20.0
+        self.boot_up()
+        self.assertEqual(0, self.core.status()["wait"])
+        self.ask()
+
+    def test_after_a_served_day_the_next_burn_costs_an_hour(self) -> None:
+        for _ in range(10):
+            self.t += 100000
+            self.burn()
+        self.t += 86400 + 1
+        self.burn()
+        self.assertEqual(3600, self.core.status()["wait"])
+        self.t += 3600 + 1
+        self.burn()  # The tenth since the day was served: the lock again
+        self.assertEqual(86400, self.core.status()["wait"])
+
+    def test_a_read_error_refuses_the_try_and_writes_nothing(self) -> None:
+        self.burn()
+        path = os.path.join(self.dirs["RM10_APPROVAL_STATE"], "budget.json")
+        with open(path) as file:
+            before = file.read()
+        real_open = os.open
+
+        def eio(name, *args, **kwargs):  # type: ignore[no-untyped-def]
+            if name == path:
+                raise OSError(errno.EIO, "Input/output error")
+            return real_open(name, *args, **kwargs)
+
+        self.t += 100000
+        with mock.patch("os.open", eio):
+            with self.assertRaises(self.core.Refused):
+                self.ask()
+        with open(path) as file:
+            self.assertEqual(before, file.read())
+        self.assertEqual(0, self.core.status()["wait"])  # Not locked: the next try goes through
+        self.ask()
+
+    def test_a_link_in_place_of_the_budget_locks(self) -> None:
+        self.burn()
+        path = os.path.join(self.dirs["RM10_APPROVAL_STATE"], "budget.json")
+        os.unlink(path)
+        os.symlink(os.path.join(self.dirs["RM10_APPROVAL_STATE"], "elsewhere"), path)
+        self.assertEqual(86400, self.core.status()["wait"])
 
     def test_ten_burns_lock_for_a_day_and_root_resets(self) -> None:
         for _ in range(10):

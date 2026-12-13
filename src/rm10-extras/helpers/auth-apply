@@ -204,8 +204,10 @@ def _boot_id() -> str:
 
 def _load_wrong() -> dict:
     """The wrong-code counter: {"wrong", "until", "span", "boot_id"}. Times are CLOCK_BOOTTIME seconds, so
-    the wall clock moves nothing. After a reboot the clock restarted: the wait starts again, whole, from the
-    first look, so a reboot never shortens it. A damaged file is not a way to forget: it is the longest wait."""
+    the wall clock moves nothing. Each look keeps the time left (span), so after a reboot, when the clock
+    restarted, the wait goes on from there: a reboot never shortens a wait that is running. A wait that was
+    served is cleared at the look, so a reboot never brings it back. A damaged file is not a way to forget: it
+    is the longest wait."""
     state = {"wrong": 0, "until": 0.0, "span": 0.0, "boot_id": ""}
     try:
         with open(WRONG) as file:
@@ -226,10 +228,23 @@ def _load_wrong() -> dict:
         state = {"wrong": FREE_TRIES + 10, "until": _now() + MAX_WAIT, "span": float(MAX_WAIT), "boot_id": _boot_id()}
         _save_wrong(state)
         return state
-    if state["boot_id"] != _boot_id() and state["span"] > 0:
-        state["until"] = _now() + state["span"]
-        state["boot_id"] = _boot_id()
-        _save_wrong(state)
+    if state["boot_id"] != _boot_id():
+        if state["span"] > 0:
+            state["until"] = _now() + state["span"]
+            state["boot_id"] = _boot_id()
+            _save_wrong(state)
+    elif state["until"] > 0 or state["span"] > 0:
+        left = state["until"] - _now()
+        if left <= 0:
+            (state["span"], state["until"]) = (0.0, 0.0)  # Served: a reboot must not start it again
+        elif state["span"] - left >= 1:
+            state["span"] = left  # The time left, for a reboot to resume
+        else:
+            return state
+        try:
+            _save_wrong(state)
+        except OSError:
+            pass  # Only a tidy-up: the look still answers, and the try that follows must write anyway
     return state
 
 

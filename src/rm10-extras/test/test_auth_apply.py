@@ -211,26 +211,48 @@ class TotpTest(unittest.TestCase):
         with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 300 s"):
             self.off_through_sudo("081804\n")
 
-    def test_a_reboot_keeps_the_count_and_restarts_the_wait_whole(self) -> None:
+    def test_a_reboot_keeps_the_count_and_resumes_the_time_left(self) -> None:
         self.write(RFC_SECRET + "\n")
         for _ in range(auth_apply.FREE_TRIES + 2):  # The second wait: 60 s
             self.mono += 1000
             with self.assertRaises(auth_apply.WrongCode):
                 self.off_through_sudo("000000\n")
         self.mono += 50
-        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 10 s"):
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 10 s"):  # This look keeps the 10 s
             self.off_through_sudo("081804\n")
         (self.boot, self.mono) = ("boot-2", 3.0)  # Rebooted: the clock started again
-        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 60 s"):
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 10 s"):
             self.off_through_sudo("081804\n")
-        self.mono += 10
-        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 50 s"):  # Kept from the first look
+        self.mono += 4
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 6 s"):  # Kept from the first look
             self.off_through_sudo("081804\n")
-        self.mono += 52
+        self.mono += 7
         with self.assertRaises(auth_apply.WrongCode):  # The count came through: this one is 8th, wait 120 s
             self.off_through_sudo("000000\n")
         with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 120 s"):
             self.off_through_sudo("081804\n")
+
+    def test_a_reboot_never_shortens_a_wait_nobody_looked_at(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for _ in range(auth_apply.FREE_TRIES + 1):
+            self.mono += 1000
+            with self.assertRaises(auth_apply.WrongCode):
+                self.off_through_sudo("000000\n")
+        self.mono += 20  # No look since the wait began
+        (self.boot, self.mono) = ("boot-2", 3.0)
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 30 s"):
+            self.off_through_sudo("081804\n")
+
+    def test_a_served_wait_is_cleared_at_the_look_and_does_not_come_back(self) -> None:
+        with open(auth_apply.WRONG, "w") as file:
+            json.dump({"wrong": 6, "until": self.mono - 1, "span": 30.0, "boot_id": "boot-1"}, file)
+        state = auth_apply._load_wrong()
+        self.assertEqual((state["wrong"], state["span"], state["until"]), (6, 0.0, 0.0))
+        with open(auth_apply.WRONG) as file:
+            saved = json.load(file)
+        self.assertEqual((saved["wrong"], saved["span"], saved["until"]), (6, 0.0, 0.0))
+        (self.boot, self.mono) = ("boot-2", 1.0)
+        self.assertEqual(0.0, auth_apply._load_wrong()["span"])  # A reboot finds nothing to resume
 
     def test_a_damaged_counter_is_the_longest_wait(self) -> None:
         self.write(RFC_SECRET + "\n")

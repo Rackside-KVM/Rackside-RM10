@@ -14,6 +14,7 @@ Times are CLOCK_BOOTTIME seconds, so a changed wall clock (NTP, the web's own ti
 """
 
 import contextlib
+import errno
 import fcntl
 import grp
 import hashlib
@@ -182,10 +183,34 @@ class _Lock:
 
 # Budget: what a wrong guess costs, kept across requests, expiry and boots
 
+def _read_budget(path: str) -> tuple[dict[str, Any] | None, bool]:
+    """(data, damaged). Damaged is a link in the file's place or text that does not parse: tampering or a broken
+    write, never a way to forget. A read that fails (EIO) says nothing about the file: it is refused, and
+    nothing is written."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return (None, False)
+    except OSError as ex:
+        if ex.errno == errno.ELOOP:
+            return (None, True)
+        raise Refused("The wait file could not be read: try again in a moment") from None
+    try:
+        with os.fdopen(fd) as file:
+            data = json.loads(file.read(65536))
+    except ValueError:
+        return (None, True)
+    except OSError as ex:
+        if ex.errno == errno.EISDIR:
+            return (None, True)
+        raise Refused("The wait file could not be read: try again in a moment") from None
+    return (data, False) if isinstance(data, dict) else (None, True)
+
+
 def _budget() -> dict[str, Any]:
     path = os.path.join(state_dir(), "budget.json")
-    data = _read(path)
-    if data is None and os.path.lexists(path):
+    (data, damaged) = _read_budget(path)
+    if damaged:
         # Damaged or replaced: not a way to forget the wrong codes. Lock, as after too many burns.
         data = {"wrong": 0, "burns": LOCK_BURNS, "until": _now() + LOCK_WAIT, "span": LOCK_WAIT, "boot_id": _boot_id()}
         _save_budget(data)  # Kept, or the lock would slide forward at every look
@@ -199,12 +224,33 @@ def _budget() -> dict[str, Any]:
             out[key] = float(data[key])
     if isinstance(data.get("boot_id"), str):
         out["boot_id"] = data["boot_id"]
-    if out["boot_id"] != _boot_id() and out["span"] > 0:
-        # First look after a reboot: the wait starts again from here, whole, and is kept from now on
-        out["until"] = _now() + out["span"]
-        out["boot_id"] = _boot_id()
-        _save_budget(out)
+    if out["boot_id"] != _boot_id():
+        if out["span"] > 0:
+            # First look after a reboot: the wait goes on from the time that was left at the last look
+            # (never less than what was really left), and is kept from now on
+            out["until"] = _now() + out["span"]
+            out["boot_id"] = _boot_id()
+            _save_budget(out)
+    elif out["until"] > 0 or out["span"] > 0:
+        left = out["until"] - _now()
+        if left <= 0:
+            # Served: it must not come back at a reboot. After the day's wait the next burn costs an hour
+            (out["until"], out["span"]) = (0.0, 0.0)
+            if out["burns"] >= LOCK_BURNS:
+                out["burns"] = LOCK_BURNS - 2  # The next burn is the ninth: one hour
+            _keep_budget(out)
+        elif out["span"] - left >= 1:
+            out["span"] = left  # The time left, for a reboot to resume
+            _keep_budget(out)
     return out
+
+
+def _keep_budget(budget: dict[str, Any]) -> None:
+    """A save made only to tidy up at a look: when it fails, the look still answers."""
+    try:
+        _save_budget(budget)
+    except OSError:
+        pass
 
 
 def _save_budget(budget: dict[str, Any]) -> None:
@@ -212,8 +258,8 @@ def _save_budget(budget: dict[str, Any]) -> None:
 
 
 def _wait_left(budget: dict[str, Any]) -> float:
-    """Seconds still to wait. After a reboot the clock restarted, so the whole span starts again: a reboot
-    never clears a wait."""
+    """Seconds still to wait. After a reboot the clock restarted, so the time left at the last look goes on:
+    a reboot never clears a wait."""
     if budget["boot_id"] == _boot_id():
         return max(0.0, budget["until"] - _now())
     return budget["span"]
