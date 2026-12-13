@@ -112,6 +112,12 @@ class SerialLoginTest(unittest.TestCase):
         done = subprocess.run([script("serial-login")], env=self.env, check=False, capture_output=True, text=True)
         self.assertIn("Wait 5 s", done.stderr)
 
+    def test_unwritable_state_says_why(self) -> None:
+        self.env["SERIAL_LOGIN_STATE"] = "/proc/nonexistent/serial-login"
+        done = subprocess.run([script("serial-login")], env=self.env, check=False, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("log in over SSH", done.stderr)
+
     def test_broken_count_is_zero(self) -> None:
         os.makedirs(self.state)
         with open(os.path.join(self.state, "count"), "w") as file:
@@ -260,6 +266,12 @@ class SetRootPasswordTest(unittest.TestCase):
             self.assertEqual(done.returncode, 1, msg=args)
             self.assertEqual(done.stdout, "")
             self.assertEqual(self.root_field(), "*")
+
+    def test_root_with_an_extra_argument_is_refused(self) -> None:
+        for args in (["root", "x"], ["x", "root"]):
+            done = subprocess.run([self.script, *args], env=self.env, text=True, capture_output=True, check=False)
+            self.assertEqual(done.returncode, 1, msg=args)
+            self.assertEqual(done.stdout, "")
 
     def test_options_go_to_busybox(self) -> None:
         done = subprocess.run([self.script, "-l", "root"], env=self.env, text=True, capture_output=True,

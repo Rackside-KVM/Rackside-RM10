@@ -87,6 +87,11 @@ The getty used to restart at once, so busybox login's 3 tries per session were u
   and the count starts over. `port-apply serial on` also starts over and removes the notice.
 - The lockout is on the userdata partition too: the console stays off until someone turns it on again. Saving a
   weak or empty hash with the console on (`root-passwd save`) turns it off the same way, without a notice.
+- A race stays: with the console on, `passwd -d root` (root's own action, over SSH) leaves a login prompt that
+  is already open accepting an empty password until `root-passwd-save` turns the console off, under a second.
+  New prompts are refused by `serial-login` at once.
+- `kvmd-state` writes 0 to the `serial-console` flag when it is 1 at boot but root's hash is not strong, so the
+  page does not show a console that is not there.
 - `kvmd-state.service` has `After=` and `Wants=root-passwd.service`, so root's saved hash is back in `/etc/shadow`
   before `kvmd-state` runs the check at boot (`WantedBy=sysinit.target` does not order the two).
 - Hashes: busybox makes SHA-512 (`os/board/rm10/busybox.fragment`, `post-build.sh` checks that it arrived).

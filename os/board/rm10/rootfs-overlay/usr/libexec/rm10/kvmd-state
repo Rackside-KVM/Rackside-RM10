@@ -49,4 +49,7 @@ fi
 if [ "$(cat "$D/serial-console" 2>/dev/null)" = 1 ] && [ -s /userdata/system/root-passwd ] && /usr/libexec/rm10-extras/port-apply serial check; then
 	printf 'otg:\n    devices:\n        serial:\n            enabled: true\n' > /etc/kvmd/override.d/50-serial-console.yaml
 	systemctl --no-block start kvmd-otg-getty@ttyGS0.service
+elif [ "$(cat "$D/serial-console" 2>/dev/null)" = 1 ]; then
+	# Switched on, but root has no strong password now: say off, so the page does not show a console that is not there.
+	echo 0 > "$D/serial-console"
 fi

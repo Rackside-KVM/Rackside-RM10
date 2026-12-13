@@ -23,9 +23,28 @@ DEV_YAML = "/etc/kvmd/override.d/90-dev-serial.yaml"
 ROOT_PASSWD = "/userdata/system/root-passwd"
 
 
+SHADOW = "/etc/shadow"
+_hash_seen: list = []  # [(inode, mtime, size) of /etc/shadow, the helper's answer]
+
+
 async def _hash_ok() -> bool:
     """Root's password is a SHA-256 or SHA-512 hash: /etc/shadow is root's, so the helper looks (the same
-    check serial-login and kvmd-state make)."""
+    check serial-login and kvmd-state make). The pages and the screen ask every few seconds, so the answer is
+    kept while /etc/shadow stays the same file: every writer replaces it by rename, which changes the
+    inode, and the stat needs only the search permission on /etc."""
+    try:
+        st = os.stat(SHADOW)
+        key = (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    if key is not None and _hash_seen and _hash_seen[0] == key:
+        return _hash_seen[1]
+    ok = await _helper_says_strong()
+    _hash_seen[:] = [key, ok] if key is not None else []
+    return ok
+
+
+async def _helper_says_strong() -> bool:
     try:
         proc = await asyncio.create_subprocess_exec(
             "sudo", "-n", HELPER, "serial", "check",

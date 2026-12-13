@@ -36,6 +36,41 @@ from rm10extras import network, phone, ports, setup, system  # noqa: E402
 from rm10extras.errors import BadRequest  # noqa: E402
 
 
+class HashCacheTest(unittest.TestCase):
+    def test_helper_runs_only_when_shadow_changes(self) -> None:
+        import tempfile
+        calls = []
+
+        async def helper() -> bool:
+            calls.append(1)
+            return len(calls) % 2 == 1
+
+        saved = (ports.SHADOW, ports._helper_says_strong, list(ports._hash_seen))
+        self.addCleanup(lambda: (setattr(ports, "SHADOW", saved[0]), setattr(ports, "_helper_says_strong", saved[1]),
+                                 ports._hash_seen.__setitem__(slice(None), saved[2])))
+        ports._helper_says_strong = helper  # type: ignore[assignment]
+        ports._hash_seen[:] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            ports.SHADOW = os.path.join(tmp, "shadow")
+            with open(ports.SHADOW, "w") as file:
+                file.write("root:*:::\n")
+            self.assertTrue(asyncio.run(ports._hash_ok()))
+            self.assertTrue(asyncio.run(ports._hash_ok()))  # Same file: no second call
+            self.assertEqual(len(calls), 1)
+            # A writer replaces the file by rename: a new inode, one more call, and its answer.
+            with open(ports.SHADOW + ".new", "w") as file:
+                file.write("root:$6$x:::\n")
+            os.replace(ports.SHADOW + ".new", ports.SHADOW)
+            self.assertFalse(asyncio.run(ports._hash_ok()))
+            self.assertFalse(asyncio.run(ports._hash_ok()))
+            self.assertEqual(len(calls), 2)
+            # A shadow that cannot be stat'ed is not cached.
+            ports.SHADOW = os.path.join(tmp, "missing")
+            asyncio.run(ports._hash_ok())
+            asyncio.run(ports._hash_ok())
+            self.assertEqual(len(calls), 4)
+
+
 class PagesTest(unittest.TestCase):
     def test_privacy_state(self) -> None:
         app = _App()

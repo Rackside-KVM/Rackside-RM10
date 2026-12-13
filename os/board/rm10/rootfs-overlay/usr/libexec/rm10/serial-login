@@ -20,12 +20,15 @@ LIMIT=10
 # Fails closed: without the check or without a place for the count, nobody logs in.
 # shellcheck disable=SC2086
 $CHECK || { echo "Serial console: root has no password with a strong hash. Set one with passwd." >&2; exit 1; }
+# Without a place for the count nobody logs in (a full or read-only userdata): say why, once.
+cannot() { echo "Serial console: cannot record the login attempt; log in over SSH" >&2; exit 1; }
 umask 077
-mkdir -p -m 0700 "$S" || exit 1
+mkdir -p "$S" && chmod 0700 "$S" || cannot
 n=$(cat "$S/count" 2>/dev/null) || n=0
 case "$n" in '' | *[!0-9]*) n=0 ;; esac
 n=$((n + 1))
-{ echo "$n" > "$S/count.new" && mv "$S/count.new" "$S/count"; } || exit 1
+# On disk before login runs: the controlled computer can cut the device's power right after a failed session.
+{ echo "$n" > "$S/count.new" && sync "$S/count.new" && mv "$S/count.new" "$S/count"; } || cannot
 
 if [ "$n" -gt "$LIMIT" ]; then
 	echo "Serial console turned off after too many failed logins." >&2
