@@ -15,7 +15,7 @@ import socket
 
 from aiohttp import web
 
-from . import network, notices, phone, ports, setup, system, update
+from . import network, notices, phone, ports, setup, system, twofa, update
 from .errors import BadRequest, HelperError, same_origin
 from .wpa import WpaError
 
@@ -80,6 +80,7 @@ async def _serve() -> None:
     net = network.setup(web_app)
     ports.setup(web_app)
     system.setup(web_app)
+    twofa.setup(web_app)
     updates = update.setup(web_app)
     notices.setup(web_app, updates)
     first = setup.setup_web(web_app, net)

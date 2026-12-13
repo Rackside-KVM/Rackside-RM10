@@ -32,7 +32,7 @@ A tela frontal mostra **Sem rede**, ou a rede aparece em vermelho na tela inicia
 
 - Confira o cabo USB entre o aparelho e o computador e tente outra porta USB. Alguns cabos levam só
   energia.
-- Mudar um ajuste na página **Identidade**, ou trocar um drive virtual entre CD e flash, reconecta
+- Mudar um ajuste na página **Identity**, ou trocar um drive virtual entre CD e flash, reconecta
   o USB por alguns segundos.
 
 ## Um drive virtual não aparece
@@ -53,13 +53,13 @@ depois a página pede uma senha nova com um código na tela frontal ([Recuperaç
 
 ## Esqueci o PIN da tela frontal
 
-Entre na web, abra **Privacidade e portas** e escolha **Remover PIN**.
+Entre na web, abra **Privacy and ports** e escolha **Remove PIN**.
 Se você também não tem a senha da web, a restauração de fábrica acima remove as duas.
 
 ## Uma atualização voltou para a versão de antes
 
 A versão nova não iniciou direito, então o aparelho voltou sozinho. Nada se perdeu. Baixe os registros
-(**Sistema**, **Registros**) e relate na página do projeto no GitHub.
+(**System**, **Logs**) e relate na página do projeto no GitHub.
 
 ## O aparelho não liga de jeito nenhum
 

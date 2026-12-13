@@ -28,7 +28,7 @@ between 1.10.0 and 1.10.3 must be checked on the device for each of them.
 | `serial` | 3 | Serial console | extras | 4 |
 | `switch` | 14 | Multi-port KVM switch | PiKVM | 4 |
 | `ugpio`, `redfish`, `export`, `log`, `info` | 10 | GPIO, Redfish, Prometheus metrics, log, information | PiKVM | 4 |
-| `auth`, `twofa` | 18 | Login, lockout after failed attempts, two-step approval, 2FA | PiKVM (login and 2FA); lockout and approval in the extras | 4 |
+| `auth`, `twofa` | 18 | Login, lockout after failed attempts, two-step approval, 2FA | PiKVM (login and 2FA); lockout and approval in the extras; 2FA is turned on from the Privacy and ports page (done) | 4 |
 | `system` | 23 | Name, network, firewall, time, general settings | extras | 3 and 4 |
 | `upgrade` | 16 | Firmware update | extras, with the project's key and server | 4 |
 | `repeater`, `ap`, `modem`, `rndis` | 22 | Wi-Fi client, access point, 4G modem, network over USB | extras; the `repeater` service is closed and is rebuilt | 3 and 4 |

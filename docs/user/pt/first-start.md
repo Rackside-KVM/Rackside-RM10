@@ -44,7 +44,7 @@ A página pede um código. Olhe a tela frontal: o código está lá e fica por 1
 1. Digite o código.
 2. O usuário é `admin`. Escolha uma senha com 8 caracteres ou mais e digite duas vezes.
 3. Se quiser, escolha seu fuso horário (a página sugere o que o seu navegador usa).
-4. Clique em **Criar senha**. A página de login abre: entre com `admin` e a sua senha.
+4. Clique em **Create password**. A página de login abre: entre com `admin` e a sua senha.
 
 > **Por que um código na tela?** Só quem está diante do aparelho consegue ver. Ninguém mais na sua rede
 > pode tomar o aparelho antes de você.

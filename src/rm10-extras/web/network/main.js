@@ -1,9 +1,5 @@
 // Network page. Network names come from the air: they are only ever set as text, never as HTML.
 
-import {init, t} from "../share/js/i18n.js";
-import TEXT from "./text.js";
-init(TEXT);
-
 const API = "../api/extras/network";
 const $ = (id) => document.getElementById(id);
 
@@ -42,7 +38,7 @@ async function call(method, path, body) {
 	const resp = await fetch(`${API}/${path}`, opts);
 	if (resp.status === 401) {
 		location.href = "../login";
-		throw new Error(t("not-logged"));
+		throw new Error("Not logged in");
 	}
 	let data = {};
 	try {
@@ -51,7 +47,7 @@ async function call(method, path, body) {
 		// nginx error pages are not JSON
 	}
 	if (!resp.ok) {
-		throw new Error(data.error || t("answered", resp.status));
+		throw new Error(data.error || `The device answered ${resp.status}`);
 	}
 	return data;
 }
@@ -81,7 +77,7 @@ function signalIcon(percent) {
 	svg.setAttribute("viewBox", "0 0 20 16");
 	svg.setAttribute("class", "net-sig");
 	svg.setAttribute("role", "img");
-	svg.setAttribute("aria-label", t("signal", percent));
+	svg.setAttribute("aria-label", `Signal ${percent}%`);
 	const bars = [[1, 11, 4, 0], [6, 8, 7, 25], [11, 5, 10, 50], [16, 1, 14, 75]];
 	for (const [x, y, h, min] of bars) {
 		const rect = document.createElementNS(ns, "rect");
@@ -95,10 +91,10 @@ function signalIcon(percent) {
 }
 
 function addresses(list) {
-	return list.map((a) => a.address + (a.dhcp ? t("by-dhcp") : "")).join(", ");
+	return list.map((a) => a.address + (a.dhcp ? " by DHCP" : "")).join(", ");
 }
 
-const SECURITY = {psk: "WPA2", sae: "WPA3", open: t("sec-open"), unsupported: t("sec-unsupported")};
+const SECURITY = {psk: "WPA2", sae: "WPA3", open: "Open", unsupported: "Not supported"};
 
 // ===== Rendering
 
@@ -111,22 +107,22 @@ function renderState() {
 	const wifi = s.wifi;
 	const connected = wifi.state === "COMPLETED";
 	$("wifi-dot").className = "net-dot" + (connected ? " on" : (wifi.state === "DISCONNECTED" || wifi.state === "INACTIVE" ? "" : " busy"));
-	$("wifi-title").textContent = connected ? "" : (wifi.state === "SCANNING" || wifi.state.includes("ASSOC") ? t("connecting") : t("not-connected"));
+	$("wifi-title").textContent = connected ? "" : (wifi.state === "SCANNING" || wifi.state.includes("ASSOC") ? "Connecting…" : "Not connected");
 	if (connected) {
-		$("wifi-title").append(t("connected-to") + " ", el("b", {}, wifi.ssid));
-		const parts = [t("band-channel", wifi.band, wifi.channel)];
+		$("wifi-title").append("Connected to" + " ", el("b", {}, wifi.ssid));
+		const parts = [`${wifi.band}, channel ${wifi.channel}`];
 		if (wifi.signal !== undefined) {
-			parts.push(t("signal-pct", wifi.signal));
+			parts.push(`signal ${wifi.signal}%`);
 		}
 		if (wifi.ip.length) {
 			parts.push(addresses(wifi.ip));
 		}
 		$("wifi-detail").textContent = parts.join(" · ");
 	} else if (wifi.state === "UNAVAILABLE") {
-		$("wifi-title").textContent = t("wifi-unavailable");
+		$("wifi-title").textContent = "Wi-Fi not available";
 		$("wifi-detail").textContent = wifi.error;
 	} else {
-		$("wifi-detail").textContent = s.saved.length ? "" : t("no-saved");
+		$("wifi-detail").textContent = s.saved.length ? "" : "No saved networks: pick one below";
 	}
 
 	const job = s.job;
@@ -134,18 +130,18 @@ function renderState() {
 	jobBox.hidden = !job.state;
 	jobBox.className = "net-job" + (job.state === "done" ? " ok" : "");
 	if (job.state === "running") {
-		jobBox.textContent = t("job-running", job.ssid);
+		jobBox.textContent = `Joining “${job.ssid}”…`;
 	} else if (job.state === "done") {
-		jobBox.textContent = t("job-done", job.ssid);
+		jobBox.textContent = `Joined “${job.ssid}”.`;
 	} else if (job.state === "failed") {
-		jobBox.textContent = t("job-failed", job.ssid, job.error);
+		jobBox.textContent = `Could not join “${job.ssid}”: ${job.error}. The device went back to its saved networks.`;
 	}
 
 	const cable = s.cable;
 	$("cable-dot").className = "net-dot" + (cable.carrier ? " on" : "");
 	$("cable-title").textContent = cable.carrier
-		? (cable.ip.length ? t("cable-up-ip", addresses(cable.ip)) : t("cable-wait"))
-		: t("cable-none");
+		? (cable.ip.length ? `Connected · ${addresses(cable.ip)}` : "Connected, waiting for an address")
+		: "No cable connected";
 
 	renderCable();
 	renderTimezone();
@@ -216,7 +212,7 @@ function renderCable() {
 	const note = $("cable-note");
 	note.hidden = !c.pending;
 	note.className = "net-job";
-	note.textContent = t("cable-applied");
+	note.textContent = "New cable settings applied. Keeping them, since this page can still reach the device…";
 	if (c.pending && !confirming) {
 		// This page reached the device after the change, so the change did not cut it off: keep it.
 		confirming = true;
@@ -230,7 +226,7 @@ function renderSaved() {
 	const box = $("saved");
 	box.replaceChildren();
 	if (!state.saved.length) {
-		box.append(el("div", {class: "net-empty"}, t("none-yet")));
+		box.append(el("div", {class: "net-empty"}, "None yet"));
 		return;
 	}
 	const ids = state.saved.map((n) => n.id);
@@ -241,18 +237,18 @@ function renderSaved() {
 			await call("POST", "wifi/order", {ids: order});
 			await refresh();
 		});
-		const up = el("button", {class: "small", type: "button", "aria-label": t("move-up", net.ssid), onclick: move(-1)}, t("up"));
-		const down = el("button", {class: "small", type: "button", "aria-label": t("move-down", net.ssid), onclick: move(1)}, t("down"));
+		const up = el("button", {class: "small", type: "button", "aria-label": `Move ${net.ssid} up`, onclick: move(-1)}, "Up");
+		const down = el("button", {class: "small", type: "button", "aria-label": `Move ${net.ssid} down`, onclick: move(1)}, "Down");
 		up.disabled = (pos === 0);
 		down.disabled = (pos === ids.length - 1);
-		const forget = el("button", {class: "small", type: "button"}, t("forget"));
+		const forget = el("button", {class: "small", type: "button"}, "Forget");
 		let armed = null;
 		forget.addEventListener("click", (ev) => {
 			if (armed === null) {
 				// Two clicks: forgetting the network in use drops the device off it.
-				forget.textContent = net.current ? t("forget-current") : t("forget-ask");
+				forget.textContent = net.current ? "Disconnect and forget?" : "Forget?";
 				armed = setTimeout(() => {
-					forget.textContent = t("forget");
+					forget.textContent = "Forget";
 					armed = null;
 				}, 4000);
 				return;
@@ -266,7 +262,7 @@ function renderSaved() {
 		box.append(el("div", {class: "net-row"},
 			el("span", {class: "net-num"}, String(pos + 1)),
 			el("div", {class: "net-name"}, el("div", {class: "net-strong"}, net.ssid)),
-			net.current ? el("span", {class: "net-tag"}, t("in-use")) : null,
+			net.current ? el("span", {class: "net-tag"}, "In use") : null,
 			up, down, forget,
 		));
 	});
@@ -276,13 +272,13 @@ function renderScan() {
 	const box = $("nets");
 	if (scanned === null) {
 		if (!box.childElementCount) {
-			box.append(el("div", {class: "net-empty"}, t("scanning")));
+			box.append(el("div", {class: "net-empty"}, "Scanning…"));
 		}
 		return;
 	}
 	box.replaceChildren();
 	if (!scanned.length) {
-		box.append(el("div", {class: "net-empty"}, t("none-found")));
+		box.append(el("div", {class: "net-empty"}, "No networks found"));
 		return;
 	}
 	for (const net of scanned) {
@@ -291,14 +287,14 @@ function renderScan() {
 			signalIcon(net.signal),
 			el("div", {class: "net-name"},
 				el("div", {class: "net-strong"}, net.ssid),
-				el("div", {class: "net-small"}, [SECURITY[net.security], ...net.bands].join(" · ") + (net.saved ? ` · ${t("saved")}` : "")),
+				el("div", {class: "net-small"}, [SECURITY[net.security], ...net.bands].join(" · ") + (net.saved ? " · saved" : "")),
 			),
 		);
 		const wrap = el("div", {}, row);
 		if (current) {
-			row.append(el("span", {class: "net-tag"}, t("connected")));
+			row.append(el("span", {class: "net-tag"}, "Connected"));
 		} else if (net.security !== "unsupported") {
-			const button = el("button", {class: "small", type: "button"}, t("connect"));
+			const button = el("button", {class: "small", type: "button"}, "Connect");
 			button.addEventListener("click", () => {
 				openSsid = (openSsid === net.ssid ? null : net.ssid);
 				renderScan();
@@ -315,14 +311,14 @@ function renderScan() {
 function joinForm(net) {
 	const needsPass = (net.security !== "open");
 	const pass = el("input", {type: "password", id: "join-pass", maxlength: "63", autocomplete: "new-password",
-		placeholder: t("pass-hint")});
-	const join = el("button", {class: "primary", type: "submit"}, t("join"));
+		placeholder: "8 to 63 characters"});
+	const join = el("button", {class: "primary", type: "submit"}, "Join");
 	const cancel = el("button", {type: "button", onclick: () => {
 		openSsid = null;
 		renderScan();
-	}}, t("cancel"));
+	}}, "Cancel");
 	const form = el("form", {class: "net-join"},
-		needsPass ? el("label", {for: "join-pass"}, t("password")) : null,
+		needsPass ? el("label", {for: "join-pass"}, "Password") : null,
 		needsPass ? pass : null,
 		join, cancel,
 	);
@@ -347,11 +343,11 @@ async function refresh() {
 
 async function scan(button) {
 	await act(button, async () => {
-		button.textContent = t("scanning");
+		button.textContent = "Scanning…";
 		try {
 			scanned = (await call("POST", "wifi/scan", {})).networks;
 		} finally {
-			button.textContent = t("scan-again");
+			button.textContent = "Scan again";
 		}
 		renderScan();
 	});
@@ -364,7 +360,7 @@ async function tick() {
 			await refresh();
 		}
 	} catch (ex) {
-		showError(t("retrying", ex.message));
+		showError(`${ex.message}. Still trying…`);
 	}
 	setTimeout(tick, (state && state.job.state === "running") ? 1000 : 3000);
 }

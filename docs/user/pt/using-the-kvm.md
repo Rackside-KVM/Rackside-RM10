@@ -16,7 +16,7 @@ O aparelho precisa de dois cabos ligados ao computador que você quer controlar:
 Um monitor local pode continuar no computador: ligue-o na saída HDMI do aparelho e ele mostra a mesma
 imagem (em [Configurações](settings.md) há uma opção de privacidade para isso). O computador então vê
 esse monitor: o nome, o perfil de cor e, se ele mostra HDR, o HDR (veja [HDR](#hdr)). Um nome definido na
-página **Identidade** toma o lugar do nome do monitor.
+página **Identity** toma o lugar do nome do monitor.
 
 ## Abra o KVM
 

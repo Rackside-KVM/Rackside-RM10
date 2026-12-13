@@ -2,6 +2,7 @@ config BR2_PACKAGE_RM10_EXTRAS
 	bool "rm10-extras"
 	depends on BR2_PACKAGE_KVMD
 	select BR2_PACKAGE_PYTHON_AIOHTTP
+	select BR2_PACKAGE_PYTHON_QRCODE # Privacy: the two-factor login's QR code
 	select BR2_PACKAGE_WPA_SUPPLICANT
 	select BR2_PACKAGE_IPROUTE2
 	select BR2_PACKAGE_CA_CERTIFICATES # Updates: HTTPS to GitHub

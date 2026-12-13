@@ -2,9 +2,12 @@
 
 import importlib.machinery
 import importlib.util
+import io
 import os
+import stat
 import tempfile
 import unittest
+from unittest import mock
 
 _PATH = os.path.join(os.path.dirname(__file__), "..", "helpers", "auth-apply")
 _LOADER = importlib.machinery.SourceFileLoader("auth_apply", _PATH)
@@ -35,6 +38,132 @@ class AuthApplyTest(unittest.TestCase):
         for args in ([], ["root"], ["admin", "x"]):
             with self.assertRaises(auth_apply.Refused, msg=repr(args)):
                 auth_apply.first(args)
+
+
+# RFC 6238 appendix B, HMAC-SHA1, secret "12345678901234567890", last 6 of the 8 digits
+RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+RFC_VECTORS = [(59, "287082"), (1111111109, "081804"), (1111111111, "050471"),
+               (1234567890, "005924"), (2000000000, "279037"), (20000000000, "353130")]
+
+
+class TotpTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = os.path.join(tmp.name, "totp.secret")
+        for (name, value) in (("SECRET", self.path), ("OWNER", None)):
+            patch = mock.patch.object(auth_apply, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.now = 1111111109.0
+        clock = mock.patch.object(auth_apply.time, "time", lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def run_set(self, secret: str, code: str) -> None:
+        with mock.patch.object(auth_apply.sys, "stdin", io.StringIO(f"{secret}\n{code}\n")):
+            auth_apply.totp_set([])
+
+    def write(self, text: str) -> None:
+        with open(self.path, "w") as file:
+            file.write(text)
+
+    def test_rfc_6238_vectors(self) -> None:
+        for (at, code) in RFC_VECTORS:
+            self.assertEqual(auth_apply.totp_code(RFC_SECRET, at // 30), code, at)
+
+    def test_window_is_one_step_each_way(self) -> None:
+        self.assertTrue(auth_apply.totp_matches(RFC_SECRET, "081804", 1111111109))
+        self.assertTrue(auth_apply.totp_matches(RFC_SECRET, "081804", 1111111109 + 30))
+        self.assertTrue(auth_apply.totp_matches(RFC_SECRET, "081804", 1111111109 - 30))
+        self.assertFalse(auth_apply.totp_matches(RFC_SECRET, "081804", 1111111109 + 60))
+        self.assertFalse(auth_apply.totp_matches(RFC_SECRET, "081804", 1111111109 - 60))
+
+    def test_has(self) -> None:
+        self.assertFalse(auth_apply.has_totp())  # No file
+        self.write("")
+        self.assertFalse(auth_apply.has_totp())
+        self.write("\n")
+        self.assertFalse(auth_apply.has_totp())
+        self.write(RFC_SECRET + "\n")
+        self.assertTrue(auth_apply.has_totp())
+
+    def test_set_writes_the_secret_for_kvmd_only(self) -> None:
+        self.write("")
+        os.chmod(self.path, 0o644)
+        self.run_set(RFC_SECRET, "081804")
+        with open(self.path) as file:
+            self.assertEqual(file.read().strip(), RFC_SECRET)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), ["totp.secret"])  # No temp file left
+        self.assertTrue(auth_apply.has_totp())
+
+    def test_set_without_a_file_yet(self) -> None:
+        self.run_set(RFC_SECRET, "081804")
+        self.assertTrue(auth_apply.has_totp())
+
+    def test_set_refusals_write_nothing(self) -> None:
+        for (secret, code) in [("short", "081804"), (RFC_SECRET.lower(), "081804"), (RFC_SECRET[:-1] + "1", "081804"),
+                               (RFC_SECRET + "A", "081804"), (RFC_SECRET, "08180"), (RFC_SECRET, "0818040"),
+                               (RFC_SECRET, "08180a"), (RFC_SECRET, "000000")]:
+            with self.assertRaises(auth_apply.Refused, msg=(secret, code)):
+                self.run_set(secret, code)
+            self.assertFalse(auth_apply.has_totp())
+
+    def test_set_refuses_when_already_on(self) -> None:
+        self.write("OTHERSECRETOTHERSECRETOTHERSECRE\n")
+        with self.assertRaisesRegex(auth_apply.Refused, "already on"):
+            self.run_set(RFC_SECRET, "081804")
+        with open(self.path) as file:
+            self.assertEqual(file.read().strip(), "OTHERSECRETOTHERSECRETOTHERSECRE")
+
+    def test_set_with_a_missing_line(self) -> None:
+        with mock.patch.object(auth_apply.sys, "stdin", io.StringIO(RFC_SECRET + "\n")):
+            with self.assertRaises(auth_apply.Refused):
+                auth_apply.totp_set([])
+
+    def test_off_empties_in_place(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        os.chmod(self.path, 0o600)
+        inode = os.stat(self.path).st_ino
+        auth_apply.totp_off([])
+        self.assertEqual(os.stat(self.path).st_size, 0)
+        self.assertEqual(os.stat(self.path).st_ino, inode)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        self.assertFalse(auth_apply.has_totp())
+        os.unlink(self.path)
+        auth_apply.totp_off([])  # Nothing to empty is fine
+
+    def run_main(self, *argv: str) -> int:
+        with mock.patch.object(auth_apply.sys, "argv", ["auth-apply", *argv]):
+            with mock.patch.object(auth_apply.sys, "stderr", io.StringIO()):
+                try:
+                    auth_apply.main()
+                except SystemExit as ex:
+                    return int(ex.code or 0)
+        return -1
+
+    def test_has_exit_codes(self) -> None:
+        self.assertEqual(self.run_main("totp-has"), 3)  # No file: off
+        self.write("")
+        self.assertEqual(self.run_main("totp-has"), 3)
+        self.write(RFC_SECRET + "\n")
+        self.assertEqual(self.run_main("totp-has"), 0)
+        self.assertEqual(self.run_main("totp-has", "extra"), 2)  # Refused: usage
+        self.assertEqual(self.run_main("nonsense"), 2)
+
+    def test_set_fails_clean(self) -> None:
+        # Whatever fails before the rename leaves no temp file behind
+        with mock.patch.object(auth_apply.os, "rename", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                self.run_set(RFC_SECRET, "081804")
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), [])
+        self.assertFalse(auth_apply.has_totp())
+
+    def test_commands_take_no_arguments(self) -> None:
+        for fn in (auth_apply.totp_set, auth_apply.totp_off):
+            with self.assertRaises(auth_apply.Refused):
+                fn(["x"])
 
 
 if __name__ == "__main__":
