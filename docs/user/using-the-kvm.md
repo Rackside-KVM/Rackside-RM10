@@ -41,13 +41,20 @@ it as usual. The device passes the signal; the computer decides.
 
 1. **On the computer**, turn HDR on for the device's screen, which has the monitor's name: on a Mac,
    **High Dynamic Range** in System Settings, Displays; on Windows, **Use HDR** in the display settings.
-2. **In the KVM page**, open the **System** menu and turn on **HDR input**. The device cannot tell when
-   the computer sends HDR, so the page needs to be told. The switch is saved in each browser.
+2. **In the KVM page**, open the **System** menu. **HDR input** has three positions. **Auto**, the default,
+   follows what the computer says it sends (the colours in its video signal: BT.2020 is HDR), so turning HDR
+   on or off on the computer needs nothing here, and the line next to the switch says what the computer sends
+   now. **On** and **Off** force it, for a computer that says it wrongly or says nothing. The choice is saved
+   in each browser.
 3. A browser that shows HDR on an HDR display (Chrome or Edge) shows the picture in HDR. Any other browser,
    Safari included, converts it to normal colours right away. **Don't convert** turns that off and shows
    the picture as it comes, washed out.
 
-Turn **HDR input** off when the computer stops sending HDR, or the picture looks too dark and strong.
+With **Auto**, when the computer says nothing (no signal, or the second or so while the picture locks again
+after a change), the page keeps what it was showing. If a computer sends HDR but does not say so, or the
+picture looks too dark and strong, use **On** or **Off**.
+
+The front screen shows an **HDR** badge next to the resolution on **HDMI input** while the computer sends HDR.
 
 - Turning HDR on or off on the computer makes the picture go away for a second or two. If the KVM page
   stays without a picture, after a few seconds the device makes the computer send it again, and the

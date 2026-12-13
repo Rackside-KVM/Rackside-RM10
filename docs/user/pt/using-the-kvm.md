@@ -41,13 +41,21 @@ como sempre. O aparelho passa o sinal; quem decide é o computador.
 
 1. **No computador**, ligue o HDR na tela do aparelho, que tem o nome do monitor: no Mac, **Alto Alcance
    Dinâmico** em Ajustes do Sistema, Telas; no Windows, **Usar HDR** nas configurações de vídeo.
-2. **Na página do KVM**, abra o menu **System** e ligue **HDR input**. O aparelho não consegue saber
-   quando o computador manda HDR, então a página precisa ser avisada. A chave fica salva em cada navegador.
+2. **Na página do KVM**, abra o menu **System**. **HDR input** tem três posições. **Auto**, o padrão,
+   segue o que o computador diz que manda (as cores no sinal de vídeo dele: BT.2020 é HDR), então ligar ou
+   desligar o HDR no computador não pede nada aqui, e a linha ao lado da chave diz o que o computador manda
+   agora. **On** e **Off** forçam, para um computador que diz errado ou não diz nada. A escolha fica salva
+   em cada navegador.
 3. Um navegador que mostra HDR numa tela HDR (Chrome ou Edge) mostra a imagem em HDR. Qualquer outro,
    inclusive o Safari, converte para cores normais na hora. **Don't convert** desliga isso e mostra a
    imagem como chega, desbotada.
 
-Desligue **HDR input** quando o computador parar de mandar HDR, senão a imagem fica escura e forte demais.
+Com **Auto**, quando o computador não diz nada (sem sinal, ou o segundo e pouco em que a imagem trava de
+novo depois de uma mudança), a página mantém o que mostrava. Se um computador manda HDR mas não avisa, ou a
+imagem fica escura e forte demais, use **On** ou **Off**.
+
+A tela frontal mostra uma etiqueta **HDR** ao lado da resolução em **Entrada HDMI** enquanto o computador
+manda HDR.
 
 - Ligar ou desligar o HDR no computador faz a imagem sumir por um ou dois segundos. Se a página do KVM
   ficar sem imagem, depois de alguns segundos o aparelho faz o computador mandar de novo, e a tela do

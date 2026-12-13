@@ -62,6 +62,19 @@ a join from the page succeeds. The on flag is cleared only after `net-apply ap s
 keeps it on and the watcher retries), the service runs the same stop at startup, and `rm10-ap.service` has
 `StopPropagatedFrom=rm10-extras.service` and `RuntimeMaxSec=660`, so the own Wi-Fi never outlives its timer.
 
+## HDMI colorimetry (HDR)
+
+`colorimetry.py`. `GET /api/extras/hdmi/colorimetry` (web socket, behind the login) answers
+`{"word": "bt2020"|"bt709"|"bt601"|"srgb"|"unknown", "hdr": true|false|null}` from
+`/sys/bus/i2c/devices/1-002b/colorimetry`, the capture driver's word (BT.2020 is HDR; `hdr` is null for
+`unknown`). The service runs unprivileged and the file is world-readable, so nothing needs root. With
+`?after=<word>` it is a long poll: it answers at once if the word is not `after`, else when the word changes
+or after 25 s. One thread, shared by all the waiting requests, does `poll(POLLPRI | POLLERR)` on the file
+(sysfs notify) and wakes them; at most 16 requests wait, the next ones get 429. `after` must be one of the
+five words (400 otherwise) and no part of the request reaches the filesystem. Without the file (an older
+kernel) the word is `unknown`, `hdr` null, and nothing waits. The KVM page's HDR switch (`web/share/js/hdr.js`)
+follows it in Auto while the page is visible.
+
 ## Front screen PIN
 
 The privacy page shows whether the front screen has a PIN and can remove it, for a lost PIN: the web login is
