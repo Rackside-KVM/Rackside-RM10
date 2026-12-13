@@ -22,13 +22,13 @@ no-signal frame is written too, with online = 0.
 ---
  src/ustreamer/options.c       |  40 ++++++++
  src/ustreamer/options.h       |   2 +
- src/ustreamer/preview.c       | 170 ++++++++++++++++++++++++++++++++++
- src/ustreamer/preview.h       |  75 +++++++++++++++
- src/ustreamer/preview_scale.c | 140 ++++++++++++++++++++++++++++
- src/ustreamer/preview_scale.h |  37 ++++++++
- src/ustreamer/stream.c        |  26 ++++++
+ src/ustreamer/preview.c       | 177 ++++++++++++++++++++++++++++++++++
+ src/ustreamer/preview.h       |  75 ++++++++++++++
+ src/ustreamer/preview_scale.c | 164 +++++++++++++++++++++++++++++++
+ src/ustreamer/preview_scale.h |  37 +++++++
+ src/ustreamer/stream.c        |  30 +++++-
  src/ustreamer/stream.h        |   3 +
- 8 files changed, 493 insertions(+)
+ 8 files changed, 527 insertions(+), 1 deletion(-)
  create mode 100644 src/ustreamer/preview.c
  create mode 100644 src/ustreamer/preview.h
  create mode 100644 src/ustreamer/preview_scale.c
@@ -156,10 +156,10 @@ index 60f69c9..9379141 100644
  #	endif
 diff --git a/src/ustreamer/preview.c b/src/ustreamer/preview.c
 new file mode 100644
-index 0000000..61c4ed1
+index 0000000..3e4d0c2
 --- /dev/null
 +++ b/src/ustreamer/preview.c
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,177 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
 +#include "preview.h"
@@ -195,6 +195,7 @@ index 0000000..61c4ed1
 +	u64			min_gap_ms;
 +	u64			last_ms;
 +	u32			seq;
++	u32			*scratch; // The picture is made here, and only copied into the file inside the seqlock
 +};
 +
 +
@@ -217,6 +218,7 @@ index 0000000..61c4ed1
 +	preview->height = height;
 +	preview->min_gap_ms = 1000 / fps;
 +	preview->size = US_PREVIEW_HEADER_SIZE + (uz)width * height * 4;
++	US_CALLOC(preview->scratch, (uz)width * height);
 +
 +	US_LOG_INFO("Using preview sink: %s (%ux%u, up to %u fps)", path, width, height, fps);
 +
@@ -274,12 +276,15 @@ index 0000000..61c4ed1
 +	if (preview->fd >= 0) {
 +		close(preview->fd);
 +	}
++	free(preview->scratch);
 +	free(preview);
 +}
 +
 +bool us_preview_has_client(const us_preview_s *preview) {
 +	const u64 ts = __atomic_load_n(&_header(preview)->client_ts, __ATOMIC_RELAXED);
-+	return (ts != 0 && (s64)(_now_ms() - ts) < US_PREVIEW_CLIENT_MS);
++	const u64 now = _now_ms();
++	// Not a time from the future either (another clock, a wrong unit): that would be a client for ever
++	return (ts != 0 && ts <= now + 100 && now - ts < US_PREVIEW_CLIENT_MS);
 +}
 +
 +void us_preview_publish(us_preview_s *preview, const us_frame_s *frame) {
@@ -315,19 +320,21 @@ index 0000000..61c4ed1
 +		return;
 +	}
 +
-+	us_preview_header_s *const hdr = _header(preview);
-+	u32 *const pixels = (u32 *)(preview->mem + US_PREVIEW_HEADER_SIZE);
++	// Slow, with a source in uncached memory: not inside the seqlock, or a reader would wait (or see) half a frame
++	const bool ok = us_preview_scale(&src, preview->scratch, preview->width, preview->height);
++	if (!ok) {
++		US_LOG_ERROR("Preview sink: Can't reduce a %ux%u frame", frame->width, frame->height);
++		return;
++	}
 +
++	us_preview_header_s *const hdr = _header(preview);
 +	// The picture goes to the file between an odd seq and an even one
 +	__atomic_store_n(&hdr->seq, ++preview->seq, __ATOMIC_RELAXED);
 +	__atomic_thread_fence(__ATOMIC_RELEASE);
-+	const bool ok = us_preview_scale(&src, pixels, preview->width, preview->height);
++	memcpy(preview->mem + US_PREVIEW_HEADER_SIZE, preview->scratch, (uz)preview->width * preview->height * 4);
 +	__atomic_store_n(&hdr->online, (frame->online ? 1 : 0), __ATOMIC_RELAXED);
 +	__atomic_store_n(&hdr->frame_ts, now, __ATOMIC_RELAXED);
 +	__atomic_store_n(&hdr->seq, ++preview->seq, __ATOMIC_RELEASE);
-+	if (!ok) {
-+		US_LOG_ERROR("Preview sink: Can't reduce a %ux%u frame", frame->width, frame->height);
-+	}
 +	preview->last_ms = now;
 +}
 diff --git a/src/ustreamer/preview.h b/src/ustreamer/preview.h
@@ -413,10 +420,10 @@ index 0000000..661da29
 +void us_preview_publish(us_preview_s *preview, const us_frame_s *frame);
 diff --git a/src/ustreamer/preview_scale.c b/src/ustreamer/preview_scale.c
 new file mode 100644
-index 0000000..1d77bd6
+index 0000000..6870ec4
 --- /dev/null
 +++ b/src/ustreamer/preview_scale.c
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,164 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
 +#include "preview_scale.h"
@@ -428,9 +435,11 @@ index 0000000..1d77bd6
 +// not one pixel of it (that would make text shimmer from frame to frame):
 +//   - luma: 4x4 samples, at 1/8, 3/8, 5/8 and 7/8 of the block each way;
 +//   - chroma (NV12): 2x2 samples, at 1/4 and 3/4 of the block, one CbCr pair each.
-+// That is 16 + 4 * 2 = 24 byte reads per output pixel; for a 320x180 preview, 1.4 M reads a frame whatever
-+// the source (3840x2160: 1 read in 6 of the Y plane), against the 12.4 M bytes of the whole frame. The
-+// samples of a row lie within a few cache lines, and the rows are 4 per output row.
++// That is 16 + 4 * 2 = 24 byte reads per output pixel, 1.4 M a frame for a 320x180 preview. The capture's
++// buffer is likely uncached memory, where every load is a trip to the memory (tens to hundreds of ns): so
++// the samples of a row, which lie within one block of the source (13 pixels or fewer when the source is
++// at most 13 times the preview, 4K into 320 is 12), are fetched with one 16 byte copy. That is 4 + 2 = 6 loads
++// per output pixel, 346 k a frame, the same average.
 +// RGB24 and BGR24 (the no-signal frame, drawn by the CPU anyway) average the 4x4 samples of the 3 channels.
 +//
 +// The colour is the one libjpeg gives the CPU encoder's NV12 (Y, Cb, Cr handed over as is, JFIF full
@@ -488,21 +497,26 @@ index 0000000..1d77bd6
 +	us_preview_fit(src->width, src->height, dst_w, dst_h, &fx, &fy, &fw, &fh);
 +	memset(dst, 0, (size_t)dst_w * dst_h * sizeof(uint32_t));
 +
-+	// Byte offset of each sample column, for the output columns in turn
-+	static _Thread_local uint32_t xs[US_PREVIEW_SCALE_MAX][_GRID];
-+	static _Thread_local uint32_t cxs[US_PREVIEW_SCALE_MAX][_CGRID];
++	// Per output column: where its block starts, and the offsets of its samples from there
++	static _Thread_local uint32_t bx[US_PREVIEW_SCALE_MAX];
++	static _Thread_local uint16_t xo[US_PREVIEW_SCALE_MAX][_GRID];	// luma, in pixels
++	static _Thread_local uint16_t cxo[US_PREVIEW_SCALE_MAX][_CGRID];	// chroma, in bytes from bx & ~1
++	static _Thread_local bool wide[US_PREVIEW_SCALE_MAX];			// the block fits in one 16 byte window
 +	for (unsigned x = 0; x < fw; ++x) {
 +		const unsigned x0 = (unsigned)((uint64_t)x * src->width / fw);
 +		const unsigned x1 = (unsigned)((uint64_t)(x + 1) * src->width / fw);
 +		const unsigned bw = (x1 > x0 ? x1 - x0 : 1);
++		bx[x] = x0;
++		wide[x] = (nv12 && bw <= 13 && x0 + 16 <= src->width);
 +		for (unsigned i = 0; i < _GRID; ++i) {
 +			unsigned sx = x0 + (2 * i + 1) * bw / (2 * _GRID);
-+			xs[x][i] = (sx < src->width ? sx : src->width - 1) * bpp;
++			if (sx >= src->width) sx = src->width - 1;
++			xo[x][i] = (uint16_t)(sx - x0);
 +		}
 +		for (unsigned i = 0; i < _CGRID; ++i) {
 +			unsigned sx = x0 + (2 * i + 1) * bw / (2 * _CGRID);
-+			sx = (sx < src->width ? sx : src->width - 1) & ~1u; // The CbCr pair of that pixel
-+			cxs[x][i] = sx; // Offset in the chroma row, in bytes (2 per pair, 1 pair per 2 pixels)
++			if (sx >= src->width) sx = src->width - 1;
++			cxo[x][i] = (uint16_t)((sx & ~1u) - (x0 & ~1u)); // The CbCr pair of that pixel
 +		}
 +	}
 +
@@ -527,15 +541,32 @@ index 0000000..1d77bd6
 +		for (unsigned x = 0; x < fw; ++x) {
 +			if (nv12) {
 +				unsigned ysum = 0, cbsum = 0, crsum = 0;
++				const unsigned x0 = bx[x], c0 = x0 & ~1u;
++				uint8_t win[16];
 +				for (unsigned r = 0; r < _GRID; ++r) {
-+					for (unsigned c = 0; c < _GRID; ++c) {
-+						ysum += rows[r][xs[x][c]];
++					if (wide[x]) {
++						memcpy(win, rows[r] + x0, sizeof(win));
++						for (unsigned c = 0; c < _GRID; ++c) {
++							ysum += win[xo[x][c]];
++						}
++					} else {
++						for (unsigned c = 0; c < _GRID; ++c) {
++							ysum += rows[r][x0 + xo[x][c]];
++						}
 +					}
 +				}
 +				for (unsigned r = 0; r < _CGRID; ++r) {
-+					for (unsigned c = 0; c < _CGRID; ++c) {
-+						cbsum += crows[r][cxs[x][c]];
-+						crsum += crows[r][cxs[x][c] + 1];
++					if (wide[x]) {
++						memcpy(win, crows[r] + c0, sizeof(win));
++						for (unsigned c = 0; c < _CGRID; ++c) {
++							cbsum += win[cxo[x][c]];
++							crsum += win[cxo[x][c] + 1];
++						}
++					} else {
++						for (unsigned c = 0; c < _CGRID; ++c) {
++							cbsum += crows[r][c0 + cxo[x][c]];
++							crsum += crows[r][c0 + cxo[x][c] + 1];
++						}
 +					}
 +				}
 +				out[x] = _yuv_to_xrgb((ysum + 8) >> 4, (cbsum + 2) >> 2, (crsum + 2) >> 2);
@@ -543,7 +574,7 @@ index 0000000..1d77bd6
 +				unsigned sum[3] = {0, 0, 0};
 +				for (unsigned r = 0; r < _GRID; ++r) {
 +					for (unsigned c = 0; c < _GRID; ++c) {
-+						const uint8_t *const p = rows[r] + xs[x][c];
++						const uint8_t *const p = rows[r] + (bx[x] + xo[x][c]) * 3;
 +						sum[0] += p[0];
 +						sum[1] += p[1];
 +						sum[2] += p[2];
@@ -601,7 +632,7 @@ index 0000000..cc85041
 +// untouched) for a source it can't read: another format, an empty or too small one.
 +bool us_preview_scale(const us_preview_src_s *src, uint32_t *dst, unsigned dst_w, unsigned dst_h);
 diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
-index 569a88f..3953fde 100644
+index 569a88f..15102c7 100644
 --- a/src/ustreamer/stream.c
 +++ b/src/ustreamer/stream.c
 @@ -53,6 +53,7 @@
@@ -628,7 +659,14 @@ index 569a88f..3953fde 100644
  		CREATE_WORKER((stream->h264_sink != NULL), h264_ctx, _h264_thread, cap->run->n_bufs);
  #		ifdef WITH_V4P
  		CREATE_WORKER((stream->drm != NULL), drm_ctx, _drm_thread, cap->run->n_bufs);
-@@ -242,6 +245,7 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -238,10 +241,13 @@ void us_stream_loop(us_stream_s *stream) {
+ 
+ #			define QUEUE_HW(x_ctx) if (x_ctx != NULL) { \
+ 					us_capture_hwbuf_incref(hw); \
+-					us_queue_put(x_ctx->q, hw, 0); \
++					if (us_queue_put(x_ctx->q, hw, 0) < 0) { \
++						us_capture_hwbuf_decref(hw); /* Full: a frame that nobody will take must not stay held */ \
++					} \
  				}
  			QUEUE_HW(jpeg_ctx);
  			QUEUE_HW(raw_ctx);
@@ -636,7 +674,7 @@ index 569a88f..3953fde 100644
  			QUEUE_HW(h264_ctx);
  #			ifdef WITH_V4P
  			QUEUE_HW(drm_ctx);
-@@ -278,6 +282,7 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -278,6 +284,7 @@ void us_stream_loop(us_stream_s *stream) {
  		DELETE_WORKER(drm_ctx);
  #		endif
  		DELETE_WORKER(h264_ctx);
@@ -644,7 +682,7 @@ index 569a88f..3953fde 100644
  		DELETE_WORKER(raw_ctx);
  		DELETE_WORKER(jpeg_ctx);
  #		undef DELETE_WORKER
-@@ -436,6 +441,23 @@ static void *_raw_thread(void *v_ctx) {
+@@ -436,6 +443,23 @@ static void *_raw_thread(void *v_ctx) {
  	return NULL;
  }
  
@@ -668,7 +706,7 @@ index 569a88f..3953fde 100644
  static void *_h264_thread(void *v_ctx) {
  	US_THREAD_SETTLE("str_h264");
  	_worker_context_s *ctx = v_ctx;
-@@ -569,6 +591,7 @@ static bool _stream_has_any_clients_cached(us_stream_s *stream) {
+@@ -569,6 +593,7 @@ static bool _stream_has_any_clients_cached(us_stream_s *stream) {
  		_stream_has_jpeg_clients_cached(stream)
  		|| (stream->h264_sink != NULL && atomic_load(&stream->h264_sink->has_clients))
  		|| (stream->raw_sink != NULL && atomic_load(&stream->raw_sink->has_clients))
@@ -676,7 +714,7 @@ index 569a88f..3953fde 100644
  #		ifdef WITH_V4P
  		|| (stream->drm != NULL)
  #		endif
-@@ -779,6 +802,9 @@ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame) {
+@@ -779,6 +804,9 @@ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame) {
  	if (stream->raw_sink != NULL) {
  		us_memsink_server_put(stream->raw_sink, frame, NULL);
  	}
