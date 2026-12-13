@@ -588,24 +588,32 @@ settings and PIN, both OS slots and the device's identity (what `factory-reset` 
 
 Order, and why:
 
-1. Approval, so no wait or request outlives the reset.
-2. TOTP before the password: a run that stops half way never leaves a device with no password and a key an old
-   phone must answer. If `totp-off` fails, nothing after it is touched (run it again).
-3. The three password files, then the flag. Each is emptied with `true >`, not `: >`: a failed redirection on a
+1. Stop `kvmd-nginx` and `rm10-extras` before any file changes. Every web session ends, and the extras service (which
+   may run `auth-apply` through sudo) is down, so an old session cannot set a key of its own between the steps and
+   lock the owner behind it. A failed stop is logged and the run goes on.
+2. Approval, so no wait or request outlives the reset.
+3. TOTP before the password: a run that stops half way never leaves a device with no password and a key an old
+   phone must answer. If `totp-off` fails, nothing after it is touched (run it again). As direct root, `totp-off`
+   also takes `totp.wrong.lock` and removes `totp.wrong` even when the key is already empty.
+4. The three password files, then the flag. Each is emptied with `true >`, not `: >`: a failed redirection on a
    special builtin ends a POSIX shell (dash), and the steps after it and the status file would be lost. A file that
    cannot be emptied is logged (step `passwords`) and the others still are. The flag is made anyway: while `htpasswd`
    still has the old password, the setup page asks for it (`needed()` reads `htpasswd`), finds one and sends the
-   person to the login, so the flag does no harm. The result is `failed` and the reset can be run again.
-4. Restart `kvmd`, `kvmd-janus` and `kvmd-nginx`, after every file has changed, so no session (WebRTC included)
-   survives with the old state. A unit that fails to restart is logged and the others still run: setup works
-   without kvmd.
-5. `restart --no-block os-commit.service` (as `port-apply` does): these restarts must not fail an update trial.
-6. `rm10-extras` last. `setup.py` caches `needed()` once a password exists, so it must start after `htpasswd` is empty.
+   person to the login, so the flag does no harm. The result is `failed`, two-factor is already off, the old password
+   still works, and the reset can be run again.
+5. `restart kvmd`, then `try-restart kvmd-janus kvmd-vnc kvmd-ipmi`: after every file has changed, so no stream or
+   client survives with the old state. `try-restart` leaves alone a unit the owner stopped (the VNC and IPMI units are
+   off unless turned on). Setup works without kvmd.
+6. `start kvmd-nginx rm10-extras`, whatever failed before: the web never stays down. Extras starts after `htpasswd` is
+   empty, because `setup.py` caches `needed()` once a password exists.
+7. `restart --no-block os-commit.service` last (as `port-apply` does), so os-health does not watch the restarts above
+   and fail a good update trial. Its `ExecCondition` makes it do nothing outside a trial.
 
-`/run/rm10/web-reset.json` (0644, no secret): `{"result":"ok"|"failed","step":"<name>","at":<seconds since boot>}`.
-`step` is the last step on success (`extras`) and the first one that failed otherwise (`totp`, `passwords`,
-`flag`, `restart-kvmd`, `restart-kvmd-janus`, `restart-kvmd-nginx`, `os-commit`, `extras`). The script exits 1 when
-it is `failed`.
+`/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","at":<seconds since boot>}`.
+It says `running` (step `start`) before the first step, so the screen reads progress and not the last run's result.
+`step` is the last step on success (`os-commit`) and the first one that failed otherwise: `stop-web`, `approval`, `totp`,
+`passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-web` or `os-commit`. The script exits 1 when it is `failed`.
+The unit has `TimeoutStartSec=5min`.
 
 **Not reachable from the web.** No line of `os/package/rm10-extras/sudoers` names the script or the unit (a test
 checks it). Starting a system unit as `rm10-extras` would go through systemd's D-Bus interface, where a non-root

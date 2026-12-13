@@ -47,9 +47,8 @@ else:
 '''
 
 FAKE_SYSTEMCTL = '''#!/bin/sh
-last=; for a; do last=$a; done
-echo "systemctl $* | htpasswd=$(wc -c < "$SHIM_KVMD/htpasswd" | tr -d ' ') ipmipasswd=$(wc -c < "$SHIM_KVMD/ipmipasswd" | tr -d ' ') totp=$(wc -c < "$SHIM_KVMD/totp.secret" | tr -d ' ') flag=$([ -e "$SHIM_FLAG" ] && echo 1 || echo 0)" >> "$SHIM_TRACE"
-[ "$last" = "${FAKE_FAIL:-}" ] && exit 1
+echo "systemctl $* | status=$(cat "$SHIM_STATUS" 2>/dev/null | tr -d ' ') htpasswd=$(wc -c < "$SHIM_KVMD/htpasswd" | tr -d ' ') ipmipasswd=$(wc -c < "$SHIM_KVMD/ipmipasswd" | tr -d ' ') totp=$(wc -c < "$SHIM_KVMD/totp.secret" | tr -d ' ') flag=$([ -e "$SHIM_FLAG" ] && echo 1 || echo 0)" >> "$SHIM_TRACE"
+for a; do [ "$a" = "${FAKE_FAIL:-}" ] && exit 1; done
 exit 0
 '''
 
@@ -141,7 +140,7 @@ class WebResetTest(unittest.TestCase):
             "PATH": os.environ["PATH"], "RESET_ROOT": self.tmp,
             "WEB_RESET_SYSTEMCTL": f"{self.bin}/systemctl", "WEB_RESET_AUTH_APPLY": f"{self.bin}/auth-apply",
             "WEB_RESET_APPROVAL": f"{self.bin}/approval", "SHIM_KVMD": self.kvmd, "SHIM_FLAG": self.flag,
-            "SHIM_TRACE": self.trace, "SHIM_PY": f"{self.bin}/shim.py", "SHIM_HELPERS": HELPERS,
+            "SHIM_TRACE": self.trace, "SHIM_STATUS": self.status_file, "SHIM_PY": f"{self.bin}/shim.py", "SHIM_HELPERS": HELPERS,
             "PYTHONDONTWRITEBYTECODE": "1", **self.env_approval, **extra,
         }
         return subprocess.run([shell, SCRIPT], env=env, capture_output=True, text=True, check=False)
@@ -198,26 +197,32 @@ class WebResetTest(unittest.TestCase):
         self.assertEqual(0o644, stat.S_IMODE(os.stat(self.status_file).st_mode))
         doc = self.status()
         self.assertEqual({"result", "step", "at"}, set(doc))
-        self.assertEqual(("ok", "extras"), (doc["result"], doc["step"]))
+        self.assertEqual(("ok", "os-commit"), (doc["result"], doc["step"]))
         self.assertIsInstance(doc["at"], int)
         with open(self.status_file) as file:
             text = file.read()
         for secret in ("secret", "admin", "A" * 32):
             self.assertNotIn(secret, text)
 
+    ORDER = ["systemctl stop kvmd-nginx.service rm10-extras.service", "approval reset-web", "auth-apply totp-off",
+             "systemctl restart kvmd.service",
+             "systemctl try-restart kvmd-janus.service kvmd-vnc.service kvmd-ipmi.service",
+             "systemctl start kvmd-nginx.service rm10-extras.service",
+             "systemctl restart --no-block os-commit.service"]
+
     def test_the_order(self) -> None:
         self.assertEqual(0, self.run_script().returncode)
         lines = self.lines()
-        names = [ln.split(" |")[0] for ln in lines]
-        self.assertEqual(["approval reset-web", "auth-apply totp-off", "systemctl restart kvmd.service",
-                          "systemctl restart kvmd-janus.service", "systemctl restart kvmd-nginx.service",
-                          "systemctl restart --no-block os-commit.service", "systemctl restart rm10-extras.service"], names)
+        self.assertEqual(self.ORDER, [ln.split(" |")[0] for ln in lines])
+        # The web is cut while every file is still whole, and the status already says running
+        self.assertIn("status={\"result\":\"running\",\"step\":\"start\"", lines[0])
+        self.assertIn("htpasswd=14 ipmipasswd=13 totp=33", lines[0])
         # The key is emptied while the password still exists: the key goes first
-        self.assertNotIn("htpasswd=0", lines[1])
-        # Every restart comes after every file change
-        for ln in lines[2:]:
+        self.assertNotIn("htpasswd=0", lines[2])
+        # Every restart, and the start of the web, comes after every file change
+        for ln in lines[3:]:
             self.assertIn("htpasswd=0 ipmipasswd=0 totp=0 flag=1", ln)
-        self.assertTrue(os.path.exists(self.status_file))
+        self.assertEqual("ok", self.status()["result"])
 
     def test_a_second_run_gives_the_same(self) -> None:
         self.assertEqual(0, self.run_script().returncode)
@@ -240,10 +245,7 @@ class WebResetTest(unittest.TestCase):
         self.assertIn("restart-kvmd failed", res.stderr)
         doc = self.status()
         self.assertEqual(("failed", "restart-kvmd"), (doc["result"], doc["step"]))
-        names = [ln.split(" |")[0] for ln in self.lines()]
-        self.assertEqual(["systemctl restart kvmd.service", "systemctl restart kvmd-janus.service",
-                          "systemctl restart kvmd-nginx.service", "systemctl restart --no-block os-commit.service",
-                          "systemctl restart rm10-extras.service"], names[2:])
+        self.assertEqual(self.ORDER, [ln.split(" |")[0] for ln in self.lines()])  # The rest still runs
         self.assertTrue(os.path.exists(self.flag))
         self.assertEqual(0, os.stat(f"{self.kvmd}/htpasswd").st_size)
 
@@ -273,8 +275,13 @@ class WebResetTest(unittest.TestCase):
                 self.assertEqual(0, os.stat(f"{self.kvmd}/vncpasswd").st_size)
                 self.assertTrue(os.path.exists(self.flag))  # Harmless: setup asks htpasswd, which says there is a password
                 names = [ln.split(" |")[0] for ln in self.lines()]
-                self.assertEqual("systemctl restart rm10-extras.service", names[-1])
-                self.assertEqual(7, len(names))
+                self.assertEqual(self.ORDER, names)
+
+    def test_the_web_starts_again_when_the_stop_fails(self) -> None:
+        res = self.run_script(FAKE_FAIL="stop")
+        self.assertEqual(1, res.returncode)
+        self.assertEqual(("failed", "stop-web"), (self.status()["result"], self.status()["step"]))
+        self.assertEqual(self.ORDER, [ln.split(" |")[0] for ln in self.lines()])
 
     def test_a_key_that_stays_leaves_the_password_alone(self) -> None:
         res = self.run_script(FAKE_FAIL="auth-apply")
@@ -282,7 +289,8 @@ class WebResetTest(unittest.TestCase):
         self.assertEqual(("failed", "totp"), (self.status()["result"], self.status()["step"]))
         self.assertGreater(os.stat(f"{self.kvmd}/htpasswd").st_size, 0)
         self.assertFalse(os.path.exists(self.flag))
-        self.assertFalse(any(ln.startswith("systemctl") for ln in self.lines()))
+        # No file changed after it, and the web was stopped and is started again
+        self.assertEqual([self.ORDER[i] for i in (0, 1, 2, 5, 6)], [ln.split(" |")[0] for ln in self.lines()])
 
 
 class ApprovalResetWebTest(unittest.TestCase):
@@ -308,6 +316,7 @@ class ApprovalResetWebTest(unittest.TestCase):
         self.assertTrue(os.path.exists(self.request))
         self.assertTrue(os.path.exists(self.budget))
 
+    @unittest.skipUnless(os.geteuid() == 0, "as another user the helper refuses for that reason alone")
     def test_the_command_through_sudo_exits_2_and_changes_nothing(self) -> None:
         res = subprocess.run([sys.executable, "-I", os.path.join(HELPERS, "approval"), "reset-web"], capture_output=True,
                              text=True, env={**os.environ, "SUDO_UID": "1000"}, check=False)

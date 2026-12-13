@@ -59,6 +59,9 @@ browser does not warn again), the front screen's settings and PIN, both system c
 It starts only at the device, never from the web. The action on the front screen and the one on the reset
 button arrive in later releases.
 
+If it ends with a failure at the password step, two-factor is already off and the old password still works: run it
+again (the front screen will say so).
+
 ## Back to the vendor firmware
 
 Rackside OS never changes the vendor's U-Boot or its recovery mode (only the pictures U-Boot shows while
