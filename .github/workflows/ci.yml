@@ -17,7 +17,7 @@ concurrency:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -35,6 +35,22 @@ jobs:
           cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/lt86102d" lt86102d.c
           cc -O2 -fsanitize=address,undefined -fno-sanitize-recover=all -o "$RUNNER_TEMP/edid_test" test/edid_test.c
           "$RUNNER_TEMP/edid_test" test/edid-capture.hex test/edid-monitor-4k.hex test/edid-4k-expected.hex
+      - name: Front screen (the whole app and the desktop simulator, compiled against LVGL)
+        run: |
+          set -eu
+          # LVGL as the image build fetches it: version and hash from os/package/lvgl, checked here.
+          V="$(sed -n 's/^LVGL_VERSION = //p' os/package/lvgl/lvgl.mk)"
+          SUM="$(sed -n "s/^sha256  \([0-9a-f]*\)  lvgl-$V.tar.gz$/\1/p" os/package/lvgl/lvgl.hash)"
+          [ -n "$V" ] && [ -n "$SUM" ]
+          curl -fsSL -o "$RUNNER_TEMP/lvgl.tar.gz" "https://github.com/lvgl/lvgl/archive/refs/tags/v$V.tar.gz"
+          echo "$SUM  $RUNNER_TEMP/lvgl.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/lvgl"
+          tar -xzf "$RUNNER_TEMP/lvgl.tar.gz" -C "$RUNNER_TEMP/lvgl" --strip-components=1
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjansson-dev libjpeg-dev
+          # The app's own files build with -Wall -Wextra (the Makefile) and -Werror here; LVGL's are built quietly.
+          make -C src/rm10-screen -j"$(nproc)" CFLAGS="-O2 -g -Werror" LVGL_DIR="$RUNNER_TEMP/lvgl" \
+            BUILD="$RUNNER_TEMP/screen-full" all sim
       - name: ustreamer patches (apply, build, and the preview scaler under sanitizers)
         run: |
           set -eu

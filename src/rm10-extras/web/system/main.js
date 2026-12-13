@@ -36,6 +36,15 @@ function showError(text) {
 }
 
 function renderFirmware(fw) {
+	// A restart now would boot the older image back (the update is not confirmed yet): the helper refuses it too.
+	// (The poll draws this again: a button is only enabled again when no action is under way.)
+	for (const id of ["restart", "up-restart", "reset", "reset-go"]) {
+		$(id).disabled = !!fw.restart_refused || acting;
+	}
+	for (const id of ["restart-note", "reset-note"]) {
+		$(id).hidden = !fw.restart_refused;
+		$(id).textContent = fw.restart_refused || "";
+	}
 	const box = $("images");
 	box.replaceChildren();
 	$("failed").hidden = !fw.failed || fw.failed === fw.booted;
@@ -70,7 +79,9 @@ function renderFirmware(fw) {
 		text.append(title, detail);
 		row.append(text);
 		// Going back needs a start from a slot (not the development path), to the other, working image.
-		if (!running && (fw.booted === "a" || fw.booted === "b") && im.slot !== fw.failed && im.slot !== fw.trial) {
+		if (im.rollback_refused) {
+			detail.textContent += ` · cannot go back here: ${im.rollback_refused}`;
+		} else if (!running && (fw.booted === "a" || fw.booted === "b") && im.slot !== fw.failed && im.slot !== fw.trial) {
 			const button = document.createElement("button");
 			button.type = "button";
 			button.textContent = "Go back to this version";
@@ -128,7 +139,10 @@ function gone(text) {
 	$("gone").textContent = text;
 }
 
+let acting = false; // A restart, rollback or reset was asked for: the poll must not enable its buttons again
+
 async function act(path, button, text) {
+	acting = true;
 	button.disabled = true;
 	try {
 		showError(null);
@@ -136,6 +150,7 @@ async function act(path, button, text) {
 		gone(text);
 	} catch (ex) {
 		showError(ex.message);
+		acting = false;
 		button.disabled = false;
 	}
 }
@@ -357,6 +372,10 @@ document.addEventListener("DOMContentLoaded", () => {
 	call("GET", `${UP}/state`).then(renderUpdate).catch((ex) => showError(ex.message));
 	refresh().catch((ex) => showError(ex.message));
 	setInterval(tickClock, 1000);
-	// The sync state changes slowly; the firmware only on a restart.
-	setInterval(() => call("GET", "state").then((s) => renderTime(s.time)).catch(() => null), 30000);
+	// The sync state changes slowly. The firmware is drawn again too: Restart and Factory reset wait while an
+	// update is on trial and come back once it is confirmed. Its dialogs and fields are not rebuilt.
+	setInterval(() => call("GET", "state").then((s) => {
+		renderTime(s.time);
+		renderFirmware(s.firmware);
+	}).catch(() => null), 30000);
 });

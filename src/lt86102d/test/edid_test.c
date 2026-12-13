@@ -181,7 +181,7 @@ int main(int argc, char **argv)
 	}
 	if (build_rx_edid(cap, true, cap, out, &hdr) || hdr || memcmp(out, ref, 256)) { puts("HDR offered for a monitor without it"); fails++; }
 
-	/* The monitor's identity and colours; a name from the Identity page wins over the monitor's. */
+	/* The monitor's identity and colours. */
 	memcpy(out, ref, 256);
 	apply_monitor(out, mon);
 	{
@@ -194,11 +194,6 @@ int main(int argc, char **argv)
 		if (at < 0 || memcmp(out + at + 5, "AORUS FO32U2P", 13)) { puts("monitor name not copied"); fails++; }
 		if (!block_sum_ok(out) || memcmp(out + 128, ref + 128, 128) || memcmp(out + 0x36, ref + 0x36, 18)) {
 			puts("monitor copy broke the EDID or its timings"); fails++;
-		}
-		struct edid_identity mid;
-		if (parse_identity("vendor=ACM\nproduct=1\nserial=1\nname=Acme\n", &mid) || apply_identity(out, &mid) ||
-		    memcmp(out + at + 5, "Acme\n", 5) || memcmp(out + 0x19, mon + 0x19, 10)) {
-			puts("Identity page name does not win over the monitor's"); fails++;
 		}
 	}
 
@@ -240,37 +235,6 @@ int main(int argc, char **argv)
 		}
 	}
 
-	/* Identity: what the Identity page writes, and files lt86102d must refuse whole. */
-	struct edid_identity id;
-	if (parse_identity("vendor=ACM\nproduct=1a2b\nserial=4294967295\nname=Acme Display\n", &id)) {
-		puts("good identity refused"); fails++;
-	} else if (build_rx_edid(cap, true, NULL, out, NULL) || apply_identity(out, &id)) {
-		puts("identity not applied"); fails++;
-	} else {
-		static const uint8_t want[] = { 0x04, 0x6d, 0x2b, 0x1a, 0xff, 0xff, 0xff, 0xff };
-		int at = -1;
-		for (int i = 0x36; i <= 0x6c; i += 18)
-			if (!out[i] && !out[i + 1] && out[i + 3] == 0xfc) at = i;
-		if (memcmp(out + 8, want, 8)) { puts("identity codes wrong"); fails++; }
-		if (at < 0 || memcmp(out + at + 5, "Acme Display\n", 13)) { puts("monitor name wrong"); fails++; }
-		if (!block_sum_ok(out) || memcmp(out + 128, ref + 128, 128)) { puts("identity broke a block"); fails++; }
-	}
-	if (parse_identity("vendor=ABC\nproduct=0\nserial=0\nname=Thirteen char\n", &id) || strcmp(id.name, "Thirteen char")) {
-		puts("13-character name refused"); fails++;
-	} else if (build_rx_edid(cap, false, NULL, out, NULL) || apply_identity(out, &id) || !block_sum_ok(out)) {
-		puts("identity on the 1080p EDID failed"); fails++;
-	}
-	static const char *bad[] = {
-		"", "vendor=ACM\nproduct=1\nserial=1\n", "vendor=acm\nproduct=1\nserial=1\nname=x\n",
-		"vendor=AC\nproduct=1\nserial=1\nname=x\n", "vendor=ACM\nproduct=12345\nserial=1\nname=x\n",
-		"vendor=ACM\nproduct=zz\nserial=1\nname=x\n", "vendor=ACM\nproduct=-1\nserial=1\nname=x\n",
-		"vendor=ACM\nproduct=1\nserial=4294967296\nname=x\n", "vendor=ACM\nproduct=1\nserial=-1\nname=x\n",
-		"vendor=ACM\nproduct=1\nserial=1\nname=Fourteen chars\n", "vendor=ACM\nproduct=1\nserial=1\nname= x\n",
-		"vendor=ACM\nproduct=1\nserial=1\nname=a\tb\n", "vendor=ACM\nproduct=1\nserial=1\nname=x\nname=y\n",
-		"vendor=ACM\nproduct=1\nserial=1\nname=x\nother=1\n", "vendor=ACM\nproduct=1\nserial=1\nname\n",
-	};
-	for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++)
-		if (!parse_identity(bad[i], &id)) { printf("bad identity %zu accepted\n", i); fails++; }
 	printf("%s\n", fails ? "FAIL" : "PASS");
 	return fails != 0;
 }

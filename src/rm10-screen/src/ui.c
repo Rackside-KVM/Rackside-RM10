@@ -72,6 +72,7 @@ bool ui_load_fonts(const char *dir)
 	fonts.label = font(dir, MONO_BOLD, 13);
 	fonts.small = font(dir, MONO_BOLD, 12);
 	fonts.mono13 = font(dir, MONO, 13);
+	fonts.body13 = font(dir, INTER, 13);
 	fonts.mono14 = font(dir, MONO, 14);
 	fonts.mono16 = font(dir, MONO, 16);
 	fonts.body14 = font(dir, INTER, 14);
@@ -94,7 +95,7 @@ bool ui_load_fonts(const char *dir)
 	fonts.mono15 = font(dir, MONO, 15);
 	fonts.mono16_bold = font(dir, MONO_BOLD, 16);
 	return fonts.clock && fonts.title && fonts.label && fonts.small && fonts.mono13 && fonts.mono14 &&
-	       fonts.mono16 && fonts.body14 && fonts.body15 && fonts.body16 && fonts.body17 && fonts.button && fonts.action && fonts.key &&
+	       fonts.mono16 && fonts.body13 && fonts.body14 && fonts.body15 && fonts.body16 && fonts.body17 && fonts.button && fonts.action && fonts.key &&
 	       fonts.mono20 && fonts.big && fonts.tiny && fonts.mono12 && fonts.body18 && fonts.mono18 && fonts.pin && fonts.pin_title && fonts.mono14_bold &&
 	       fonts.code && fonts.mono15 && fonts.mono16_bold;
 }

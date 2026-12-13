@@ -16,6 +16,9 @@ VERSION_ID=${OS_VERSION:-0.0.0-dev}
 ID_LIKE=buildroot
 HOME_URL="$BRAND_URL"
 BUILD_ID=${OS_BUILD:-unknown}
+# Access policy level, for sys-apply rollback: the web does not go back to an image with a lower (or no) level.
+# 1: no USB identity or serial console switch on the web. Raise it when a later change tightens the web.
+ACCESS_POLICY=1
 ${OS_VARIANT:+VARIANT_ID=$OS_VARIANT}
 OS
 ln -sf ../usr/lib/os-release "$TARGET/etc/os-release"

@@ -41,7 +41,7 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   servers it ships by default.
 - **Factory reset**: hold the reset button for 10 s (`reset-button`, `factory-reset`). It erases the web
   password, the TOTP, the IPMI and VNC passwords, kvmd's local settings, the HDMI output privacy, the
-  serial console, the USB identity and EDID, the root password, the front screen's configuration and PIN,
+  serial console, the virtual media switch, the root password, the front screen's configuration and PIN,
   the Wi-Fi networks, the cable, the name, the time zone, the authorized SSH keys and SSH's switch. What stays is the
   system, the HTTPS certificate, the SSH host keys and the logs. Afterwards the web interface asks for a
   new password with the code from the front screen. The development image keeps the authorized SSH keys
@@ -199,6 +199,41 @@ The Comet platform (the place of PiKVM's `kvmd-platform-*` package) lives in `bo
 through `kvmd-otg`, no ATX for now) and `99-kvmd.rules` (fixed `/dev/kvmd-*` names and `video` group
 access to the encoder). Only `kvmd`, `kvmd-otg`, `kvmd-nginx`, `kvmd-media` and `kvmd-janus` come up; the
 other PiKVM services belong to its hardware or are optional.
+
+**USB identity.** As on PiKVM there is no web page for it: the device shows PiKVM's default USB identity, and
+only root changes it, in kvmd's `otg` settings (`manufacturer`, `product`, `vendor_id`, `product_id`, `serial`).
+`/etc` returns to the image's state on every boot, so a file root drops in `/etc/kvmd/override.d` is lost at
+the next restart. What persists is `/etc/kvmd/override.yaml`, which is `/userdata/system/kvmd/override.yaml`
+(then `systemctl restart kvmd-otg kvmd`). The files `kvmd-state` writes to `override.d` (serial console, virtual
+media) come from flags in `/userdata/system/kvmd` and are rebuilt at boot. `kvmd-state` also erases
+`usb-identity.json`, `usb-identity.yaml` and `edid-identity`, which older versions saved.
+
+**Virtual media switch.** `port-apply media on|off` (the front screen runs it through the screen socket, behind its
+PIN; root can run it directly over SSH) writes the flag `/userdata/system/kvmd/media` (`0` is off, no file is on)
+and `/etc/kvmd/override.d/55-media.yaml` (`kvmd.msd.type: disabled`, the only setting that removes the function in
+the pinned kvmd), then stops `kvmd`, restarts `kvmd-otg` and starts `kvmd`: the mass storage function leaves the
+USB gadget, and the keyboard and mouse reconnect for a moment. If the restart fails, the flag and the file go back
+to what they were and the helper says so; the web page and the screen also read what the gadget really has
+(`/sys/kernel/config/usb_gadget/*/functions/mass_storage.*`) and the screen trusts it over the flag. `kvmd-state`
+repeats the switch at boot; a factory reset erases the flag. Root's `/etc/kvmd/override.yaml` loads after
+`override.d`, so a `kvmd.msd.type: otg` there silently overrides the switch.
+
+**Access policy level and going back.** `os-release` carries `ACCESS_POLICY` (set by `os/board/rm10/post-build.sh`,
+1 for "no USB identity or serial switch on the web"). The web's rollback (`sys-apply rollback`) refuses an image
+whose level is lower than the running one's, or missing, or unreadable (it fails closed), so going back from the
+web cannot land on an image that still has the old web pages; the System page shows why instead of the button.
+Root over SSH can still run `os-slot try` directly.
+
+The web's **Restart** (`sys-apply restart`) has the same rule: while the booted image is an unconfirmed trial,
+a restart boots the active image back and marks the new one failed, which is the same downgrade when the
+active image has a lower level (or cannot be read). The helper refuses with "The update is still being
+checked; restart in a few minutes. If it is not confirmed, the device goes back by itself" (the System page disables
+the button and shows it, and draws it again every 30 s); the web's **Factory reset** waits the same way, since it ends in a restart (the physical reset button calls `factory-reset` directly and is not held back). Once `os-commit` confirms the
+trial (a few minutes) it works. Root over SSH is unaffected. `os-commit.service` has `Wants=` on kvmd,
+nginx and the extras (not `Requires=`; `os-health` checks all three itself), so a stop of kvmd by the USB
+switches does not take it down, and `port-apply` restarts it after every USB rebuild (a plain start is a no-op while it runs; the restart makes `os-health` begin again, and `os-slot commit` writes its state by rename, so killing it is safe; a no-op outside a trial). `os-slot install` removes the other slot's `.release` cache, which is keyed on the image's mtime, size
+and inode. The other slot's os-release is read from a mount with `nodev,nosuid,noexec`, only if it stays inside
+the mount, as a plain file, up to 64 KiB. Raise the level when a later change tightens what the web can do.
 
 **What persists.** Web passwords, the TOTP secret, `override.yaml` and the HTTPS certificate live in
 `/userdata/system/kvmd`, prepared by `kvmd-state` on every boot. There is no default password: until

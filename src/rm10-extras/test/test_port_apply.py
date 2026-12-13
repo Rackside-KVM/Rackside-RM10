@@ -12,69 +12,129 @@ assert _SPEC is not None
 port_apply = importlib.util.module_from_spec(_SPEC)
 _LOADER.exec_module(port_apply)
 
-GOOD = {
-    "manufacturer": "Acme Labs",
-    "product": 'Keyboard "Pro"',
-    "vendor_id": "1d6b",
-    "product_id": "0104",
-    "serial": "AB12-3",
-    "cdrom_vendor": "",
-    "cdrom_product": "Optical Drive",
-    "flash_vendor": "ACME",
-    "flash_product": "Flash Drive",
-}
-
-
-def args(**change: str) -> list[str]:
-    return [f"{k}={v}" for (k, v) in {**GOOD, **change}.items()]
-
-
 class PortApplyTest(unittest.TestCase):
-    def test_usb_yaml(self) -> None:
-        text = port_apply.usb_yaml(port_apply.usb_values(args()))
-        self.assertIn('    manufacturer: "Acme Labs"\n', text)
-        self.assertIn('    product: "Keyboard \\"Pro\\""\n', text)
-        self.assertIn("    vendor_id: 0x1D6B\n", text)
-        self.assertIn("    product_id: 0x0104\n", text)
-        self.assertIn("                    cdrom:\n                        vendor: null\n", text)
-        self.assertIn('                        vendor: "ACME"\n', text)
-        self.assertTrue(text.endswith('product: "Flash Drive"\n'))
+    def test_no_identity_commands(self) -> None:
+        # The USB identity and the EDID are not changed from here (as on PiKVM: only root, in kvmd's override).
+        self.assertFalse(hasattr(port_apply, "usb"))
+        self.assertFalse(hasattr(port_apply, "edid"))
 
-    def test_usb_refused(self) -> None:
-        bad = [
-            args(manufacturer=""),
-            args(manufacturer=" Acme"),
-            args(manufacturer="Acme\nfoo: bar"),
-            args(product="Café"),
-            args(vendor_id="1D6"),
-            args(vendor_id="XYZW"),
-            args(serial="a b"),
-            args(serial="A" * 33),
-            args(cdrom_vendor="TOOLONGVE"),
-            args(flash_product="P" * 17),
-            args()[:-1],
-            args() + ["manufacturer=Again"],
-            args() + ["unknown=1"],
-        ]
-        for case in bad:
-            with self.assertRaises(port_apply.Refused, msg=repr(case)):
-                port_apply.usb_values(case)
+    def test_media(self) -> None:
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            flag, yaml = os.path.join(tmp, "media"), os.path.join(tmp, "55-media.yaml")
+            restarts: list[bool] = []
+            with mock.patch.object(port_apply, "MEDIA_FLAG", flag), mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
+                    mock.patch.object(port_apply, "_restart_usb", lambda: restarts.append(True) or True):
+                port_apply.media(["off"])
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "0\n")
+                with open(yaml) as file:
+                    text = file.read()
+                self.assertIn("type: disabled", text)
+                self.assertEqual(text, port_apply.MEDIA_OFF)
+                port_apply.media(["on"])
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "1\n")
+                self.assertFalse(os.path.exists(yaml))
+                port_apply.media(["on"])  # Already on: nothing to remove
+                self.assertEqual(len(restarts), 3)
+                for bad in ([], ["maybe"], ["on", "off"]):
+                    with self.assertRaises(port_apply.Refused):
+                        port_apply.media(bad)
+            # A restart that fails puts the files back as they were (on, then off), and says so.
+            for (before, change) in (("on", "off"), ("off", "on")):
+                with mock.patch.object(port_apply, "MEDIA_FLAG", flag), \
+                        mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
+                        mock.patch.object(port_apply, "_restart_usb", lambda: True):
+                    port_apply.media([before])
+                with mock.patch.object(port_apply, "MEDIA_FLAG", flag), \
+                        mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
+                        mock.patch.object(port_apply, "_restart_usb", lambda: False):
+                    with self.assertRaises(port_apply.Refused):
+                        port_apply.media([change])
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "1\n" if before == "on" else "0\n")
+                self.assertEqual(os.path.exists(yaml), before == "off")
 
-    def test_edid(self) -> None:
-        text = port_apply.edid_text(["vendor=ACM", "product=1a2b", "serial=0042", "name=Acme Display"])
-        self.assertEqual(text, "vendor=ACM\nproduct=1A2B\nserial=42\nname=Acme Display\n")
-        self.assertIn("name=Thirteen char\n", port_apply.edid_text(
-            ["vendor=ABC", "product=0", "serial=4294967295", "name=Thirteen char"]))
-        good = {"vendor": "ACM", "product": "1", "serial": "1", "name": "x"}
-        for (key, value) in [
-            ("vendor", "acm"), ("vendor", "AC"), ("product", "12345"), ("product", "zz"), ("product", "-1"),
-            ("serial", "4294967296"), ("serial", "-1"), ("serial", "1 "), ("name", "Fourteen chars"),
-            ("name", " x"), ("name", "x "), ("name", "a\tb"), ("name", "a\nvendor=XYZ"), ("name", ""),
-        ]:
-            with self.assertRaises(port_apply.Refused, msg=f"{key}={value!r}"):
-                port_apply.edid_text([f"{k}={value if k == key else v}" for (k, v) in good.items()])
-        with self.assertRaises(port_apply.Refused):
-            port_apply.edid_text(["vendor=ACM", "product=1", "serial=1"])
+    def test_media_text_matches_kvmd_state(self) -> None:
+        import re
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "os", "board", "rm10", "rootfs-overlay",
+                            "usr", "libexec", "rm10", "kvmd-state")
+        with open(path) as file:
+            found = re.search(r"printf '([^']*)' > /etc/kvmd/override.d/55-media.yaml", file.read())
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found.group(1).replace("\\n", "\n"), port_apply.MEDIA_OFF)
+
+    def test_usb_restart_order(self) -> None:
+        from unittest import mock
+        calls: list[list[str]] = []
+
+        def run(cmd: list[str], check: bool = False) -> mock.Mock:
+            calls.append(cmd[1:])
+            return mock.Mock(returncode=0)
+        with mock.patch.object(port_apply.subprocess, "run", run):
+            self.assertTrue(port_apply._restart_usb())
+        # os-commit is started again last: a stop of kvmd must not leave an update trial unconfirmed.
+        self.assertEqual(calls, [["stop", "kvmd.service"], ["restart", "kvmd-otg.service"], ["start", "kvmd.service"],
+                                 ["restart", "--no-block", "os-commit.service"]])
+        calls.clear()
+
+        def fail(cmd: list[str], check: bool = False) -> mock.Mock:
+            calls.append(cmd[1:])
+            return mock.Mock(returncode=1 if cmd[2] == "kvmd-otg.service" else 0)
+        with mock.patch.object(port_apply.subprocess, "run", fail):
+            self.assertFalse(port_apply._restart_usb())  # kvmd still starts again, and os-commit runs
+        self.assertEqual(calls[-2:], [["start", "kvmd.service"], ["restart", "--no-block", "os-commit.service"]])
+
+    def test_media_kept_on_by_root_override(self) -> None:
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            flag, yaml = os.path.join(tmp, "media"), os.path.join(tmp, "55-media.yaml")
+            with mock.patch.object(port_apply, "MEDIA_FLAG", flag), mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
+                    mock.patch.object(port_apply, "_restart_usb", lambda: True), \
+                    mock.patch.object(port_apply, "_gadget_has_drive", lambda: True):
+                with self.assertRaises(port_apply.Refused) as ctx:
+                    port_apply.media(["off"])  # The gadget still has the drive
+                self.assertIn("override.yaml", str(ctx.exception))
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "1\n")  # Back to what it was
+                self.assertFalse(os.path.exists(yaml))
+            with mock.patch.object(port_apply, "MEDIA_FLAG", flag), mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
+                    mock.patch.object(port_apply, "_restart_usb", lambda: True), \
+                    mock.patch.object(port_apply, "_gadget_has_drive", lambda: False):
+                port_apply.media(["off"])  # The gadget agrees
+                self.assertTrue(os.path.exists(yaml))
+
+    def test_serial_restores_on_a_failed_restart(self) -> None:
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            (flag, yaml, passwd) = (os.path.join(tmp, "serial"), os.path.join(tmp, "50.yaml"), os.path.join(tmp, "pw"))
+            open(passwd, "w").close()
+            runs: list[list[str]] = []
+            patches = [mock.patch.object(port_apply, "SERIAL_FLAG", flag), mock.patch.object(port_apply, "SERIAL_YAML", yaml),
+                       mock.patch.object(port_apply, "ROOT_PASSWD", passwd),
+                       mock.patch.object(port_apply, "DEV_YAML", os.path.join(tmp, "none")),
+                       mock.patch.object(port_apply.subprocess, "run", lambda cmd, **_: runs.append(cmd) or mock.Mock(returncode=0))]
+            for p in patches:
+                p.start()
+            try:
+                with mock.patch.object(port_apply, "_restart_usb", lambda: False):
+                    with self.assertRaises(port_apply.Refused):
+                        port_apply.serial(["on"])
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "0\n")
+                self.assertFalse(os.path.exists(yaml))
+                self.assertFalse(any("start" in c and "--no-block" in c for c in runs))  # No getty on a failure
+                with mock.patch.object(port_apply, "_restart_usb", lambda: True):
+                    port_apply.serial(["on"])  # No traceback from the getty start either
+                self.assertTrue(os.path.exists(yaml))
+            finally:
+                for p in patches:
+                    p.stop()
 
     def test_screen_pin(self) -> None:
         import tempfile
@@ -125,9 +185,6 @@ class PortApplyTest(unittest.TestCase):
             with self.assertRaises(port_apply.Refused):
                 port_apply.drop_pin(path)
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class SshKeysTest(unittest.TestCase):
@@ -195,3 +252,7 @@ class SshKeysTest(unittest.TestCase):
         port_apply.ssh(["remove", port_apply.read_keys()[0]["fp"]])
         with open(port_apply.SSH_KEYS) as file:
             self.assertEqual(file.read(), "# mine\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

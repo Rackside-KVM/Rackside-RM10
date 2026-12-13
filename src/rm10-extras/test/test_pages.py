@@ -43,10 +43,8 @@ class PagesTest(unittest.TestCase):
         paths = {(m, p) for (m, p, _) in app.routes}
         self.assertEqual(paths, {
             ("GET", "/api/extras/privacy/state"), ("POST", "/api/extras/privacy/hdmi"),
-            ("GET", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/serial"),
             ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh"),
             ("POST", "/api/extras/privacy/ssh/keys"),
-            ("POST", "/api/extras/privacy/usb"), ("POST", "/api/extras/privacy/edid"),
             ("GET", "/api/extras/privacy/screen-pin"), ("POST", "/api/extras/privacy/screen-pin"),
         })
         get = [f for (m, p, f) in app.routes if p == "/api/extras/privacy/state"][0]
@@ -65,25 +63,46 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(data["hdmi"]["mode"], 0)  # No file on the build machine: the default
         self.assertEqual(data["serial"], {"on": False, "forced": False, "root_password": False})
         self.assertEqual(data["ssh"], ssh)
-        self.assertEqual(data["usb"]["manufacturer"], "PiKVM")
-        self.assertFalse(data["usb"]["custom"])
-        self.assertEqual(data["edid"]["name"], "Lontium semi")
-        self.assertFalse(data["edid"]["custom"])
+        self.assertTrue(data["media"]["on"])  # No file: on, as it always was
+        self.assertIsNone(data["media"]["gadget"])  # No gadget on the build machine
+        # The USB identity and the EDID are not on the web (as on PiKVM), and the serial console and virtual
+        # media are read only here.
+        self.assertNotIn("usb", data)
+        self.assertNotIn("edid", data)
+
+    def test_media_reports_the_gadget(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            saved = (ports.GADGET_DIR, ports.GADGET_DRIVES, ports.MEDIA_FLAG)
+            (ports.GADGET_DIR, ports.GADGET_DRIVES) = (d, d + "/*/functions/mass_storage.*")
+            ports.MEDIA_FLAG = d + "/flag"
+            try:
+                self.assertIsNone(ports._media()["gadget"])  # No gadget yet
+                os.makedirs(d + "/g/functions/hid.usb0")
+                self.assertEqual(ports._media(), {"on": True, "gadget": False})
+                os.makedirs(d + "/g/functions/mass_storage.usb0")
+                with open(ports.MEDIA_FLAG, "w") as file:
+                    file.write("0\n")
+                # The flag says off, the gadget still has the drive: both are reported.
+                self.assertEqual(ports._media(), {"on": False, "gadget": True})
+            finally:
+                (ports.GADGET_DIR, ports.GADGET_DRIVES, ports.MEDIA_FLAG) = saved
 
     def test_screen_access_only(self) -> None:
-        # The screen's socket gets the SSH and serial switches and nothing else of the ports: no HDMI, USB,
-        # EDID, and no keys (pasted on the web only).
+        # The screen's socket gets the SSH, serial and virtual media switches and nothing else of the ports: no
+        # HDMI and no keys (pasted on the web only).
         app = _App()
         ports.setup_screen(app)
         paths = {(m, p) for (m, p, _) in app.routes}
         self.assertEqual(paths, {("GET", "/api/extras/privacy/serial"), ("POST", "/api/extras/privacy/serial"),
+                                 ("GET", "/api/extras/privacy/media"), ("POST", "/api/extras/privacy/media"),
                                  ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh")})
         get = [f for (m, p, f) in app.routes if m == "GET" and p.endswith("/serial")][0]
         self.assertEqual(asyncio.run(get(None))["data"], {"on": False, "forced": False, "root_password": False})
 
     def test_screen_switches_need_its_pin(self) -> None:
         # The screen asks for its PIN first; the extras check it too, so the screen's socket alone is not enough.
-        for (path, name) in (("/serial", "serial"), ("/ssh", "ssh")):
+        for (path, name) in (("/serial", "serial"), ("/media", "media"), ("/ssh", "ssh")):
             self._needs_pin(path, name)
 
     def _needs_pin(self, path: str, name: str) -> None:

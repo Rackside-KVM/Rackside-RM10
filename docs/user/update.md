@@ -56,4 +56,5 @@ the way. See [SECURITY.md](../../SECURITY.md).
 ## Going back
 
 The other copy stays on the device. **Go back to this version**, on the version before in System, starts
-it once and keeps it if it starts.
+it once and keeps it if it starts. A version older than the access rules of the running one (for example, from
+before the USB identity and the serial console left the web) cannot be reached from the web: the page says so. For the same reason **Restart** and **Factory reset** on the System page wait while a new version is still being checked (a few minutes after it starts); the page says so, and if the version is not confirmed the device goes back by itself. The reset button on the device is not held back.

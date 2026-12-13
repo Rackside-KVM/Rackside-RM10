@@ -24,8 +24,6 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
   is printable ASCII text with something other than spaces in it, ended by a line feed or NUL and padded
   with line feeds, NULs or spaces (it reaches the computer with a line feed and spaces), otherwise the
   computer keeps the capture chip's name;
-- writes the name, maker code, product code and serial from the Identity page into the EDID (`-i`
-  file, reread when it changes), over the monitor's, so the computer does not see a "Lontium semi" screen;
 - keeps the vendor program's interface: `SIGUSR1` and `SIGUSR2` close and open the loop-out in privacy
   mode 3 (`/etc/kvmd/user/privacy`), and `hdmi_out` in sysfs reports the loop-out.
 

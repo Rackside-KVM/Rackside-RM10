@@ -1,6 +1,0 @@
-name: Identity
-description: USB and screen names the controlled computer sees
-icon: usb/icon.svg
-path: usb
-daemon: rm10-extras
-place: 17

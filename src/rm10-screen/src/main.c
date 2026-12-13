@@ -209,6 +209,7 @@ int main(void)
 	preview_init();
 	ui_display_ops.change = display_change;
 	ui_access_ops.set_serial = netsetup_serial;
+	ui_access_ops.set_media = netsetup_media;
 	ui_access_ops.set_ssh = netsetup_ssh;
 	ui_phone_ops.set = netsetup_phone;
 	ui_update_ops.check = netsetup_update_check;

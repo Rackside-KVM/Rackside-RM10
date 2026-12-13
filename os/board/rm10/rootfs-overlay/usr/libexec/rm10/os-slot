@@ -97,7 +97,7 @@ install)
 	fi
 	sync "$D/$to.squashfs.new"
 	# The kernel saved for the image this one replaces is not this one's.
-	rm -f "$D/boot-$to.img"
+	rm -f "$D/boot-$to.img" "$D/$to.squashfs.release"
 	mv "$D/$to.squashfs.new" "$D/$to.squashfs"
 	put "$now" "$to" 0 ""
 	echo "image $to installed; it is tried at the next boot, image $now stays active"

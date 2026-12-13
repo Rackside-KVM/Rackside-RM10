@@ -45,20 +45,22 @@ function render(state) {
 	$("hdmi-now").textContent = now;
 
 	renderSsh(state.ssh);
+	// The serial console and virtual media are changed on the front screen (Access) or over SSH: read only here.
 	const serial = state.serial;
-	const sw = $("serial");
-	sw.setAttribute("aria-checked", String(serial.on));
-	sw.disabled = serial.forced || (!serial.on && !serial.root_password);
 	$("serial-title").textContent = serial.on ? "On" : "Off";
 	if (serial.forced) {
 		$("serial-detail").textContent = "Always on in the development image";
-	} else if (!serial.on && !serial.root_password) {
-		$("serial-detail").textContent = "Set a root password first: turn SSH on with your key, log in and run passwd";
 	} else if (serial.on) {
 		$("serial-detail").textContent = "Shows on the controlled computer as /dev/ttyACM0 (Linux) or /dev/cu.usbmodem… (macOS)";
+	} else if (!serial.root_password) {
+		$("serial-detail").textContent = "No serial port on the USB cable. Needs a root password, set over SSH";
 	} else {
 		$("serial-detail").textContent = "No serial port on the USB cable";
 	}
+	// What the USB gadget really has wins over the saved switch when they disagree (as on the front screen).
+	const media = (typeof state.media.gadget === "boolean") ? state.media.gadget : state.media.on;
+	$("media-title").textContent = media ? "On" : "Off";
+	$("media-detail").textContent = media ? "Drives from the web page" : "No drive on the USB cable";
 }
 
 // SSH: the switch, and the keys list redrawn only when it changed (the page reads the state every 3 s).
@@ -259,23 +261,6 @@ document.addEventListener("DOMContentLoaded", () => {
 		} finally {
 			inputs.forEach((i) => i.disabled = false);
 			busy = false;
-		}
-	});
-	$("serial").addEventListener("click", async (ev) => {
-		const sw = ev.currentTarget;
-		const on = (sw.getAttribute("aria-checked") !== "true");
-		busy = true;
-		sw.disabled = true;
-		$("serial-title").textContent = on ? "Turning on…" : "Turning off…";
-		$("serial-detail").textContent = "The USB devices reconnect on the controlled computer";
-		try {
-			showError(null);
-			await call("POST", "serial", {on: on});
-		} catch (ex) {
-			showError(ex.message);
-		} finally {
-			busy = false;
-			await refresh().catch(() => null);
 		}
 	});
 	$("ssh").addEventListener("click", async (ev) => {

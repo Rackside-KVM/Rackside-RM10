@@ -85,7 +85,7 @@ What changed compared with the factory firmware, part by part, and how each was 
   Buildroot for the rest.
 - **Hardware video encoding** on Rockchip's open MPP library: 4K at 30 frames per second, 20 Mbps, with
   11% of the CPU. The hardware is HDMI 1.4, so 4K30 is the ceiling on capture and on the loop-out.
-- **Extra pages** in the web interface: Wi-Fi and network, privacy and ports, USB and screen identity,
+- **Extra pages** in the web interface: Wi-Fi and network, privacy and ports,
   and System (firmware, time servers, logs, restart, factory reset).
 - **Trust**: each release has a manifest (version, build, SHA-256) with a post-quantum signature
   (ML-DSA-65, NIST FIPS 204), checked against the project key built into the system. Details in

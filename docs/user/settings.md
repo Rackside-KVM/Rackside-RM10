@@ -1,6 +1,6 @@
 ---
 title: Settings
-description: The device's own web pages, Network, Privacy and ports, Identity and System, and what each setting does.
+description: The device's own web pages, Network, Privacy and ports, and System, and what each setting does.
 ---
 
 # Settings
@@ -28,16 +28,19 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
   `~/.ssh/id_ed25519.pub`), **Add key**, then turn it on. Removing the last key turns it off.
 - **Serial console over USB**: for administrators. It adds a serial port on the same USB cable, to
   reach the device when the network fails. It is off at first and needs a root password: turn SSH on,
-  log in and run `passwd`.
+  log in and run `passwd`. The page only shows it: it is turned on and off on the front screen
+  (**Access**) or over SSH.
+- **Virtual media over USB**: whether the virtual drives (CD-ROM and flash drive) exist on the USB cable.
+  On at first. The page only shows it: it is turned off and on on the front screen (**Access**, needs a
+  PIN) or, by an administrator, over SSH (`/usr/libexec/rm10-extras/port-apply media on` or `off`, as root). Turning it off removes the drives from the cable; the USB devices reconnect, so the keyboard and mouse
+  drop for a few seconds on the other computer, and a drive that was connected is disconnected.
 
-## Identity
+## What the other computer sees
 
-What the other computer sees of the device: a USB keyboard, mouse and drive, and a monitor on its HDMI
-port. Most people never change this. Some computers and programs treat a device called "PiKVM"
-differently; here you can give it other names. With a monitor on the device's HDMI output and no name
-set here, the computer sees that monitor's name and colours, so it uses the monitor's colour profile.
-Applying reconnects the keyboard and mouse, or makes the
-computer's screen go dark for a moment. **Back to the defaults** undoes it.
+The device shows itself to the other computer as PiKVM's default USB device (a keyboard, a mouse and
+the virtual drives), and, on its HDMI port, as the monitor plugged into the device's HDMI output (its name and
+colour profile), or as the capture chip's screen when there is none. Like PiKVM, there is no web page to
+change this: only root, over SSH, can change the USB identity (kvmd's `override.yaml`).
 
 ## System
 

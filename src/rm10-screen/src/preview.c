@@ -174,6 +174,8 @@ static bool ws_service(struct ws *ws, int wait_ms)
 
 		if (poll(&pfd, 1, left) <= 0)
 			return pfd.revents == 0;
+		if (ws->len >= sizeof(ws->buf))
+			return false;
 		got = read(ws->fd, ws->buf + ws->len, sizeof(ws->buf) - ws->len);
 		if (got < 0 && errno == EINTR)
 			continue;

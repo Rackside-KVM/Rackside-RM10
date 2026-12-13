@@ -109,6 +109,10 @@ struct wifi_view {
 	struct {
 		bool known, on, forced, root_password, busy, failed;
 	} serial;
+	/* Virtual media (drives in the USB gadget), on unless turned off here. */
+	struct {
+		bool known, on, busy, failed;
+	} media;
 	/* SSH over the network: on, forced on (development image), whether a key exists (added on the web). */
 	struct {
 		bool known, on, forced, has_keys, busy, failed;
@@ -220,6 +224,19 @@ struct credit {
 	const char *name, *version, *license;
 };
 bool credit_parse(char *line, struct credit *out);
+
+/* The Access screen's virtual media row: the line under its name, in the order that matters (a row still
+ * being read or changed says so; a failed change says so before anything else is offered). */
+enum media_line { MEDIA_LINE_UNKNOWN, MEDIA_LINE_CHANGING, MEDIA_LINE_FAILED, MEDIA_LINE_NO_PIN, MEDIA_LINE_ON,
+		  MEDIA_LINE_OFF };
+enum media_line media_line(bool known, bool busy, bool failed, bool on, bool pin);
+/* The row's switch changes only once it is read, while idle, and with a PIN. */
+bool media_can_change(bool known, bool busy, bool pin);
+/* Whether virtual media is on: what the USB gadget really has (1 drive, 0 none) wins over the saved switch
+ * when they disagree; -1 is "no gadget to ask", and the saved switch stands. */
+bool media_is_on(bool saved_on, int gadget);
+/* A failed change stays on the row until the state read matches what was asked for (or the next tap). */
+bool media_failed_after_poll(bool failed, bool known, bool on, bool asked_on);
 
 /* "en", "pt" */
 const char *lang_code(enum lang lang);

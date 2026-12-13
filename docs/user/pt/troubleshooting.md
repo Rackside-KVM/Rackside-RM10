@@ -32,8 +32,8 @@ A tela frontal mostra **Sem rede**, ou a rede aparece em vermelho na tela inicia
 
 - Confira o cabo USB entre o aparelho e o computador e tente outra porta USB. Alguns cabos levam só
   energia.
-- Mudar um ajuste na página **Identity**, ou trocar um drive virtual entre CD e flash, reconecta
-  o USB por alguns segundos.
+- Trocar um drive virtual entre CD e flash, ou ligar e desligar a mídia virtual ou o console serial na
+  tela frontal, reconecta o USB por alguns segundos.
 
 ## Um drive virtual não aparece
 

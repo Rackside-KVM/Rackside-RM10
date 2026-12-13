@@ -16,8 +16,8 @@ inicialização fica em **System**, **Logs**.
 ## Restauração de fábrica
 
 Apaga as configurações e mantém o firmware: a senha web e a chave de dois fatores, as redes Wi-Fi e as
-configurações de rede, o nome do aparelho e o fuso horário, o PIN da tela frontal, a identidade de USB e
-de tela, a privacidade da saída HDMI, o SSH e as suas chaves, o console serial, e as configurações de atualização e o token do
+configurações de rede, o nome do aparelho e o fuso horário, o PIN da tela frontal, a privacidade da saída HDMI, o SSH
+e as suas chaves, o console serial, a chave da mídia virtual, e as configurações de atualização e o token do
 GitHub. O certificado HTTPS, os registros e as duas cópias do sistema ficam.
 
 - **Pela web**: **System**, **Factory reset**.

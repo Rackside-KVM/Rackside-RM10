@@ -237,6 +237,37 @@ static void test_texts(void)
 	i18n_set(LANG_EN);
 }
 
+/* The Access screen's virtual media row: which line it shows, when it can change, and what counts as on. */
+static void test_media_row(void)
+{
+	/* known, busy, failed, on, pin */
+	CHECK(media_line(false, false, false, true, true) == MEDIA_LINE_UNKNOWN);
+	CHECK(media_line(false, true, true, true, true) == MEDIA_LINE_UNKNOWN);
+	CHECK(media_line(true, true, false, true, true) == MEDIA_LINE_CHANGING);
+	CHECK(media_line(true, true, true, false, false) == MEDIA_LINE_CHANGING);
+	CHECK(media_line(true, false, true, true, true) == MEDIA_LINE_FAILED);
+	CHECK(media_line(true, false, true, false, false) == MEDIA_LINE_FAILED);
+	CHECK(media_line(true, false, false, true, false) == MEDIA_LINE_NO_PIN);
+	CHECK(media_line(true, false, false, false, false) == MEDIA_LINE_NO_PIN);
+	CHECK(media_line(true, false, false, true, true) == MEDIA_LINE_ON);
+	CHECK(media_line(true, false, false, false, true) == MEDIA_LINE_OFF);
+
+	CHECK(media_can_change(true, false, true));
+	CHECK(!media_can_change(false, false, true));
+	CHECK(!media_can_change(true, true, true));
+	CHECK(!media_can_change(true, false, false));
+
+	CHECK(media_is_on(true, -1) && !media_is_on(false, -1));  /* no gadget to ask: the saved switch */
+	CHECK(media_is_on(false, 1));   /* the gadget still has the drive: on, whatever the switch says */
+	CHECK(!media_is_on(true, 0));   /* the gadget has none: off */
+
+	/* failed, known, on, asked_on: the failure stays until the state read matches the request */
+	CHECK(media_failed_after_poll(true, true, true, false));
+	CHECK(!media_failed_after_poll(true, true, false, false));
+	CHECK(media_failed_after_poll(true, false, false, false));
+	CHECK(!media_failed_after_poll(false, true, true, false));
+}
+
 static void test_settings(void)
 {
 	char path[] = "/tmp/rm10-screen-test-XXXXXX";
@@ -601,6 +632,7 @@ int main(void)
 	test_zones();
 	test_blank();
 	test_texts();
+	test_media_row();
 	test_settings();
 	test_touch();
 	test_fb();

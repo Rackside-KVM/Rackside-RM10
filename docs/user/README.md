@@ -18,7 +18,7 @@ operating system starts. These guides are for people who use the device; nothing
 
 - [Using the KVM](using-the-kvm.md): see and control the other computer from your browser.
 - [The front screen](front-screen.md): what the small touch screen shows and what it can do.
-- [Settings](settings.md): the Network, Privacy and ports, Identity and System pages.
+- [Settings](settings.md): the Network, Privacy and ports, and System pages.
 
 ## Keep it running
 

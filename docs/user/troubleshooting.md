@@ -32,8 +32,8 @@ The front screen shows **No network**, or the network in red on the home screen.
 
 - Check the USB cable between the device and the computer, and try another USB port. Some cables carry
   only power.
-- Changing a setting on the Identity page, or switching a virtual drive between CD and flash, reconnects
-  the USB for a few seconds.
+- Switching a virtual drive between CD and flash, or turning virtual media or the serial console on or
+  off on the front screen, reconnects the USB for a few seconds.
 
 ## A virtual drive does not appear
 

@@ -69,7 +69,7 @@ user. The USB gadget is now set up by `kvmd-otg`, with virtual media. Python 3.1
 ## Phase 4: extras
 
 An extras service and page with what today only the manufacturer's web interface has, in the order of the
-parity matrix (`docs/dev/parity.md`): Wi-Fi and network, update, USB identity and EDID, VPNs built from
+parity matrix (`docs/dev/parity.md`): Wi-Fi and network, update, VPNs built from
 each project's official source, and the rest.
 
 ## Phase 5: front screen

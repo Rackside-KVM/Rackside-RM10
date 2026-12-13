@@ -11,6 +11,7 @@
 #define SOCK "/run/rm10-extras/screen.sock"
 #define BASE "/api/extras/network"
 #define SERIAL_PATH "/api/extras/privacy/serial"
+#define MEDIA_PATH "/api/extras/privacy/media"
 #define SSH_PATH "/api/extras/privacy/ssh"
 #define SETUP_PATH "/api/extras/setup/code"
 #define STATE_EVERY 5           /* seconds between state reads while idle */
@@ -24,7 +25,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static struct wifi_view view;
 static struct {
-	bool scan, connect, join, serial, serial_on, ssh, ssh_on, zones, tz, phone, phone_on;
+	bool scan, connect, join, serial, serial_on, media, media_on, ssh, ssh_on, zones, tz, phone, phone_on;
 	bool up_check, up_apply, up_unsigned, up_cancel;
 	char ssid[33], password[64], tz_zone[48];
 	int id;
@@ -149,6 +150,26 @@ static void read_serial(struct wifi_view *v)
 	v->serial.on = json_is_true(json_object_get(root, "on"));
 	v->serial.forced = json_is_true(json_object_get(root, "forced"));
 	v->serial.root_password = json_is_true(json_object_get(root, "root_password"));
+	json_decref(root);
+}
+
+static void read_media(struct wifi_view *v)
+{
+	json_t *root;
+
+	if (http_unix(SOCK, "GET", MEDIA_PATH, NULL, body, sizeof(body)) != 200)
+		return;
+	root = json_loads(body, 0, NULL);
+	if (!root)
+		return;
+	/* An answer without a yes or no is not a state: the row stays unknown rather than showing OFF. */
+	if (json_is_boolean(json_object_get(root, "on"))) {
+		json_t *g = json_object_get(root, "gadget");
+
+		v->media.known = true;
+		v->media.on = media_is_on(json_is_true(json_object_get(root, "on")),
+					  json_is_boolean(g) ? json_is_true(g) : -1);
+	}
 	json_decref(root);
 }
 
@@ -286,6 +307,25 @@ static void set_serial(bool on)
 	pthread_mutex_unlock(&lock);
 }
 
+static bool media_asked_on;     /* what the last change asked for: a poll that reads it clears the failure */
+
+/* The helper rebuilds the USB gadget and restarts kvmd: a few seconds. */
+static void set_media(bool on)
+{
+	struct wifi_view v;
+
+	media_asked_on = on;
+	bool ok = http_unix_wait(SOCK, "POST", MEDIA_PATH, on ? "{\"on\":true}" : "{\"on\":false}", body,
+				 sizeof(body), 30) == 200;
+
+	memset(&v, 0, sizeof(v));
+	read_media(&v);
+	pthread_mutex_lock(&lock);
+	view.media = v.media;
+	view.media.failed = !ok;
+	pthread_mutex_unlock(&lock);
+}
+
 /* Starting or stopping the SSH server takes a moment; the answer carries the new state. */
 static void set_ssh(bool on)
 {
@@ -397,7 +437,7 @@ static void *worker(void *arg)
 
 	for (;;) {
 		struct timespec until;
-		bool scan, connect, join, serial, serial_on, ssh, ssh_on, get_zones, tz, phone, phone_on;
+		bool scan, connect, join, serial, serial_on, media, media_on, ssh, ssh_on, get_zones, tz, phone, phone_on;
 		bool up_check, up_apply, up_unsigned, up_cancel;
 		char ssid[33], password[64], request[512], tz_zone[48];
 		int id;
@@ -406,15 +446,16 @@ static void *worker(void *arg)
 		pthread_mutex_lock(&lock);
 		clock_gettime(CLOCK_REALTIME, &until);
 		until.tv_sec += update_busy(&view.update) ? UPDATE_EVERY : view.phone.on ? PHONE_EVERY : STATE_EVERY;
-		while (!want.scan && !want.connect && !want.join && !want.serial && !want.ssh && !want.zones && !want.tz &&
+		while (!want.scan && !want.connect && !want.join && !want.serial && !want.media && !want.ssh && !want.zones && !want.tz &&
 		       !want.phone && !want.up_check && !want.up_apply && !want.up_cancel)
 			if (pthread_cond_timedwait(&wake, &lock, &until))
 				break;
 		/* One request per pass, in the order they run below. The others stay pending for the next pass. */
-		scan = connect = join = serial = ssh = get_zones = tz = phone = false;
+		scan = connect = join = serial = media = ssh = get_zones = tz = phone = false;
 		up_check = up_apply = up_cancel = up_unsigned = false;
 		id = want.id;
 		serial_on = want.serial_on;
+		media_on = want.media_on;
 		ssh_on = want.ssh_on;
 		phone_on = want.phone_on;
 		up_unsigned = want.up_unsigned;
@@ -422,6 +463,9 @@ static void *worker(void *arg)
 		if (want.serial) {
 			serial = true;
 			want.serial = false;
+		} else if (want.media) {
+			media = true;
+			want.media = false;
 		} else if (want.ssh) {
 			ssh = true;
 			want.ssh = false;
@@ -460,6 +504,10 @@ static void *worker(void *arg)
 
 		if (serial) {
 			set_serial(serial_on);
+			continue;
+		}
+		if (media) {
+			set_media(media_on);
 			continue;
 		}
 		if (ssh) {
@@ -501,6 +549,8 @@ static void *worker(void *arg)
 
 		read_state(&v, saved, ids, &n_saved, current);
 		read_serial(&v);
+		read_media(&v);
+		v.media.failed = media_failed_after_poll(v.media.failed, v.media.known, v.media.on, media_asked_on);
 		read_ssh(&v);
 		read_setup(&v);
 		read_phone(&v);
@@ -527,6 +577,10 @@ static void *worker(void *arg)
 		if (want.serial) {
 			v.serial.busy = true;
 			v.serial.failed = false;
+		}
+		if (want.media) {
+			v.media.busy = true;
+			v.media.failed = false;
 		}
 		if (want.ssh) {
 			v.ssh.busy = true;
@@ -564,6 +618,17 @@ void netsetup_ssh(bool on)
 	want.ssh_on = on;
 	view.ssh.busy = true;
 	view.ssh.failed = false;
+	pthread_cond_signal(&wake);
+	pthread_mutex_unlock(&lock);
+}
+
+void netsetup_media(bool on)
+{
+	pthread_mutex_lock(&lock);
+	want.media = true;
+	want.media_on = on;
+	view.media.busy = true;
+	view.media.failed = false;
 	pthread_cond_signal(&wake);
 	pthread_mutex_unlock(&lock);
 }

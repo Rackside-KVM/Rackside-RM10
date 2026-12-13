@@ -60,4 +60,8 @@ recusado: o arquivo foi danificado ou alterado no caminho. Veja [SECURITY.md](..
 ## Voltando
 
 A outra cópia continua no aparelho. **Go back to this version**, na versão de
-antes em **System**, inicia essa cópia uma vez e a mantém se ela subir.
+antes em **System**, inicia essa cópia uma vez e a mantém se ela subir. Uma versão mais antiga que as regras de acesso da que
+está rodando (por exemplo, de antes de a identidade USB e o console serial saírem da web) não pode ser
+alcançada pela web: a página avisa. Pelo mesmo motivo o **Restart** e o **Factory reset** da página System esperam enquanto uma versão nova ainda está sendo
+verificada (alguns minutos depois de ela subir); a página avisa, e se a versão não for confirmada o aparelho volta
+sozinho. O botão de reset do aparelho não é barrado.

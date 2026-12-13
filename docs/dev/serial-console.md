@@ -54,7 +54,7 @@ test kernel.
 
 ## The switch (phase 4)
 
-The Privacy extras page turns both steps on and off together, with the warning above (`src/rm10-extras`,
+The front screen (Access, behind its PIN) turns both steps on and off together; the Privacy extras page only shows it, with the warning above (`src/rm10-extras`,
 helper `port-apply serial`). The one who logs in is `root`, with its password (decision of 2026-12-07):
 the switch only turns on after the administrator sets a password over SSH (`passwd`), and `kvmd-state`
 only rebuilds the port at boot while that password exists. The choice is kept in
