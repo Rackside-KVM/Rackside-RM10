@@ -1,0 +1,320 @@
+"""Checks of the web reset: web-reset (a shell script of the image) runs here against a scratch tree, with the
+image's own auth-apply and approval helpers pointed at it and a systemctl that only writes down what it was asked.
+The script lives in the repository's os/ folder: the image build runs this test from a copy of this folder alone, and
+then there is nothing to check, so it skips."""
+
+import importlib.util
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HELPERS = os.path.join(HERE, "..", "helpers")
+OVERLAY = os.path.join(HERE, "..", "..", "..", "os", "board", "rm10", "rootfs-overlay")
+SCRIPT = os.path.join(OVERLAY, "usr", "libexec", "rm10", "web-reset")
+UNIT = os.path.join(OVERLAY, "usr", "lib", "systemd", "system", "rm10-web-reset.service")
+SUDOERS = os.path.join(HERE, "..", "..", "..", "os", "package", "rm10-extras", "sudoers")
+
+# What the shims do with the image's helpers: their paths are constants of the image, so the scratch tree's go in.
+SHIM = r'''
+import importlib.machinery, importlib.util, os, sys
+kind, args = sys.argv[1], sys.argv[2:]  # args: the helper's own arguments, the command first
+helpers = os.environ["SHIM_HELPERS"]
+if kind == "auth":
+    loader = importlib.machinery.SourceFileLoader("auth_apply", os.path.join(helpers, "auth-apply"))
+    spec = importlib.util.spec_from_loader("auth_apply", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    kvmd = os.environ["SHIM_KVMD"]
+    mod.SECRET = kvmd + "/totp.secret"
+    mod.WRONG = kvmd + "/totp.wrong"
+    mod.direct_root = lambda: True
+    mod.totp_off(args[1:])
+else:
+    spec = importlib.util.spec_from_file_location("approval_core", os.path.join(helpers, "approval_core.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.is_root_direct = lambda: True
+    mod._screen_gid = lambda: None
+    assert args == ["reset-web"]
+    mod.reset_web()
+'''
+
+FAKE_SYSTEMCTL = '''#!/bin/sh
+last=; for a; do last=$a; done
+echo "systemctl $* | htpasswd=$(wc -c < "$SHIM_KVMD/htpasswd" | tr -d ' ') ipmipasswd=$(wc -c < "$SHIM_KVMD/ipmipasswd" | tr -d ' ') totp=$(wc -c < "$SHIM_KVMD/totp.secret" | tr -d ' ') flag=$([ -e "$SHIM_FLAG" ] && echo 1 || echo 0)" >> "$SHIM_TRACE"
+[ "$last" = "${FAKE_FAIL:-}" ] && exit 1
+exit 0
+'''
+
+FAKE_AUTH = '''#!/bin/sh
+echo "auth-apply $* | htpasswd=$(wc -c < "$SHIM_KVMD/htpasswd" | tr -d ' ')" >> "$SHIM_TRACE"
+[ "${FAKE_FAIL:-}" = auth-apply ] && exit 1
+exec python3 -I "$SHIM_PY" auth "$@"
+'''
+
+FAKE_APPROVAL = '''#!/bin/sh
+echo "approval $*" >> "$SHIM_TRACE"
+exec python3 -I "$SHIM_PY" approval "$@"
+'''
+
+
+def load_core():  # type: ignore[no-untyped-def]
+    spec = importlib.util.spec_from_file_location("approval_core", os.path.join(HELPERS, "approval_core.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def put(path: str, text: str, mode: int = 0o600) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as file:
+        file.write(text)
+    os.chmod(path, mode)
+
+
+@unittest.skipUnless(os.path.exists(SCRIPT), "the image's overlay is not beside this folder")
+class WebResetTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        t = self.tmp
+        self.kvmd = f"{t}/userdata/system/kvmd"
+        self.flag = f"{t}/run/rm10/web-setup"
+        self.status_file = f"{t}/run/rm10/web-reset.json"
+        self.trace = f"{t}/trace"
+        self.bin = f"{t}/bin"
+        self.approval_run = f"{t}/run/rm10-approval"
+        self.approval_state = f"{t}/userdata/system/approval"
+        for name, body in (("systemctl", FAKE_SYSTEMCTL), ("auth-apply", FAKE_AUTH), ("approval", FAKE_APPROVAL)):
+            put(f"{self.bin}/{name}", body, 0o755)
+        put(f"{self.bin}/shim.py", SHIM)
+        # What is cleared
+        put(f"{self.kvmd}/htpasswd", "admin:$apr1$x\n", 0o600)
+        put(f"{self.kvmd}/ipmipasswd", "admin:secret\n", 0o640)
+        put(f"{self.kvmd}/vncpasswd", "secret\n", 0o600)
+        put(f"{self.kvmd}/totp.secret", "A" * 32 + "\n", 0o600)
+        put(f"{self.kvmd}/totp.wrong", '{"wrong": 2}\n')
+        # What stays
+        self.kept = {
+            "userdata/system/network/eth0.network": "[Match]\n",
+            "userdata/system/network/hostname": "box\n",
+            "userdata/system/wifi/wpa_supplicant-wlan0.conf": "network={ssid=\"x\"}\n",
+            "userdata/system/ssh/enabled": "",
+            "userdata/system/ssh/authorized_keys": "ssh-ed25519 AAAA me\n",
+            "userdata/system/ssh/ssh_host_ed25519_key": "hostkey\n",
+            "userdata/system/kvmd/ssl/server.key": "key\n",
+            "userdata/system/kvmd/ssl/server.crt": "crt\n",
+            "userdata/system/kvmd/override.yaml": "{}\n",
+            "userdata/system/screen/settings": "brightness=3\n",
+            "userdata/system/screen/pin": "hash\n",
+            "userdata/system/root-passwd": "$6$hash\n",
+            "userdata/os/a/rootfs.squashfs": "slot a\n",
+            "userdata/os/b/rootfs.squashfs": "slot b\n",
+            "userdata/os/state": "active=a\n",
+        }
+        for rel, text in self.kept.items():
+            put(f"{t}/{rel}", text)
+        # The approval: a live request and a budget with a wait
+        self.env_approval = {"RM10_APPROVAL_RUN": self.approval_run, "RM10_APPROVAL_STATUS": f"{t}/run/rm10-approval-status",
+                             "RM10_APPROVAL_STATE": self.approval_state, "RM10_APPROVAL_GROUP": "no-such-group-here"}
+        patch = mock.patch.dict(os.environ, self.env_approval)
+        patch.start()
+        self.addCleanup(patch.stop)
+        core = load_core()
+        with mock.patch("os.geteuid", return_value=1000):
+            core.request("ssh-key", {"fingerprint": "SHA256:" + "A" * 43, "comment": "me"})
+            core._save_budget({"wrong": 2, "burns": 3, "until": core._now() + 1000, "span": 1000.0, "boot_id": core._boot_id()})
+        self.assertTrue(os.path.exists(f"{self.approval_run}/request.json"))
+        self.assertTrue(os.path.exists(f"{self.approval_state}/budget.json"))
+
+    def run_script(self, **extra: str) -> subprocess.CompletedProcess:
+        env = {
+            "PATH": os.environ["PATH"], "RESET_ROOT": self.tmp,
+            "WEB_RESET_SYSTEMCTL": f"{self.bin}/systemctl", "WEB_RESET_AUTH_APPLY": f"{self.bin}/auth-apply",
+            "WEB_RESET_APPROVAL": f"{self.bin}/approval", "SHIM_KVMD": self.kvmd, "SHIM_FLAG": self.flag,
+            "SHIM_TRACE": self.trace, "SHIM_PY": f"{self.bin}/shim.py", "SHIM_HELPERS": HELPERS,
+            "PYTHONDONTWRITEBYTECODE": "1", **self.env_approval, **extra,
+        }
+        return subprocess.run(["sh", SCRIPT], env=env, capture_output=True, text=True, check=False)
+
+    def tree(self, *under: str) -> dict[str, bytes]:
+        out: dict[str, bytes] = {}
+        for top in under:
+            for base, _dirs, files in os.walk(os.path.join(self.tmp, top)):
+                for name in files:
+                    path = os.path.join(base, name)
+                    with open(path, "rb") as file:
+                        out[os.path.relpath(path, self.tmp)] = file.read()
+        return out
+
+    def lines(self) -> list[str]:
+        with open(self.trace) as file:
+            return file.read().splitlines()
+
+    def status(self) -> dict:
+        with open(self.status_file) as file:
+            return json.load(file)
+
+    def test_clears_web_access_and_keeps_owner_and_mode(self) -> None:
+        before = {n: os.stat(f"{self.kvmd}/{n}") for n in ("htpasswd", "ipmipasswd", "vncpasswd", "totp.secret")}
+        res = self.run_script()
+        self.assertEqual((0, ""), (res.returncode, res.stderr), res.stderr)
+        for name, old in before.items():
+            new = os.stat(f"{self.kvmd}/{name}")
+            self.assertEqual(0, new.st_size, name)
+            self.assertEqual((old.st_ino, old.st_uid, old.st_gid, stat.S_IMODE(old.st_mode)),
+                             (new.st_ino, new.st_uid, new.st_gid, stat.S_IMODE(new.st_mode)), name)  # In place
+        self.assertFalse(os.path.exists(f"{self.kvmd}/totp.wrong"))
+        self.assertTrue(os.path.exists(self.flag))
+        self.assertEqual(0, os.stat(self.flag).st_size)
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.flag).st_mode))
+        self.assertFalse(os.path.exists(f"{self.approval_state}/budget.json"))
+        self.assertFalse(os.path.exists(f"{self.approval_run}/request.json"))
+        with open(f"{self.tmp}/run/rm10-approval-status/status.json") as file:
+            self.assertEqual("none", json.load(file)["state"])
+
+    def test_keeps_the_rest_byte_for_byte(self) -> None:
+        before = self.tree("userdata/system/network", "userdata/system/wifi", "userdata/system/ssh",
+                           "userdata/system/kvmd/ssl", "userdata/system/screen", "userdata/os")
+        self.assertEqual(0, self.run_script().returncode)
+        after = self.tree("userdata/system/network", "userdata/system/wifi", "userdata/system/ssh",
+                          "userdata/system/kvmd/ssl", "userdata/system/screen", "userdata/os")
+        self.assertEqual(before, after)
+        for rel, text in self.kept.items():
+            with open(f"{self.tmp}/{rel}") as file:
+                self.assertEqual(text, file.read(), rel)
+
+    def test_status_file_is_ok_public_and_has_no_secret(self) -> None:
+        self.assertEqual(0, self.run_script().returncode)
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.status_file).st_mode))
+        doc = self.status()
+        self.assertEqual({"result", "step", "at"}, set(doc))
+        self.assertEqual(("ok", "extras"), (doc["result"], doc["step"]))
+        self.assertIsInstance(doc["at"], int)
+        with open(self.status_file) as file:
+            text = file.read()
+        for secret in ("secret", "admin", "A" * 32):
+            self.assertNotIn(secret, text)
+
+    def test_the_order(self) -> None:
+        self.assertEqual(0, self.run_script().returncode)
+        lines = self.lines()
+        names = [ln.split(" |")[0] for ln in lines]
+        self.assertEqual(["approval reset-web", "auth-apply totp-off", "systemctl restart kvmd.service",
+                          "systemctl restart kvmd-janus.service", "systemctl restart kvmd-nginx.service",
+                          "systemctl restart --no-block os-commit.service", "systemctl restart rm10-extras.service"], names)
+        # The key is emptied while the password still exists: the key goes first
+        self.assertNotIn("htpasswd=0", lines[1])
+        # Every restart comes after every file change
+        for ln in lines[2:]:
+            self.assertIn("htpasswd=0 ipmipasswd=0 totp=0 flag=1", ln)
+        self.assertTrue(os.path.exists(self.status_file))
+
+    def test_a_second_run_gives_the_same(self) -> None:
+        self.assertEqual(0, self.run_script().returncode)
+        first = self.tree("userdata", "run/rm10")
+        modes = {p: stat.S_IMODE(os.stat(f"{self.tmp}/{p}").st_mode) for p in first}
+        first_status = self.status()
+        os.unlink(self.trace)
+        res = self.run_script()
+        self.assertEqual((0, ""), (res.returncode, res.stderr))
+        second = self.tree("userdata", "run/rm10")
+        self.assertEqual({k: v for k, v in first.items() if not k.endswith("web-reset.json")},
+                         {k: v for k, v in second.items() if not k.endswith("web-reset.json")})
+        self.assertEqual(modes, {p: stat.S_IMODE(os.stat(f"{self.tmp}/{p}").st_mode) for p in second})
+        self.assertEqual((first_status["result"], first_status["step"]), (self.status()["result"], self.status()["step"]))
+        self.assertEqual(7, len(self.lines()))
+
+    def test_a_kvmd_that_does_not_restart_is_named_and_the_rest_runs(self) -> None:
+        res = self.run_script(FAKE_FAIL="kvmd.service")
+        self.assertEqual(1, res.returncode)
+        self.assertIn("restart-kvmd failed", res.stderr)
+        doc = self.status()
+        self.assertEqual(("failed", "restart-kvmd"), (doc["result"], doc["step"]))
+        names = [ln.split(" |")[0] for ln in self.lines()]
+        self.assertEqual(["systemctl restart kvmd.service", "systemctl restart kvmd-janus.service",
+                          "systemctl restart kvmd-nginx.service", "systemctl restart --no-block os-commit.service",
+                          "systemctl restart rm10-extras.service"], names[2:])
+        self.assertTrue(os.path.exists(self.flag))
+        self.assertEqual(0, os.stat(f"{self.kvmd}/htpasswd").st_size)
+
+    def test_a_key_that_stays_leaves_the_password_alone(self) -> None:
+        res = self.run_script(FAKE_FAIL="auth-apply")
+        self.assertEqual(1, res.returncode)
+        self.assertEqual(("failed", "totp"), (self.status()["result"], self.status()["step"]))
+        self.assertGreater(os.stat(f"{self.kvmd}/htpasswd").st_size, 0)
+        self.assertFalse(os.path.exists(self.flag))
+        self.assertFalse(any(ln.startswith("systemctl") for ln in self.lines()))
+
+
+class ApprovalResetWebTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.env = {"RM10_APPROVAL_RUN": f"{tmp.name}/run", "RM10_APPROVAL_STATUS": f"{tmp.name}/status",
+                    "RM10_APPROVAL_STATE": f"{tmp.name}/state", "RM10_APPROVAL_GROUP": "no-such-group-here"}
+        patch = mock.patch.dict(os.environ, self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.core = load_core()
+        with mock.patch("os.geteuid", return_value=1000):
+            self.core.request("ssh-key", {"fingerprint": "SHA256:" + "A" * 43, "comment": "me"})
+            self.core._save_budget({"wrong": 2, "burns": 3, "until": self.core._now() + 1000, "span": 1000.0, "boot_id": ""})
+        self.request = f"{tmp.name}/run/request.json"
+        self.budget = f"{tmp.name}/state/budget.json"
+
+    def test_through_sudo_it_is_refused_and_changes_nothing(self) -> None:
+        with mock.patch("os.geteuid", return_value=0), mock.patch.dict(os.environ, {"SUDO_UID": "1000"}):
+            with self.assertRaises(self.core.Refused):
+                self.core.reset_web()
+        self.assertTrue(os.path.exists(self.request))
+        self.assertTrue(os.path.exists(self.budget))
+
+    def test_the_command_through_sudo_exits_2_and_changes_nothing(self) -> None:
+        res = subprocess.run([sys.executable, "-I", os.path.join(HELPERS, "approval"), "reset-web"], capture_output=True,
+                             text=True, env={**os.environ, "SUDO_UID": "1000"}, check=False)
+        self.assertEqual((2, ""), (res.returncode, res.stdout))
+        self.assertTrue(os.path.exists(self.request))
+        self.assertTrue(os.path.exists(self.budget))
+
+    def test_root_directly_drops_the_request_and_the_budget(self) -> None:
+        env = {k: v for k, v in os.environ.items() if k != "SUDO_UID"}
+        with mock.patch("os.geteuid", return_value=0), mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch.object(self.core, "_screen_gid", return_value=None), mock.patch("os.fchown"), mock.patch("os.chown"):
+                self.core.reset_web()
+        self.assertFalse(os.path.exists(self.request))
+        self.assertFalse(os.path.exists(self.budget))
+        with mock.patch.object(self.core, "_screen_gid", return_value=None):  # Root in a container has no such group
+            status = self.core.status()
+        self.assertEqual(("none", 0), (status["state"], status["wait"]))
+
+
+@unittest.skipUnless(os.path.exists(SUDOERS), "the image's package folder is not beside this folder")
+class NotFromTheWebTest(unittest.TestCase):
+    def test_no_sudoers_line_of_the_web_side_names_the_reset(self) -> None:
+        with open(SUDOERS) as file:
+            text = file.read()
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        self.assertIn("rm10-extras ALL=(root) NOPASSWD:", code)  # The file was read
+        for word in ("web-reset", "rm10-web-reset", "systemctl", "ALL=(ALL)", "NOPASSWD: ALL"):
+            self.assertNotIn(word, code)
+
+    def test_the_unit_has_no_install_section(self) -> None:
+        with open(UNIT) as file:
+            text = file.read()
+        self.assertNotIn("[Install]", text)
+        self.assertIn("Type=oneshot", text)
+        self.assertIn("RequiresMountsFor=/userdata", text)
+        self.assertIn("ExecStart=/usr/libexec/rm10/web-reset", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

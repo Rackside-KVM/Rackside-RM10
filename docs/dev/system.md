@@ -338,6 +338,7 @@ code, so the extras service never sees it: it asks, shows the answer and relays 
 | `approval status` | `rm10-extras` (sudo) | JSON without the code; the pages may also read `status.json` |
 | `approval refuse <id>` | `rm10-screen` (sudo, `refuse [0-9a-f]*`: a sudoers wildcard also matches spaces, so the helper checks one 16 hex id and that it is the live request's) | drops that request; the next one waits 30 s |
 | `approval reset` | root over SSH or console only | forgets wrong codes and waits; refused when `SUDO_UID` is set |
+| `approval reset-web` | root only (the web reset) | `reset`, and drops the live request and deletes `budget.json`; refused when `SUDO_UID` is set |
 
 There is no confirm command. The module's `confirm(kind, subject, id, code)` checks kind, subject and id
 exactly, takes the lock (`flock`), compares with `hmac.compare_digest`, and spends the request before it
@@ -570,6 +571,44 @@ kept awake only for the first 2 minutes of each new id, so asking again and agai
 new ids come; the lock screen's note stays while a request waits. A web session that burns codes (3 wrong codes
 spend a request) also delays the screen's own unsigned install, because the waits (60 s doubling to 1 h, 24 h from
 10 burns in a row, and 1 h again for the next burn once a 24 h wait is served) are shared by every request: the person waits it out or runs `approval reset` over SSH.
+
+## Web reset
+
+`/usr/libexec/rm10/web-reset`, run as root by `rm10-web-reset.service` (oneshot, `RequiresMountsFor=/userdata`, no
+`[Install]`: started on demand, by the device only). For an owner who lost the password or the two-factor phone:
+it clears web access and nothing else.
+
+**Clears:** the live approval request and `budget.json` (`approval reset-web`, under the approval lock);
+`totp.secret` and `totp.wrong` (`auth-apply totp-off` as direct root); `htpasswd`, `ipmipasswd` and `vncpasswd`,
+emptied in place so owner and mode stay (as in `factory-reset`); and every open web session. It makes
+`/run/rm10/web-setup`, so nginx sends `/login` to `/setup/`.
+
+**Keeps:** network, Wi-Fi, SSH keys and the SSH switch, the HTTPS key and certificate, the front screen's
+settings and PIN, both OS slots and the device's identity (what `factory-reset` erases on top of this).
+
+Order, and why:
+
+1. Approval, so no wait or request outlives the reset.
+2. TOTP before the password: a run that stops half way never leaves a device with no password and a key an old
+   phone must answer. If `totp-off` fails, nothing after it is touched (run it again).
+3. The three password files, then the flag.
+4. Restart `kvmd`, `kvmd-janus` and `kvmd-nginx`, after every file has changed, so no session (WebRTC included)
+   survives with the old state. A unit that fails to restart is logged and the others still run: setup works
+   without kvmd.
+5. `restart --no-block os-commit.service` (as `port-apply` does): these restarts must not fail an update trial.
+6. `rm10-extras` last. `setup.py` caches `needed()` once a password exists, so it must start after `htpasswd` is empty.
+
+`/run/rm10/web-reset.json` (0644, no secret): `{"result":"ok"|"failed","step":"<name>","at":<seconds since boot>}`.
+`step` is the last step on success (`extras`) and the first one that failed otherwise (`totp`, `passwords`,
+`flag`, `restart-kvmd`, `restart-kvmd-janus`, `restart-kvmd-nginx`, `os-commit`, `extras`). The script exits 1 when
+it is `failed`.
+
+**Not reachable from the web.** No line of `os/package/rm10-extras/sudoers` names the script or the unit (a test
+checks it). Starting a system unit as `rm10-extras` would go through systemd's D-Bus interface, where a non-root
+caller needs polkit to be let in. `rm10_defconfig` and the packages do not enable polkit and no D-Bus rule or sudoers
+line gives that user the right (read from the build files, not yet checked on a built image: try
+`systemctl start rm10-web-reset.service` as `rm10-extras` on a device). The
+screen's sudoers line comes with the screen action.
 
 ## How to build
 

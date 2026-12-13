@@ -4,6 +4,7 @@
   approval status                                    prints JSON without the code
   approval refuse <id>                               drops the request the screen shows (its Refuse button)
   approval reset                                     forgets wrong codes and waits; root over SSH only
+  approval reset-web                                 also drops the live request, for the web reset; root only
 
 There is no request or confirm command: port-apply and sys-apply check what is asked and what is approved, and
 call approval_core.request and confirm themselves. A request made here would have a subject nobody checked.
@@ -43,8 +44,11 @@ def main() -> None:
         elif args == ["tick"]:
             core.tick()
             out = {"state": "none"}
+        elif args == ["reset-web"]:
+            core.reset_web()
+            out = {"state": "none"}
         else:
-            raise core.Refused("usage: approval status | refuse <id> | reset | tick")
+            raise core.Refused("usage: approval status | refuse <id> | reset | reset-web | tick")
         print(json.dumps(out))
     except core.Refused as ex:
         print(ex, file=sys.stderr)

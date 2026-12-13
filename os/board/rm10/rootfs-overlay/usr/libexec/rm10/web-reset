@@ -1,0 +1,72 @@
+#!/bin/sh
+# Web reset: clears web access only, so an owner who lost the password or the two-factor phone gets back to the
+# first setup (a code from the front screen) without a factory reset. Started as root by rm10-web-reset.service,
+# which nothing on the web side can start. Every step can run again with the same result.
+#   Cleared: the web, IPMI and VNC passwords, the two-factor key and its count of wrong codes, the live approval
+#   request and the wrong codes and waits of approvals, and every open web session (kvmd, its stream and nginx restart).
+#   Kept: network, Wi-Fi, SSH and its keys, the HTTPS key and certificate, the front screen's settings and PIN,
+#   both system slots and the device's identity.
+# The order matters (docs/dev/system.md): the two-factor key goes before the password, so a run that stops half way
+# never leaves a device with no password and a key an old phone must answer; kvmd restarts after every file has
+# changed, so no session survives with the old state; extras restarts last, because it remembers that a password exists.
+#   web-reset      (RESET_ROOT: another tree, for a test; WEB_RESET_SYSTEMCTL, WEB_RESET_AUTH_APPLY and
+#                  WEB_RESET_APPROVAL: other commands, for a test)
+set -u
+umask 022
+ROOT="${RESET_ROOT:-}"
+D="$ROOT/userdata/system/kvmd"
+RUN="$ROOT/run/rm10"
+SYSTEMCTL="${WEB_RESET_SYSTEMCTL:-systemctl}"
+AUTH_APPLY="${WEB_RESET_AUTH_APPLY:-/usr/libexec/rm10-extras/auth-apply}"
+APPROVAL="${WEB_RESET_APPROVAL:-/usr/libexec/rm10-extras/approval}"
+
+STEP=start
+FAILED=
+# step <name> <command...>: the first step that fails is the one the status file names; the log gets the others too.
+step() {
+	STEP="$1"
+	shift
+	"$@" || {
+		echo "web-reset: step $STEP failed" >&2
+		[ -n "$FAILED" ] || FAILED="$STEP"
+		return 1
+	}
+}
+emptied() {
+	for f in "$@"; do
+		[ -e "$D/$f" ] || continue
+		: > "$D/$f" || return 1  # In place: the owner and the mode stay
+	done
+}
+flag() {
+	mkdir -p "$RUN" && : > "$RUN/web-setup"  # As kvmd-state makes it: nginx sends /login to /setup/ while it exists
+}
+status() {
+	# Seconds since boot (CLOCK_BOOTTIME), as the other helpers keep time; no secret in it.
+	up=0
+	{ read -r up _ < /proc/uptime; } 2> /dev/null || up=0
+	result=ok
+	[ -z "$FAILED" ] || { result=failed; STEP="$FAILED"; }
+	mkdir -p "$RUN" || return 1
+	printf '{"result":"%s","step":"%s","at":%s}\n' "$result" "$STEP" "${up%%.*}" > "$RUN/web-reset.json.new" &&
+		chmod 0644 "$RUN/web-reset.json.new" && mv -f "$RUN/web-reset.json.new" "$RUN/web-reset.json"
+}
+
+step approval "$APPROVAL" reset-web > /dev/null || true
+# The key must go before the password; if it cannot, nothing else is touched and the run says so (run it again).
+if step totp "$AUTH_APPLY" totp-off; then
+	step passwords emptied htpasswd ipmipasswd vncpasswd
+	step flag flag
+	# Every open session ends, the stream included. Each unit on its own, so one that fails does not hide the rest;
+	# setup works without kvmd.
+	for unit in kvmd kvmd-janus kvmd-nginx; do
+		step "restart-$unit" "$SYSTEMCTL" restart "$unit.service" || true
+	done
+	# These restarts must not fail an update trial: os-commit starts over (no-block, as port-apply does; it does
+	# nothing outside a trial).
+	step os-commit "$SYSTEMCTL" restart --no-block os-commit.service || true
+	# Last: extras keeps "a password exists" once it has seen one, so it must start after htpasswd is empty.
+	step extras "$SYSTEMCTL" restart rm10-extras.service || true
+fi
+status || echo "web-reset: the status file could not be written" >&2
+[ -z "$FAILED" ]
