@@ -213,6 +213,11 @@ void lock_web_note(bool on);
 #define RESET_HOLD_MS 10000
 void reset_build(void);
 void reset_update(uint32_t held_ms);
+/* The reset did not finish (logic.h, reset_gave_up): say to power-cycle the device. */
+void reset_stuck(void);
+/* The last factory reset left a password or key behind (reset-incomplete, written by factory-reset): shown
+ * for the first RESET_INCOMPLETE_MS of each start, until a reset completes. */
+void reset_incomplete(void);
 /* The setup by phone (phone.c), as the canvas boards SetupWifi and SetupPage draw it: step 1 shows the
  * device's own Wi-Fi as a QR code with its name and password; once a phone joined, step 2 shows the page's.
  * The close strip stops it. */

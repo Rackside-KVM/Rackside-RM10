@@ -1,4 +1,4 @@
 #!/bin/sh
-# Restarts into this same system. The development image replaces it (overlay-dev): there a plain reboot
-# goes back to the vendor system.
-exec systemctl reboot
+# Restarts into this same system: a plain reboot, and a forced one if that fails. Never a reboot into the
+# recovery partition: it holds the vendor's system.
+systemctl reboot || exec reboot -f

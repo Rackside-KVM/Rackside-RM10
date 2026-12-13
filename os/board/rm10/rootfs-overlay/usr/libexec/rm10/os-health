@@ -1,11 +1,47 @@
 #!/bin/sh
 # Whether the system that booted is really up, before os-commit confirms it: the KVM, its web server and
-# the extras (which hold the way back on the web and the front screen) are active, answer on their
-# sockets, and are still running, with no restart, HOLD seconds later. A service that starts and then
-# crashes must not be confirmed. Exit 0 when healthy; otherwise 1, and the trial is not confirmed.
+# the extras (which hold the way back on the web) answer on their sockets, and the owner's other ways in
+# are active too: the front screen, the reset button and, when SSH is switched on, sshd. All of them are
+# still running, with no restart, HOLD seconds later. A service that starts and then crashes must not be
+# confirmed, and neither must an image that leaves the owner without a way in. There is no check of a
+# network address: a new device with no network set up must still confirm. Exit 0 when healthy; otherwise
+# 1, and the trial is not confirmed.
+# The paths and waits below can be set from the environment (OS_HEALTH_*), for the tests.
 set -u
-HOLD=${HOLD:-60}
-UNITS="kvmd.service kvmd-nginx.service rm10-extras.service"
+HOLD=${OS_HEALTH_HOLD:-60}
+POLL=${OS_HEALTH_POLL:-5}
+WAIT=${OS_HEALTH_WAIT:-300}  # seconds
+SSH_ENABLED=${OS_HEALTH_SSH_ENABLED:-/userdata/system/ssh/enabled}
+SSH_DEV=${OS_HEALTH_SSH_DEV:-/usr/lib/systemd/system/sshd.service.d/90-dev.conf}
+KVMD_SOCK=${OS_HEALTH_KVMD_SOCK:-/run/kvmd/kvmd.sock}
+EXTRAS_SOCK=${OS_HEALTH_EXTRAS_SOCK:-/run/rm10-extras/extras.sock}
+OS_DIR=${OS_HEALTH_DIR:-/userdata/system/os}
+OS_SLOT=${OS_HEALTH_SLOT:-/usr/libexec/rm10/os-slot}
+
+# The units that must be active and stay up, on one line. sshd counts only while SSH is on: switched on
+# (sshd.service.d keeps it from starting otherwise) or always on, in the development image.
+units() {
+	u="kvmd.service kvmd-nginx.service rm10-extras.service rm10-screen.service reset-button.service"
+	{ [ -e "$SSH_ENABLED" ] || [ -e "$SSH_DEV" ]; } && u="$u sshd.service"
+	echo "$u"
+}
+
+# What failed, for the person who sees the device go back: os/health-failed holds "<unit> <seconds since boot>",
+# and the web's System page and the front screen say which service it was. A trial that confirms, and a new
+# install, clear it. Never a reason to fail by itself. Only while this boot is still the trial: an os-health
+# that outlives its trial (a new install, a confirmation by hand) must not write after the file was cleared.
+LAST=
+record() {
+	st=$("$OS_SLOT" status 2>/dev/null) || return 0
+	[ -n "$(echo "$st" | sed -n 's/^booted=\([ab]\) .* trial=\1 .*/x/p')" ] || return 0
+	mkdir -p "$OS_DIR" 2>/dev/null || return 0
+	printf '%s %s\n' "$1" "$(cut -d. -f1 /proc/uptime 2>/dev/null)" > "$OS_DIR/health-failed.new" 2>/dev/null &&
+		chmod 644 "$OS_DIR/health-failed.new" && mv "$OS_DIR/health-failed.new" "$OS_DIR/health-failed" 2>/dev/null || :
+}
+fail() { # <exit> : the last healthy() failure is in LAST
+	[ -z "$LAST" ] || record "$LAST"
+	exit "$1"
+}
 
 answers() { # <unix socket> <path>: any HTTP answer counts (kvmd asks for a login; it is up all the same)
 	python3 -I - "$1" "$2" <<'PY'
@@ -21,7 +57,8 @@ except OSError:
 PY
 }
 
-restarts() { for u in $UNITS; do systemctl show -P NRestarts "$u"; done | tr '\n' ' '; }
+# "<unit> <restarts>" lines of the units in UNITS
+restarts() { for u in $UNITS; do echo "$u $(systemctl show -P NRestarts "$u")"; done; }
 
 # Whether the boot partition holds this image's own boot image (same FIT header). When it does not, an older
 # /init started this image on the kernel that was there, and boot-sync brings this image's kernel next: the
@@ -45,26 +82,50 @@ healthy() {
 	# The kernel's modules in this image: without them the Wi-Fi and more are missing, though the rest runs.
 	if [ "$CHECK_MODULES" = 1 ]; then
 		[ -d "/lib/modules/$(uname -r)" ] || [ -d "/usr/lib/modules/$(uname -r)" ] || {
-			echo "os-health: no modules for kernel $(uname -r)" >&2; return 1; }
+			LAST=modules; echo "os-health: no modules for kernel $(uname -r)" >&2; return 1; }
 	fi
 	for u in $UNITS; do
-		systemctl is-active -q "$u" || { echo "os-health: $u is not active" >&2; return 1; }
+		systemctl is-active -q "$u" || { LAST=$u; echo "os-health: $u is not active" >&2; return 1; }
 	done
-	answers /run/kvmd/kvmd.sock /info || { echo "os-health: kvmd does not answer" >&2; return 1; }
-	answers /run/rm10-extras/extras.sock /api/extras/update/state || { echo "os-health: the extras do not answer" >&2; return 1; }
+	answers "$KVMD_SOCK" /info || { LAST=kvmd.service; echo "os-health: kvmd does not answer" >&2; return 1; }
+	answers "$EXTRAS_SOCK" /api/extras/update/state || { LAST=rm10-extras.service; echo "os-health: the extras do not answer" >&2; return 1; }
 }
 
-CHECK_MODULES=1
-own_kernel || CHECK_MODULES=0
+[ -n "${OS_HEALTH_CHECK_MODULES:-}" ] && CHECK_MODULES=$OS_HEALTH_CHECK_MODULES || { CHECK_MODULES=1; own_kernel || CHECK_MODULES=0; }
 
-# Up to 5 minutes for everything to come up (the guard reboots at 10).
-tries=0
+# Up to WAIT seconds (5 minutes) for everything to come up, by the clock and not by a count of tries: a
+# socket that accepts and never answers makes each try take 10 s or more. os-commit gives up at 8 minutes and
+# the guard reboots at 10, so a kill still records what was being waited for (TERM).
+now() { cut -d. -f1 /proc/uptime 2>/dev/null || date +%s; }
+trap 'LAST=${LAST:-os-health}; fail 1' TERM
+deadline=$(($(now) + WAIT))
+UNITS=$(units)
 until healthy 2>/dev/null; do
-	tries=$((tries + 1))
-	[ "$tries" -lt 60 ] || { healthy; exit 1; }
-	sleep 5
+	# The deadline is over: one last look, and a pass of it counts.
+	if [ "$(now)" -ge "$deadline" ]; then
+		healthy || fail 1
+		break
+	fi
+	sleep "$POLL"
+	UNITS=$(units)
 done
+LAST=
+# From here the list is fixed: the same units are read before and after the hold. If SSH was switched on or
+# off during the hold, sshd is left out of both (the owner's own change is not the image's fault).
 before=$(restarts)
 sleep "$HOLD"
-healthy || exit 1
-[ "$(restarts)" = "$before" ] || { echo "os-health: a service restarted while it was watched" >&2; exit 1; }
+if [ "$(units)" != "$UNITS" ]; then
+	UNITS=$(echo "$UNITS" | sed 's/ *sshd\.service//')
+	before=$(echo "$before" | grep -v '^sshd\.service ')
+fi
+healthy || fail 1
+after=$(restarts)
+[ "$after" = "$before" ] || {
+	echo "os-health: a service restarted while it was watched" >&2
+	LAST=$(echo "$before" | while read -r u n; do
+		[ "$(echo "$after" | grep "^$u ")" = "$u $n" ] || { echo "$u"; break; }
+	done)
+	fail 1
+}
+rm -f "$OS_DIR/health-failed" 2>/dev/null
+exit 0

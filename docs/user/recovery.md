@@ -23,7 +23,12 @@ copies stay.
 
 - **From the web**: System, **Factory reset**.
 - **With the button**: hold the reset button for 10 seconds. The front screen counts down; letting go
-  before the end cancels it.
+  before the end cancels it. The screen shows "Erasing" until the device restarts, which takes a few
+  seconds. If it still shows "Erasing" after a minute, it changes to "Did not restart": unplug the power
+  for 5 seconds and plug it back in. The device keeps erasing past anything it cannot erase and restarts
+  anyway, so this only happens when the reset itself could not run. If a password, key or token could not
+  be erased, the device still restarts, and the front screen shows "Reset not finished" for the first
+  seconds of each start: hold the reset button again, until it stops showing.
 
 After the restart the web asks for a new password, with a code shown on the front screen. Without a
 network cable, set up Wi-Fi again on the front screen (or **By phone**).
@@ -39,6 +44,14 @@ will open a ten-minute window in which the setup page asks you to press the butt
 to prove that the browser in front of you is the one at the device, and then lets you set a new password.
 The button gesture comes with the next release; until then the web password can be recovered with a factory
 reset (above).
+
+## An update that did not start
+
+The device goes back to the version before by itself. The System page's notice and the front screen's
+Update screen say which service did not come up (for example `sshd.service`, when SSH is on and its host
+key is damaged). Fix that cause (turn SSH off in Privacy and ports, or do a factory reset, which makes new
+host keys and turns SSH off) and install the update again. If you have a root shell on the new version
+during its trial (the first 10 minutes), `os-slot commit` confirms it by hand.
 
 ## Back to the vendor firmware
 
