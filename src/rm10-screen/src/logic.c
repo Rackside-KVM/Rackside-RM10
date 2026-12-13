@@ -557,3 +557,42 @@ int http_status_line(const unsigned char *buf, size_t len)
 		return -1;
 	return (buf[9] - '0') * 100 + (buf[10] - '0') * 10 + (buf[11] - '0');
 }
+
+enum color_word color_parse(const char *text)
+{
+	static const struct {
+		const char *word;
+		enum color_word value;
+	} words[] = {
+		{ "bt2020", COLOR_BT2020 }, { "bt709", COLOR_BT709 }, { "bt601", COLOR_BT601 }, { "srgb", COLOR_SRGB },
+	};
+	size_t i, n;
+
+	if (!text)
+		return COLOR_UNKNOWN;
+	n = strcspn(text, "\n");
+	for (i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+		if (n == strlen(words[i].word) && !strncmp(text, words[i].word, n))
+			return words[i].value;
+	return COLOR_UNKNOWN;
+}
+
+bool hdr_badge_update(struct hdr_badge *b, enum color_word word, uint32_t now)
+{
+	if (word == COLOR_BT2020) {
+		b->on = true;
+		b->unknown = false;
+	} else if (word != COLOR_UNKNOWN) {
+		b->on = false;
+		b->unknown = false;
+	} else if (b->on) {
+		if (!b->unknown) {
+			b->unknown = true;
+			b->unknown_since = now;
+		} else if (now - b->unknown_since >= HDR_KEEP_MS) {
+			b->on = false;
+			b->unknown = false;
+		}
+	}
+	return b->on;
+}

@@ -15,7 +15,7 @@ import socket
 
 from aiohttp import web
 
-from . import network, notices, phone, ports, setup, system, twofa, update
+from . import colorimetry, network, notices, phone, ports, setup, system, twofa, update
 from .errors import BadRequest, HelperError, host_refused, same_origin
 from .wpa import WpaError
 
@@ -98,6 +98,7 @@ async def _serve() -> None:
     twofa.setup(web_app)
     updates = update.setup(web_app)
     notices.setup(web_app, updates)
+    col = colorimetry.setup(web_app)
     first = setup.setup_web(web_app, net)
     web_app["setup"] = first
     by_phone = phone.Phone(net)
@@ -115,7 +116,10 @@ async def _serve() -> None:
     await _site(web_app, sockets.get("web"), SOCKET)
     if sockets or os.environ.get("RM10_EXTRAS_SCREEN") == "1":
         await _site(screen_app, sockets.get("screen"), SCREEN_SOCKET)
-    await asyncio.Event().wait()
+    try:
+        await asyncio.Event().wait()
+    finally:
+        col.stop()
 
 
 def main() -> None:

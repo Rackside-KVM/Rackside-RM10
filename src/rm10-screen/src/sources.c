@@ -25,6 +25,7 @@
 
 #define KVMD_SOCK "/run/kvmd/kvmd.sock"
 #define STREAMER_SOCK "/run/kvmd/ustreamer.sock"
+#define COLORIMETRY_FILE "/sys/bus/i2c/devices/1-002b/colorimetry"  /* the capture driver's word; no I2C to read */
 #define PRIVACY_FILE "/userdata/system/kvmd/privacy"
 
 static void read_line(const char *path, char *buf, size_t len)
@@ -245,6 +246,8 @@ void sources_poll_fast(struct state *st)
 	st->host[sizeof(st->host) - 1] = '\0';
 	read_network(st);
 	read_temp(st);
+	read_line(COLORIMETRY_FILE, buf, sizeof(buf));  /* No file (an older kernel): unknown, no badge */
+	st->hdmi_color = color_parse(buf);
 }
 
 /* The HDMI capture chip's subdevice, found by name (its number depends on probe order). */

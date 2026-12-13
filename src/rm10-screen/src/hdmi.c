@@ -16,11 +16,12 @@ struct ui_preview_ops ui_preview_ops;
 
 static struct {
 	lv_obj_t *signal_led, *signal, *res, *hz, *watch_led, *watching, *out, *preview, *preview_label;
-	lv_obj_t *res_row, *nosig, *nosig_head, *nosig_line, *icon_preview, *icon_wake;
+	lv_obj_t *res_row, *hdr, *nosig, *nosig_head, *nosig_line, *icon_preview, *icon_wake;
 	bool can_preview, have;
 	uint32_t sent_at;           /* when Wake was pressed, 0 when not lately */
 	uint32_t off_since;         /* when the signal went, 0 while there is one */
 	bool was_on;
+	struct hdr_badge badge;     /* HDR: the computer sends bt2020; kept through a relock */
 	struct state last;
 } hd;
 
@@ -107,6 +108,16 @@ static void build_input(void)
 	hd.res = ui_label(res, fonts.big, C_INK, 0, "");
 	hd.hz = ui_label(res, fonts.mono16, C_MUTED, 0, "");
 	lv_obj_set_style_pad_bottom(hd.hz, 7, 0);
+	/* HDR, at the row's right edge (canvas board Hdmi). The same word in both languages, as on monitors. */
+	hd.hdr = ui_label(res, fonts.label, C_AMBER, 2, "HDR");
+	lv_obj_set_floating(hd.hdr, true);
+	lv_obj_set_align(hd.hdr, LV_ALIGN_RIGHT_MID);
+	lv_obj_set_style_border_color(hd.hdr, lv_color_hex(C_AMBER), 0);
+	lv_obj_set_style_border_width(hd.hdr, 1, 0);
+	lv_obj_set_style_radius(hd.hdr, 6, 0);
+	lv_obj_set_style_pad_hor(hd.hdr, 8, 0);
+	lv_obj_set_style_pad_ver(hd.hdr, 3, 0);
+	lv_obj_set_hidden(hd.hdr, true);
 
 	/* No signal: what it may be, or that Wake went out. */
 	hd.nosig = ui_box(content);
@@ -171,6 +182,8 @@ static void update_input(const struct state *st)
 	if (on || (hd.sent_at && lv_tick_get() - hd.sent_at > SENT_MS))
 		hd.sent_at = 0;
 	sent = hd.sent_at != 0;
+	/* The word goes unknown for a second or so while the input locks again; the badge stays through it. */
+	lv_obj_set_hidden(hd.hdr, !(hdr_badge_update(&hd.badge, st->hdmi_color, now ? now : 1) && on));
 
 	ui_led_set(hd.signal_led, on ? LED_GREEN : LED_OFF);
 	lv_label_set_text(hd.signal, tx(on ? T_SIGNAL : T_NO_SIGNAL));

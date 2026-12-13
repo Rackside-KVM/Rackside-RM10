@@ -699,12 +699,56 @@ static void test_http_status(void)
 	CHECK(http_status_line((const unsigned char *)"XTTP/1.0 200 OK", 15) == -1);
 }
 
+static void test_hdr_badge(void)
+{
+	struct hdr_badge b = { 0 };
+
+	CHECK(color_parse("bt2020\n") == COLOR_BT2020);
+	CHECK(color_parse("bt2020") == COLOR_BT2020);
+	CHECK(color_parse("bt709\n") == COLOR_BT709);
+	CHECK(color_parse("bt601\n") == COLOR_BT601);
+	CHECK(color_parse("srgb\n") == COLOR_SRGB);
+	CHECK(color_parse("unknown\n") == COLOR_UNKNOWN);
+	CHECK(color_parse("") == COLOR_UNKNOWN && color_parse(NULL) == COLOR_UNKNOWN);
+	CHECK(color_parse("bt2020x") == COLOR_UNKNOWN && color_parse("BT2020") == COLOR_UNKNOWN);
+
+	/* Only bt2020 lights it, and a known other word turns it off at once. */
+	CHECK(!hdr_badge_update(&b, COLOR_BT709, 1000));
+	CHECK(hdr_badge_update(&b, COLOR_BT2020, 2000));
+	CHECK(!hdr_badge_update(&b, COLOR_BT601, 3000));
+	CHECK(hdr_badge_update(&b, COLOR_BT2020, 4000));
+	CHECK(!hdr_badge_update(&b, COLOR_SRGB, 5000));
+
+	/* A relock: unknown for a while, then the word comes back; the badge stays through it. */
+	CHECK(hdr_badge_update(&b, COLOR_BT2020, 10000));
+	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 11000));
+	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 12999));
+	CHECK(hdr_badge_update(&b, COLOR_BT2020, 13000));
+	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 14000));  /* the 3 s count starts again at each unknown */
+	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 16999));
+	/* ... and out after 3 s of unknown */
+	CHECK(!hdr_badge_update(&b, COLOR_UNKNOWN, 17000));
+	CHECK(!hdr_badge_update(&b, COLOR_UNKNOWN, 17500));
+	/* unknown never lights it */
+	CHECK(!hdr_badge_update(&b, COLOR_UNKNOWN, 18000));
+	/* The relock that comes back as another word: off at once */
+	CHECK(hdr_badge_update(&b, COLOR_BT2020, 20000));
+	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 21000));
+	CHECK(!hdr_badge_update(&b, COLOR_BT709, 22000));
+	/* The tick wrapping around 2^32 ms does not change the count */
+	CHECK(hdr_badge_update(&b, COLOR_BT2020, 0xFFFFFF00u));
+	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u));
+	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 2900));
+	CHECK(!hdr_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 3000));
+}
+
 int main(void)
 {
 	test_http_status();
 	test_wifi_qr();
 	test_zones();
 	test_blank();
+	test_hdr_badge();
 	test_texts();
 	test_media_row();
 	test_settings();

@@ -17,6 +17,9 @@ enum lang { LANG_EN, LANG_PT, LANG_COUNT };
 /* How the device reaches the network: the interface of the default route. */
 enum net_kind { NET_NONE, NET_WIFI, NET_CABLE };
 
+/* The capture driver's colorimetry word (sysfs colorimetry); bt2020 is HDR. */
+enum color_word { COLOR_UNKNOWN, COLOR_BT2020, COLOR_BT709, COLOR_BT601, COLOR_SRGB };
+
 struct state {
 	char host[64];          /* host name, as set */
 	char address[48];       /* IPv4 address of the default route, "" without one */
@@ -28,6 +31,7 @@ struct state {
 	int temp_c;             /* processor temperature */
 	bool temp_known;
 	bool hdmi_signal;
+	enum color_word hdmi_color;  /* the colours the computer says it sends (HDR is bt2020) */
 	int hdmi_width, hdmi_height;
 	int watching;           /* video clients, -1 when unknown */
 	int hdmi_hz;            /* input refresh, 0 when unknown */
@@ -204,6 +208,19 @@ bool wifi_password_ok(enum wifi_sec sec, const char *password);
 void tail_copy(char *dst, size_t len, const char *text, int max);
 /* Refresh in Hz, rounded, from a pixel clock and the total (visible plus blanking) frame size; 0 when unknown. */
 int refresh_hz(unsigned long long pixelclock, int total_w, int total_h);
+/* The word of the colorimetry file ("bt2020\n" and so on); unknown for anything else, and for NULL. */
+enum color_word color_parse(const char *text);
+/*
+ * The HDR badge: on for bt2020, off for another known word, and kept through "unknown" (a relock, 0.5 to 1.5 s)
+ * for HDR_KEEP_MS from its first reading. Call it with each reading; now in ms, wrap-safe.
+ */
+#define HDR_KEEP_MS 3000
+struct hdr_badge {
+	bool on;
+	bool unknown;
+	uint32_t unknown_since;
+};
+bool hdr_badge_update(struct hdr_badge *b, enum color_word word, uint32_t now);
 /* The HDMI output with the privacy mode set (0 open, 2 closed, 3 closed while someone watches). */
 bool hdmi_out_open(int mode, bool watched);
 /* The largest JPEG scale 1/8, 1/4, 1/2 or 1 that still gives at least min_w x min_h. */

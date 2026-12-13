@@ -2,7 +2,9 @@
 // under Video mode, and the picture drawn again over the stream by the browser's GPU.
 //
 // When the computer sends HDR, the capture gets its PQ-coded BT.2020 picture as plain video, so it looks
-// pale. The capture chip does not say when that happens, so the person says it with the switch. Then:
+// pale. The switch has three positions: Auto (the default) follows the colours the computer says it sends
+// (the device's /api/extras/hdmi/colorimetry: BT.2020 is HDR), On and Off force it, as the switch did
+// before Auto. With HDR input on, by Auto or by hand:
 // - a browser and display that show HDR (dynamic-range: high and a WebGPU canvas with extended tone
 //   mapping) get the picture in HDR, with nothing to choose;
 // - otherwise it is converted to SDR (WebGL 2) right away, and the menu says so; "Don't convert" turns
@@ -12,7 +14,14 @@
 // English only, like the rest of PiKVM's KVM page.
 const WORDS = {
 	"hdr-label": "HDR input:",
-	"hdr-tip": "The computer is sending HDR",
+	"hdr-tip-auto-yes": "Auto: the computer is sending HDR",
+	"hdr-tip-auto-no": "Auto: the computer is not sending HDR",
+	"hdr-tip-auto-none": "Auto: no colour information, keeping the last state",
+	"hdr-tip-on": "On: shown as HDR whatever the computer sends",
+	"hdr-tip-off": "Off: shown as it comes",
+	"hdr-auto": "Auto",
+	"hdr-on": "On",
+	"hdr-off": "Off",
 	"hdr-tip-no": "This browser can't convert the picture (needs WebGL 2)",
 	"hdr-shown": "Shown in HDR: this display supports it.",
 	"hdr-offer-title": "Not converted",
@@ -23,7 +32,9 @@ const WORDS = {
 };
 const t = (key) => WORDS[key];
 
-const KEY_ON = "stream.hdr";
+// "auto", "on" or "off". The switch of before stored "1" (on) here, which still reads as On; its "0" was
+// its default, so it reads as Auto.
+const KEY_MODE = "stream.hdr";
 const KEY_SDR = "stream.hdr.sdr";
 // The code value of SDR white in the HDR picture: PQ of 203 nits (ITU-R BT.2408 reference white).
 const WHITE = 0.5807;
@@ -36,6 +47,135 @@ function stored(key, def = false) {
 
 function store(key, value) {
 	window.localStorage.setItem(key, value ? "1" : "0");
+}
+
+function getMode() {
+	const v = window.localStorage.getItem(KEY_MODE);
+	if (v === "1") {
+		return "on";
+	}
+	// Anything else, "0" of the old switch and no value included, is Auto: the default.
+	return (v === "on" || v === "off") ? v : "auto";
+}
+
+function setMode(mode) {
+	window.localStorage.setItem(KEY_MODE, mode);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Auto: what the device says the computer sends. The word comes from a long poll that runs only while
+// the page is visible and the mode is Auto. HDR is decided on at once by bt2020; off only after a
+// non-HDR word that stays; "unknown" (no signal, or a mode change that is locking again) keeps the
+// last decision.
+
+const POLL_URL = "../api/extras/hdmi/colorimetry";
+const OFF_AFTER_MS = 2000;
+const RETRY_MS = 5000;
+const FAST_MS = 1000;
+
+const auto = {hdr: null, decision: false, word: null, gen: 0, abort: null, timer: 0, off: 0, running: false};
+
+// No GPU path at all: the switch is greyed and there is nothing to follow.
+function noGpu() {
+	return caps.gl === false && !caps.hdr;
+}
+
+function autoRunning() {
+	return getMode() === "auto" && document.visibilityState === "visible" && !noGpu();
+}
+
+function stopAuto() {
+	auto.gen += 1;
+	auto.running = false;
+	// What was read before is stale once the loop is gone (a mode change, a long-hidden tab).
+	auto.hdr = null;
+	auto.word = null;
+	auto.decision = false;
+	if (auto.abort) {
+		auto.abort.abort();
+		auto.abort = null;
+	}
+	clearTimeout(auto.timer);
+	clearTimeout(auto.off);
+}
+
+// One answer of the device: {word, hdr}.
+function takeWord(answer, first) {
+	const hdr = (answer && typeof answer.hdr === "boolean") ? answer.hdr : null;
+	auto.word = (answer && typeof answer.word === "string") ? answer.word : null;
+	auto.hdr = hdr;
+	clearTimeout(auto.off);
+	if (hdr === true) {
+		auto.decision = true;
+		return;
+	}
+	if (hdr === false && first) {
+		auto.decision = false;  // The first answer of a loop has no earlier word to wait out
+	} else if (hdr === false && auto.decision) {
+		// Off only once the non-HDR word has stayed (a new answer cancels this).
+		auto.off = setTimeout(() => {
+			auto.decision = false;
+			update();
+		}, OFF_AFTER_MS);
+	}
+}
+
+// A hidden tab does not abort the request in flight (the device frees it when it ends) and does not
+// start another one; the loop ends after the answer, and showing the tab starts it again.
+async function pollLoop(gen) {
+	let after = null;
+	auto.running = true;
+	while (auto.gen === gen && document.visibilityState === "visible") {
+		const abort = new AbortController();
+		auto.abort = abort;
+		const began = performance.now();
+		let retry = false;
+		try {
+			const res = await fetch(after ? POLL_URL + "?after=" + encodeURIComponent(after) : POLL_URL,
+				{signal: abort.signal, credentials: "same-origin", cache: "no-store"});
+			if (!res.ok) {
+				throw new Error("HTTP " + res.status);
+			}
+			const answer = await res.json();
+			if (auto.gen !== gen) {
+				return;
+			}
+			const sent = after;
+			after = (answer && typeof answer.word === "string") ? answer.word : null;
+			takeWord(answer, sent === null);
+			update();
+			if (after !== null && after === sent && performance.now() - began < FAST_MS) {
+				// The same word, at once (an old kernel, or a device that does not wait): do not spin. (A real
+				// wait of 25 s does not come here.)
+				retry = true;
+			}
+		} catch (err) {
+			if (auto.gen !== gen) {
+				return;
+			}
+			after = null;
+			auto.hdr = null;
+			update();
+			retry = true;
+		}
+		if (retry) {
+			await new Promise((resolve) => {
+				auto.timer = setTimeout(resolve, RETRY_MS);
+			});
+		}
+	}
+	if (auto.gen === gen) {
+		auto.running = false;
+	}
+}
+
+// The mode or the page's visibility changed: start the loop if it should run and none does.
+function syncAuto() {
+	if (getMode() !== "auto" || noGpu()) {
+		stopAuto();
+	} else if (autoRunning() && !auto.running) {
+		pollLoop(auto.gen);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -337,12 +477,14 @@ function buildRow() {
 	if (!mode || $("stream-hdr")) {
 		return false;
 	}
-	const input = el("input", {type: "checkbox", id: "stream-hdr-switch"});
-	const label = el("label", {htmlFor: "stream-hdr-switch"}, [el("span", {className: "switch-inner"}), el("span", {className: "switch"})]);
+	const choice = (name) => el("button", {type: "button", className: "rs-hdr-opt", id: "stream-hdr-" + name,
+		textContent: t("hdr-" + name)});
+	const radio = el("div", {className: "rs-hdr-radio", id: "stream-hdr-switch", role: "radiogroup"},
+		["auto", "on", "off"].map(choice));
 	const row = el("tr", {id: "stream-hdr"}, [
 		el("td", {textContent: t("hdr-label")}),
 		el("td", {}, [el("div", {className: "rs-hdr-line"}, [
-			el("div", {className: "switch-box"}, [input, label]),
+			radio,
 			el("span", {className: "rs-hdr-tip", id: "stream-hdr-tip"}),
 		])]),
 	]);
@@ -360,10 +502,15 @@ function buildRow() {
 			el("span", {}, [t("hdr-converted") + " ", undo])]),
 	])]);
 	mode.after(row, msg);
-	input.addEventListener("change", () => {
-		store(KEY_ON, input.checked);
-		update();
-	});
+	for (const mode of ["auto", "on", "off"]) {
+		$("stream-hdr-" + mode).addEventListener("click", () => {
+			if (!radio.classList.contains("rs-hdr-dis") && getMode() !== mode) {
+				setMode(mode);
+				syncAuto();
+				update();
+			}
+		});
+	}
 	convert.addEventListener("click", () => {
 		store(KEY_SDR, true);
 		update();
@@ -384,7 +531,8 @@ function update() {
 }
 
 async function apply() {
-	const on = stored(KEY_ON);
+	const mode = getMode();
+	const on = mode === "on" || (mode === "auto" && auto.decision);
 	if (caps.gl === null) {
 		caps.gl = probeGl();
 	}
@@ -409,16 +557,29 @@ async function apply() {
 	if (state !== "hdr" && state !== "converted") {
 		stopView();
 	}
-	const input = $("stream-hdr-switch");
-	if (input) {
-		input.checked = on && state !== "unsupported";
-		input.disabled = state === "unsupported";
-		$("stream-hdr-tip").textContent = t(state === "unsupported" ? "hdr-tip-no" : "hdr-tip");
+	const radio = $("stream-hdr-switch");
+	if (radio) {
+		radio.classList.toggle("rs-hdr-dis", state === "unsupported");
+		for (const m of ["auto", "on", "off"]) {
+			const b = $("stream-hdr-" + m);
+			b.classList.toggle("rs-hdr-sel", m === mode);
+			b.setAttribute("aria-checked", m === mode ? "true" : "false");
+			b.setAttribute("role", "radio");
+			b.disabled = state === "unsupported";
+		}
+		let tip = "hdr-tip-" + mode;
+		if (state === "unsupported") {
+			tip = "hdr-tip-no";
+		} else if (mode === "auto") {
+			tip = auto.hdr === null ? "hdr-tip-auto-none" : (auto.hdr ? "hdr-tip-auto-yes" : "hdr-tip-auto-no");
+		}
+		$("stream-hdr-tip").textContent = t(tip);
 		$("stream-hdr-msg").hidden = !["hdr", "offer", "converted"].includes(state);
 		$("stream-hdr-shown").hidden = state !== "hdr";
 		$("stream-hdr-offer").hidden = state !== "offer";
 		$("stream-hdr-converted").hidden = state !== "converted";
 	}
+	syncAuto();  // The GPU probe may have ended in unsupported: stop following the device
 }
 
 function style() {
@@ -428,7 +589,15 @@ canvas.rs-hdr-canvas { position: absolute; left: 0; top: 0; width: 100%; height:
 	background-color: black; pointer-events: none; }
 canvas.rs-hdr-canvas[hidden] { display: none; }
 #stream-hdr-msg[hidden], .rs-hdr-msg[hidden] { display: none; }
-.rs-hdr-line { display: flex; align-items: center; gap: 10px; }
+.rs-hdr-line { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+#stream-hdr > td:first-child { vertical-align: top; padding-top: 4px; }
+.rs-hdr-radio { display: flex; width: 170px; border: 1px solid #17191d; border-radius: 4px; overflow: hidden; }
+.rs-hdr-opt { flex: 1; padding: 3px 6px; border: 0; border-left: 1px solid #17191d; border-radius: 0;
+	background-color: #2a2d31; color: inherit; font: inherit; font-size: 11px; line-height: 1.25; cursor: pointer; }
+.rs-hdr-opt:first-child { border-left: 0; }
+.rs-hdr-opt.rs-hdr-sel { background-color: #436a8a; color: white; }
+.rs-hdr-radio.rs-hdr-dis { opacity: .45; }
+.rs-hdr-radio.rs-hdr-dis .rs-hdr-opt { cursor: default; }
 .rs-hdr-tip { font-size: 12px; color: #8a8f96; }
 .rs-hdr-msg { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; margin: 2px 0 4px;
 	border-radius: 6px; background-color: #2a2d31; line-height: 1.4; }
@@ -453,6 +622,8 @@ function init() {
 		stopView();
 		update();
 	});
+	document.addEventListener("visibilitychange", syncAuto);
+	syncAuto();
 	update();
 }
 

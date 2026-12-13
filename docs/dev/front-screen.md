@@ -14,7 +14,7 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 | Panel | menu in 8 blocks, network and HDMI LEDs | the same data |
 | Device | system and build, serial number, uptime, web address | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | Error | hardware failure, hold 1 s to restart | ready-made text; nothing triggers the screen yet |
-| HDMI input | signal, resolution and Hz, who is watching, HDMI output, Preview (Prévia) button; with no signal, a Wake (Acordar) button | HDMI chip (timings), kvmd, privacy mode in `/userdata/system/kvmd/privacy` |
+| HDMI input | signal, resolution and Hz with the HDR badge, who is watching, HDMI output, Preview (Prévia) button; with no signal, a Wake (Acordar) button | HDMI chip (timings), the driver's colorimetry word, kvmd, privacy mode in `/userdata/system/kvmd/privacy` |
 | HdmiPreview | the input image at 320x180, up to 15 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/run/rm10-preview/picture`; `/snapshot` as the fallback) |
 | Credits | the main image packages, with version and license, and the total; points to the /legal page | `/usr/share/rm10-screen/credits.tsv`, generated at build |
 | Display | light, time until it turns off (30 s, 1 min, 5 min, never), language, time zone and PIN | `/userdata/system/screen/settings`; the time zone through the extras |
@@ -32,6 +32,14 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 
 **HDMI input.** Read straight from the capture chip (`VIDIOC_SUBDEV_QUERY_DV_TIMINGS` on the LT6911C
 subdevice, found by name). The chip answers even with nobody watching, when kvmd has the video stopped.
+
+**HDR badge.** The amber `HDR` badge at the right of the resolution row (canvas board Hdmi; the same word in
+both languages, so it has no string) shows while the capture driver's colorimetry word is `bt2020`. The app
+reads `/sys/bus/i2c/devices/1-002b/colorimetry` in its 1 s timer (`sources_poll_fast`): the read is cached
+in the kernel and does no I2C, and a missing file (an older kernel) reads as unknown, so no badge. The word
+goes `unknown` for 0.5 to 1.5 s while the input locks again after a mode change; `hdr_badge_update` in
+`logic.c` keeps the badge through up to `HDR_KEEP_MS` (3 s) of `unknown` and turns it off at once for another
+known word. `color_parse` and the rule have unit tests. The simulator draws `HdmiHdr` and `HdmiHdrRelock`.
 
 **Who is watching.** From the streamer state in kvmd: MJPEG clients, plus one when the H.264 output
 (WebRTC through Janus) has any client. kvmd does not count WebRTC clients one by one, so two browsers over
