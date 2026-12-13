@@ -58,9 +58,14 @@ class HashCacheTest(unittest.TestCase):
             self.assertTrue(asyncio.run(ports._hash_ok()))  # Same file: no second call
             self.assertEqual(len(calls), 1)
             # A writer replaces the file by rename: a new inode, one more call, and its answer.
+            # (the same size and mtime: only the inode tells)
+            old = os.stat(ports.SHADOW)
             with open(ports.SHADOW + ".new", "w") as file:
-                file.write("root:$6$x:::\n")
+                file.write("root:$6$:::\n")
+            os.utime(ports.SHADOW + ".new", ns=(old.st_atime_ns, old.st_mtime_ns))
             os.replace(ports.SHADOW + ".new", ports.SHADOW)
+            self.assertEqual(os.stat(ports.SHADOW).st_size, old.st_size)
+            self.assertEqual(os.stat(ports.SHADOW).st_mtime_ns, old.st_mtime_ns)
             self.assertFalse(asyncio.run(ports._hash_ok()))
             self.assertFalse(asyncio.run(ports._hash_ok()))
             self.assertEqual(len(calls), 2)
@@ -69,6 +74,25 @@ class HashCacheTest(unittest.TestCase):
             asyncio.run(ports._hash_ok())
             asyncio.run(ports._hash_ok())
             self.assertEqual(len(calls), 4)
+
+    def test_a_failed_helper_is_not_remembered(self) -> None:
+        import tempfile
+        answers = [None, True]
+
+        async def helper() -> (bool | None):
+            return answers.pop(0)
+
+        saved = (ports.SHADOW, ports._helper_says_strong, list(ports._hash_seen))
+        self.addCleanup(lambda: (setattr(ports, "SHADOW", saved[0]), setattr(ports, "_helper_says_strong", saved[1]),
+                                 ports._hash_seen.__setitem__(slice(None), saved[2])))
+        ports._helper_says_strong = helper  # type: ignore[assignment]
+        ports._hash_seen[:] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            ports.SHADOW = os.path.join(tmp, "shadow")
+            with open(ports.SHADOW, "w") as file:
+                file.write("root:*:::\n")
+            self.assertFalse(asyncio.run(ports._hash_ok()))  # No answer: not strong now
+            self.assertTrue(asyncio.run(ports._hash_ok()))  # Asked again, though the file is the same
 
 
 class PagesTest(unittest.TestCase):

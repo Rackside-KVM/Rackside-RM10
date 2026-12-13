@@ -28,7 +28,7 @@ n=$(cat "$S/count" 2>/dev/null) || n=0
 case "$n" in '' | *[!0-9]*) n=0 ;; esac
 n=$((n + 1))
 # On disk before login runs: the controlled computer can cut the device's power right after a failed session.
-{ echo "$n" > "$S/count.new" && sync "$S/count.new" && mv "$S/count.new" "$S/count"; } || cannot
+{ echo "$n" > "$S/count.new" && sync "$S/count.new" && mv "$S/count.new" "$S/count" && sync "$S"; } || cannot
 
 if [ "$n" -gt "$LIMIT" ]; then
 	echo "Serial console turned off after too many failed logins." >&2

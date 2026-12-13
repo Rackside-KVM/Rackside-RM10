@@ -27,8 +27,8 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
   During a wait, restart: the wait runs again from the boot. After it was served, restart: no wait. A right
   PIN, a new PIN, or Remove PIN on the web starts over (`/userdata/system/screen/lockout` is gone).
 - [ ] **Serial console lockout** (release image, root password of 12 or more characters, console on): from
-  the controlled computer, fail 11 login sessions (3 wrong passwords each). The 11th ends with the console
-  off, the web's bell shows "The serial console was turned off", the switch shows off, and it stays off
+  the controlled computer, fail 10 login sessions (3 wrong passwords each); the 11th is refused at the user name and ends with the
+  console off, the web's bell shows "The serial console was turned off", the switch shows off, and it stays off
   after a restart. `serial on` clears the notice and the count; a right password also zeroes the count.
   `passwd -d root` over SSH with the console on turns it off at once.
 - [ ] **Serial console on the front screen** (Access): the switch only works with a PIN.

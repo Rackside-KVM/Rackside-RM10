@@ -40,19 +40,23 @@ async def _hash_ok() -> bool:
     if key is not None and _hash_seen and _hash_seen[0] == key:
         return _hash_seen[1]
     ok = await _helper_says_strong()
+    if ok is None:
+        return False  # The helper did not answer: not strong this time, and not remembered
     _hash_seen[:] = [key, ok] if key is not None else []
     return ok
 
 
-async def _helper_says_strong() -> bool:
+async def _helper_says_strong() -> (bool | None):
+    """True or False when the helper answers (exit 0 or 1); None when it could not run or failed otherwise."""
     try:
         proc = await asyncio.create_subprocess_exec(
             "sudo", "-n", HELPER, "serial", "check",
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         )
-        return (await proc.wait()) == 0
+        code = await proc.wait()
     except OSError:
-        return False
+        return None
+    return {0: True, 1: False}.get(code)
 
 
 async def _serial() -> dict:
