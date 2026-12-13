@@ -9,7 +9,9 @@ Checks every value itself.
                              any other exit is an error
   auth-apply totp-set        turns two-factor login on: stdin has the secret, then a code from an app that
                              holds it; refused unless the code matches now, and once it is on
-  auth-apply totp-off        turns it off: empties the secret file, as `kvmd-totp del` does
+  auth-apply totp-off        turns it off: empties the secret file, as `kvmd-totp del` does. Through sudo
+                             (the web page) stdin must hold the current code, checked here; root on a shell
+                             (SSH, no sudo) needs none: that is the way back when the phone is lost
 
 kvmd reads the secret file at every login, so none of these restarts anything.
 """
@@ -34,6 +36,9 @@ OWNER: (str | None) = "kvmd"  # User and group of the secret file; None in the t
 USER = "admin"
 MIN_LENGTH = 8
 MAX_LENGTH = 128
+
+
+WRONG_CODE = "The code does not match"  # totp-off's refusal; the page counts these
 
 
 class Refused(Exception):
@@ -144,9 +149,24 @@ def totp_set(args: list[str]) -> None:
         os.close(dir_fd)
 
 
+def direct_root() -> bool:
+    """Root on a shell of its own (SSH), not the extras service going through sudo, which sets SUDO_UID."""
+    return os.geteuid() == 0 and "SUDO_UID" not in os.environ
+
+
 def totp_off(args: list[str]) -> None:
     if args:
         raise Refused("usage: auth-apply totp-off")
+    if not has_totp():
+        return  # Nothing to turn off
+    if not direct_root():
+        code = sys.stdin.readline().rstrip("\n")
+        with open(SECRET) as file:
+            secret = file.read().strip()
+        # A key that is not valid base32 never matches (and does not fail with a trace)
+        valid = bool(SECRET_RE.fullmatch(secret)) and re.fullmatch(r"[0-9]{6}", code) is not None
+        if not valid or not totp_matches(secret, code, time.time()):
+            raise Refused(WRONG_CODE)
     try:
         with open(SECRET, "r+") as file:  # In place: the owner and mode stay
             file.truncate(0)

@@ -69,6 +69,13 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   `50-mdns.conf` in `/usr/lib/systemd/network/<interface>.network.d`), so the device answers at
   `<name>.local`, with the name from the Network page. LLMNR stays off.
 
+- **Turning two-factor login off**: `auth-apply totp-off` run through sudo (the web page, user
+  `rm10-extras`) reads the current code from stdin and checks it against the key with `totp_matches`
+  before it empties the file, so a web session alone cannot take the second factor away and enrol its
+  own. Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
+  when the phone is lost (SSH, or a factory reset, see the user's Recovery page). The page's route also makes
+  wrong codes wait, as the first password's code does (`twofa.py`).
+
 ## Boot
 
 Since 2026-12-08, on the development Comet, the `boot` partition is ours and the GL.iNet system no longer

@@ -126,13 +126,46 @@ class TotpTest(unittest.TestCase):
         self.write(RFC_SECRET + "\n")
         os.chmod(self.path, 0o600)
         inode = os.stat(self.path).st_ino
-        auth_apply.totp_off([])
+        with mock.patch.object(auth_apply, "direct_root", lambda: True):
+            auth_apply.totp_off([])
         self.assertEqual(os.stat(self.path).st_size, 0)
         self.assertEqual(os.stat(self.path).st_ino, inode)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
         self.assertFalse(auth_apply.has_totp())
         os.unlink(self.path)
-        auth_apply.totp_off([])  # Nothing to empty is fine
+        auth_apply.totp_off([])  # Nothing to empty is fine, and nothing to ask for
+
+    def off_through_sudo(self, stdin: str) -> None:
+        with mock.patch.object(auth_apply, "direct_root", lambda: False), \
+                mock.patch.object(auth_apply.sys, "stdin", io.StringIO(stdin)):
+            auth_apply.totp_off([])
+
+    def test_off_through_sudo_needs_the_current_code(self) -> None:
+        for stdin in ("", "\n", "000000\n", "08180\n", "081804 \n", "abcdef\n", "0818041\n"):
+            self.write(RFC_SECRET + "\n")
+            with self.assertRaisesRegex(auth_apply.Refused, "does not match", msg=repr(stdin)):
+                self.off_through_sudo(stdin)
+            self.assertTrue(auth_apply.has_totp(), repr(stdin))
+        self.write(RFC_SECRET + "\n")
+        self.now = 1111111109.0 + 120  # An old code
+        with self.assertRaises(auth_apply.Refused):
+            self.off_through_sudo("081804\n")
+        self.assertTrue(auth_apply.has_totp())
+        self.now = 1111111109.0
+        self.off_through_sudo("081804\n")
+        self.assertFalse(auth_apply.has_totp())
+
+    def test_off_with_a_broken_secret_file_refuses_cleanly(self) -> None:
+        self.write("not base32\n")
+        with self.assertRaises(auth_apply.Refused):
+            self.off_through_sudo("081804\n")
+        self.assertTrue(auth_apply.has_totp())
+
+    def test_direct_root_is_root_without_sudo(self) -> None:
+        for (uid, env, expected) in ((0, {}, True), (0, {"SUDO_UID": "1000"}, False), (1000, {}, False)):
+            with mock.patch.object(auth_apply.os, "geteuid", lambda uid=uid: uid), \
+                    mock.patch.dict(auth_apply.os.environ, env, clear=True):
+                self.assertEqual(auth_apply.direct_root(), expected, (uid, env))
 
     def run_main(self, *argv: str) -> int:
         with mock.patch.object(auth_apply.sys, "argv", ["auth-apply", *argv]):

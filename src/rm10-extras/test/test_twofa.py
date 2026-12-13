@@ -102,6 +102,7 @@ class TwoFactorTest(unittest.TestCase):
         self.on = False
         self.calls: list = []
         self.secret = ""
+        self.wrong = False
         self.now = 5000.0
         self.wall = 1111111109.0
         _QRCode.made = []
@@ -113,6 +114,8 @@ class TwoFactorTest(unittest.TestCase):
             if args == ("totp-set",):
                 self.on = True
             if args == ("totp-off",):
+                if self.wrong:
+                    raise BadRequest(twofa.WRONG_CODE)
                 self.on = False
             return 0
 
@@ -218,9 +221,50 @@ class TwoFactorTest(unittest.TestCase):
 
     def test_off(self) -> None:
         self.on = True
-        self.assertEqual(self.run_(self.two.off()), {"on": False})
-        self.assertIn((("totp-off",), None), self.calls)
+        self.secret = "KEY"
+        self.assertEqual(self.run_(self.two.off(" 123 456 ")), {"on": False})
+        self.assertIn((("totp-off",), "123456\n"), self.calls)
         self.assertFalse(self.on)
+
+    def test_off_with_a_wrong_code(self) -> None:
+        self.on = True
+        self.wrong = True
+        self.assertEqual(self.run_(self.two.off("000000")), {"on": True, "wrong": True})
+        self.assertTrue(self.on)
+
+    def test_off_without_a_code_shape_never_reaches_the_helper(self) -> None:
+        self.on = True
+        for code in ("", "12345", "1234567", "abcdef", "١٢٣٤٥٦"):
+            with self.assertRaises(BadRequest, msg=code):
+                self.run_(self.two.off(code))
+        self.assertNotIn(("totp-off",), [c[0] for c in self.calls])
+
+    def test_wrong_codes_make_the_next_ones_wait(self) -> None:
+        self.on = True
+        self.wrong = True
+        for _ in range(twofa.FREE_TRIES + 1):  # The last one starts the wait
+            self.assertEqual(self.run_(self.two.off("000000")), {"on": True, "wrong": True})
+        before = len(self.calls)
+        with self.assertRaisesRegex(BadRequest, "wait"):
+            self.run_(self.two.off("000000"))
+        self.assertEqual(len(self.calls), before)  # Not compared during the wait, so the right one waits too
+        self.wrong = False
+        with self.assertRaisesRegex(BadRequest, "wait"):
+            self.run_(self.two.off("123456"))
+        self.now += twofa.FIRST_WAIT_SECONDS + 1
+        self.assertEqual(self.run_(self.two.off("123456")), {"on": False})
+
+    def test_a_right_code_forgets_the_wrong_ones(self) -> None:
+        self.on = True
+        self.wrong = True
+        for _ in range(twofa.FREE_TRIES - 1):
+            self.run_(self.two.off("000000"))
+        self.wrong = False
+        self.assertEqual(self.run_(self.two.off("123456")), {"on": False})
+        self.on = True
+        self.wrong = True
+        for _ in range(twofa.FREE_TRIES):
+            self.assertEqual(self.run_(self.two.off("000000")), {"on": True, "wrong": True})
 
     def test_routes(self) -> None:
         app = types.SimpleNamespace(add_routes=lambda routes: setattr(app, "routes", routes))

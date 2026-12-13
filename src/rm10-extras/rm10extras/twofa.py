@@ -11,7 +11,12 @@ Web socket only (behind the web login):
   POST /api/extras/privacy/twofa/confirm  {"code", "id"}: {"on": true} when the code matches the key and the
                                           key is saved, {"on": false, "wrong": true} when not; 400 "Start
                                           again" when nothing is pending, it expired or the id is not its
-  POST /api/extras/privacy/twofa/off      {}
+  POST /api/extras/privacy/twofa/off      {"code"}: {"on": false} when the code matches the key and it is
+                                          off, {"on": true, "wrong": true} when not. A web session alone
+                                          cannot turn it off: it needs the code from the app too. After
+                                          FREE_TRIES wrong codes in a row each wrong one makes the next
+                                          tries wait (30 s doubling to 5 minutes); a wait is not compared
+                                          at all. Lost phone: root over SSH, `auth-apply totp-off`
 The key and the codes are never logged.
 """
 
@@ -36,6 +41,11 @@ from .update import OS_RELEASE, os_release
 BASE = "/api/extras/privacy/twofa"
 PENDING_SECONDS = 600
 STEP = 30
+WRONG_CODE = "The code does not match"  # What `auth-apply totp-off` says for a wrong code
+FREE_TRIES = 5  # Wrong codes in a row before a wait
+FIRST_WAIT_SECONDS = 30
+MAX_WAIT_SECONDS = 300
+FORGET_SECONDS = 3600
 TOTP_OFF = 3  # auth-apply totp-has: 0 is on, 3 is off, anything else is an error
 
 
@@ -111,6 +121,9 @@ class TwoFactor:
         self.__secret = ""
         self.__id = ""
         self.__expires = 0.0
+        self.__wrong = 0  # Wrong codes to turn it off, in a row
+        self.__last_wrong = 0.0
+        self.__wait_until = 0.0
 
     def __pending(self) -> str:
         if self.__secret and time.monotonic() < self.__expires:
@@ -149,9 +162,29 @@ class TwoFactor:
             self.__id = ""
             return {"on": True}
 
-    async def off(self) -> dict:
+    async def off(self, code: str) -> dict:
+        code = "".join(code.split())
+        if not (len(code) == 6 and code.isascii() and code.isdigit()):
+            raise BadRequest("Type the 6-digit code the app shows now")
         async with self.__lock:
-            await _helper("totp-off")
+            now = time.monotonic()
+            if now < self.__wait_until:
+                raise BadRequest(f"Too many wrong codes: wait {int(self.__wait_until - now) + 1} s and try again")
+            if self.__wrong and now - self.__last_wrong > FORGET_SECONDS:
+                self.__wrong = 0
+            try:
+                await _helper("totp-off", stdin=f"{code}\n")
+            except BadRequest as ex:
+                if str(ex) != WRONG_CODE:
+                    raise
+                self.__wrong += 1
+                self.__last_wrong = now
+                over = self.__wrong - FREE_TRIES
+                if over > 0:
+                    self.__wait_until = now + min(FIRST_WAIT_SECONDS * 2 ** (over - 1), MAX_WAIT_SECONDS)
+                return {"on": True, "wrong": True}
+            self.__wrong = 0
+            self.__wait_until = 0.0
             return {"on": False}
 
 
@@ -175,8 +208,8 @@ def setup(app: web.Application) -> TwoFactor:
 
     @routes.post(f"{BASE}/off")
     async def post_off(request: web.Request) -> web.Response:
-        await body_of(request)
-        return web.json_response(await two.off())
+        body = await body_of(request)
+        return web.json_response(await two.off(str_of(body, "code")))
 
     app.add_routes(routes)
     return two
