@@ -49,9 +49,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libjansson-dev libjpeg-dev
           # The app's own files build with -Wall -Wextra (the Makefile) and -Werror here; LVGL's are built quietly.
-          # GCC 15 reports a possible overflow in preview.c's read() into ws->buf (its length is bounded by the
-          # loop above it, but the compiler cannot see it): that one stays a warning until the code is changed.
-          make -C src/rm10-screen -j"$(nproc)" CFLAGS="-O2 -g -Werror -Wno-error=stringop-overflow" LVGL_DIR="$RUNNER_TEMP/lvgl" \
+          make -C src/rm10-screen -j"$(nproc)" CFLAGS="-O2 -g -Werror" LVGL_DIR="$RUNNER_TEMP/lvgl" \
             BUILD="$RUNNER_TEMP/screen-full" all sim
       - name: ustreamer patches (apply, build, and the preview scaler under sanitizers)
         run: |
