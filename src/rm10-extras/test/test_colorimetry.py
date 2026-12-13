@@ -19,6 +19,7 @@ class _App:
     def __init__(self) -> None:
         self.routes: list = []
         self.on_startup: list = []
+        self.on_cleanup: list = []
 
     def add_routes(self, routes: list) -> None:
         self.routes += routes
@@ -182,6 +183,22 @@ class ColorimetryTest(unittest.TestCase):
         self.assertIsNotNone(thread)
         col.stop()
         self.assertFalse(thread.is_alive())  # type: ignore[union-attr]
+        self.assertEqual(col._stop_w, -1)  # Closed once, after the join
+        col.stop()  # Twice is fine
+
+    def test_the_app_cleanup_stops_the_watcher(self) -> None:
+        self.put("bt709")
+        col = colorimetry.Colorimetry(self.path, poll_seconds=30)
+        app = _App()
+        colorimetry.setup(app, col)
+
+        async def run() -> None:
+            col.start(asyncio.get_running_loop())
+            thread = col._thread
+            await app.on_cleanup[0](app)
+            self.assertFalse(thread.is_alive())  # type: ignore[union-attr]
+
+        asyncio.run(run())
 
     def test_after_must_be_one_of_the_words(self) -> None:
         self.put("bt709")

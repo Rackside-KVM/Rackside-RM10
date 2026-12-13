@@ -75,13 +75,22 @@ const FAST_MS = 1000;
 
 const auto = {hdr: null, decision: false, word: null, gen: 0, abort: null, timer: 0, off: 0, running: false};
 
+// No GPU path at all: the switch is greyed and there is nothing to follow.
+function noGpu() {
+	return caps.gl === false && !caps.hdr;
+}
+
 function autoRunning() {
-	return getMode() === "auto" && document.visibilityState === "visible";
+	return getMode() === "auto" && document.visibilityState === "visible" && !noGpu();
 }
 
 function stopAuto() {
 	auto.gen += 1;
 	auto.running = false;
+	// What was read before is stale once the loop is gone (a mode change, a long-hidden tab).
+	auto.hdr = null;
+	auto.word = null;
+	auto.decision = false;
 	if (auto.abort) {
 		auto.abort.abort();
 		auto.abort = null;
@@ -91,7 +100,7 @@ function stopAuto() {
 }
 
 // One answer of the device: {word, hdr}.
-function takeWord(answer) {
+function takeWord(answer, first) {
 	const hdr = (answer && typeof answer.hdr === "boolean") ? answer.hdr : null;
 	auto.word = (answer && typeof answer.word === "string") ? answer.word : null;
 	auto.hdr = hdr;
@@ -100,7 +109,9 @@ function takeWord(answer) {
 		auto.decision = true;
 		return;
 	}
-	if (hdr === false && auto.decision) {
+	if (hdr === false && first) {
+		auto.decision = false;  // The first answer of a loop has no earlier word to wait out
+	} else if (hdr === false && auto.decision) {
 		// Off only once the non-HDR word has stayed (a new answer cancels this).
 		auto.off = setTimeout(() => {
 			auto.decision = false;
@@ -131,11 +142,11 @@ async function pollLoop(gen) {
 			}
 			const sent = after;
 			after = (answer && typeof answer.word === "string") ? answer.word : null;
-			takeWord(answer);
+			takeWord(answer, sent === null);
 			update();
-			if (after === "unknown" && sent === "unknown" && performance.now() - began < FAST_MS) {
-				// An old kernel answers at once and never changes: do not spin. (A real wait of 25 s does not
-				// come here.)
+			if (after !== null && after === sent && performance.now() - began < FAST_MS) {
+				// The same word, at once (an old kernel, or a device that does not wait): do not spin. (A real
+				// wait of 25 s does not come here.)
 				retry = true;
 			}
 		} catch (err) {
@@ -160,7 +171,7 @@ async function pollLoop(gen) {
 
 // The mode or the page's visibility changed: start the loop if it should run and none does.
 function syncAuto() {
-	if (getMode() !== "auto") {
+	if (getMode() !== "auto" || noGpu()) {
 		stopAuto();
 	} else if (autoRunning() && !auto.running) {
 		pollLoop(auto.gen);
@@ -568,6 +579,7 @@ async function apply() {
 		$("stream-hdr-offer").hidden = state !== "offer";
 		$("stream-hdr-converted").hidden = state !== "converted";
 	}
+	syncAuto();  // The GPU probe may have ended in unsupported: stop following the device
 }
 
 function style() {

@@ -71,6 +71,8 @@ class Colorimetry:
                 logging.warning("colorimetry: cannot watch %s: %s", self.path, ex)
             return
         self._loop = loop
+        if self._stop_w >= 0:  # A watcher that ended by itself left its end
+            os.close(self._stop_w)
         self._stop_r, self._stop_w = os.pipe()
         self._thread = threading.Thread(target=self._watch, args=(fd,), name="colorimetry", daemon=True)
         self.threads_started += 1
@@ -79,10 +81,12 @@ class Colorimetry:
     def stop(self) -> None:
         """Ends the watcher thread and waits for it."""
         thread = self._thread
-        if thread is None:
-            return
-        os.write(self._stop_w, b"x")
-        thread.join(5)
+        if thread is not None:
+            os.write(self._stop_w, b"x")
+            thread.join(5)
+        if self._stop_w >= 0 and (thread is None or not thread.is_alive()):
+            os.close(self._stop_w)  # Here, after the join, so the write above cannot hit a closed fd
+            self._stop_w = -1
 
     def _notify(self) -> None:
         try:
@@ -109,7 +113,6 @@ class Colorimetry:
         finally:
             os.close(fd)
             os.close(self._stop_r)
-            os.close(self._stop_w)
             self._thread = None
             self._notify()  # Waiters see no watcher and answer
 
@@ -171,5 +174,9 @@ def setup(app: web.Application, col: (Colorimetry | None) = None) -> Colorimetry
         col.start(asyncio.get_running_loop())
         return web.json_response(await col.wait(after, lambda: not _gone(request)))
 
+    async def on_cleanup(_: web.Application) -> None:
+        col.stop()
+
+    app.on_cleanup.append(on_cleanup)
     app.add_routes(routes)
     return col

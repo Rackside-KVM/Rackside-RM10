@@ -87,8 +87,8 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
   Safari: Auto follows it by itself (HDR in Chrome on an HDR display, converted in Safari), the tip says what
   the computer sends, the page goes to off about 2 s after a stable non-HDR word, and stays on through a relock
   (a resolution change while HDR is on). On and Off force it, and an old saved On still reads as On. Hide the
-  tab and show it again several times: no long poll stays held (16 are all the device allows; check with
-  more tabs than that that none gets a 429 after switching), and none runs while the tab is hidden.
+  tab and show it again several times: a hidden tab's request ends within 25 s and no new one starts; with
+  more than 16 tabs a 429 may appear for up to 25 s and clears by itself (the page retries in 5 s).
 - [ ] **HDMI colorimetry long poll through nginx**: `GET /api/extras/hdmi/colorimetry?after=<word>` waits and
   wakes on a real `sysfs_notify` when the Mac changes HDR, 25 s with no change answers the same word, the
   service's CPU stays near zero while idle and with a few tabs waiting, and it needs the login.
