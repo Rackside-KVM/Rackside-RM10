@@ -28,7 +28,7 @@ Todo o resto acontece na sua própria rede, entre o seu navegador e o aparelho.
   e fecha depois de 10 minutos.
 - **O SSH** fica desligado até um administrador adicionar uma chave e ligá-lo, e nunca aceita senha.
 - **O console serial** pelo USB fica desligado, a menos que um administrador o ligue, na tela frontal (com um PIN) ou por SSH. Na web não.
-- **A mídia virtual** (os drives no cabo USB) pode ser tirada do cabo na tela frontal, com um PIN. Na web não.
+- **A mídia virtual** (os drives no cabo USB) pode ser tirada do cabo na tela frontal, com um PIN, ou por um administrador por SSH. Na web não.
 - **As atualizações são assinadas.** O aparelho confere a assinatura de cada versão nova antes de
   instalar, e avisa você sobre um arquivo que não é assinado pelo projeto. Mesmo assim, deixa você
   instalar o seu: o aparelho é seu ([Atualizações](update.md)).

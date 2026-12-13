@@ -208,11 +208,21 @@ the next restart. What persists is `/etc/kvmd/override.yaml`, which is `/userdat
 media) come from flags in `/userdata/system/kvmd` and are rebuilt at boot. `kvmd-state` also erases
 `usb-identity.json`, `usb-identity.yaml` and `edid-identity`, which older versions saved.
 
-**Virtual media switch.** `port-apply media on|off` (behind the front screen's PIN, through the screen socket)
-writes the flag `/userdata/system/kvmd/media` (`0` is off, no file is on) and
-`/etc/kvmd/override.d/55-media.yaml` (`kvmd.msd.type: disabled` and `otg.devices.msd.enabled: false`), then
-restarts `kvmd-otg` and `kvmd`: the mass storage function leaves the USB gadget, and the keyboard and mouse
-reconnect for a moment. `kvmd-state` repeats it at boot; a factory reset erases the flag.
+**Virtual media switch.** `port-apply media on|off` (the front screen runs it through the screen socket, behind its
+PIN; root can run it directly over SSH) writes the flag `/userdata/system/kvmd/media` (`0` is off, no file is on)
+and `/etc/kvmd/override.d/55-media.yaml` (`kvmd.msd.type: disabled`, the only setting that removes the function in
+the pinned kvmd), then stops `kvmd`, restarts `kvmd-otg` and starts `kvmd`: the mass storage function leaves the
+USB gadget, and the keyboard and mouse reconnect for a moment. If the restart fails, the flag and the file go back
+to what they were and the helper says so; the web page and the screen also read what the gadget really has
+(`/sys/kernel/config/usb_gadget/*/functions/mass_storage.*`) and the screen trusts it over the flag. `kvmd-state`
+repeats the switch at boot; a factory reset erases the flag. Root's `/etc/kvmd/override.yaml` loads after
+`override.d`, so a `kvmd.msd.type: otg` there silently overrides the switch.
+
+**Access policy level and going back.** `os-release` carries `ACCESS_POLICY` (set by `os/board/rm10/post-build.sh`,
+1 for "no USB identity or serial switch on the web"). The web's rollback (`sys-apply rollback`) refuses an image
+whose level is lower than the running one's, or missing, or unreadable (it fails closed), so going back from the
+web cannot land on an image that still has the old web pages; the System page shows why instead of the button.
+Root over SSH can still run `os-slot try` directly. Raise the level when a later change tightens what the web can do.
 
 **What persists.** Web passwords, the TOTP secret, `override.yaml` and the HTTPS certificate live in
 `/userdata/system/kvmd`, prepared by `kvmd-state` on every boot. There is no default password: until

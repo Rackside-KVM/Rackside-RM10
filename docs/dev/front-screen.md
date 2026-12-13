@@ -172,8 +172,8 @@ the screen: with no PIN, the screen shows the state and says to create one in Di
 stays idle with no root password (the console does not turn on without it) and when the development image
 forces the console. Changing it reconnects the USB, and with it the controlled computer's keyboard and
 mouse. The third, virtual media (`/api/extras/privacy/media`, `port-apply media`), takes the mass storage function
-out of the USB gadget when off (kvmd `msd` disabled and the `msd` device off): the web's drives disappear from the
-USB cable. It needs only the PIN. Changing it restarts `kvmd-otg`, so the keyboard and mouse drop for a few seconds
+out of the USB gadget when off (kvmd `msd` type disabled): the web's drives disappear from the
+USB cable. It needs only the PIN. Changing it restarts `kvmd-otg` (with `kvmd` stopped around it), so the keyboard and mouse drop for a few seconds
 and a connected drive is disconnected. On by default; the web page shows it read only.
 
 ## No network

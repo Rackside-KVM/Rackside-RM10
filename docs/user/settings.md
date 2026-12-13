@@ -32,7 +32,7 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
   (**Access**) or over SSH.
 - **Virtual media over USB**: whether the virtual drives (CD-ROM and flash drive) exist on the USB cable.
   On at first. The page only shows it: it is turned off and on on the front screen (**Access**, needs a
-  PIN). Turning it off removes the drives from the cable; the USB devices reconnect, so the keyboard and mouse
+  PIN) or, by an administrator, over SSH (`port-apply media on` or `off` as root). Turning it off removes the drives from the cable; the USB devices reconnect, so the keyboard and mouse
   drop for a few seconds on the other computer, and a drive that was connected is disconnected.
 
 ## What the other computer sees
