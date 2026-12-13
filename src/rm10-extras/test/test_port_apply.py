@@ -12,6 +12,9 @@ assert _SPEC is not None
 port_apply = importlib.util.module_from_spec(_SPEC)
 _LOADER.exec_module(port_apply)
 
+GETTY_ARG = "kvmd-otg-getty@ttyGS0.service"
+
+
 class PortApplyTest(unittest.TestCase):
     def test_no_identity_commands(self) -> None:
         # The USB identity and the EDID are not changed from here (as on PiKVM: only root, in kvmd's override).
@@ -138,20 +141,72 @@ class PortApplyTest(unittest.TestCase):
                 with mock.patch.object(port_apply, "_restart_usb", lambda: True):
                     port_apply.serial(["on"])  # No traceback from the getty start either
                 self.assertTrue(os.path.exists(yaml))
+                count = os.path.join(tmp, "count")
+                # A restart that fails after a rollback or a lockout never gives back the tries or the notice.
+                with open(count, "w") as file:
+                    file.write("4\n")
+                with open(notice, "w") as file:
+                    file.write("old\n")
+                port_apply.serial(["off"])
+                with open(flag, "w") as file:
+                    file.write("0\n")
+                with mock.patch.object(port_apply, "_restart_usb", lambda: False):
+                    with self.assertRaises(port_apply.Refused):
+                        port_apply.serial(["on"])
+                self.assertTrue(os.path.exists(count) and os.path.exists(notice))
                 # Too many failed logins: off, with the notice (only once the gadget is rebuilt).
+                with mock.patch.object(port_apply, "_restart_usb", lambda: True):
+                    port_apply.serial(["on"])  # Taking effect clears them
+                self.assertFalse(os.path.exists(count) or os.path.exists(notice))
+                with open(count, "w") as file:
+                    file.write("10\n")
+                runs.clear()
                 with mock.patch.object(port_apply, "_restart_usb", lambda: True):
                     port_apply.serial(["lockout"])
                 with open(flag) as file:
                     self.assertEqual(file.read(), "0\n")
                 self.assertTrue(os.path.exists(notice))
                 self.assertFalse(os.path.exists(yaml))
-                with mock.patch.object(port_apply, "_restart_usb", lambda: True):
-                    port_apply.serial(["on"])  # Turning it on again takes the notice away
-                self.assertFalse(os.path.exists(notice))
+                # Fails closed: when kvmd does not restart, the console still stays off, with the notice.
+                os.unlink(notice)
+                with open(flag, "w") as file:
+                    file.write("1\n")
+                with open(yaml, "w") as file:
+                    file.write("x\n")
+                runs.clear()
+                with mock.patch.object(port_apply, "_restart_usb", lambda: False):
+                    with self.assertRaises(port_apply.Refused):
+                        port_apply.serial(["lockout"])
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "0\n")
+                self.assertFalse(os.path.exists(yaml))
+                self.assertTrue(os.path.exists(count) and os.path.exists(notice))
+                self.assertFalse(any("start" in c and GETTY_ARG in c for c in runs))
+                # Already off: no rebuild, and a notice only if a login prompt was up.
+                os.unlink(notice)
+                with mock.patch.object(port_apply, "_restart_usb", lambda: self.fail("rebuilt the gadget")):
+                    port_apply.serial(["lockout"])  # The stub says every command succeeded: the getty was up
+                    self.assertTrue(os.path.exists(notice))
+                    os.unlink(notice)
+                    with mock.patch.object(port_apply.subprocess, "run",
+                                           lambda cmd, **_: mock.Mock(returncode=3 if "is-active" in cmd else 0)):
+                        port_apply.serial(["lockout"])
+                    self.assertFalse(os.path.exists(notice))
+                # Turning the console off while root's password turned weak: a failed restart does not bring it back.
+                with open(flag, "w") as file:
+                    file.write("1\n")
+                with open(shadow, "w") as file:
+                    file.write("root::::::::\n")
+                with mock.patch.object(port_apply, "_restart_usb", lambda: False):
+                    with self.assertRaises(port_apply.Refused):
+                        port_apply.serial(["off"])
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "0\n")
+                with open(shadow, "w") as file:
+                    file.write("root:$6$saltsalt$" + "a" * 86 + ":::::::\n")
                 # A weak hash is refused before any file is touched.
                 with open(shadow, "w") as file:
                     file.write("root:$1$saltsalt$" + "a" * 22 + ":::::::\n")
-                os.unlink(yaml)
                 with open(flag, "w") as file:
                     file.write("0\n")
                 with self.assertRaises(port_apply.Refused):

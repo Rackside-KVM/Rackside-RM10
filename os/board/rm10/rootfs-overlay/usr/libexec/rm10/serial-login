@@ -9,7 +9,7 @@
 # SHA-256 or SHA-512 hash (port-apply serial check, the same check as kvmd-state and the web): busybox login lets
 # root in with no password when the field is empty; after LIMIT sessions the console turns itself off
 # (rm10-serial-lockout.service, which also leaves a notice in the web's bell). Turning it on again
-# from the web or the front screen starts the count over.
+# from the front screen or over SSH starts the count over.
 set -u
 S="${SERIAL_LOGIN_STATE:-/userdata/system/serial-login}"
 LOGIN="${SERIAL_LOGIN_PROGRAM:-/bin/login}"

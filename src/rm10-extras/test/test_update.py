@@ -332,6 +332,9 @@ class NoticeTest(unittest.TestCase):
             n = notices.serial_notice(file.name)
         self.assertEqual(n["id"], "serial-lockout-1a2b3c4d")
         self.assertEqual(n["level"], "warn")
+        # The web cannot turn the console on since the switch moved to the front screen: the text says where.
+        self.assertIn("front screen (Access) or over SSH", n["text"])
+        self.assertNotIn("Turn it on again in Privacy", n["text"])
 
     def test_clock(self) -> None:
         self.assertIsNone(notices.clock_notice(True, 9999, "abc"))

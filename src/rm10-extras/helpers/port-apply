@@ -97,33 +97,53 @@ def serial(args: list[str]) -> None:
         raise Refused("Set a root password first (passwd, over SSH)")
     if on and not root_hash_ok():
         raise Refused("Root's password is hashed with a weak method: set it again with passwd")
+    lockout = (args == ["lockout"])
     try:
         with open(SERIAL_FLAG) as file:
             before = (file.read().strip() == "1")
     except OSError:
         before = False
+    if lockout and not before:
+        # Already off: nothing to rebuild. The notice only if a login prompt was up (a stale one is no news).
+        running = subprocess.run(["systemctl", "is-active", "--quiet", GETTY], check=False).returncode == 0
+        subprocess.run(["systemctl", "stop", GETTY], check=False)
+        if running:
+            _notice()
+        return
     _set_serial(on)
     # The USB gadget is rebuilt with or without the port: the controlled computer sees it reconnect.
     if not _restart_usb():
-        _set_serial(before)  # The files go back to what they were, so they say what the gadget has
+        if lockout:
+            # Fails closed: the console stays off (flag, yaml and getty), and the notice says so.
+            _notice()
+            raise Refused("kvmd did not restart, but the serial console stays off")
+        # The files go back to what they were, so they say what the gadget has; but never back to on for a
+        # root password that is not strong now (it was changed while this ran).
+        back = before and root_hash_ok()
+        _set_serial(back)
         _restart_usb()
-        if before:
+        if back:
             subprocess.run(["systemctl", "--no-block", "start", GETTY], check=False)
-        raise Refused("kvmd did not restart, so the setting was not changed")
+        raise Refused("kvmd did not restart, so the setting was not changed" if back == before
+                      else "kvmd did not restart, and root's password is not strong: the console stays off")
     if on:
+        # A new start for the failed logins and for the notice of the last lockout: only once it took effect.
+        _remove(SERIAL_LOCKOUT)
+        _remove(SERIAL_LOGIN_COUNT)
         subprocess.run(["systemctl", "--no-block", "start", GETTY], check=False)
-    elif args == ["lockout"]:
-        # The notice of the web's bell, once the console is really off.
-        _write(SERIAL_LOCKOUT, os.urandom(4).hex() + "\n", 0o644)
+    elif lockout:
+        _notice()
+
+
+def _notice() -> None:
+    """What the web's bell shows after a lockout (the content only names the occasion)."""
+    _write(SERIAL_LOCKOUT, os.urandom(4).hex() + "\n", 0o644)
 
 
 def _set_serial(on: bool) -> None:
     _write(SERIAL_FLAG, "1\n" if on else "0\n", 0o644)
     if on:
         _write(SERIAL_YAML, "otg:\n    devices:\n        serial:\n            enabled: true\n", 0o644)
-        # A new start for the failed logins and for the notice of the last lockout.
-        _remove(SERIAL_LOCKOUT)
-        _remove(SERIAL_LOGIN_COUNT)
     else:
         subprocess.run(["systemctl", "stop", GETTY], check=False)
         _remove(SERIAL_YAML)

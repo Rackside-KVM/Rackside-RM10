@@ -90,8 +90,9 @@ def serial_notice(path: str = SERIAL_LOCKOUT) -> (dict | None):
         return None
     return {"id": f"serial-lockout-{token}", "level": "warn", "title": "The serial console was turned off",
             "text": "The computer plugged into the KVM USB failed to log in too many times. Turn it on "
-                    "again in Privacy and ports only if you trust that computer, and check root's password.",
-            "link": "/privacy/", "link_text": "Open Privacy and ports"}
+                    "again on the front screen (Access) or over SSH, only if you trust that computer, and "
+                    "check root's password.",
+            "link": "/privacy/", "link_text": "See the state in Privacy and ports"}
 
 
 class Notices:

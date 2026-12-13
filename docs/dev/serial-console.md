@@ -85,6 +85,10 @@ The getty used to restart at once, so busybox login's 3 tries per session were u
   password or until the console is turned on again.
 - A right password runs `serial-login-ok` (`LOGIN_PRE_SUID_SCRIPT` of busybox login, `CONFIG_LOGIN_SCRIPTS`)
   and the count starts over. `port-apply serial on` also starts over and removes the notice.
+- If kvmd does not restart during a lockout, the console still stays off (flag, yaml, getty) and the notice is written:
+  a lockout fails closed, with no rollback. The count and the notice are cleared only after `serial on` took effect, so a
+  rolled back restart never gives the guesses back. A rollback never brings the console back on for a root hash that
+  is no longer strong, and a lockout with the console already off writes no notice unless a login prompt was up.
 - The lockout is on the userdata partition too: the console stays off until someone turns it on again. Saving a
   weak or empty hash with the console on (`root-passwd save`) turns it off the same way, without a notice.
 - A race stays: with the console on, `passwd -d root` (root's own action, over SSH) leaves a login prompt that
