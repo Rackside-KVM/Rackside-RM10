@@ -15,7 +15,6 @@
 .pv-serial + .net-warn { margin-top: 10px; }
 .us-actions { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .us-actions > div { display: flex; gap: 8px; }
-#usb-form .net-warn, #edid-form .net-warn { margin-top: 16px; }
 .pv-after { margin-top: 8px; }
 .pv-keys-h { margin: 14px 0 6px; font-size: 14px; color: white; }
 .pv-key .net-small { font-family: monospace; overflow-wrap: anywhere; }

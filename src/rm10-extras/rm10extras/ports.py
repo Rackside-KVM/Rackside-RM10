@@ -1,5 +1,6 @@
-"""Privacy and ports page: the HDMI loop-out mode (lt86102d reads it every 500 ms), SSH and its keys, the USB
-serial console and the front screen's PIN (removed from here when it is lost)."""
+"""Privacy and ports page: the HDMI loop-out mode (lt86102d reads it every 500 ms), SSH and its keys, the front
+screen's PIN (removed from here when it is lost), and the state of the USB serial console and of virtual media,
+which only the front screen changes (behind its PIN)."""
 
 import asyncio
 import json
@@ -14,29 +15,9 @@ HELPER = "/usr/libexec/rm10-extras/port-apply"
 PRIVACY = "/userdata/system/kvmd/privacy"
 STREAMER = "/run/kvmd/ustreamer.sock"
 SERIAL_FLAG = "/userdata/system/kvmd/serial-console"
+MEDIA_FLAG = "/userdata/system/kvmd/media"  # 0 is off; anything else (or none) is on
 DEV_YAML = "/etc/kvmd/override.d/90-dev-serial.yaml"
 ROOT_PASSWD = "/userdata/system/root-passwd"
-USB_VALUES = "/userdata/system/kvmd/usb-identity.json"  # Written by port-apply with the override
-EDID_FILE = "/userdata/system/kvmd/edid-identity"  # Read by lt86102d, written by port-apply
-EDID_DEFAULT = {  # The capture chip's own, from its EDID (src/lt86102d/test/edid-capture.hex)
-    "vendor": "LTM",
-    "product": "3132",
-    "serial": "2290649088",
-    "name": "Lontium semi",
-}
-USB_DEFAULT = {  # PiKVM's own (kvmd/apps/_scheme.py), what the computer sees until the page changes it
-    "manufacturer": "PiKVM",
-    "product": "PiKVM Composite Device",
-    "vendor_id": "1D6B",
-    "product_id": "0104",
-    "serial": "CAFEBABE",
-    "cdrom_vendor": "",
-    "cdrom_product": "Optical Drive",
-    "flash_vendor": "",
-    "flash_product": "Flash Drive",
-}
-
-
 def _serial() -> dict:
     try:
         with open(SERIAL_FLAG) as file:
@@ -48,28 +29,13 @@ def _serial() -> dict:
     return {"on": forced or (flag and root), "forced": forced, "root_password": root}
 
 
-def _edid() -> dict:
-    values = {}
+def _media() -> dict:
     try:
-        with open(EDID_FILE) as file:
-            for line in file:
-                (key, sep, value) = line.rstrip("\n").partition("=")
-                if sep and key in EDID_DEFAULT:
-                    values[key] = value
+        with open(MEDIA_FLAG) as file:
+            on = (file.read().strip() != "0")
     except OSError:
-        pass
-    if set(values) != set(EDID_DEFAULT):
-        return {**EDID_DEFAULT, "custom": False}
-    return {**values, "custom": True}
-
-
-def _usb() -> dict:
-    try:
-        with open(USB_VALUES) as file:
-            saved = json.load(file)
-    except (OSError, ValueError):
-        return {**USB_DEFAULT, "custom": False}
-    return {**USB_DEFAULT, **{k: v for (k, v) in saved.items() if k in USB_DEFAULT}, "custom": True}
+        on = True
+    return {"on": on}
 
 
 def _privacy() -> int:
@@ -104,7 +70,7 @@ async def _ssh() -> dict:
 
 
 def _access_routes(routes: web.RouteTableDef, base: str, screen: bool = False) -> None:
-    """The switches the front screen has too (its Access screen): SSH and the serial console."""
+    """SSH on or off: the switch the front screen has too (its Access screen)."""
     @routes.get(f"{base}/ssh")
     async def get_ssh(_: web.Request) -> web.Response:
         return web.json_response(await _ssh())
@@ -119,10 +85,10 @@ def _access_routes(routes: web.RouteTableDef, base: str, screen: bool = False) -
         await run_helper(HELPER, "ssh", ("on" if on else "off"))
         return web.json_response(await _ssh())
 
-    _serial_routes(routes, base, screen)
 
-
-def _serial_routes(routes: web.RouteTableDef, base: str, screen: bool = False) -> None:
+def _screen_only_routes(routes: web.RouteTableDef, base: str) -> None:
+    """The serial console and virtual media: only the front screen changes them, behind its PIN. The web page
+    shows their state (in /state), read only."""
     @routes.get(f"{base}/serial")
     async def get_serial(_: web.Request) -> web.Response:
         return web.json_response(_serial())
@@ -133,17 +99,32 @@ def _serial_routes(routes: web.RouteTableDef, base: str, screen: bool = False) -
         if not isinstance(on, bool):
             raise BadRequest("on must be true or false")
         # The screen asks for its PIN first; checked here too, so the screen's socket alone is not enough.
-        if screen and not await _screen_pin():
+        if not await _screen_pin():
             raise BadRequest("Set a PIN on the front screen first")
         await run_helper(HELPER, "serial", ("on" if on else "off"))
         return web.json_response({})
 
+    @routes.get(f"{base}/media")
+    async def get_media(_: web.Request) -> web.Response:
+        return web.json_response(_media())
+
+    @routes.post(f"{base}/media")
+    async def post_media(request: web.Request) -> web.Response:
+        on = (await body_of(request)).get("on")
+        if not isinstance(on, bool):
+            raise BadRequest("on must be true or false")
+        if not await _screen_pin():
+            raise BadRequest("Set a PIN on the front screen first")
+        await run_helper(HELPER, "media", ("on" if on else "off"))
+        return web.json_response(_media())
+
 
 def setup_screen(app: web.Application) -> None:
-    """Only SSH on or off and the serial console: for the front screen, which changes them only behind its
-    PIN. Keys are added and removed on the web page only."""
+    """SSH on or off, the serial console and virtual media: for the front screen, which changes them only behind
+    its PIN. Keys are added and removed on the web page only."""
     routes = web.RouteTableDef()
     _access_routes(routes, "/api/extras/privacy", screen=True)
+    _screen_only_routes(routes, "/api/extras/privacy")
     app.add_routes(routes)
 
 
@@ -184,8 +165,7 @@ def setup(app: web.Application) -> None:
             "hdmi": {"mode": mode, "open": hdmi_open, "watched": watched},
             "serial": _serial(),
             "ssh": await _ssh(),
-            "usb": _usb(),
-            "edid": _edid(),
+            "media": _media(),
         })
 
     @routes.post(f"{base}/hdmi")
@@ -210,35 +190,5 @@ def setup(app: web.Application) -> None:
         else:
             raise BadRequest('Send {"add": "<public key>"} or {"remove": "<fingerprint>"}')
         return web.json_response(await _ssh())
-
-    @routes.post(f"{base}/usb")
-    async def post_usb(request: web.Request) -> web.Response:
-        body = await body_of(request)
-        if body.get("reset") is True:
-            await run_helper(HELPER, "usb", "reset")
-        else:
-            values = []
-            for key in USB_DEFAULT:
-                value = body.get(key)
-                if not isinstance(value, str):
-                    raise BadRequest(f"{key} must be text")
-                values.append(f"{key}={value.strip()}")
-            await run_helper(HELPER, "usb", *values)
-        return web.json_response({})
-
-    @routes.post(f"{base}/edid")
-    async def post_edid(request: web.Request) -> web.Response:
-        body = await body_of(request)
-        if body.get("reset") is True:
-            await run_helper(HELPER, "edid", "reset")
-        else:
-            values = []
-            for key in EDID_DEFAULT:
-                value = body.get(key)
-                if not isinstance(value, str):
-                    raise BadRequest(f"{key} must be text")
-                values.append(f"{key}={value.strip()}")
-            await run_helper(HELPER, "edid", *values)
-        return web.json_response({})
 
     app.add_routes(routes)
