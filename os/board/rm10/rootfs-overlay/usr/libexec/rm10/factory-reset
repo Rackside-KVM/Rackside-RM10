@@ -30,9 +30,10 @@ emptied() {
 
 # Web, IPMI and VNC passwords and the TOTP secret: empty files, which kvmd-state keeps as they are.
 emptied kvmd/htpasswd kvmd/totp.secret kvmd/ipmipasswd kvmd/vncpasswd
-# kvmd's local settings, HDMI loop-out privacy, serial console, USB and screen identity.
-gone kvmd/override.yaml kvmd/privacy kvmd/serial-console kvmd/usb-identity.yaml kvmd/usb-identity.json \
-	kvmd/edid-identity
+# kvmd's local settings, HDMI loop-out privacy, serial console, virtual media switch, and the USB and screen
+# identity files of older versions (boot erases them too).
+gone kvmd/override.yaml kvmd/privacy kvmd/serial-console kvmd/media kvmd/usb-identity.yaml \
+	kvmd/usb-identity.json kvmd/edid-identity
 # Root's password, the front screen's settings and PIN, Wi-Fi networks, cable settings, name, time zone.
 gone root-passwd screen/settings wifi/wpa_supplicant-wlan0.conf
 # Updates: the GitHub token, the last check, a downloaded image, dismissed notifications.

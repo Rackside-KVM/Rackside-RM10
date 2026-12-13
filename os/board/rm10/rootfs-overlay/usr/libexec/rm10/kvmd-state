@@ -33,8 +33,14 @@ chmod 0644 "$D/privacy"
 # Self-signed certificate for the web, made once per device.
 [ -s "$D/ssl/server.crt" ] || /usr/bin/kvmd-gencert --do-the-thing
 
-# USB identity from the Privacy and ports page (port-apply usb).
-[ -s "$D/usb-identity.yaml" ] && cp "$D/usb-identity.yaml" /etc/kvmd/override.d/40-usb-identity.yaml
+# The USB and screen identity are PiKVM's defaults, changed by root only (kvmd's override). Older versions let the
+# web page save an identity: erase what they left, so an updated device is back to the defaults.
+rm -f "$D/usb-identity.json" "$D/usb-identity.yaml" "$D/edid-identity"
+
+# Virtual media (the drives in the USB gadget): on unless the front screen turned it off (port-apply media).
+if [ "$(cat "$D/media" 2>/dev/null)" = 0 ]; then
+	printf 'kvmd:\n    msd:\n        type: disabled\notg:\n    devices:\n        msd:\n            enabled: false\n' > /etc/kvmd/override.d/55-media.yaml
+fi
 
 # USB serial console (docs/dev/serial-console.md): off unless turned on in the Privacy page, and only while
 # root has a password. The port is kvmd-otg's serial function; the login prompt is kvmd-otg-getty.
