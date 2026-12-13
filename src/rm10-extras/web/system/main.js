@@ -48,6 +48,9 @@ function renderFirmware(fw) {
 	const box = $("images");
 	box.replaceChildren();
 	$("failed").hidden = !fw.failed || fw.failed === fw.booted;
+	$("failed-text").textContent = "The last new version did not start" +
+		(fw.health_failed ? ` (${fw.health_failed} did not come up)` : "") +
+		", so the device went back to this one. The boot log is in the downloaded logs.";
 	for (const im of fw.slots) {
 		if (!im.present) {
 			continue;

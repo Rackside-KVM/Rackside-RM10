@@ -864,3 +864,8 @@ bool reset_gave_up(uint32_t erasing_ms)
 {
 	return erasing_ms >= RESET_GIVE_UP_MS;
 }
+
+bool reset_incomplete_due(bool marker, uint32_t since_start_ms)
+{
+	return marker && since_start_ms < RESET_INCOMPLETE_MS;
+}

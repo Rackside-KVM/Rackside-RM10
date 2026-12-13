@@ -239,9 +239,19 @@ The screen stays on "Erasing" until the device restarts. `factory-reset` keeps e
 logs each one to the journal and always restarts (a forced `reboot -f` if `reboot-self` fails), so that
 normally takes seconds. If it has not restarted 60 s after "Erasing" appeared (`RESET_GIVE_UP_MS`,
 `reset_gave_up` in `logic.c`, unit tested; for instance `reset-button.service` is dead, so nothing erases),
-the screen stops saying it is erasing and shows "Reset not finished" ("Reset não terminou") with the
+the screen stops saying it is erasing and shows "Did not restart" ("Não reiniciou") with the
 instruction to unplug the power for 5 seconds and plug it back in (`reset_stuck`). The simulator draws it
 as `ResetStuck-en.bmp` and `ResetStuck-pt.bmp`.
+
+When `factory-reset` could not erase a password, key, token or the PIN (it restarts all the same), it leaves
+`/userdata/system/reset-incomplete`. At each start the screen shows "Reset not finished" ("Reset incompleto",
+`reset_incomplete`) for 30 s (`RESET_INCOMPLETE_MS`, `reset_incomplete_due`, unit tested), saying to hold the
+reset button again, until a reset completes and removes the file. `ResetIncomplete-<lang>.bmp`.
+
+The Update screen's note, under "Up to date" and under an available version, names the service that kept the
+last new version from starting (`trial_failed` of the extras' screen state, from `os/health-failed`): "The last
+update did not start: rm10-extras.service failed. Nothing changed." / "A última atualização não iniciou: ...".
+`UpdateTrialFailed-<lang>.bmp` and `UpdateTrialFailedAvail-<lang>.bmp`.
 
 ## Access: SSH, serial console and virtual media
 

@@ -5,6 +5,7 @@ import os
 import socket
 import subprocess
 import tempfile
+import time
 import threading
 import unittest
 
@@ -17,7 +18,7 @@ ALWAYS = ["kvmd.service", "kvmd-nginx.service", "rm10-extras.service", "rm10-scr
 FAKE_SYSTEMCTL = """#!/bin/sh
 case "$1" in
 is-active) [ ! -e "$FAKE_STATE/$3.dead" ] ;;
-show) cat "$FAKE_STATE/$4.restarts" 2>/dev/null || echo 0 ;;
+show) : > "$FAKE_STATE/watching"; cat "$FAKE_STATE/$4.restarts" 2>/dev/null || echo 0 ;;
 esac
 """
 
@@ -67,9 +68,13 @@ class OsHealthTest(unittest.TestCase):
         serve(self.kvmd, stop)
         serve(self.extras, stop)
         self.ssh_enabled = os.path.join(root, "ssh-enabled")
+        self.osdir = os.path.join(root, "os")
+        self.health_failed = os.path.join(self.osdir, "health-failed")
         self.env = {**os.environ, "PATH": bin_dir + ":" + os.environ["PATH"], "FAKE_STATE": self.state,
-                    "HOLD": "0.2", "POLL": "0", "TRIES": "2", "CHECK_MODULES": "0", "SSH_ENABLED": self.ssh_enabled,
-                    "KVMD_SOCK": self.kvmd, "EXTRAS_SOCK": self.extras}
+                    "OS_HEALTH_HOLD": "0.2", "OS_HEALTH_POLL": "0", "OS_HEALTH_TRIES": "2", "OS_HEALTH_CHECK_MODULES": "0",
+                    "OS_HEALTH_SSH_ENABLED": self.ssh_enabled, "OS_HEALTH_SSH_DEV": os.path.join(root, "no-dev-conf"),
+                    "OS_HEALTH_KVMD_SOCK": self.kvmd, "OS_HEALTH_EXTRAS_SOCK": self.extras,
+                    "OS_HEALTH_DIR": self.osdir}
 
     def mark(self, unit: str, kind: str, text: str = "") -> None:
         with open(os.path.join(self.state, f"{unit}.{kind}"), "w") as file:
@@ -106,7 +111,8 @@ class OsHealthTest(unittest.TestCase):
         # The screen restarts during the hold: the fake's count changes after the first reading
         fake_path = os.path.join(self.tmp.name, "bin", "systemctl")
         with open(fake_path, "w") as file:
-            file.write(FAKE_SYSTEMCTL.replace("show) cat", """show)
+            file.write(FAKE_SYSTEMCTL.replace("show) :", """show)
+	: > "$FAKE_STATE/watching"
 	if [ "$4" = rm10-screen.service ]; then
 		n=$(cat "$FAKE_STATE/n" 2>/dev/null || echo 0)
 		echo $((n + 1)) > "$FAKE_STATE/n"
@@ -114,10 +120,63 @@ class OsHealthTest(unittest.TestCase):
 	else
 		echo 0
 	fi ;;
-x) cat"""))
+x) :"""))
         run = self.run_health()
         self.assertEqual(run.returncode, 1)
         self.assertIn("restarted", run.stderr)
+        self.assertEqual(self.recorded(), "rm10-screen.service")
+
+    def wait_watching(self) -> None:
+        # The hold has begun once the restart counters were read
+        for _ in range(100):
+            if os.path.exists(os.path.join(self.state, "watching")):
+                return
+            time.sleep(0.05)
+
+    def recorded(self) -> str:
+        try:
+            with open(self.health_failed) as file:
+                return file.read().split()[0]
+        except OSError:
+            return ""
+
+    def test_the_failed_unit_is_recorded_and_a_pass_clears_it(self) -> None:
+        self.mark("rm10-extras.service", "dead")
+        self.assertEqual(self.run_health().returncode, 1)
+        self.assertEqual(self.recorded(), "rm10-extras.service")
+        os.unlink(os.path.join(self.state, "rm10-extras.service.dead"))
+        self.assertEqual(self.run_health().returncode, 0)
+        self.assertEqual(self.recorded(), "")
+
+    def test_the_development_image_requires_sshd_always(self) -> None:
+        dev = self.env["OS_HEALTH_SSH_DEV"]
+        with open(dev, "w"):
+            pass
+        self.mark("sshd.service", "dead")
+        run = self.run_health()
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("sshd.service is not active", run.stderr)
+
+    def test_ssh_switched_on_during_the_hold_does_not_roll_back(self) -> None:
+        # The owner turns SSH on while the trial is watched: sshd is not part of the comparison, and a
+        # restart counter that differs only for sshd changes nothing.
+        self.env["OS_HEALTH_HOLD"] = "1"
+        proc = subprocess.Popen(["sh", OS_HEALTH], env=self.env, stderr=subprocess.PIPE, text=True)
+        self.wait_watching()
+        with open(self.ssh_enabled, "w"):
+            pass
+        self.mark("sshd.service", "dead")
+        self.assertEqual(proc.wait(timeout=60), 0, proc.stderr.read())
+
+    def test_ssh_switched_off_during_the_hold_does_not_roll_back(self) -> None:
+        with open(self.ssh_enabled, "w"):
+            pass
+        self.env["OS_HEALTH_HOLD"] = "1"
+        proc = subprocess.Popen(["sh", OS_HEALTH], env=self.env, stderr=subprocess.PIPE, text=True)
+        self.wait_watching()
+        os.unlink(self.ssh_enabled)
+        self.mark("sshd.service", "dead")
+        self.assertEqual(proc.wait(timeout=60), 0, proc.stderr.read())
 
 
 if __name__ == "__main__":

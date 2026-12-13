@@ -8,7 +8,11 @@
 #   factory-reset --dry-run  print what would go (RESET_ROOT: another tree, for a test)
 # One thing that will not erase must not stop the rest, and above all must not stop the restart: the front
 # screen shows "Erasing" until the device restarts. So there is no set -e: each failure goes to the journal
-# (stderr of reset-button.service) and the script goes on, and it always ends in the restart.
+# (stderr of reset-button.service) and the script goes on, and it always ends in the restart. A step is tried
+# twice. When a step that holds a credential (a password, a key, a token, the PIN) still fails, the restart
+# happens all the same, but the kernel log and reset-incomplete say so, and the front screen shows
+# "Reset not finished" at each start until a reset completes.
+# No redirection on a special builtin (: or . or exec): in POSIX sh a failing one ends the script.
 set -u
 R="${RESET_ROOT:-}/userdata/system"
 DRY=0
@@ -18,23 +22,28 @@ KEEP_SSH_KEYS=0
 [ -r /usr/lib/rm10/factory-reset.conf ] && . /usr/lib/rm10/factory-reset.conf
 
 FAILED=0
-failed() { # <what>: say it in the journal and go on
+LEFT=
+failed() { # <what> <path>: say it in the journal and go on; a credential left behind is remembered
 	FAILED=$((FAILED + 1))
 	echo "factory-reset: could not $1" >&2
+	case "$2" in
+	kvmd/htpasswd | kvmd/totp.secret | kvmd/ipmipasswd | kvmd/vncpasswd | root-passwd | serial-login | screen/settings | \
+		ssh/* | kvmd/ssl/server.key | approval | update | wifi/*) LEFT="$LEFT $2" ;;
+	esac
 }
 
 gone() {
 	for f in "$@"; do
 		[ -e "$R/$f" ] || continue
 		echo "erase $f"
-		[ "$DRY" = 1 ] || rm -rf "${R:?}/$f" || failed "erase $f"
+		[ "$DRY" = 1 ] || rm -rf "${R:?}/$f" || rm -rf "${R:?}/$f" || failed "erase $f" "$f"
 	done
 }
 emptied() {
 	for f in "$@"; do
 		[ -s "$R/$f" ] || continue
 		echo "empty $f"
-		[ "$DRY" = 1 ] || : > "$R/$f" || failed "empty $f"
+		[ "$DRY" = 1 ] || true > "$R/$f" || true > "$R/$f" || failed "empty $f" "$f"
 	done
 }
 
@@ -67,7 +76,22 @@ gone kvmd/ssl/server.key kvmd/ssl/server.crt
 
 [ "$DRY" = 1 ] && exit 0
 [ "$FAILED" = 0 ] || echo "factory-reset: $FAILED step(s) failed, restarting anyway" >&2
+if [ -n "$LEFT" ]; then
+	echo "factory-reset: INCOMPLETE, still there:$LEFT" >&2
+	echo "factory-reset: incomplete, still there:$LEFT" > "${RESET_KMSG:-/dev/kmsg}" 2>/dev/null
+	{ echo "$LEFT" > "$R/reset-incomplete" && chmod 644 "$R/reset-incomplete"; } 2>/dev/null
+else
+	rm -f "$R/reset-incomplete" 2>/dev/null
+fi
 sync || :
 # The restart is the one thing that must happen. reboot-self is the development image's way too; if it
-# fails, a forced reboot is the last resort.
-"${RESET_REBOOT:-/usr/libexec/rm10/reboot-self}" || { echo "factory-reset: restart failed, forcing it" >&2; reboot -f; }
+# fails, a forced reboot is the last resort, the way reboot-self does it: from the recovery system (the
+# development image only, booted=dev) back into it, otherwise a plain one.
+"${RESET_REBOOT:-/usr/libexec/rm10/reboot-self}" || {
+	echo "factory-reset: restart failed, forcing it" >&2
+	if [ "$(/usr/libexec/rm10/os-slot status 2>/dev/null | sed 's/^booted=\([^ ]*\).*/\1/')" = dev ]; then
+		systemctl reboot -f --reboot-argument=recovery || reboot -f
+	else
+		reboot -f
+	fi
+}

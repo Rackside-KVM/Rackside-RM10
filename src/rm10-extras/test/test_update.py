@@ -8,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -511,6 +512,17 @@ class UpdatesTest(unittest.TestCase):
         self._approving(by="web")
         self.assertEqual(self.up.state()["job"]["id"], ID)
 
+    def test_screen_state_says_which_unit_kept_the_last_image_from_starting(self) -> None:
+        path = os.path.join(self.tmp.name, "health-failed")
+        with mock.patch.object(update, "HEALTH_FAILED", path):
+            self.assertEqual(self.up.screen_state()["trial_failed"], "")
+            with open(path, "w") as file:
+                file.write("sshd.service 41\n")
+            self.assertEqual(self.up.screen_state()["trial_failed"], "sshd.service")
+            with open(path, "w") as file:
+                file.write("$(reboot) 1\n")
+            self.assertEqual(self.up.screen_state()["trial_failed"], "")
+
     def test_screen_knows_what_it_installs(self) -> None:
         self._approving(by="screen")
         self.up.job.update({"sha256": "ab" * 32, "size": 57400000})
@@ -673,6 +685,9 @@ class NoticeTest(unittest.TestCase):
         self.assertEqual(n["id"], "failed-b-y")
         self.assertIn("0.2.1 did not finish starting, so the device went back to 0.2.0", n["text"])
         self.assertIsNone(notices.failed_notice({"booted": "a", "failed": ""}))
+        fw["health_failed"] = "sshd.service"
+        self.assertIn("0.2.1 did not finish starting (sshd.service did not come up), so the device went back",
+                      notices.failed_notice(fw)["text"])
 
     def test_serial_lockout(self) -> None:
         self.assertIsNone(notices.serial_notice("/nonexistent/serial-lockout"))

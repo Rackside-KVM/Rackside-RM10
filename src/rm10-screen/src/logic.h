@@ -78,6 +78,7 @@ struct update_view {
 	bool needs_token;       /* the releases are private and no token is saved */
 	time_t checked_at;      /* 0: never */
 	char current[32];       /* this system's version */
+	char trial_failed[64];  /* the service that kept the last new version from starting (os-health), "" when none */
 	char available[32];     /* a newer release's version, "" when none */
 	bool avail_signed, avail_image;
 	long avail_size;        /* bytes */
@@ -363,6 +364,9 @@ bool web_keeps_awake(double first_seen, double now);
  * screen stops saying it is erasing and tells the person to power-cycle the device. */
 #define RESET_GIVE_UP_MS 60000
 bool reset_gave_up(uint32_t erasing_ms);
+/* factory-reset could not erase a credential and says so in a file: each start shows it for this long. */
+#define RESET_INCOMPLETE_MS 30000
+bool reset_incomplete_due(bool marker, uint32_t since_start_ms);
 /* "Later" hides the code of that id, not the note on the lock screen, and does not end the request. */
 enum web_view web_view_hide(enum web_view v, const struct web_request *r, const char *later_id);
 /* What a request asks of the screen:

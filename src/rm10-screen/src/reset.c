@@ -32,6 +32,16 @@ void reset_stuck(void)
 	lv_label_set_text(rs.big, "");
 }
 
+void reset_incomplete(void)
+{
+	if (!rs.big)
+		return;
+	lv_label_set_text(rs.title, tx(T_RESET_INCOMPLETE));
+	lv_label_set_text(rs.text, tx(T_RESET_INCOMPLETE_TEXT));
+	lv_label_set_text(rs.big, "");
+	lv_obj_set_width(rs.fill, 0);
+}
+
 void reset_build(void)
 {
 	lv_obj_t *scr = ui_screen(), *top, *tag, *mid, *words, *track;

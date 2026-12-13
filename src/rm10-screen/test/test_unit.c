@@ -245,6 +245,10 @@ static void test_reset_gave_up(void)
 	CHECK(reset_gave_up(RESET_GIVE_UP_MS));
 	CHECK(reset_gave_up(RESET_GIVE_UP_MS * 10));
 	CHECK(RESET_GIVE_UP_MS == 60000);
+	CHECK(reset_incomplete_due(true, 0));
+	CHECK(reset_incomplete_due(true, RESET_INCOMPLETE_MS - 1));
+	CHECK(!reset_incomplete_due(true, RESET_INCOMPLETE_MS));
+	CHECK(!reset_incomplete_due(false, 0));
 }
 
 /* The Access screen's virtual media row: which line it shows, when it can change, and what counts as on. */

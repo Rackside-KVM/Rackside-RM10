@@ -198,6 +198,19 @@ def restart_refusal(state: dict) -> str:
     return RESTART_WAIT if policy_level(release) < _running_level() else ""
 
 
+HEALTH_FAILED = "/userdata/system/os/health-failed"
+
+
+def health_failed(path: str = HEALTH_FAILED) -> str:
+    """The unit os-health recorded when the last trial image did not pass ("kvmd.service 41"), or ""."""
+    try:
+        with open(path) as file:
+            word = file.read(200).split()[:1]
+    except OSError:
+        return ""
+    return word[0] if word and re.fullmatch(r"[A-Za-z0-9_.@-]{1,60}", word[0]) else ""
+
+
 def firmware() -> dict:
     state = slot_state(subprocess.run([OS_SLOT, "status"], check=True, capture_output=True, text=True).stdout)
     slots = []
@@ -229,6 +242,7 @@ def firmware() -> dict:
         "active": state.get("active", ""),
         "trial": state.get("trial", ""),
         "failed": state.get("failed", ""),
+        "health_failed": health_failed() if state.get("failed") else "",
         "slots": slots,
         "restart_refused": restart_refusal(state),
     }

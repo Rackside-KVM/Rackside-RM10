@@ -4,6 +4,7 @@
 import importlib.machinery
 import importlib.util
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -68,6 +69,61 @@ class FactoryResetTest(unittest.TestCase):
             self.assertIn("could not erase root-passwd", run.stderr)
             # The erase went on past the failure
             self.assertFalse(os.path.exists(os.path.join(system, "wifi", "wpa_supplicant-wlan0.conf")))
+
+    def reset_tree(self, tmp: str, files: list) -> tuple:
+        system = os.path.join(tmp, "userdata", "system")
+        for name in files:
+            path = os.path.join(system, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as file:
+                file.write("x\n")
+        bin_dir = os.path.join(tmp, "bin")
+        os.mkdir(bin_dir)
+        fake(bin_dir, "reboot-self", f"echo yes > {tmp}/rebooted\n")
+        env = {"RESET_ROOT": tmp, "RESET_REBOOT": os.path.join(bin_dir, "reboot-self"),
+               "RESET_KMSG": os.path.join(tmp, "kmsg"), "PATH": bin_dir + ":" + os.environ["PATH"]}
+        return (system, bin_dir, env)
+
+    def test_an_emptied_step_that_fails_does_not_end_the_script_in_any_shell(self) -> None:
+        # A redirection that fails on a special builtin (: > file) ends a POSIX shell: dash does, bash in sh
+        # mode does not. The script must reach the restart in both.
+        if os.geteuid() == 0:
+            self.skipTest("root writes to a read-only file")
+        shells = [s for s in ("sh", "dash", "bash") if shutil.which(s)]
+        for shell in shells:
+            with self.subTest(shell=shell), tempfile.TemporaryDirectory() as tmp:
+                (system, _, env) = self.reset_tree(tmp, ["kvmd/htpasswd", "kvmd/ipmipasswd"])
+                os.chmod(os.path.join(system, "kvmd", "htpasswd"), 0o444)
+                run = subprocess.run([shell, script("factory-reset")], env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertTrue(os.path.exists(os.path.join(tmp, "rebooted")))
+                self.assertIn("could not empty kvmd/htpasswd", run.stderr)
+                # ...and went on to the next one
+                self.assertEqual(os.path.getsize(os.path.join(system, "kvmd", "ipmipasswd")), 0)
+                # The password is still there: the device says so
+                self.assertTrue(os.path.exists(os.path.join(system, "reset-incomplete")))
+                self.assertIn("incomplete", open(env["RESET_KMSG"]).read())
+
+    def test_a_credential_left_behind_is_marked_and_a_clean_reset_clears_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (system, bin_dir, env) = self.reset_tree(tmp, ["root-passwd", "wifi/wpa_supplicant-wlan0.conf"])
+            fake(bin_dir, "rm", 'case "$*" in *root-passwd*) exit 1;; esac\nexec /bin/rm "$@"\n')
+            subprocess.run(["sh", script("factory-reset")], env=env, capture_output=True, check=False)
+            marker = os.path.join(system, "reset-incomplete")
+            with open(marker) as file:
+                self.assertIn("root-passwd", file.read())
+            self.assertTrue(os.path.exists(os.path.join(tmp, "rebooted")))
+            os.unlink(os.path.join(bin_dir, "rm"))
+            subprocess.run(["sh", script("factory-reset")], env=env, capture_output=True, check=False)
+            self.assertFalse(os.path.exists(marker))
+
+    def test_a_step_that_fails_once_is_tried_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (system, bin_dir, env) = self.reset_tree(tmp, ["root-passwd"])
+            fake(bin_dir, "rm", f'[ -e {tmp}/once ] || {{ : > {tmp}/once; exit 1; }}\nexec /bin/rm "$@"\n')
+            subprocess.run(["sh", script("factory-reset")], env=env, capture_output=True, check=False)
+            self.assertFalse(os.path.exists(os.path.join(system, "root-passwd")))
+            self.assertFalse(os.path.exists(os.path.join(system, "reset-incomplete")))
 
     def test_a_failing_restart_is_forced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

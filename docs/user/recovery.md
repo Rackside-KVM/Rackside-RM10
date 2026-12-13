@@ -24,9 +24,11 @@ copies stay.
 - **From the web**: System, **Factory reset**.
 - **With the button**: hold the reset button for 10 seconds. The front screen counts down; letting go
   before the end cancels it. The screen shows "Erasing" until the device restarts, which takes a few
-  seconds. If it still shows "Erasing" after a minute, it changes to "Reset not finished": unplug the power
+  seconds. If it still shows "Erasing" after a minute, it changes to "Did not restart": unplug the power
   for 5 seconds and plug it back in. The device keeps erasing past anything it cannot erase and restarts
-  anyway, so this only happens when the reset itself could not run.
+  anyway, so this only happens when the reset itself could not run. If a password, key or token could not
+  be erased, the device still restarts, and the front screen shows "Reset not finished" for the first
+  seconds of each start: hold the reset button again, until it stops showing.
 
 After the restart the web asks for a new password, with a code shown on the front screen. Without a
 network cable, set up Wi-Fi again on the front screen (or **By phone**).
@@ -34,6 +36,14 @@ network cable, set up Wi-Fi again on the front screen (or **By phone**).
 The device makes new keys at that start. The browser warns about a certificate it has not seen, and an
 SSH client warns that the host key changed (`REMOTE HOST IDENTIFICATION HAS CHANGED`) until you remove the
 old line with `ssh-keygen -R <address>`. Both are expected after a reset.
+
+## An update that did not start
+
+The device goes back to the version before by itself. The System page's notice and the front screen's
+Update screen say which service did not come up (for example `sshd.service`, when SSH is on and its host
+key is damaged). Fix that cause (turn SSH off in Privacy and ports, or do a factory reset, which makes new
+host keys and turns SSH off) and install the update again. If you have a root shell on the new version
+during its trial (the first 10 minutes), `os-slot commit` confirms it by hand.
 
 ## Back to the vendor firmware
 
