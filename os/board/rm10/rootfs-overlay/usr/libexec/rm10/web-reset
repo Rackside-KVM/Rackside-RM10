@@ -25,6 +25,7 @@ APPROVAL="${WEB_RESET_APPROVAL:-/usr/libexec/rm10-extras/approval}"
 
 STEP=start
 FAILED=
+STARTED=0  # the boot second of this run's own "running" record: every record carries it, the final one too
 # step <name> <command...>: the first step that fails is the one the status file names; the log gets the others too.
 step() {
 	STEP="$1"
@@ -53,12 +54,13 @@ status() {
 	up=0
 	{ read -r up _ < /proc/uptime; } 2> /dev/null || up=0
 	result="${1:-ok}"
+	[ "$result" != running ] || STARTED="${up%%.*}"
 	if [ "$result" != running ]; then
 		result=ok
 		[ -z "$FAILED" ] || { result=failed; STEP="$FAILED"; }
 	fi
 	mkdir -p "$RUN" || return 1
-	printf '{"result":"%s","step":"%s","at":%s}\n' "$result" "$STEP" "${up%%.*}" > "$RUN/web-reset.json.new" &&
+	printf '{"result":"%s","step":"%s","started":%s,"at":%s}\n' "$result" "$STEP" "$STARTED" "${up%%.*}" > "$RUN/web-reset.json.new" &&
 		chmod 0644 "$RUN/web-reset.json.new" && mv -f "$RUN/web-reset.json.new" "$RUN/web-reset.json"
 }
 
@@ -68,6 +70,9 @@ if [ "${1:-}" = --after ]; then
 	[ "${SERVICE_RESULT:-}" != success ] || exit 0
 	grep -q '"result":"running"' "$RUN/web-reset.json" 2> /dev/null || exit 0
 	FAILED=killed
+	# The record of the run that died says when it started: the killed one keeps it.
+	STARTED="$(sed -n 's/.*"started":\([0-9][0-9]*\).*/\1/p' "$RUN/web-reset.json" 2> /dev/null)"
+	STARTED="${STARTED:-0}"
 	status || echo "web-reset: the status file could not be written" >&2
 	exit 0
 fi

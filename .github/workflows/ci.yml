@@ -35,6 +35,18 @@ jobs:
       - name: Front screen (unit tests)
         working-directory: src/rm10-screen
         run: make test BUILD=/tmp/screen-build
+      - name: sudoers files of the packages (syntax)
+        run: |
+          set -eu
+          # One syntax error in a sudoers file makes sudo refuse every rule, extras' auth-apply included, which would
+          # lock the web setup: check each file before it ships.
+          [ -x /usr/sbin/visudo ] || { sudo apt-get update -qq; sudo apt-get install -y --no-install-recommends sudo; }
+          n=0
+          for f in os/package/*/sudoers; do
+            /usr/sbin/visudo -cf "$f"
+            n=$((n + 1))
+          done
+          [ "$n" -gt 0 ]
       - name: lt86102d (warnings as errors, EDID tests under sanitizers)
         working-directory: src/lt86102d
         run: |

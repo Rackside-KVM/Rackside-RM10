@@ -51,6 +51,9 @@ frontal. Soltar antes de 2 segundos cancela. Se não terminar, a tela diz o moti
 toque em **OK** e tente de novo), **NÃO TERMINOU** (parte do acesso web pode ter ficado; segure de novo para
 terminar) ou **A WEB NÃO VOLTOU** (reinicie o aparelho). A ação pelo botão de reset chega em uma versão futura.
 
+Se terminar com **NÃO TERMINOU** (por exemplo no passo da senha), o dois fatores já está desligado e a senha antiga
+pode ainda funcionar: segure o botão de novo para terminar.
+
 ## De volta ao firmware do fabricante
 
 O Rackside OS nunca muda o U-Boot do fabricante nem o modo de recuperação dele (só as imagens que o

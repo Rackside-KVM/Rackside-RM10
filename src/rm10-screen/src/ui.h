@@ -263,7 +263,7 @@ void web_access_address(const char *address);
 void web_access_status(const struct web_reset_view *v);
 /* A hold is in progress: a web request must not come in front of it. */
 bool web_access_holding(void);
-/* Holding or resetting: the screen does not go home or to sleep. */
+/* Holding, resetting, or a result not yet 30 s old: the screen (when it is the one shown) does not go home or to sleep. */
 bool web_access_busy(void);
 /* Simulator: draws a state (pct of the hold when holding). */
 void web_access_sim(enum web_reset_state state, int pct, bool no_password);

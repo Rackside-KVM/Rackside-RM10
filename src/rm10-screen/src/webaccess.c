@@ -85,6 +85,7 @@ static void refresh(void)
 static void tick(lv_timer_t *t)
 {
 	uint32_t held = lv_tick_elaps(wa.pressed_at);
+	double before;
 	bool launched;
 
 	if (wa.w.state != WR_HOLDING) {
@@ -94,8 +95,10 @@ static void tick(lv_timer_t *t)
 	wa.pct = web_reset_hold_pct(held);
 	if (web_reset_hold_done(held)) {
 		lv_timer_pause(t);
+		/* The second is read before the command runs: root's records of this run say they started at or after it. */
+		before = boot_seconds();
 		launched = ui_web_reset_ops.start && ui_web_reset_ops.start();
-		web_reset_launch(&wa.w, boot_seconds(), launched);
+		web_reset_launch(&wa.w, before, launched);
 	}
 	refresh();
 }
@@ -120,6 +123,23 @@ static void pressed(lv_event_t *e)
 	}
 }
 
+/* A hold does not outlive its screen (another one came in front, or the screens were built again), and a result that
+ * was shown is not kept for the next visit. */
+static void leave(void)
+{
+	web_reset_release(&wa.w);
+	if (wa.timer)
+		lv_timer_pause(wa.timer);
+	wa.pct = 0;
+	web_reset_ack(&wa.w);
+}
+
+static void unloading(lv_event_t *e)
+{
+	leave();
+	refresh();
+}
+
 static void acknowledged(lv_event_t *e)
 {
 	web_reset_ack(&wa.w);
@@ -132,6 +152,14 @@ void web_access_build(void)
 
 	content = ui_back_screen(&scr, SCR_DEVICE);
 	lv_obj_set_style_pad_ver(content, 9, 0);
+	lv_obj_add_event_cb(scr, unloading, LV_EVENT_SCREEN_UNLOAD_START, NULL);
+	/* Built again with a hold in progress (a language change, the PIN removed): the object it was held on is gone. */
+	if (wa.w.state == WR_HOLDING) {
+		web_reset_release(&wa.w);
+		wa.pct = 0;
+		if (wa.timer)
+			lv_timer_pause(wa.timer);
+	}
 
 	title_row = ui_box(content);
 	lv_obj_set_width(title_row, LV_PCT(100));
@@ -246,7 +274,7 @@ bool web_access_holding(void)
 
 bool web_access_busy(void)
 {
-	return wa.w.state == WR_HOLDING || wa.w.state == WR_WORKING;
+	return web_reset_busy(&wa.w, boot_seconds());
 }
 
 void web_access_sim(enum web_reset_state state, int pct, bool no_password)

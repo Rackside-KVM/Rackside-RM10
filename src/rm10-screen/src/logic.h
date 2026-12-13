@@ -377,13 +377,15 @@ enum web_reset_state { WR_IDLE, WR_HOLDING, WR_WORKING, WR_DONE, WR_UNCHANGED, W
  * (the flag /run/rm10/web-setup exists). */
 struct web_reset_view {
 	enum web_reset_result result;
+	double started;         /* boot second of the run's own running record, the same in every record of the run */
 	double at;
 	char step[24];          /* the last step on ok, the first that failed on failed (web-reset's status file) */
 	bool no_password;
 };
 struct web_reset {
 	enum web_reset_state state;
-	double started_at;      /* boot seconds, when the hold ended */
+	double started_at;      /* boot seconds, read just before the start was asked */
+	double ended_at;        /* boot seconds, when the state became a result */
 };
 enum web_reset_result web_reset_result_of(const char *text);
 /* The end a failed run is, from the step web-reset names (the first step that failed): stop-web and totp stop before
@@ -391,14 +393,24 @@ enum web_reset_result web_reset_result_of(const char *text);
  * leave part of it (PARTIAL); os-commit is last and the web is back, so the reset is DONE; start-sockets, restart-extras,
  * start-web, killed and any step not known are FAILED. */
 enum web_reset_state web_reset_end_of(const char *step);
+/* The status file's text, exactly as web-reset writes it ({"result":"..","step":"..","started":N,"at":N} and a newline):
+ * false, and out left with result WRR_NONE, for anything else (cut short, a sign or a fraction in a number, an unknown
+ * result, a missing or extra field). out->no_password is not touched. */
+bool web_reset_parse(const char *text, struct web_reset_view *out);
+/* A result stays in front this long before the screen may go home or to sleep. */
+#define WEB_RESET_RESULT_S 30
+/* The screen must not go home or to sleep: a hold, the reset running, or a result (of any kind) that is not yet
+ * WEB_RESET_RESULT_S old. */
+bool web_reset_busy(const struct web_reset *w, double now);
 /* 0..100: how much of the hold is done. */
 int web_reset_hold_pct(uint32_t held_ms);
 bool web_reset_hold_done(uint32_t held_ms);
 void web_reset_press(struct web_reset *w);
 void web_reset_release(struct web_reset *w);
-/* The hold ended at boot second now and the start was asked: launched false (the command failed) is failed at once. */
+/* The start was asked at boot second now (read before the command ran): launched false (the command failed) is UNCHANGED at once. */
 void web_reset_launch(struct web_reset *w, double now, bool launched);
-/* Once a second while working. A status older than the start (a run before this one) says nothing. */
+/* Once a second while working, at boot second now. A record whose "started" is before the second of the start (a run
+ * before this one) says nothing. */
 void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now);
 /* OK on Done or Failed: back to idle. */
 void web_reset_ack(struct web_reset *w);

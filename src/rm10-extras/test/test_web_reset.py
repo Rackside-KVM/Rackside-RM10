@@ -203,9 +203,12 @@ class WebResetTest(unittest.TestCase):
         self.assertEqual(0, self.run_script().returncode)
         self.assertEqual(0o644, stat.S_IMODE(os.stat(self.status_file).st_mode))
         doc = self.status()
-        self.assertEqual({"result", "step", "at"}, set(doc))
+        self.assertEqual({"result", "step", "started", "at"}, set(doc))
         self.assertEqual(("ok", "os-commit"), (doc["result"], doc["step"]))
         self.assertIsInstance(doc["at"], int)
+        # "started" is the boot second of the run's own running record, in the final record too
+        self.assertIsInstance(doc["started"], int)
+        self.assertLessEqual(doc["started"], doc["at"])
         with open(self.status_file) as file:
             text = file.read()
         for secret in ("secret", "admin", "A" * 32):
@@ -258,6 +261,7 @@ class WebResetTest(unittest.TestCase):
         self.assertIn("restart-kvmd failed", res.stderr)
         doc = self.status()
         self.assertEqual(("failed", "restart-kvmd"), (doc["result"], doc["step"]))
+        self.assertLessEqual(doc["started"], doc["at"])
         self.assertEqual(self.ORDER, [ln.split(" |")[0] for ln in self.lines()])  # The rest still runs
         self.assertTrue(os.path.exists(self.flag))
         self.assertEqual(0, os.stat(f"{self.kvmd}/htpasswd").st_size)
@@ -348,11 +352,12 @@ class WebResetTest(unittest.TestCase):
             return file.read()
 
     def test_after_turns_a_dead_run_into_killed_and_leaves_the_rest(self) -> None:
-        running = '{"result":"running","step":"start","at":5}\n'
+        running = '{"result":"running","step":"start","started":5,"at":5}\n'
         doc = json.loads(self.after(running, "timeout"))
-        self.assertEqual(("failed", "killed"), (doc["result"], doc["step"]))
+        self.assertEqual(("failed", "killed", 5), (doc["result"], doc["step"], doc["started"]))
         self.assertEqual(0o644, stat.S_IMODE(os.stat(self.status_file).st_mode))
-        for other in ('{"result":"ok","step":"os-commit","at":5}\n', '{"result":"failed","step":"totp","at":5}\n'):
+        for other in ('{"result":"ok","step":"os-commit","started":4,"at":5}\n',
+                      '{"result":"failed","step":"totp","started":4,"at":5}\n'):
             self.assertEqual(other, self.after(other, "timeout"))
         self.assertEqual(running, self.after(running, "success"))
         self.assertIsNone(self.after(None))  # Nothing was run: nothing to say

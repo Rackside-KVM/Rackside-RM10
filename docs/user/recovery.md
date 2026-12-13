@@ -63,8 +63,8 @@ Letting go before 2 seconds cancels. If it ends without finishing, the screen sa
 tap **OK** and try again), **DID NOT FINISH** (part of the web access may remain; hold again to finish) or
 **THE WEB DID NOT COME BACK** (restart the device). The action on the reset button arrives in a later release.
 
-If it ends with a failure at the password step, two-factor is already off and the old password still works: run it
-again.
+If it ends with **DID NOT FINISH** (for example at the password step), two-factor is already off and the old password
+may still work: hold the button again to finish.
 
 ## Back to the vendor firmware
 
