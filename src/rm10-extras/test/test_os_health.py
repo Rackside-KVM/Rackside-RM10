@@ -193,9 +193,15 @@ x) :"""))
         # kvmd is active only from the deadline on: the last look after it passes, goes on to the hold, confirms
         fake_path = os.path.join(self.tmp.name, "bin", "systemctl")
         with open(fake_path, "w") as file:
-            file.write(FAKE_SYSTEMCTL.replace("is-active) [", 'is-active) [ "$3" != kvmd.service ] || [ "$(date +%s)" -ge "$FAKE_AFTER" ] && ['))
+            file.write(FAKE_SYSTEMCTL.replace("is-active) [", 'is-active) [ "$3" != kvmd.service ] || [ "$(cut -d. -f1 /proc/uptime 2>/dev/null || date +%s)" -ge "$FAKE_AFTER" ] && ['))
         self.env["OS_HEALTH_WAIT"] = "2"
-        self.env["FAKE_AFTER"] = str(int(time.time()) + 2)
+        # The same clock as os-health's (the uptime, else the wall clock), the deadline's own second
+        try:
+            with open("/proc/uptime") as file:
+                clock = int(file.read().split(".")[0])
+        except OSError:
+            clock = int(time.time())
+        self.env["FAKE_AFTER"] = str(clock + 2)
         run = self.run_health()
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertFalse(os.path.exists(self.health_failed))
