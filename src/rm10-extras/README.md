@@ -9,7 +9,7 @@ order in [docs/dev/phase4.md](../../docs/dev/phase4.md).
 | `rm10extras/` | `/usr/lib/rm10-extras` |
 | `extras/<page>/` | `/usr/share/kvmd/extras/<page>`: the menu entry (`manifest.yaml`) and the nginx locations |
 | `web/<page>/` | `/usr/share/kvmd/web/<page>`: the page, on PiKVM's own stylesheets |
-| `helpers/` | `/usr/libexec/rm10-extras`: root helpers, one sudo rule each |
+| `helpers/` | `/usr/libexec/rm10-extras`: root helpers, one sudo rule each (`net-apply`, `port-apply`, `auth-apply`, `sys-apply`, `approval`; `approval_core.py` is a module they load, not a command) |
 | `test/` | run on the build machine by the Buildroot package |
 
 The service runs as `rm10-extras`. systemd makes its socket (`rm10-extras.socket`,

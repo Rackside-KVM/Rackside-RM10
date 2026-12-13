@@ -1,0 +1,4 @@
+# The one-time code of root actions asked from the web (helpers/approval). The code file inside is 0640
+# root:rm10-screen, so only root and the front screen read it; the status folder has no code, the pages read it.
+d /run/rm10-approval 0750 root rm10-screen -
+d /run/rm10-approval-status 0755 root root -

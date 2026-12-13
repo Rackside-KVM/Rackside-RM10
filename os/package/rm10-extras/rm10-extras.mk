@@ -22,7 +22,7 @@ define RM10_EXTRAS_BUILD_CMDS
 		&& $(HOST_DIR)/bin/python3 -B test/test_port_apply.py && $(HOST_DIR)/bin/python3 -B test/test_auth_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_pages.py && $(HOST_DIR)/bin/python3 -B test/test_sys_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_update.py \
-		&& $(HOST_DIR)/bin/python3 -B test/test_twofa.py
+		&& $(HOST_DIR)/bin/python3 -B test/test_twofa.py && $(HOST_DIR)/bin/python3 -B test/test_approval.py
 endef
 
 define RM10_EXTRAS_INSTALL_TARGET_CMDS
@@ -30,7 +30,9 @@ define RM10_EXTRAS_INSTALL_TARGET_CMDS
 	cp -r $(@D)/rm10extras $(TARGET_DIR)/usr/lib/rm10-extras/
 	find $(TARGET_DIR)/usr/lib/rm10-extras -name __pycache__ -prune -exec rm -rf {} +
 	$(INSTALL) -D -m 0755 -t $(TARGET_DIR)/usr/libexec/rm10-extras $(@D)/helpers/net-apply $(@D)/helpers/port-apply \
-		$(@D)/helpers/auth-apply $(@D)/helpers/sys-apply
+		$(@D)/helpers/auth-apply $(@D)/helpers/sys-apply $(@D)/helpers/approval
+	$(INSTALL) -D -m 0644 $(@D)/helpers/approval_core.py $(TARGET_DIR)/usr/libexec/rm10-extras/approval_core.py
+	$(INSTALL) -D -m 0644 $(RM10_EXTRAS_PKGDIR)/rm10-approval.tmpfiles $(TARGET_DIR)/usr/lib/tmpfiles.d/rm10-approval.conf
 	$(INSTALL) -D -m 0644 $(BR2_EXTERNAL_RM10_PATH)/../config/release-key.pub.pem \
 		$(TARGET_DIR)/usr/share/rm10/release-key.pub.pem
 	$(INSTALL) -D -m 0440 $(RM10_EXTRAS_PKGDIR)/sudoers $(TARGET_DIR)/etc/sudoers.d/rm10-extras
