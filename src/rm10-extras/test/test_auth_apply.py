@@ -712,6 +712,25 @@ class ClaimTest(unittest.TestCase):
         new = self.claim("10.0.0.5")
         self.assertEqual(self.confirm(new["n"]), "second")  # Not refused as two browsers
 
+    def test_claim_states_tells_every_claim_by_the_hash_of_its_token_and_never_a_token(self) -> None:
+        self.window()
+        one = self.claim()
+        self.confirm(one["n"])
+        (code, out, _) = self.run_cmd("claim-states")
+        self.assertEqual(code, 0)
+        self.assertNotIn(one["token"], out)
+        data = json.loads(out)
+        self.assertEqual(data["window"], 600)
+        entry = data["claims"][auth_apply._hash(one["token"])]
+        self.assertEqual((entry["state"], entry["n"]), ("second", one["n"]))
+        self.assertIn(entry["n2"], range(4, 10))
+        self.assertEqual(entry["left"], 120)
+        self.mono += 130
+        entry = json.loads(self.run_cmd("claim-states")[1])["claims"][auth_apply._hash(one["token"])]
+        self.assertEqual(entry["state"], "expired")
+        self.assertNotIn("n2", entry)
+        self.assertEqual(self.run_cmd("claim-states", "x")[0], 2)
+
     def test_refused_and_expired_claims_are_out_of_the_cap_and_a_source_holds_two(self) -> None:
         self.window()
         for _ in range(auth_apply.CLAIM_MAX):

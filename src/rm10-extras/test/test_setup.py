@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 import types
 import unittest
 from unittest import mock
@@ -15,6 +16,8 @@ if "aiohttp" not in sys.modules:
     sys.modules["aiohttp"] = types.SimpleNamespace(web=types.SimpleNamespace(  # type: ignore[assignment]
         RouteTableDef=list, Application=object, Request=object, Response=dict,
     ))
+
+_REAL_MONOTONIC = time.monotonic  # Before any test freezes the clock
 
 from rm10extras import setup  # noqa: E402
 from rm10extras.errors import BadRequest  # noqa: E402
@@ -395,29 +398,36 @@ class ButtonClaimTest(unittest.TestCase):
         with mock.patch("asyncio.create_subprocess_exec", helper):
             return asyncio.run(coro)
 
-    WINDOW = (0, '{"state":"unknown","window":540}', "")
-    CLAIM = (0, '{"token":"' + "t" * 43 + '","n":3,"expires_in":120}', "")
+    WINDOW = (0, '{"window":540,"claims":{}}', "")
+    CLAIM = (0, '{"token":"' + "t" * 43 + '","n":3,"expires_in":120,"grace":60}', "")
+    NONE = (0, '{"window":0,"claims":{}}', "")
+
+    @staticmethod
+    def states(**claims: dict) -> tuple[int, str, str]:
+        """claim-states answer: claims by token (the helper keys them by sha256 of the token)."""
+        return (0, json.dumps({"window": 500, "claims": {setup._hash(t): v for (t, v) in claims.items()}}), "")  # pylint: disable=protected-access
 
     def test_the_window_is_in_the_state_as_seconds_left(self) -> None:
-        helper = _Helper(**{"claim-state": self.WINDOW})
+        helper = _Helper(**{"claim-states": self.WINDOW})
         self.assertEqual(self.run_with(helper, self.s.window()), 540)
         self.now += 1
         self.assertEqual(self.run_with(helper, self.s.window()), 539)  # Read 1 s ago: counted down, not read again
         self.assertEqual(len(helper.calls), 1)
         self.now += 5
-        helper.answers = {"claim-state": (0, '{"state":"unknown","window":0}', "")}
+        helper.answers = {"claim-states": self.NONE}
         self.assertEqual(self.run_with(helper, self.s.window()), 0)
 
     def test_a_helper_that_fails_means_no_window(self) -> None:
-        self.assertEqual(self.run_with(_Helper(**{"claim-state": (1, "", "boom")}), self.s.window()), 0)
-        self.assertEqual(self.run_with(_Helper(**{"claim-state": (0, "not json", "")}), self.s.window()), 0)
+        self.assertEqual(self.run_with(_Helper(**{"claim-states": (1, "", "boom")}), self.s.window()), 0)
+        self.s = setup.Setup(None)
+        self.assertEqual(self.run_with(_Helper(**{"claim-states": (0, "not json", "")}), self.s.window()), 0)
 
     def test_a_claim_gives_the_token_and_the_number(self) -> None:
-        helper = _Helper(**{"claim-state": self.WINDOW, "claim": self.CLAIM})
-        self.assertEqual(self.run_with(helper, self.s.claim()), {"token": "t" * 43, "n": 3, "expires_in": 120, "grace": 0})
+        helper = _Helper(**{"claim-states": self.WINDOW, "claim": self.CLAIM})
+        self.assertEqual(self.run_with(helper, self.s.claim()), {"token": "t" * 43, "n": 3, "expires_in": 120, "grace": 60})
 
     def test_a_claim_without_a_window_is_a_conflict(self) -> None:
-        helper = _Helper(**{"claim-state": (0, '{"state":"unknown","window":0}', "")})
+        helper = _Helper(**{"claim-states": self.NONE})
         with self.assertRaises(setup.Refused):
             self.run_with(helper, self.s.claim())
         self.assertNotIn("claim", [c for (c, _) in helper.calls])  # The helper was not even asked
@@ -427,69 +437,114 @@ class ButtonClaimTest(unittest.TestCase):
         with self.assertRaises(setup.Refused):
             self.run_with(_Helper(), self.s.claim())
 
-    def test_the_helper_refusing_at_the_cap_is_a_429_and_a_closed_window_a_409(self) -> None:
-        full = _Helper(**{"claim-state": self.WINDOW, "claim": (2, "", "Too many browsers are asking")})
-        with self.assertRaises(setup.Limited):
+    def test_the_helper_refusing_at_the_cap_is_a_429_with_when_to_retry_and_a_closed_window_a_409(self) -> None:
+        full = _Helper(**{"claim-states": self.WINDOW, "claim": (2, "", "Wait 37 s: the earlier number is still counted")})
+        with self.assertRaises(setup.Limited) as caught:
             self.run_with(full, self.s.claim())
+        self.assertEqual(caught.exception.retry_after, 37)
         self.now += 5
-        closed = _Helper(**{"claim-state": (0, '{"state":"unknown","window":0}', ""), "claim": (2, "", "no")})
+        closed = _Helper(**{"claim-states": self.NONE, "claim": (2, "", "no")})
         self.s = setup.Setup(None)
         self.s.needed = mock.AsyncMock(return_value=True)  # type: ignore[method-assign]
         with self.assertRaises(setup.Refused):
             self.run_with(closed, self.s.claim())
 
     def test_a_source_that_asks_too_often_is_limited_and_others_are_not(self) -> None:
-        helper = _Helper(**{"claim-state": self.WINDOW, "claim": self.CLAIM})
+        helper = _Helper(**{"claim-states": self.WINDOW, "claim": self.CLAIM})
         for _ in range(setup.CLAIMS_PER_SOURCE):
             self.run_with(helper, self.s.claim("10.0.0.1"))
-        with self.assertRaises(setup.Limited):
+        with self.assertRaises(setup.Limited) as caught:
             self.run_with(helper, self.s.claim("10.0.0.1"))
+        self.assertGreater(caught.exception.retry_after, 0)
         self.run_with(helper, self.s.claim("10.0.0.2"))
         self.now += setup.CLAIM_PERIOD_SECONDS + 1
         self.run_with(helper, self.s.claim("10.0.0.1"))
 
-    def test_claim_state_goes_by_stdin_not_argv(self) -> None:
-        helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":500}', "")})
+    def test_a_full_table_of_sources_makes_room_for_a_new_one(self) -> None:
+        helper = _Helper(**{"claim-states": self.WINDOW, "claim": self.CLAIM})
+        for i in range(setup.MAX_SOURCES + 5):
+            self.now += 0.01
+            self.run_with(helper, self.s.claim(f"10.1.{i // 250}.{i % 250}"))  # Never refused for being new
+
+    def test_claim_state_is_answered_from_the_snapshot_by_the_hash_of_the_token(self) -> None:
+        helper = _Helper(**{"claim-states": self.states(tok={"state": "pending", "n": 5, "left": 100})})
         self.assertEqual(self.run_with(helper, self.s.claim_state("tok")), {"state": "pending", "window": 500})
-        self.assertEqual(helper.calls, [("claim-state", b"tok\n")])
-        self.assertEqual(self.run_with(helper, self.s.claim_state(""))["state"], "unknown")  # Not asked
-        self.assertEqual(helper.calls[1:], [("claim-state", b"\n")])  # Only the window was read: no token to look up
+        self.assertEqual(self.run_with(helper, self.s.claim_state("other"))["state"], "unknown")  # Not asked again
+        self.assertEqual(self.run_with(helper, self.s.claim_state(""))["state"], "unknown")
+        self.assertEqual([c for (c, _) in helper.calls], ["claim-states"])  # One read for all of them
+        self.assertNotIn(b"tok", b"".join(d for (_, d) in helper.calls))  # No token went anywhere
+
+    def test_a_claim_just_made_is_pending_before_the_snapshot_has_it(self) -> None:
+        helper = _Helper(**{"claim-states": self.WINDOW, "claim": self.CLAIM})
+        got = self.run_with(helper, self.s.claim())
+        self.assertEqual(self.run_with(helper, self.s.claim_state(got["token"]))["state"], "pending")
+        self.now += setup.NEW_CLAIM_SECONDS + 1
+        self.assertEqual(self.run_with(helper, self.s.claim_state(got["token"]))["state"], "unknown")
 
     def test_a_refusal_carries_its_reason(self) -> None:
         for (given, expected) in (("two", "two"), ("count", "count"), ("expired", "expired"), (None, "count")):
-            body = {"state": "refused", "window": 9, **({"reason": given} if given else {})}
-            helper = _Helper(**{"claim-state": (0, json.dumps(body), "")})
-            self.now += 1.1  # Past the limit on looks
+            body = {"state": "refused", "left": 9, **({"reason": given} if given else {})}
+            helper = _Helper(**{"claim-states": self.states(tok=body)})
+            self.now += 2
             self.assertEqual(self.run_with(helper, self.s.claim_state("tok")),
-                             {"state": "refused", "window": 9, "reason": expected})
-        helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":9,"reason":"two"}', "")})
+                             {"state": "refused", "window": 500, "reason": expected})
+        helper = _Helper(**{"claim-states": self.states(tok={"state": "pending", "reason": "two"})})
+        self.now += 2
         self.assertNotIn("reason", self.run_with(helper, self.s.claim_state("tok")))
 
-    def test_a_source_that_looks_too_often_is_limited(self) -> None:
-        helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":500}', "")})
-        for _ in range(setup.LOOKS_PER_SECOND):
-            self.run_with(helper, self.s.claim_state("tok", "10.0.0.1"))
-        with self.assertRaises(setup.Limited):
-            self.run_with(helper, self.s.claim_state("tok", "10.0.0.1"))
-        self.run_with(helper, self.s.claim_state("tok", "10.0.0.2"))  # Others are not
-        self.now += 1.1
-        self.run_with(helper, self.s.claim_state("tok", "10.0.0.1"))
-
-    def test_the_claim_tells_the_page_how_long_the_device_keeps_counting_it(self) -> None:
-        body = '{"token":"' + "t" * 43 + '","n":5,"expires_in":120,"grace":60}'
-        helper = _Helper(**{"claim-state": self.WINDOW, "claim": (0, body, "")})
-        self.assertEqual(self.run_with(helper, self.s.claim())["grace"], 60)
-
     def test_the_second_number_comes_only_in_the_second_stage(self) -> None:
-        helper = _Helper(**{"claim-state": (0, '{"state":"second","window":9,"n2":7}', "")})
-        self.assertEqual(self.run_with(helper, self.s.claim_state("tok")), {"state": "second", "window": 9, "n2": 7})
-        helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":9,"n2":7}', "")})
+        helper = _Helper(**{"claim-states": self.states(tok={"state": "second", "n2": 7})})
+        self.assertEqual(self.run_with(helper, self.s.claim_state("tok")), {"state": "second", "window": 500, "n2": 7})
+        helper = _Helper(**{"claim-states": self.states(tok={"state": "pending", "n2": 7})})
+        self.now += 2
         self.assertNotIn("n2", self.run_with(helper, self.s.claim_state("tok")))
 
     def test_the_source_goes_to_the_helper_as_a_tag_on_stdin(self) -> None:
-        helper = _Helper(**{"claim-state": self.WINDOW, "claim": self.CLAIM})
+        helper = _Helper(**{"claim-states": self.WINDOW, "claim": self.CLAIM})
         self.run_with(helper, self.s.claim("10.0.0.1"))
         self.assertIn(("claim", b"10.0.0.1\n"), helper.calls)
+
+    def test_a_flood_of_looks_and_a_slow_helper_never_hold_up_the_owner(self) -> None:
+        # Every look at /state or at a claim used to queue a root helper; with a helper this slow the queue grew
+        # for ever and the owner's own calls waited behind it. Now the reads are one at a time and shared.
+        calls: list[str] = []
+
+        async def slow(_: str, command: str, stdin: (str | None) = None) -> str:
+            calls.append(command)
+            await asyncio.sleep(0.5)
+            return json.dumps({"window": 500, "claims": {setup._hash("mine"): {"state": "pending"}}})  # pylint: disable=protected-access
+
+        async def main() -> tuple[float, float, dict]:
+            self.s = setup.Setup(None)
+            self.s.needed = mock.AsyncMock(return_value=True)  # type: ignore[method-assign]
+            stop = False
+
+            async def flood() -> None:
+                while not stop:
+                    for _ in range(50):
+                        asyncio.ensure_future(self.s.window())
+                        asyncio.ensure_future(self.s.claim_state("x" * 43))
+                    await asyncio.sleep(0.01)
+
+            task = asyncio.ensure_future(flood())
+            await asyncio.sleep(1.5)
+            started = _REAL_MONOTONIC()
+            answer = await asyncio.wait_for(self.s.claim_state("mine"), 5)
+            looked = _REAL_MONOTONIC() - started
+            started = _REAL_MONOTONIC()
+            with mock.patch("asyncio.create_subprocess_exec", _helper):
+                await asyncio.wait_for(self.s.create("", "a-long-enough-password", "", "10.0.0.1", token="mine"), 5)
+            created = _REAL_MONOTONIC() - started
+            stop = True
+            await task
+            return (looked, created, answer)
+
+        with mock.patch.object(setup.time, "monotonic", _REAL_MONOTONIC), mock.patch.object(setup, "run_helper_out", slow):
+            (looked, created, answer) = asyncio.run(main())
+        self.assertEqual(answer["state"], "pending")
+        self.assertLess(looked, 1.5)  # One read in flight at most, whatever the flood
+        self.assertLess(created, 0.5)  # The password never waits for a read
+        self.assertLess(len(calls), 12)  # And the flood made a few reads, not thousands
 
     def test_the_password_with_a_token_goes_to_the_helper_without_the_screens_code(self) -> None:
         helper = _Helper()
@@ -546,8 +601,8 @@ class ButtonClaimTest(unittest.TestCase):
             s.claim.assert_awaited_once_with("10.0.0.7")
             s.claim = mock.AsyncMock(side_effect=setup.Refused("no window"))  # type: ignore[method-assign]
             self.assertEqual(asyncio.run(claim(request({})))[0], 409)
-            s.claim = mock.AsyncMock(side_effect=setup.Limited("slow down"))  # type: ignore[method-assign]
-            self.assertEqual(asyncio.run(claim(request({})))[0], 429)
+            s.claim = mock.AsyncMock(side_effect=setup.Limited("slow down", 17))  # type: ignore[method-assign]
+            self.assertEqual(asyncio.run(claim(request({}))), (429, {"error": "slow down", "retry_after": 17}))
 
             state = routes.handlers[("POST", f"{setup.BASE}/claim-state")]
             s.claim_state = mock.AsyncMock(return_value={"state": "pending", "window": 5})  # type: ignore[method-assign]
@@ -560,6 +615,10 @@ class ButtonClaimTest(unittest.TestCase):
             s.create = mock.AsyncMock()  # type: ignore[method-assign]
             asyncio.run(password(request({"token": "t", "password": "a-long-enough-password"}, {"X-Real-IP": "10.0.0.7"})))
             s.create.assert_awaited_once_with("", "a-long-enough-password", "", "10.0.0.7", token="t")
+            s.create.reset_mock()
+            with self.assertRaises(BadRequest):  # An empty token is not a wrong code guess
+                asyncio.run(password(request({"token": "", "code": "123456", "password": "a-long-enough-password"})))
+            s.create.assert_not_awaited()
 
 
 if __name__ == "__main__":

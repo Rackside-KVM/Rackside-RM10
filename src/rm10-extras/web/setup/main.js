@@ -23,6 +23,7 @@ let token = "";
 let windowEnd = 0; // Date.now() when the button's window ends
 let claimEnd = 0; // Date.now() when the number expires
 let graceEnd = 0; // Date.now() when the device stops counting an expired number (asking again before it counts as a second browser)
+let retryEnd = 0; // Date.now() when the device lets this browser ask for a number again (after a 429)
 let view = "start";
 let asking = false;
 let poll = null;
@@ -46,12 +47,17 @@ async function call(method, path, body) {
 		showDone();
 	}
 	if (!resp.ok) {
-		throw new Error(data.error || `The device answered ${resp.status}`);
+		const error = new Error(data.error || `The device answered ${resp.status}`);
+		error.retryAfter = data.retry_after || 0;
+		throw error;
 	}
 	return data;
 }
 
 function showDone() {
+	done = true; // Nothing left to count down or to look at
+	stopPolling();
+	clearInterval(tick);
 	$("form").hidden = true;
 	$("done").hidden = false;
 }
@@ -110,6 +116,9 @@ function updateAgain() {
 		again.disabled = asking || wait > 0;
 		again.textContent = wait > 0 ? `Ask again in ${clock(wait)}` : "Ask again";
 	}
+	const hold = view === "start" ? Math.ceil((retryEnd - Date.now()) / 1000) : 0;
+	$("ask").disabled = asking || hold > 0;
+	$("ask").textContent = hold > 0 ? `Ask for a number in ${clock(hold)}` : "Ask for a number";
 }
 
 function stopPolling() {
@@ -163,7 +172,9 @@ async function onTick() {
 	if (token && !confirmed && claimEnd && view === "press") {
 		const claimLeft = (claimEnd - Date.now()) / 1000;
 		$("wait").textContent = `Waiting for the presses. The number expires in ${clock(claimLeft)}.`;
-		if (claimLeft <= 0) {
+		if (claimLeft <= -10) {
+			// Only the device says when a number is over (it may have confirmed it just now): the look
+			// goes on until it does, and this is for a device that does not answer
 			stopPolling();
 			claimView("expired");
 		}
@@ -171,7 +182,6 @@ async function onTick() {
 }
 
 async function askNumber() {
-	$("ask").disabled = true;
 	asking = true;
 	updateAgain();
 	try {
@@ -186,10 +196,10 @@ async function askNumber() {
 		poll = setInterval(askState, POLL_MS);
 	} catch (ex) {
 		note(ex.message, true);
+		retryEnd = ex.retryAfter ? Date.now() + ex.retryAfter * 1000 : 0;
 		claimView("start");
 		await start(); // No window any more: back to the code form
 	} finally {
-		$("ask").disabled = false;
 		asking = false;
 		updateAgain();
 	}
@@ -204,17 +214,18 @@ function showNumber(step, n) {
 }
 
 async function askState() {
-	if (!token || done) {
+	const asked = token;
+	if (!asked || done) {
 		return;
 	}
 	let state;
 	try {
-		state = await call("POST", "claim-state", {token: token});
+		state = await call("POST", "claim-state", {token: asked});
 	} catch {
 		return; // A moment without an answer: the next look will do
 	}
-	if (!token) {
-		return;
+	if (token !== asked) {
+		return; // An answer about a number this page no longer holds
 	}
 	if (state.state === "confirmed") {
 		clearInterval(poll);

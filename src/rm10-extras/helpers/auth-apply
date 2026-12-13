@@ -30,11 +30,14 @@ Checks every value itself.
   and a number N of presses), the daemon counts the presses and confirms or refuses.
   auth-apply claim           stdin has an opaque tag of the asker (its address; may be empty). While the window is
                              open and the web has no password: makes a claim and prints {"token", "n",
-                             "expires_in"}. Exit 2 without a window, while a claim is confirmed, at 8 active
-                             claims (refused and expired ones do not count) or 2 for one tag
+                             "expires_in", "grace"}. Exit 2 without a window, while a claim is confirmed, at 8 active
+                             claims (refused and expired ones do not count) or 2 for one tag; "Wait N s" while an expired claim of
+                             the same tag is still counted (its grace, 60 s)
   auth-apply claim-state     stdin has the token: prints {"state": pending|second|confirmed|refused|expired|
                              unknown, "window": seconds left}. In "second" it also has "n2" (only the token's
                              holder learns it); for refused a "reason": "two", "count" or "expired"
+  auth-apply claim-states    every claim at once, for the web service: {"window", "claims": {sha256(token): {"state",
+                             "n", "n2"?, "reason"?, "left"}}}. Never a token
   auth-apply claim-confirm N the presses counted by the button's daemon. Root without sudo only. Two stages:
                              one burst equal to the claim's N makes it "second" (the browser then shows n2),
                              a burst equal to n2 confirms it. Every claim still asking, expired ones in their
@@ -434,6 +437,33 @@ def claim_state(args: list[str]) -> None:
     print(json.dumps(answer, separators=(",", ":")))
 
 
+def claim_states(args: list[str]) -> None:
+    """One look at every claim for the web service, which answers many browsers from it without a root call
+    for each. Only hashes of the tokens go out (the tokens are not kept): a browser finds its own claim by
+    hashing the token it holds. The numbers n and n2 are told here; confirming still takes the presses."""
+    if args:
+        raise Refused("usage: auth-apply claim-states")
+    left = _window_left()
+    states: dict[str, dict] = {}
+    if os.path.isdir(PRESENCE_DIR):
+        with _claims_locked():
+            now = _now()
+            claims = _load_claims()
+            kept = _pruned(claims, now, bool(left))
+            if kept != claims:
+                _save_claims(kept)
+            for c in kept:
+                live = _is_live(c, now)
+                entry: dict = {"state": c["state"] if live else "expired", "n": c["n"],
+                               "left": max(0, math.ceil(CLAIM_SECONDS - _age(c, now)))}
+                if entry["state"] == "second":
+                    entry["n2"] = c["n2"]
+                if entry["state"] == "refused":
+                    entry["reason"] = c.get("reason") if c.get("reason") in ("two", "count", "expired") else "count"
+                states[c["hash"]] = entry
+    print(json.dumps({"window": math.ceil(left), "claims": states}, separators=(",", ":")))
+
+
 def claim_confirm(args: list[str]) -> None:
     if not direct_root():
         raise Refused("claim-confirm is for root, directly")
@@ -646,6 +676,8 @@ def main() -> None:
             claim(args)
         elif cmd == "claim-state":
             claim_state(args)
+        elif cmd == "claim-states":
+            claim_states(args)
         elif cmd == "claim-confirm":
             claim_confirm(args)
         elif cmd == "totp-has" and not args:
@@ -657,7 +689,7 @@ def main() -> None:
         elif cmd == "totp-tick":
             totp_tick(args)
         else:
-            raise Refused("usage: auth-apply has|first|claim|claim-state|claim-confirm|totp-has|totp-set|totp-off|totp-tick ...")
+            raise Refused("usage: auth-apply has|first|claim|claim-state|claim-states|claim-confirm|totp-has|totp-set|totp-off|totp-tick ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

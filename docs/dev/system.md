@@ -601,7 +601,7 @@ the page), but it must not open the window or confirm a claim by itself: it reac
    (an expired one is told as `expired` for 60 s more, then pruned, and it is a contender meanwhile). At most
    8 claims are active (pending or second; refused and expired ones are out of the cap) and 2 per tag. A tag
    that still has an expired claim in its grace gets "Wait N s" (the page keeps "Ask again" disabled with a
-   countdown until then), so the owner's next burst is not counted as two browsers. A confirmed claim and a
+   countdown in the expired view, and "Ask for a number" in the start view after a 429), so the owner's next burst is not counted as two browsers. A confirmed claim and a
    full cap are refused with the very same words, so a stranger cannot tell that the owner is confirmed.
 3. **`auth-apply claim-state`**: the token on stdin (never in argv, which sudo logs). Prints
    `{"state": pending|second|confirmed|refused|expired|unknown, "window": seconds left}`; in `second` also
@@ -623,10 +623,20 @@ the page), but it must not open the window or confirm a claim by itself: it reac
 
 **What the web does** (`setup.py`): `GET state` carries `button.window`; `POST claim` is limited per source
 (6 a minute here, 2 active claims per source in the helper), answers 409 without a window and 429 at a
-limit; `POST claim-state` returns the state of one token (2 looks a second per source; at most 2 root
-helpers run at once for these routes); `POST password` takes `token` in place of `code`.
+limit (the 429 carries `retry_after`; the page counts it down on "Ask for a number" too);
+`POST claim-state` is answered from one snapshot of all claims, read through `auth-apply claim-states` at
+most once a second, one read at a time and shared by every browser, so its cost does not depend on how many
+look (and a flood of `GET state` or `claim-state` makes no queue of root helpers; the window is read from the
+same snapshot). A browser finds its claim by the sha256 of its token; an unknown hash is "unknown" without a
+helper call. `POST password` runs `first` under its own lock and never waits for the other routes. A claim
+costs one root helper, at most 2 at once, and at most 4 wait; `POST password` takes `token` in place of `code`.
 The page keeps the token in memory only, and in the code form it looks at the state every 3 s, so a page
 opened before the button was pressed moves to the button flow.
+
+**What rm10-extras sees.** `claim-states` gives the web service each claim's state and numbers (n, and n2
+in the second stage), keyed by the hash of the token. That is fine: confirming takes physical presses at
+the device, which rm10-extras cannot make, and a compromised rm10-extras can already make claims of its own
+and read their numbers. The tokens are never sent: root keeps only their hashes.
 
 **What the reset-button daemon must do** (the next change implements it; the protocol relies on it):
 
