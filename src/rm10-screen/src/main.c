@@ -186,6 +186,10 @@ static bool watch_reset(void)
 	static uint32_t erasing_since;
 	uint32_t held = panel_reset_held_ms();
 
+	/* A short press is one the button recovery counts: the factory reset's warning must not hide the counters. */
+	if (held && held < BR_PRESS_MAX_MS && btnrec_active())
+		held = 0;
+
 	if (erasing) {
 		if (!stuck && reset_gave_up(now_ms() - erasing_since)) {
 			stuck = true;

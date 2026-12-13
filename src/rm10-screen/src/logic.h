@@ -435,6 +435,7 @@ struct button_recovery_view {
 	enum br_phase phase;        /* BRP_NONE: no file, or not valid */
 	double until;               /* boot seconds the window ends: only while open (has_until) */
 	bool has_until;
+	double resetting_since;     /* boot second the screen first saw resetting (set by the screen, not read) */
 	int presses;                /* the burst in progress, 0 when none */
 	int asking;                 /* active claims */
 	bool confirmed;
@@ -451,6 +452,12 @@ enum br_state { BR_HIDDEN, BR_RESETTING, BR_OPEN, BR_ASKING, BR_PRESSING, BR_TWO
  * and out left with phase BRP_NONE, for anything else (cut short, an unknown word or key, a repeated key, a wrong
  * type, a missing field, text after the object). */
 bool button_recovery_parse(const char *text, struct button_recovery_view *out);
+/* The reset takes about 20 s: a resetting phase the screen has seen for longer than this is a daemon that died, and
+ * is not shown (and does not keep the panel awake). */
+#define BR_RESETTING_GIVE_UP_S 360
+/* The reset button held this long (ms) or more is the factory reset's countdown; a press shorter than that is
+ * one the recovery counts, and leaves the counters in front while the window is open. */
+#define BR_PRESS_MAX_MS 1000
 /* A refusal is said for this long, then the screen says what is there now. */
 #define BR_REFUSAL_S 20
 /* What the screen says at boot second now. BR_HIDDEN: no window (closed, no file, or an open one whose end has passed). */
@@ -459,7 +466,8 @@ enum br_state button_recovery_state(const struct button_recovery_view *v, double
  * than the 10 minutes. */
 #define BR_WINDOW_S 600
 int button_recovery_left(const struct button_recovery_view *v, double now);
-/* Same phase and same last result: a Back hides the screen until this is false. */
+/* Same phase, same last result, and no claim (asking) or press count that came up from 0 since: a Back hides the
+ * screen until this is false. a is the view when Back was tapped, b the one now. */
 bool button_recovery_same_event(const struct button_recovery_view *a, const struct button_recovery_view *b);
 /* factory-reset could not erase a credential and says so in a file: each start shows it for this long. */
 #define RESET_INCOMPLETE_MS 30000

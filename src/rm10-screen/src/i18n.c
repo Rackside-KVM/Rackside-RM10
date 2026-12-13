@@ -285,6 +285,7 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_BR_OPEN] = { "Web access reset", "Acesso web apagado" },
 	[T_BR_OPEN_TEXT] = { "Open %s in your browser. It shows two numbers: press the button that many times, one after the other.",
 			     "Abra %s no navegador. Ele mostra dois números: aperte o botão essas vezes, um depois do outro." },
+	[T_BR_NO_NETWORK_TEXT] = { "Connect the device to a network first.", "Conecte o aparelho a uma rede primeiro." },
 	[T_BR_ASKING_TITLE] = { "A browser is asking", "Um navegador pediu" },
 	[T_BR_ASKING_TEXT] = { "Press the button the number of times your browser shows, about once a second, then its second number.",
 			       "Aperte o botão as vezes que o navegador mostra, cerca de uma por segundo, depois o segundo número." },
@@ -302,7 +303,8 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_FORGOT_PIN_LINK] = { "Forgot PIN?", "Esqueceu o PIN?" },
 	[T_FORGOT_PIN_TITLE] = { "Forgot the PIN?", "Esqueceu o PIN?" },
 	[T_FORGOT_WEB_HEAD] = { "ON THE WEB", "NA WEB" },
-	[T_FORGOT_WEB] = { "Remove it in Privacy \u203a Front screen PIN.", "Remova em Privacidade \u203a PIN da tela." },
+	[T_FORGOT_WEB] = { "Remove it in Privacy and ports \u203a Front screen PIN.",
+			   "Remova em Privacy and ports \u203a Front screen PIN." },
 	[T_FORGOT_LOST_HEAD] = { "NO WEB PASSWORD EITHER", "SEM A SENHA WEB" },
 	[T_FORGOT_LOST] = { "Press the reset button 3 times, quickly.", "Aperte o botão reset 3 vezes, rápido." },
 };

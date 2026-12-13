@@ -586,16 +586,15 @@ front screen never shows them either). JSON, one object:
 | Key | Value |
 | :--- | :--- |
 | `phase` | `resetting` (the web reset runs), `open` (the window is open) or `closed` |
-| `until` | `CLOCK_BOOTTIME` second the window ends: a number only while `open`, `null` otherwise |
-| `presses` | the burst in progress, 0 when none (at most 9999) |
+| `until` | `CLOCK_BOOTTIME` second the window ends: a number only while `open`, `null` otherwise. Whole or decimal (`1834`, `1834.0`, `533765.008019`) |
+| `presses` | the burst in progress, 0 when none (whole, at most 9999) |
 | `asking` | claims that are active (at most 9999); 0 unless `open` |
 | `confirmed` | a claim is confirmed and not yet used; `false` unless `open` |
-| `last` | `null`, or the last answer of `claim-confirm` and the boot second it came at; `reason` may be missing, `null` or `""` (no reason). A new gesture clears it |
+| `last` | `null`, or the last answer of `claim-confirm` and the boot second it came at (`at`: whole or decimal, as `until`); `reason` may be missing, `null` or `""` (no reason). A new gesture clears it |
 
 When the window ends the file stays and says `closed`; it is not removed. `closed` and a missing file both mean
 the screen shows nothing. The front screen reads it once a second (`btnread.c`: `O_NOFOLLOW`, nothing of 512 bytes
-or more). The keys may come in any order and with white space between them, but the types are strict: whole
-numbers that are not negative, the three phases, the four results, a key once, no key that is not in the table. Anything
+or more, or with a NUL in it). This subsection is the one contract of the file; the daemon's own description points here. The keys may come in any order and with white space between them, but the types are strict: numbers that are not negative (`until` and `at` with up to 10 digits before the point and 9 after it, no exponent; the counts whole), the three phases, the four results, a key once, no key that is not in the table. Anything
 else, an unknown word included, is taken as no file. What it shows is in [front-screen.md](front-screen.md).
 
 ## Web reset

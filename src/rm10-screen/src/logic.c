@@ -1036,13 +1036,45 @@ bool web_reset_parse(const char *text, struct web_reset_view *out)
 
 /* The view file is read as JSON of one flat object (and "last" one level down), in any key order and with any
  * white space between the tokens, but with nothing else: strings are plain (no escapes, 15 bytes at most), numbers
- * are whole digits (10 at most), a key is not repeated and an unknown key is not taken. */
+ * are digits with an optional fraction (no sign, no exponent), a key is not repeated and an unknown key is not
+ * taken. */
 struct jv {
 	enum { J_NONE, J_STR, J_NUM, J_BOOL, J_NULL } t;
 	char s[16];
 	double n;
+	bool whole;     /* a number written with no fraction */
 	bool b;
 };
+
+/* digits[.digits]: at most 10 digits before the point and 9 after it. No sign, no exponent, no leading point.
+ * The daemon writes the boot seconds as Python prints a float ("533765.008019", "1834.0") or as a whole number. */
+static bool read_decimal(const char **p, double *out, bool *whole)
+{
+	const char *q = *p;
+	double n = 0, scale = 1;
+	int digits = 0;
+
+	for (; *q >= '0' && *q <= '9' && digits <= 10; digits++)
+		n = n * 10 + (*q++ - '0');
+	if (digits < 1 || digits > 10)
+		return false;
+	*whole = true;
+	if (*q == '.') {
+		int frac = 0;
+
+		q++;
+		for (; *q >= '0' && *q <= '9' && frac <= 9; frac++) {
+			scale /= 10;
+			n += (*q++ - '0') * scale;
+		}
+		if (frac < 1 || frac > 9)
+			return false;
+		*whole = false;
+	}
+	*p = q;
+	*out = n;
+	return true;
+}
 
 static void json_ws(const char **p)
 {
@@ -1085,7 +1117,7 @@ static bool json_scalar(const char **p, struct jv *v)
 		return true;
 	}
 	v->t = J_NUM;
-	return read_seconds(p, &v->n);
+	return read_decimal(p, &v->n, &v->whole);
 }
 
 /* Reads "{ "key": value, ... }": every key must be one of keys, once. Calls take(index, value) for each scalar; a
@@ -1137,7 +1169,7 @@ static bool json_members(const char **p, struct jmember *m, size_t count, bool (
 /* A whole count, 0 to 9999, from a number of the file. */
 static bool jv_count(const struct jv *v, int *out)
 {
-	if (v->t != J_NUM || v->n > 9999)
+	if (v->t != J_NUM || !v->whole || v->n > 9999)
 		return false;
 	*out = (int)v->n;
 	return true;
@@ -1247,7 +1279,7 @@ enum br_state button_recovery_state(const struct button_recovery_view *v, double
 {
 	/* Resetting has no end of its own (until is null); the end of an open window is the file's until. */
 	if (v->phase == BRP_RESETTING)
-		return BR_RESETTING;
+		return v->resetting_since > 0 && now - v->resetting_since > BR_RESETTING_GIVE_UP_S ? BR_HIDDEN : BR_RESETTING;
 	if (v->phase != BRP_OPEN || !v->has_until || !(v->until > now))
 		return BR_HIDDEN;
 	if (v->confirmed)
@@ -1272,7 +1304,8 @@ int button_recovery_left(const struct button_recovery_view *v, double now)
 
 bool button_recovery_same_event(const struct button_recovery_view *a, const struct button_recovery_view *b)
 {
-	return a->phase == b->phase && a->last == b->last && a->reason == b->reason && a->last_at == b->last_at;
+	return a->phase == b->phase && a->last == b->last && a->reason == b->reason && a->last_at == b->last_at &&
+	       !(b->asking > 0 && a->asking == 0) && !(b->presses > 0 && a->presses == 0);
 }
 
 void web_reset_ack(struct web_reset *w)

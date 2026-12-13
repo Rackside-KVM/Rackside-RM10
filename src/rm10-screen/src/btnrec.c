@@ -15,7 +15,8 @@ static struct {
 static struct button_recovery_view view;           /* the last file read */
 static struct button_recovery_view dismissed_view;
 static bool dismissed;                             /* Back: hidden until the phase or the last result changes */
-static char address[96];                           /* what the browser is told to open */
+static char address[96];                           /* what the browser is told to open ("" without a network) */
+static double resetting_since;                     /* boot second resetting was first seen, 0 when it is not */
 
 /* Screens that show before anyone could read anything, or that nothing may cover (the factory reset's countdown). */
 static bool covered(enum screen_id cur)
@@ -59,7 +60,9 @@ static void say(enum br_state s)
 
 	lv_label_set_text(br.title, tx(says[s].title));
 	lv_obj_set_style_text_color(br.title, lv_color_hex(says[s].ink), 0);
-	if (s == BR_OPEN)
+	if (s == BR_OPEN && !address[0])
+		snprintf(buf, sizeof(buf), "%s", tx(T_BR_NO_NETWORK_TEXT));
+	else if (s == BR_OPEN)
 		snprintf(buf, sizeof(buf), tx(says[s].text), address);
 	else
 		snprintf(buf, sizeof(buf), "%s", tx(says[s].text));
@@ -89,7 +92,20 @@ void btnrec_update(const struct button_recovery_view *v)
 {
 	enum screen_id cur = ui_current();
 
+	double now = boot_seconds();
+
 	view = *v;
+	/* How long resetting has been in front: a daemon that died in it is given up on (logic.c). */
+	if (view.phase != BRP_RESETTING)
+		resetting_since = 0;
+	else if (resetting_since == 0)
+		resetting_since = now;
+	view.resetting_since = resetting_since;
+	/* What fell to 0 while hidden may come up again, and then brings the screen back. */
+	if (dismissed && view.asking == 0)
+		dismissed_view.asking = 0;
+	if (dismissed && view.presses == 0)
+		dismissed_view.presses = 0;
 	if (!window_open() || (dismissed && !button_recovery_same_event(&dismissed_view, &view)))
 		dismissed = false;
 	refresh();
@@ -107,13 +123,13 @@ void btnrec_address(const char *addr)
 	if (addr[0])
 		snprintf(address, sizeof(address), "https://%s", addr);
 	else
-		snprintf(address, sizeof(address), "%s", tx(T_NO_NETWORK_LOWER));
+		address[0] = '\0';
 	if (strcmp(before, address))
 		refresh();
 }
 
 /* A tap is the Back: this screen has no other control, and the person's hand is on the button. It comes
- * back by itself at the next phase or result. */
+ * back by itself at the next phase or result, and when a browser asks or the presses start. */
 static void tapped(lv_event_t *e)
 {
 	dismissed = true;

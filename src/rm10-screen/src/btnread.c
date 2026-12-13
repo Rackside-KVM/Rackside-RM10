@@ -28,6 +28,8 @@ void btnread_read_file(const char *path, struct button_recovery_view *out)
 	if (n <= 0 || n >= BTNREAD_MAX)
 		return;
 	text[n] = '\0';
+	if (strlen(text) != (size_t)n)
+		return;     /* a NUL in the middle is not the daemon's */
 	/* A file that is not exactly what the daemon writes says nothing. */
 	button_recovery_parse(text, out);
 }

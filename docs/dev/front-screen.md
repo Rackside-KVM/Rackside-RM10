@@ -191,7 +191,12 @@ Pressing the reset button 3 times, quickly, is the way back for an owner with no
   open. When the window ends or the password is set (the file goes `closed` or away) it goes where home would be:
   the clock, or the PIN pad if there is a PIN.
 - **Back.** The board has no button, so a tap anywhere on the screen is the Back: it is hidden until the phase or
-  the last result changes (`button_recovery_same_event`), and then comes forward again.
+  the last result changes, a browser asks (`asking` from 0 to 1 or more) or the presses start (`presses` from 0 to 1 or
+  more) (`button_recovery_same_event`), and then comes forward again.
+- **Short presses and a dead daemon.** While the window is open a press under 1 s (`BR_PRESS_MAX_MS`) does not show
+  the factory reset's countdown, so the counters stay in front; 1 s or more does. A resetting phase the screen has seen
+  for more than 360 s (`BR_RESETTING_GIVE_UP_S`) is a daemon that died: not shown, and the panel may sleep. With no
+  network the Open text says to connect the device first.
 - **Forgot PIN.** The link under the dots of the PIN pad (not in create mode) opens ForgotPin; its back arrow
   returns to the PIN pad. While a web request's line is on the pad, the padlock gives way to fit the link.
 - **Simulator.** `ButtonRecovery<State>-<lang>.bmp` for each state, `ForgotPin-<lang>.bmp`, `Lock-<lang>.bmp` (with

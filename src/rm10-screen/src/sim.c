@@ -6,6 +6,9 @@
 
 #include "ui.h"
 
+/* A check of the sim that failed: the exit status says so. */
+static int sim_failed;
+
 static uint8_t frame[SCREEN_W * SCREEN_H * 4];
 static uint8_t draw_buf[SCREEN_W * SCREEN_H * 4] __attribute__((aligned(64)));
 
@@ -132,7 +135,7 @@ static struct web_request sim_web(bool install, const char *comment, int left)
 	static unsigned n;
 
 	if (!web_request_parse(&f, &r))
-		fprintf(stderr, "sim: bad web request\n");
+		(sim_failed = 1, fprintf(stderr, "sim: bad web request\n"));
 	/* Each request is a new one: the screen comes forward for an id once */
 	snprintf(r.id, sizeof(r.id), "%016x", ++n);
 	return r;
@@ -284,7 +287,7 @@ int main(int argc, char **argv)
 					ui_show(SCR_LOCK);
 				settle();
 				if (ui_current() != (webs[k].locked ? SCR_LOCK : SCR_WEB_CODE))
-					fprintf(stderr, "sim: %s is not on the screen\n", webs[k].name);
+					(sim_failed = 1, fprintf(stderr, "sim: %s is not on the screen\n", webs[k].name));
 				snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], webs[k].name, lang_code((enum lang)lang));
 				write_bmp(path);
 				ui_lock(false);
@@ -307,7 +310,7 @@ int main(int argc, char **argv)
 			wv.web.expires_at = boot_seconds() - 1;
 			ui_wifi_update(&wv);
 			if (ui_current() == SCR_WEB_CODE)
-				fprintf(stderr, "sim: an expired request stays on the screen\n");
+				(sim_failed = 1, fprintf(stderr, "sim: an expired request stays on the screen\n"));
 			wv.web = (struct web_request){ 0 };
 			ui_wifi_update(&wv);
 			ui_show(SCR_MAIN);
@@ -473,9 +476,24 @@ int main(int argc, char **argv)
 				btnrec_update(&bv);
 				settle();
 				if (ui_current() != SCR_BUTTON_RECOVERY)
-					fprintf(stderr, "sim: %s is not on the screen\n", brs[k].name);
+					(sim_failed = 1, fprintf(stderr, "sim: %s is not on the screen\n", brs[k].name));
 				snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], brs[k].name, lang_code((enum lang)lang));
 				write_bmp(path);
+			}
+			/* Open with no network to open: it says to connect first. */
+			{
+				struct button_recovery_view bv = { .phase = BRP_OPEN, .has_until = true,
+								   .until = boot_seconds() + 580.5 };
+
+				st.address[0] = '\0';
+				ui_update(&st);
+				ui_show(SCR_MAIN);
+				btnrec_update(&bv);
+				settle();
+				snprintf(path, sizeof(path), "%s/ButtonRecoveryOpenNoNetwork-%s.bmp", argv[2], lang_code((enum lang)lang));
+				write_bmp(path);
+				snprintf(st.address, sizeof(st.address), "192.168.1.187");
+				ui_update(&st);
 			}
 			/* Over the PIN pad, and gone with the window: back to the PIN pad. */
 			{
@@ -485,16 +503,16 @@ int main(int argc, char **argv)
 				ui_show(SCR_LOCK);
 				btnrec_update(&bv);
 				if (ui_current() != SCR_BUTTON_RECOVERY)
-					fprintf(stderr, "sim: the button recovery is not over the PIN pad\n");
+					(sim_failed = 1, fprintf(stderr, "sim: the button recovery is not over the PIN pad\n"));
 				bv.phase = BRP_CLOSED;
 				btnrec_update(&bv);
 				if (ui_current() != SCR_LOCK)
-					fprintf(stderr, "sim: the PIN pad did not come back\n");
+					(sim_failed = 1, fprintf(stderr, "sim: the PIN pad did not come back\n"));
 				ui_lock(false);
 				ui_show(SCR_MAIN);
 				btnrec_update(&bv);
 				if (ui_current() != SCR_MAIN)
-					fprintf(stderr, "sim: the button recovery left the home screen\n");
+					(sim_failed = 1, fprintf(stderr, "sim: the button recovery left the home screen\n"));
 			}
 			/* Out of the way for the next pictures */
 			ui_show(SCR_MAIN);
@@ -654,5 +672,5 @@ int main(int argc, char **argv)
 		snprintf(path, sizeof(path), "%s/TimeZoneCity-%s.bmp", argv[2], lang_code((enum lang)lang));
 		write_bmp(path);
 	}
-	return 0;
+	return sim_failed;
 }
