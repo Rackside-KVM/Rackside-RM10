@@ -31,7 +31,8 @@ Checks every value itself.
   auth-apply claim           while the window is open and the web has no password: makes a claim and prints
                              {"token", "n", "expires_in"}; exit 2 without a window, or at 8 live claims
   auth-apply claim-state     stdin has the token: prints {"state": pending|confirmed|refused|expired|unknown,
-                             "window": seconds left}
+                             "window": seconds left}, and for refused a "reason": "two" (two or more
+                             pending claims were refused together) or "count" (a wrong count)
   auth-apply claim-confirm N the presses counted by the button's daemon. Root without sudo only. One pending
                              claim and N equal to its number: confirmed. A wrong count, or two or more
                              pending claims (whatever the count): refused. Prints {"result"}
@@ -382,6 +383,7 @@ def claim_state(args: list[str]) -> None:
     token = sys.stdin.readline().rstrip("\n")
     left = _window_left()
     state = "unknown"
+    found = None
     if os.path.isdir(PRESENCE_DIR):
         with _claims_locked():
             now = _now()
@@ -392,7 +394,10 @@ def claim_state(args: list[str]) -> None:
             found = _find(kept, token)
             if found is not None:
                 state = found["state"] if _is_live(found, now) else "expired"
-    print(json.dumps({"state": state, "window": math.ceil(left)}, separators=(",", ":")))
+    answer = {"state": state, "window": math.ceil(left)}
+    if state == "refused" and found is not None:
+        answer["reason"] = found.get("reason") if found.get("reason") in ("two", "count") else "count"
+    print(json.dumps(answer, separators=(",", ":")))
 
 
 def claim_confirm(args: list[str]) -> None:
@@ -415,6 +420,7 @@ def claim_confirm(args: list[str]) -> None:
                 else:
                     for c in pending:
                         c["state"] = "refused"
+                        c["reason"] = "two" if len(pending) > 1 else "count"
                     result = "refused"
             _save_claims(claims)
     print(json.dumps({"result": result}, separators=(",", ":")))

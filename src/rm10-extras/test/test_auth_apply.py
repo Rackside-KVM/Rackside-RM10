@@ -485,6 +485,10 @@ class ClaimTest(unittest.TestCase):
         self.assertEqual(code, 0)
         return json.loads(out)["state"]
 
+    def reason(self, token: str) -> (str | None):
+        (_, out, _) = self.run_cmd("claim-state", stdin=token + "\n")
+        return json.loads(out).get("reason")
+
     def confirm(self, count: int) -> str:
         (code, out, _) = self.run_cmd("claim-confirm", str(count))
         self.assertEqual(code, 0)
@@ -540,6 +544,7 @@ class ClaimTest(unittest.TestCase):
         got = self.claim()
         (_, out, _) = self.run_cmd("claim-state", stdin=got["token"] + "\n")
         self.assertEqual(json.loads(out), {"state": "pending", "window": 600})
+        self.assertIsNone(self.reason(got["token"]))  # A reason only comes with a refusal
         self.assertEqual(self.state("A" * 43), "unknown")
         self.assertEqual(self.state("short"), "unknown")
         self.assertEqual(self.state(""), "unknown")
@@ -560,6 +565,7 @@ class ClaimTest(unittest.TestCase):
         got = self.claim()
         self.assertEqual(self.confirm(got["n"] % 5 + 1 if got["n"] != 5 else 2), "refused")
         self.assertEqual(self.state(got["token"]), "refused")
+        self.assertEqual(self.reason(got["token"]), "count")
         self.assertEqual(self.confirm(got["n"]), "none")  # Refused is final: it must ask again
 
     def test_two_claims_are_both_refused_whatever_the_count(self) -> None:
@@ -567,6 +573,7 @@ class ClaimTest(unittest.TestCase):
         (one, two) = (self.claim(), self.claim())
         self.assertEqual(self.confirm(one["n"]), "refused")
         self.assertEqual((self.state(one["token"]), self.state(two["token"])), ("refused", "refused"))
+        self.assertEqual((self.reason(one["token"]), self.reason(two["token"])), ("two", "two"))
 
     def test_confirm_with_no_claim_or_no_window_does_nothing(self) -> None:
         self.window()

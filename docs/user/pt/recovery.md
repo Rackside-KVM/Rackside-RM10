@@ -33,6 +33,14 @@ O aparelho cria chaves novas nessa inicialização. O navegador avisa de um cert
 cliente SSH avisa que a chave do host mudou (`REMOTE HOST IDENTIFICATION HAS CHANGED`) até você remover a
 linha antiga com `ssh-keygen -R <endereço>`. Os dois avisos são esperados depois de uma restauração.
 
+## Uma nova senha da web com o botão de reset
+
+Para quando a tela frontal não funciona e não sobrou outro jeito de entrar. Apertar o botão de reset algumas
+vezes vai abrir uma janela de dez minutos em que a página de configuração pede que você aperte o botão o
+número de vezes que ela mostra, para provar que o navegador à sua frente é o que está junto do aparelho, e
+só então deixa definir uma nova senha. O gesto do botão chega na próxima versão; até lá, a senha da web pode
+ser recuperada com a restauração de fábrica (acima).
+
 ## De volta ao firmware do fabricante
 
 O Rackside OS nunca muda o U-Boot do fabricante nem o modo de recuperação dele (só as imagens que o

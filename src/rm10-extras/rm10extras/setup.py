@@ -7,7 +7,7 @@ Web socket (nginx lets these through without a login):
   POST /api/extras/setup/password   {"code" or "token", "password", "zone"?}
   POST /api/extras/setup/claim      while the button's window is open: {"token", "n", "expires_in"}; 409 without
                                     a window, 429 at the limit. The browser then asks for n presses of the button
-  POST /api/extras/setup/claim-state {"token"}: {"state": pending|confirmed|refused|expired|unknown, "window"}
+  POST /api/extras/setup/claim-state {"token"}: {"state": pending|confirmed|refused|expired|unknown, "window", "reason"? ("two" or "count", when refused)}
 The token stands in for the screen's code: the root helper (auth-apply) holds the claims and takes the
 confirmation only from the button's daemon, so this service cannot confirm a claim by itself.
 Screen socket only:
@@ -162,7 +162,10 @@ class Setup:
             return {"state": "unknown", "window": await self.window()}
         try:
             state = json.loads(await run_helper_out(HELPER, "claim-state", stdin=token + "\n"))
-            return {"state": str(state["state"]), "window": int(state["window"])}
+            answer = {"state": str(state["state"]), "window": int(state["window"])}
+            if answer["state"] == "refused":
+                answer["reason"] = "two" if state.get("reason") == "two" else "count"
+            return answer
         except (ValueError, KeyError, TypeError) as ex:
             raise HelperError("The claim could not be read") from ex
 

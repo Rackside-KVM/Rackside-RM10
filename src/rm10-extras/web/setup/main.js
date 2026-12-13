@@ -9,6 +9,10 @@ const $ = (id) => document.getElementById(id);
 const MIN = 8;
 
 const POLL_MS = 1500;
+const REFUSED = {
+	two: "Another browser asked at the same time, so both were refused. Do not press the button. Close other tabs, or connect the device to a network only you use, then ask again.",
+	count: "The count did not match. Ask again.",
+};
 
 let busy = false;
 let done = false;
@@ -195,6 +199,7 @@ async function askState() {
 		$("pass").focus();
 	} else if (state.state === "refused") {
 		stopPolling();
+		$("two-text").textContent = state.reason === "two" ? REFUSED.two : REFUSED.count;
 		claimView("two");
 	} else if (state.state === "expired" || state.state === "unknown") {
 		stopPolling();

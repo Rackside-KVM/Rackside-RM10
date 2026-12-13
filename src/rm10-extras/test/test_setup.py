@@ -2,6 +2,7 @@
 a shared budget of wrong guesses burns the code, and each burn makes the next code come later."""
 
 import asyncio
+import json
 import os
 import sys
 import types
@@ -453,6 +454,15 @@ class ButtonClaimTest(unittest.TestCase):
         self.assertEqual(helper.calls, [("claim-state", b"tok\n")])
         self.assertEqual(self.run_with(helper, self.s.claim_state(""))["state"], "unknown")  # Not asked
         self.assertEqual(helper.calls[1:], [("claim-state", b"\n")])  # Only the window was read: no token to look up
+
+    def test_a_refusal_carries_its_reason(self) -> None:
+        for (given, expected) in (("two", "two"), ("count", "count"), (None, "count")):
+            body = {"state": "refused", "window": 9, **({"reason": given} if given else {})}
+            helper = _Helper(**{"claim-state": (0, json.dumps(body), "")})
+            self.assertEqual(self.run_with(helper, self.s.claim_state("tok")),
+                             {"state": "refused", "window": 9, "reason": expected})
+        helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":9,"reason":"two"}', "")})
+        self.assertNotIn("reason", self.run_with(helper, self.s.claim_state("tok")))
 
     def test_the_password_with_a_token_goes_to_the_helper_without_the_screens_code(self) -> None:
         helper = _Helper()
