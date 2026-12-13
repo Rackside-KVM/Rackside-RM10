@@ -347,6 +347,15 @@ on up to 1 h. From 10 burns in a row the wait is 24 h. Other waits: 10 s between
 Refuse. A reboot never clears a wait: it starts again, whole, from the first look after boot. Root clears it
 with `approval reset`. The code never goes to stdout, stderr, logs or status (tested).
 
+How the owner gets out of a 24 h lock: root over SSH (or the console) runs `approval reset`, or a factory reset
+(web, button) erases `/userdata/system/approval` (`factory-reset`, listed in its `--dry-run`); that also ends
+the web logins, so the one who caused the lock loses the session. A damaged `budget.json` counts as a lock,
+not as a clean slate.
+
+Known limit: the waits stop guessing, not nuisance. A web session can keep replacing the owner's request
+every 10 s (the minimum interval), so the screen's code changes under the owner. Only the owner at the screen
+can approve, so this can annoy but never approve.
+
 ## How to build
 
 Needs `podman`, and nothing from the vendor image:

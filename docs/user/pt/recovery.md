@@ -17,9 +17,10 @@ inicialização fica em **System**, **Logs**.
 
 Apaga as configurações e mantém o firmware: a senha web e a chave de dois fatores, as redes Wi-Fi e as
 configurações de rede, o nome do aparelho e o fuso horário, o PIN da tela frontal, a privacidade da saída HDMI, o SSH
-e as suas chaves, o console serial, a chave da mídia virtual, e as configurações de atualização e o token do
-GitHub. As chaves de host SSH do aparelho e a chave e o certificado HTTPS dele também vão, para que
-quem teve acesso antes não possa se passar pelo aparelho. Os registros e as duas cópias do sistema ficam.
+e as suas chaves, o console serial, a chave da mídia virtual, as configurações de atualização, o token do
+GitHub e a contagem de códigos de aprovação errados (e a espera que ela causou). As chaves de host SSH do
+aparelho e a chave e o certificado HTTPS dele também vão, para que quem teve acesso antes não possa se
+passar pelo aparelho. Os registros e as duas cópias do sistema ficam.
 
 - **Pela web**: **System**, **Factory reset**.
 - **Pelo botão**: segure o botão de reset por 10 segundos. A tela frontal faz a contagem regressiva;
