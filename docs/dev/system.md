@@ -58,7 +58,11 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   reachable from this Wi-Fi by the services' own configuration: the login web refuses clients of
   10.42.0.0/24 (`deny` in `extras/network/nginx.ctx-server.conf`, which covers :443 of every address) and
   sshd refuses every user from it (`sshd_config.d/99-rm10-ap.conf`, `Match Address`). Both go by the
-  client's address, since Linux accepts packets for the cable's address on ap0 too.
+  client's address, since Linux accepts packets for the cable's address on ap0 too. ap0 has no IPv6
+  (`sysctl.d/60-ap0.conf`, and `ap-iface` sets it before ap0 comes up), because both gates are IPv4. What
+  stays open: sshd does its key exchange before `DenyUsers` refuses, so its pre-auth code is reachable from
+  ap0, and the login web answers there with a 403 over TLS. A packet filter on ap0 (nftables) would be the
+  full gate.
 - **Name on the local network**: `systemd-resolved` answers mDNS on the cable and on Wi-Fi (drop-in
   `50-mdns.conf` in `/usr/lib/systemd/network/<interface>.network.d`), so the device answers at
   `<name>.local`, with the name from the Network page. LLMNR stays off.

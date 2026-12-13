@@ -9,6 +9,8 @@ add)
 	first=$(( 0x${mac%%:*} | 2 ))
 	iw dev wlan0 interface add ap0 type __ap
 	ip link set ap0 address "$(printf '%02x' "$first"):${mac#*:}"
+	# No IPv6 on ap0 (see /usr/lib/sysctl.d/60-ap0.conf), set before it comes up, whatever udev does.
+	[ ! -e /proc/sys/net/ipv6/conf/ap0/disable_ipv6 ] || echo 1 > /proc/sys/net/ipv6/conf/ap0/disable_ipv6
 	;;
 del)
 	[ -e /sys/class/net/ap0 ] || exit 0
