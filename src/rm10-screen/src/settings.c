@@ -1,5 +1,6 @@
 #include "settings.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,5 +163,93 @@ bool settings_changed(const char *path)
 	last.ino = ino;
 	last.size = size;
 	last.seen = true;
+	return true;
+}
+
+unsigned lockout_wait_ms(int n)
+{
+	unsigned ms;
+
+	if (n < 0)
+		n = 0;
+	ms = n >= 5 ? LOCKOUT_WAIT_MAX_MS : (unsigned)LOCKOUT_WAIT_MS << n;
+	return ms > LOCKOUT_WAIT_MAX_MS ? LOCKOUT_WAIT_MAX_MS : ms;
+}
+
+/* A decimal number, kept within [0, hi] (saturating, so a big value is not a way to a small one); 0 when it is
+ * not a number. */
+static int saturated(const char *v, int hi)
+{
+	char *end;
+	long n = strtol(v, &end, 10);
+
+	if (!*v || *end)
+		return 0;
+	return n < 0 ? 0 : n > hi ? hi : (int)n;
+}
+
+void lockout_load(const char *path, struct lockout *l)
+{
+	FILE *f = fopen(path, "r");
+	char line[64];
+
+	l->wrong = 0;
+	l->waits = 0;
+	l->pending = 0;
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		char *v = strchr(line, '=');
+
+		if (!v)
+			continue;
+		*v++ = '\0';
+		v[strcspn(v, "\r\n")] = '\0';
+		if (!strcmp(line, "wrong"))
+			l->wrong = saturated(v, LOCKOUT_TRIES - 1);
+		else if (!strcmp(line, "waits"))
+			l->waits = saturated(v, LOCKOUT_WAITS_MAX);
+		else if (!strcmp(line, "pending"))
+			l->pending = saturated(v, 1);
+	}
+	fclose(f);
+}
+
+bool lockout_save(const char *path, const struct lockout *l)
+{
+	char tmp[512], dir[512];
+	char *slash;
+	FILE *f;
+	int fd;
+	bool ok;
+
+	if (!l->wrong && !l->waits && !l->pending)
+		return unlink(path) == 0 || errno == ENOENT;
+	snprintf(tmp, sizeof(tmp), "%s.new", path);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return false;
+	fchmod(fd, 0600);
+	f = fdopen(fd, "w");
+	if (!f) {
+		close(fd);
+		return false;
+	}
+	fprintf(f, "wrong=%d\nwaits=%d\npending=%d\n", l->wrong, l->waits, l->pending);
+	ok = fflush(f) == 0 && fsync(fd) == 0;
+	ok = fclose(f) == 0 && ok;
+	if (!ok || rename(tmp, path))
+		return false;
+	/* The rename is only on disk once the folder is. */
+	snprintf(dir, sizeof(dir), "%s", path);
+	slash = strrchr(dir, '/');
+	if (slash) {
+		*(slash == dir ? slash + 1 : slash) = '\0';
+		fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (fd >= 0) {
+			fsync(fd);
+			close(fd);
+		}
+	}
 	return true;
 }

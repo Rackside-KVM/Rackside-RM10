@@ -36,6 +36,65 @@ from rm10extras import network, phone, ports, setup, system  # noqa: E402
 from rm10extras.errors import BadRequest  # noqa: E402
 
 
+class HashCacheTest(unittest.TestCase):
+    def test_helper_runs_only_when_shadow_changes(self) -> None:
+        import tempfile
+        calls = []
+
+        async def helper() -> bool:
+            calls.append(1)
+            return len(calls) % 2 == 1
+
+        saved = (ports.SHADOW, ports._helper_says_strong, list(ports._hash_seen))
+        self.addCleanup(lambda: (setattr(ports, "SHADOW", saved[0]), setattr(ports, "_helper_says_strong", saved[1]),
+                                 ports._hash_seen.__setitem__(slice(None), saved[2])))
+        ports._helper_says_strong = helper  # type: ignore[assignment]
+        ports._hash_seen[:] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            ports.SHADOW = os.path.join(tmp, "shadow")
+            with open(ports.SHADOW, "w") as file:
+                file.write("root:*:::\n")
+            self.assertTrue(asyncio.run(ports._hash_ok()))
+            self.assertTrue(asyncio.run(ports._hash_ok()))  # Same file: no second call
+            self.assertEqual(len(calls), 1)
+            # A writer replaces the file by rename: a new inode, one more call, and its answer.
+            # (the same size and mtime: only the inode tells)
+            old = os.stat(ports.SHADOW)
+            with open(ports.SHADOW + ".new", "w") as file:
+                file.write("root:!:::\n")
+            os.utime(ports.SHADOW + ".new", ns=(old.st_atime_ns, old.st_mtime_ns))
+            os.replace(ports.SHADOW + ".new", ports.SHADOW)
+            self.assertEqual(os.stat(ports.SHADOW).st_size, old.st_size)
+            self.assertEqual(os.stat(ports.SHADOW).st_mtime_ns, old.st_mtime_ns)
+            self.assertFalse(asyncio.run(ports._hash_ok()))
+            self.assertFalse(asyncio.run(ports._hash_ok()))
+            self.assertEqual(len(calls), 2)
+            # A shadow that cannot be stat'ed is not cached.
+            ports.SHADOW = os.path.join(tmp, "missing")
+            asyncio.run(ports._hash_ok())
+            asyncio.run(ports._hash_ok())
+            self.assertEqual(len(calls), 4)
+
+    def test_a_failed_helper_is_not_remembered(self) -> None:
+        import tempfile
+        answers = [None, True]
+
+        async def helper() -> (bool | None):
+            return answers.pop(0)
+
+        saved = (ports.SHADOW, ports._helper_says_strong, list(ports._hash_seen))
+        self.addCleanup(lambda: (setattr(ports, "SHADOW", saved[0]), setattr(ports, "_helper_says_strong", saved[1]),
+                                 ports._hash_seen.__setitem__(slice(None), saved[2])))
+        ports._helper_says_strong = helper  # type: ignore[assignment]
+        ports._hash_seen[:] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            ports.SHADOW = os.path.join(tmp, "shadow")
+            with open(ports.SHADOW, "w") as file:
+                file.write("root:*:::\n")
+            self.assertFalse(asyncio.run(ports._hash_ok()))  # No answer: not strong now
+            self.assertTrue(asyncio.run(ports._hash_ok()))  # Asked again, though the file is the same
+
+
 class PagesTest(unittest.TestCase):
     def test_privacy_state(self) -> None:
         app = _App()
@@ -61,7 +120,8 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(answer["status"], 200)
         data = answer["data"]
         self.assertEqual(data["hdmi"]["mode"], 0)  # No file on the build machine: the default
-        self.assertEqual(data["serial"], {"on": False, "forced": False, "root_password": False})
+        self.assertEqual(data["serial"], {"on": False, "forced": False, "root_password": False,
+                                                       "weak_password": False})
         self.assertEqual(data["ssh"], ssh)
         self.assertTrue(data["media"]["on"])  # No file: on, as it always was
         self.assertIsNone(data["media"]["gadget"])  # No gadget on the build machine
@@ -98,7 +158,8 @@ class PagesTest(unittest.TestCase):
                                  ("GET", "/api/extras/privacy/media"), ("POST", "/api/extras/privacy/media"),
                                  ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh")})
         get = [f for (m, p, f) in app.routes if m == "GET" and p.endswith("/serial")][0]
-        self.assertEqual(asyncio.run(get(None))["data"], {"on": False, "forced": False, "root_password": False})
+        self.assertEqual(asyncio.run(get(None))["data"], {"on": False, "forced": False, "root_password": False,
+                                                       "weak_password": False})
 
     def test_screen_switches_need_its_pin(self) -> None:
         # The screen asks for its PIN first; the extras check it too, so the screen's socket alone is not enough.

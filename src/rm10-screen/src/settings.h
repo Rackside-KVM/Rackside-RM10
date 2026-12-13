@@ -32,3 +32,25 @@ bool settings_pin_ok(const struct settings *s, const char *pin);
 
 /* True when path changed since the last call (also on the first call). */
 bool settings_changed(const char *path);
+
+/* The PIN's failures, kept in their own file so a restart does not give the tries back: wrong PINs in the
+ * current round of TRIES, and the waits served since the last right PIN. */
+#define LOCKOUT_TRIES 5            /* wrong PINs before a wait */
+#define LOCKOUT_WAIT_MS 30000      /* the first wait; each one after doubles, up to LOCKOUT_WAIT_MAX_MS */
+#define LOCKOUT_WAIT_MAX_MS (16 * 60 * 1000)
+
+#define LOCKOUT_WAITS_MAX 1000     /* the count of waits saturates here (a wait is 16 min from the 5th on) */
+
+struct lockout {
+	int wrong;
+	int waits;
+	int pending;   /* 1 while a wait is running: a restart starts it again; 0 once it was served */
+};
+
+/* How long the wait number n (counted from 0) lasts. */
+unsigned lockout_wait_ms(int n);
+/* Reads path; a missing file is no failures, a number out of range saturates, what is not a number is 0. */
+void lockout_load(const char *path, struct lockout *l);
+/* Writes path (temporary file, fsync, rename, fsync of the folder) or removes it when there is nothing to
+ * keep; false on error. */
+bool lockout_save(const char *path, const struct lockout *l);

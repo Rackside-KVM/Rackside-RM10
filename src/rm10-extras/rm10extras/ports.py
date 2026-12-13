@@ -21,15 +21,57 @@ GADGET_DIR = "/sys/kernel/config/usb_gadget"
 MEDIA_FLAG = "/userdata/system/kvmd/media"  # 0 is off; anything else (or none) is on
 DEV_YAML = "/etc/kvmd/override.d/90-dev-serial.yaml"
 ROOT_PASSWD = "/userdata/system/root-passwd"
-def _serial() -> dict:
+
+
+SHADOW = "/etc/shadow"
+_hash_seen: list = []  # [(inode, mtime, size) of /etc/shadow, the helper's answer]
+
+
+async def _hash_ok() -> bool:
+    """Root's password is a SHA-256 or SHA-512 hash: /etc/shadow is root's, so the helper looks (the same
+    check serial-login and kvmd-state make). The pages and the screen ask every few seconds, so the answer is
+    kept while /etc/shadow stays the same file: every writer replaces it by rename, which changes the
+    inode, and the stat needs only the search permission on /etc."""
+    try:
+        st = os.stat(SHADOW)
+        key = (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    if key is not None and _hash_seen and _hash_seen[0] == key:
+        return _hash_seen[1]
+    ok = await _helper_says_strong()
+    if ok is None:
+        return False  # The helper did not answer: not strong this time, and not remembered
+    _hash_seen[:] = [key, ok] if key is not None else []
+    return ok
+
+
+async def _helper_says_strong() -> (bool | None):
+    """True or False when the helper answers (exit 0 or 1); None when it could not run or failed otherwise."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "sudo", "-n", HELPER, "serial", "check",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        code = await proc.wait()
+    except OSError:
+        return None
+    return {0: True, 1: False}.get(code)
+
+
+async def _serial() -> dict:
+    """on: the console is up. root_password: a password that may open it; weak_password: one is set, but with
+    a weak hash (an older image's), so the console stays off until it is set again."""
     try:
         with open(SERIAL_FLAG) as file:
             flag = (file.read().strip() == "1")
     except OSError:
         flag = False
     forced = os.path.exists(DEV_YAML)
-    root = os.path.exists(ROOT_PASSWD)
-    return {"on": forced or (flag and root), "forced": forced, "root_password": root}
+    saved = os.path.exists(ROOT_PASSWD)
+    strong = saved and await _hash_ok()
+    return {"on": forced or (flag and strong), "forced": forced, "root_password": strong,
+            "weak_password": saved and not strong}
 
 
 def _media() -> dict:
@@ -97,7 +139,7 @@ def _screen_only_routes(routes: web.RouteTableDef, base: str) -> None:
     shows their state (in /state), read only."""
     @routes.get(f"{base}/serial")
     async def get_serial(_: web.Request) -> web.Response:
-        return web.json_response(_serial())
+        return web.json_response(await _serial())
 
     @routes.post(f"{base}/serial")
     async def post_serial(request: web.Request) -> web.Response:
@@ -169,7 +211,7 @@ def setup(app: web.Application) -> None:
         hdmi_open = (mode == 0) or (mode == 3 and not watched)
         return web.json_response({
             "hdmi": {"mode": mode, "open": hdmi_open, "watched": watched},
-            "serial": _serial(),
+            "serial": await _serial(),
             "ssh": await _ssh(),
             "media": _media(),
         })

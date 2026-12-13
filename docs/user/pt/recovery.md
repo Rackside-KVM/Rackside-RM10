@@ -18,7 +18,8 @@ inicialização fica em **System**, **Logs**.
 Apaga as configurações e mantém o firmware: a senha web e a chave de dois fatores, as redes Wi-Fi e as
 configurações de rede, o nome do aparelho e o fuso horário, o PIN da tela frontal, a privacidade da saída HDMI, o SSH
 e as suas chaves, o console serial, a chave da mídia virtual, e as configurações de atualização e o token do
-GitHub. O certificado HTTPS, os registros e as duas cópias do sistema ficam.
+GitHub. As chaves de host SSH do aparelho e a chave e o certificado HTTPS dele também vão, para que
+quem teve acesso antes não possa se passar pelo aparelho. Os registros e as duas cópias do sistema ficam.
 
 - **Pela web**: **System**, **Factory reset**.
 - **Pelo botão**: segure o botão de reset por 10 segundos. A tela frontal faz a contagem regressiva;
@@ -26,6 +27,10 @@ GitHub. O certificado HTTPS, os registros e as duas cópias do sistema ficam.
 
 Depois do reinício, a web pede uma senha nova, com um código mostrado na tela frontal. Sem cabo de rede,
 configure o Wi-Fi de novo na tela frontal (ou use **Pelo celular**).
+
+O aparelho cria chaves novas nessa inicialização. O navegador avisa de um certificado que não conhece, e o
+cliente SSH avisa que a chave do host mudou (`REMOTE HOST IDENTIFICATION HAS CHANGED`) até você remover a
+linha antiga com `ssh-keygen -R <endereço>`. Os dois avisos são esperados depois de uma restauração.
 
 ## De volta ao firmware do fabricante
 

@@ -42,9 +42,14 @@ if [ "$(cat "$D/media" 2>/dev/null)" = 0 ]; then
 	printf 'kvmd:\n    msd:\n        type: disabled\n' > /etc/kvmd/override.d/55-media.yaml
 fi
 
-# USB serial console (docs/dev/serial-console.md): off unless turned on in the Privacy page, and only while
-# root has a password. The port is kvmd-otg's serial function; the login prompt is kvmd-otg-getty.
-if [ "$(cat "$D/serial-console" 2>/dev/null)" = 1 ] && [ -s /userdata/system/root-passwd ]; then
+# USB serial console (docs/dev/serial-console.md): off unless turned on at the front screen or over SSH, and only while
+# root has a password hashed with SHA-512 or SHA-256 (root-passwd forgets anything weaker, but a hash from an
+# older image can be in /etc/shadow). One check, port-apply serial check, for here, serial-login and the web.
+# The port is kvmd-otg's serial function; the login prompt is kvmd-otg-getty, through serial-login.
+if [ "$(cat "$D/serial-console" 2>/dev/null)" = 1 ] && [ -s /userdata/system/root-passwd ] && /usr/libexec/rm10-extras/port-apply serial check; then
 	printf 'otg:\n    devices:\n        serial:\n            enabled: true\n' > /etc/kvmd/override.d/50-serial-console.yaml
 	systemctl --no-block start kvmd-otg-getty@ttyGS0.service
+elif [ "$(cat "$D/serial-console" 2>/dev/null)" = 1 ]; then
+	# Switched on, but root has no strong password now: say off, so the page does not show a console that is not there.
+	echo 0 > "$D/serial-console"
 fi

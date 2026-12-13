@@ -28,7 +28,9 @@ Everything else happens on your own network, between your browser and the device
 - **The setup Wi‑Fi** (**By phone**) only turns on from the front screen, uses a new password each
   time, and closes after 10 minutes.
 - **SSH** is off until an administrator adds a key and turns it on, and it never accepts a password.
-- **The serial console** over USB is off unless an administrator turns it on, on the front screen (with a PIN) or over SSH. Not on the web.
+- **The serial console** over USB is off unless an administrator turns it on, on the front screen (with a PIN) or over SSH. Not on the web. It needs a root
+  password of at least 12 characters. After 10 failed login sessions it turns itself off and the bell
+  tells you, so the connected computer cannot keep guessing.
 - **Virtual media** (the drives on the USB cable) can be taken off the cable on the front screen, with a PIN, or by an administrator over SSH. Not on the web.
 - **Updates are signed.** The device checks each new version's signature before it installs it, and
   warns you about a file that is not signed by the project. It still lets you install your own: it is

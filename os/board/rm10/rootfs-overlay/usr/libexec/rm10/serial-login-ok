@@ -1,0 +1,4 @@
+#!/bin/sh
+# A right password on the USB serial console: busybox login runs this (LOGIN_PRE_SUID_SCRIPT) after it
+# checked the password and before it starts the shell. Starts the failure count of serial-login over.
+rm -f "${SERIAL_LOGIN_STATE:-/userdata/system/serial-login}/count"

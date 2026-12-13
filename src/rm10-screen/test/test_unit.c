@@ -320,6 +320,59 @@ static void test_settings(void)
 	CHECK(s.lang == LANG_EN && s.brightness == BRIGHTNESS_DEFAULT && s.sleep_s == SLEEP_DEFAULT && !s.pin[0]);
 }
 
+static void test_lockout(void)
+{
+	char path[] = "/tmp/rm10-screen-lockout-XXXXXX";
+	struct lockout l = { .wrong = 3, .waits = 2, .pending = 1 }, r;
+	struct stat sb;
+	char tmp[64];
+	int fd = mkstemp(path);
+	FILE *f;
+
+	CHECK(fd >= 0);
+	close(fd);
+	/* The waits: 30 s, doubling, up to 16 min. */
+	CHECK(lockout_wait_ms(0) == 30000 && lockout_wait_ms(1) == 60000 && lockout_wait_ms(4) == 480000);
+	CHECK(lockout_wait_ms(5) == LOCKOUT_WAIT_MAX_MS && lockout_wait_ms(900) == LOCKOUT_WAIT_MAX_MS);
+	CHECK(lockout_wait_ms(-1) == 30000);
+	/* What was saved comes back after a restart, readable by the screen's user only. */
+	CHECK(lockout_save(path, &l));
+	CHECK(stat(path, &sb) == 0 && (sb.st_mode & 0777) == 0600);
+	snprintf(tmp, sizeof(tmp), "%s.new", path);
+	CHECK(stat(tmp, &sb) != 0);  /* no temporary file left */
+	lockout_load(path, &r);
+	CHECK(r.wrong == 3 && r.waits == 2 && r.pending == 1);
+	/* Nothing to keep removes the file; a missing file is no failures. */
+	l.wrong = 0;
+	l.waits = 0;
+	l.pending = 0;
+	CHECK(lockout_save(path, &l));
+	CHECK(stat(path, &sb) != 0);
+	CHECK(lockout_save(path, &l));
+	r.wrong = 9;
+	r.waits = 9;
+	lockout_load(path, &r);
+	CHECK(r.wrong == 0 && r.waits == 0);
+	/* A number out of range saturates, so a big value is no way to a small one; what is no number is 0. */
+	f = fopen(path, "w");
+	CHECK(f != NULL);
+	fputs("wrong=7\nwaits=5000\npending=9\n", f);
+	fclose(f);
+	lockout_load(path, &r);
+	CHECK(r.wrong == LOCKOUT_TRIES - 1 && r.waits == LOCKOUT_WAITS_MAX && r.pending == 1);
+	f = fopen(path, "w");
+	fputs("wrong=-3\nwaits=x\n", f);
+	fclose(f);
+	lockout_load(path, &r);
+	CHECK(r.wrong == 0 && r.waits == 0 && r.pending == 0);
+	/* A wait served before the restart is kept as served. */
+	l.waits = 3;
+	CHECK(lockout_save(path, &l) && stat(path, &sb) == 0);
+	lockout_load(path, &r);
+	CHECK(r.waits == 3 && r.pending == 0);
+	unlink(path);
+}
+
 static void test_blank(void)
 {
 	static uint32_t px[32 * 18];
@@ -634,6 +687,7 @@ int main(void)
 	test_texts();
 	test_media_row();
 	test_settings();
+	test_lockout();
 	test_touch();
 	test_fb();
 	test_formats();

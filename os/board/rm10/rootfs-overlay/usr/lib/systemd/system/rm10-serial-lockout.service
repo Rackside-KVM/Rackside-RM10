@@ -1,0 +1,6 @@
+[Unit]
+Description=Turn the USB serial console off after too many failed logins
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rm10-extras/port-apply serial lockout

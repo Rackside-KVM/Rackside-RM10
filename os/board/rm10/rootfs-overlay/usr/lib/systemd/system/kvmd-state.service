@@ -1,6 +1,11 @@
 [Unit]
 Description=kvmd state on userdata (passwords, override, HTTPS certificate)
 After=systemd-sysusers.service
+# Root's saved hash is back in /etc/shadow before kvmd-state looks at it for the serial console. Ordered here, not
+# with Before=sysinit.target in root-passwd.service, so the one that needs it says so (WantedBy=sysinit.target
+# alone does not order the two).
+After=root-passwd.service
+Wants=root-passwd.service
 Before=kvmd.service kvmd-nginx.service kvmd-otg.service
 ConditionPathIsMountPoint=/userdata
 

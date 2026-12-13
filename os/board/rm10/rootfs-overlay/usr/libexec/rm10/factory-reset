@@ -1,8 +1,9 @@
 #!/bin/sh
 # Factory reset: erases this device's settings and restarts. Run by reset-button after the reset button
-# is held 10 s. The firmware stays (os/, rootfs.squashfs, boot-dev.img), and so do the HTTPS certificate, the SSH
-# host keys and the logs: they identify the device, not its owner. After the restart there is no web
-# password, and the web asks for one with a code from the front screen.
+# is held 10 s. The firmware stays (os/, rootfs.squashfs, boot-dev.img), and so do the logs. The SSH host keys
+# and the HTTPS key and certificate go: whoever had root before could have copied them, and the next start
+# makes new ones. After the restart there is no web password, and the web asks for one with a code from the
+# front screen.
 #   factory-reset           erase and restart
 #   factory-reset --dry-run  print what would go (RESET_ROOT: another tree, for a test)
 set -eu
@@ -30,12 +31,12 @@ emptied() {
 
 # Web, IPMI and VNC passwords and the TOTP secret: empty files, which kvmd-state keeps as they are.
 emptied kvmd/htpasswd kvmd/totp.secret kvmd/ipmipasswd kvmd/vncpasswd
-# kvmd's local settings, HDMI loop-out privacy, serial console, virtual media switch, and the USB and screen
-# identity files of older versions (boot erases them too).
-gone kvmd/override.yaml kvmd/privacy kvmd/serial-console kvmd/media kvmd/usb-identity.yaml \
+# kvmd's local settings, HDMI loop-out privacy, serial console (and the notice of its lockout), virtual media
+# switch, and the USB and screen identity files of older versions (boot erases them too).
+gone kvmd/override.yaml kvmd/privacy kvmd/serial-console kvmd/serial-lockout kvmd/media kvmd/usb-identity.yaml \
 	kvmd/usb-identity.json kvmd/edid-identity
 # Root's password, the front screen's settings and PIN, Wi-Fi networks, cable settings, name, time zone.
-gone root-passwd screen/settings wifi/wpa_supplicant-wlan0.conf
+gone root-passwd serial-login screen/settings screen/lockout wifi/wpa_supplicant-wlan0.conf
 # Updates: the GitHub token, the last check, a downloaded image, dismissed notifications.
 gone update
 for f in "$R"/network/*; do
@@ -43,6 +44,13 @@ for f in "$R"/network/*; do
 done
 # SSH off, and the keys that could log in.
 [ "$KEEP_SSH_KEYS" = 1 ] || gone ssh/authorized_keys ssh/enabled
+# What makes this device known to a client: the SSH host keys (ssh-keys makes new ones before sshd starts)
+# and the web's key and certificate (kvmd-state makes them again while there is no server.crt). A
+# previous owner with root could have copied them. The development image keeps the SSH host keys too, so
+# its clients do not warn at every reset.
+[ "$KEEP_SSH_KEYS" = 1 ] || gone ssh/ssh_host_ed25519_key ssh/ssh_host_ed25519_key.pub \
+	ssh/ssh_host_rsa_key ssh/ssh_host_rsa_key.pub
+gone kvmd/ssl/server.key kvmd/ssl/server.crt
 
 [ "$DRY" = 1 ] && exit 0
 sync

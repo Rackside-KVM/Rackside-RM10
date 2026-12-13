@@ -147,7 +147,12 @@ no PIN, it creates one.
 
 The PIN has 4 digits, created in Display > Lock with PIN (typed twice) (Tela > Bloquear com PIN) or
 through the Lock (Bloquear) block. Only the hash is stored (SHA-256 of a random salt and the PIN) in the
-configuration file, which becomes 0600. Five wrong PINs in a row make it wait 30 s. Turning the switch off
+configuration file, which becomes 0600. Five wrong PINs in a row make it wait 30 s, doubling at each new round of five up to 16 min. The failures are
+kept in `/userdata/system/screen/lockout` (wrong tries, waits served, and `pending` while a wait runs), written
+through a temporary file with fsync before the next try. A wait that was running at a restart starts again
+from the boot (there is no clock to trust), and one that was served is not repeated. A new PIN, a right PIN
+or Remove PIN on the web starts the count over. If the file cannot be written the screen logs it, shows
+"Could not save" and takes one try per restart. Turning the switch off
 removes the PIN: whoever gets to the Display screen (Tela) already went through the lock. In create mode,
 the padlock becomes a back arrow (the Lock canvas only draws the unlock).
 

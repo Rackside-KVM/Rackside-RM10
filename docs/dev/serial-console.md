@@ -65,7 +65,49 @@ The image ships with the `root` password locked (`*`): no password login, neithe
 serial (`ttyFIQ0`, which used to accept `root` without a password) nor over USB, until the administrator
 sets one. The password set with `passwd` is kept in `/userdata/system/root-passwd` (hash only, root only):
 `root-passwd-save.path` saves it from `/etc/shadow` on every change, and `root-passwd` restores it at
-boot. `passwd -l root` locks it again and deletes the saved hash. SSH stays key-only.
+boot. `passwd -d root` (an empty field, which sshd still takes keys with) removes the password and the saved hash. `passwd -l root` is refused: it writes `!` before the hash, and OpenSSH without PAM takes that for a locked account and refuses keys too. SSH stays key-only.
+
+### Guarding the login (2026-12-13)
+
+The getty used to restart at once, so busybox login's 3 tries per session were unlimited tries. Now:
+
+- `kvmd-otg-getty@.service.d/10-login-guard.conf` sets `RestartSec=30s` and runs
+  `agetty --login-program /usr/libexec/rm10/serial-login`. The wrapper is the choice because there is no PAM
+  on the image (no `pam_faillock`), and busybox login has no failure limit of its own. The development
+  image's `autologin.conf` sorts after it and replaces the `ExecStart` (and sets `RestartSec=100ms`).
+- `serial-login` first runs `port-apply serial check` (root's `/etc/shadow` field must be a SHA-256 or SHA-512
+  hash, the one check that `kvmd-state` and the web use too) and hands over to nothing otherwise: busybox login
+  lets root in with an empty field (`passwd -d root`, or a weak hash put in by hand). Then it counts a session in
+  `/userdata/system/serial-login/count` before it hands over to busybox login (`exec`), so a session cut short by unplugging the cable still counts. It prints and waits 5 s longer from the third
+  session, and after 10 sessions starts `rm10-serial-lockout.service`, which runs `port-apply serial
+  lockout`: the console goes off like `serial off`, and `/userdata/system/kvmd/serial-lockout` makes the
+  web's bell show a notice (`rm10extras/notices.py`). That is at most 30 guesses before the lock, whatever the restarts in between: the count is kept until a right
+  password or until the console is turned on again.
+- A right password runs `serial-login-ok` (`LOGIN_PRE_SUID_SCRIPT` of busybox login, `CONFIG_LOGIN_SCRIPTS`)
+  and the count starts over. `port-apply serial on` also starts over and removes the notice.
+- If kvmd does not restart during a lockout, the console still stays off (flag, yaml, getty) and the notice is written:
+  a lockout fails closed, with no rollback. The count and the notice are cleared only after `serial on` took effect, so a
+  rolled back restart never gives the guesses back. A rollback never brings the console back on for a root hash that
+  is no longer strong, and a lockout with the console already off writes no notice unless a login prompt was up.
+- The lockout is on the userdata partition too: the console stays off until someone turns it on again. Saving a
+  weak or empty hash with the console on (`root-passwd save`) turns it off the same way, without a notice.
+- A race stays: with the console on, `passwd -d root` (root's own action, over SSH) leaves a login prompt that
+  is already open accepting an empty password until `root-passwd-save` turns the console off, under a second.
+  New prompts are refused by `serial-login` at once.
+- `kvmd-state` writes 0 to the `serial-console` flag when it is 1 at boot but root's hash is not strong, so the
+  page does not show a console that is not there.
+- `kvmd-state.service` has `After=` and `Wants=root-passwd.service`, so root's saved hash is back in `/etc/shadow`
+  before `kvmd-state` runs the check at boot (`WantedBy=sysinit.target` does not order the two).
+- Hashes: busybox makes SHA-512 (`os/board/rm10/busybox.fragment`, `post-build.sh` checks that it arrived).
+  `root-passwd` keeps and restores only `$6$` or `$5$` hashes, and `port-apply serial on` and `kvmd-state`
+  turn the console on only while root's hash in `/etc/shadow` is one of them. A password set by an older
+  image with MD5 must be set again.
+- Length: busybox `passwd` only warns root about a short password, so `/usr/bin/passwd` is
+  `set-root-password`, which asks twice, refuses fewer than 12 characters and writes a `$6$` hash into
+  `/etc/shadow` itself. For root only `-d` goes on to busybox passwd (`-l` and `-u` are refused with a message, see above); another option (`-a md5`) is refused. For another
+  user it is busybox passwd.
+  `busybox mkpasswd -m sha512 -P 0` is what makes the hash. Changing `/etc/shadow` with another tool
+  (`vi`) skips the length check, as it always could for root.
 
 Tested on the device (2026-12-07): turning on creates `/dev/ttyGS0` and the login terminal, turning off
 removes both, kvmd stays up; with the switch on, boot rebuilds the port and restores the hash; the ACM
