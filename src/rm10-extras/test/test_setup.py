@@ -50,9 +50,9 @@ class SetupCodeTest(unittest.TestCase):
         self.assertEqual(len(self.code), 6)
         self.wrong = "000000" if self.code != "000000" else "111111"
 
-    def guess(self, code: str) -> str:
+    def guess(self, code: str, source: str = "10.0.0.1") -> str:
         try:
-            asyncio.run(self.s.create(code, "a-long-enough-password", ""))
+            asyncio.run(self.s.create(code, "a-long-enough-password", "", source))
         except BadRequest as ex:
             return str(ex)
         return ""
@@ -89,8 +89,11 @@ class SetupCodeTest(unittest.TestCase):
             self.guess(self.wrong)
             self.now += setup.MAX_WAIT_SECONDS + 1
         self.assertEqual(self.guess(self.code), "")
-        self.assertEqual(self.s._Setup__wrong, 0)  # type: ignore[attr-defined]
-        self.assertEqual(self.s._Setup__wait_until, 0.0)  # type: ignore[attr-defined]
+        # The wait and the count are gone: with a new code (as if the password were unset again) the free tries are back.
+        self.s._Setup__needed = True  # type: ignore[attr-defined]
+        self.now += setup.NEW_CODE_SECONDS + 1
+        asyncio.run(self.s.make_code())
+        self.assertIn(f"{setup.FREE_TRIES - 1} tries", self.guess(self.wrong))
 
     def test_old_misses_are_forgotten(self) -> None:
         for _ in range(setup.FREE_TRIES + 1):
@@ -116,6 +119,80 @@ class SetupCodeTest(unittest.TestCase):
         self.assertIn("new one", self.guess(self.code))
         asyncio.run(self.s.make_code())
         self.assertEqual(len(self.s.shown()["code"]), 6)
+
+    def burn(self) -> str:
+        """CODE_WRONG_MAX wrong guesses, each from another address (so that none is ever in a wait)."""
+        msg = ""
+        for i in range(setup.CODE_WRONG_MAX):
+            msg = self.guess(self.wrong, f"10.1.{i // 200}.{i % 200}")
+        return msg
+
+    def new_code(self) -> None:
+        asyncio.run(self.s.make_code())
+        self.code = self.s.shown()["code"]
+        self.wrong = "000000" if self.code != "000000" else "111111"
+
+    def test_other_source_is_not_delayed(self) -> None:
+        for _ in range(setup.FREE_TRIES + 1):
+            self.guess(self.wrong, "10.0.0.9")
+        self.assertIn("Too many", self.guess(self.code, "10.0.0.9"))
+        self.assertEqual(self.guess(self.code, "10.0.0.2"), "")
+
+    def test_same_source_waits_and_other_sources_count_apart(self) -> None:
+        for _ in range(setup.FREE_TRIES):
+            self.guess(self.wrong, "10.0.0.9")
+        self.assertIn(f"{setup.FREE_TRIES - 1} tries", self.guess(self.wrong, "10.0.0.2"))
+        self.assertIn("wait 30 s", self.guess(self.wrong, "10.0.0.9"))
+
+    def test_slow_attacker_does_not_lock_the_owner(self) -> None:
+        for _ in range(setup.FREE_TRIES + 10):
+            self.guess(self.wrong, "10.0.0.9")
+            self.now += setup.MAX_WAIT_SECONDS + 1
+        self.assertEqual(self.guess(self.code, "10.0.0.2"), "")
+
+    def test_cap_burns_the_code(self) -> None:
+        for i in range(setup.CODE_WRONG_MAX - 1):
+            self.assertNotIn("new one", self.guess(self.wrong, f"10.1.0.{i}"))
+        self.assertIn("new one", self.guess(self.wrong, "10.1.1.1"))
+        self.assertEqual(self.s.shown()["code"], "")
+        self.assertIn("new one", self.guess(self.code, "10.1.1.2"))
+        self.assertIn("new one", self.guess(self.code, "10.1.0.0"))
+
+    def test_new_codes_after_burns_come_slower_and_success_resets(self) -> None:
+        for expected in (60, 120, 240, 480, 960, 1920, 3600, 3600):
+            self.burn()
+            self.now += expected - 1
+            with self.assertRaises(BadRequest) as ctx:
+                asyncio.run(self.s.make_code())
+            self.assertIn("for a new code", str(ctx.exception))
+            self.now += 1
+            self.new_code()
+        self.assertEqual(self.guess(self.code, "10.9.9.9"), "")
+        self.s._Setup__needed = True  # type: ignore[attr-defined]
+        self.burn()
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+
+    def test_source_table_is_bounded(self) -> None:
+        with mock.patch.object(setup, "MAX_SOURCES", 4):
+            for _ in range(setup.FREE_TRIES + 1):
+                self.guess(self.wrong, "10.0.0.9")
+            self.assertIn("Too many", self.guess(self.code, "10.0.0.9"))
+            for i in range(4):
+                self.now += 1
+                self.guess(self.wrong, f"10.0.2.{i}")
+            self.assertEqual(self.guess(self.code, "10.0.0.9"), "")  # The stalest one was dropped
+
+    def test_source_of(self) -> None:
+        unknown = setup.UNKNOWN_SOURCE
+        for raw in (None, "", "  ", "garbage", "1.2.3", "1.2.3.4, 5.6.7.8", "999.1.1.1"):
+            self.assertEqual(setup.source_of(raw), unknown, raw)
+        self.assertEqual(setup.source_of("192.168.1.5"), "192.168.1.5")
+        self.assertEqual(setup.source_of(" 192.168.1.5 "), "192.168.1.5")
+        self.assertEqual(setup.source_of("2001:0db8:0:0:0:0:0:1"), "2001:db8::1")
+        self.assertNotEqual(setup.source_of("2001:db8::1"), setup.source_of("2001:db8::2"))  # Full address, no /64
+        self.assertEqual(setup.source_of("::ffff:192.168.1.5"), "192.168.1.5")
+        self.assertEqual(setup.source_of("::ffff:c0a8:105"), "192.168.1.5")
 
 
 if __name__ == "__main__":
