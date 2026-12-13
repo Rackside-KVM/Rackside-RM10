@@ -9,12 +9,15 @@ the group of kvmd and so of every service that talks to kvmd's sockets (the
 web server too). --sink-group=NAME sets the group of the sinks after
 shm_open (fchown, also for an object left by an earlier run), so only the
 services that read the video can open it. The process must be a member of the
-group, or the start fails with exit code 1. The object is made 0600, given its
-group, and only then its mode (--jpeg-sink-mode and the like), so it is never
-open to the process's own group.
+group. With a group set, a failure to open the object, to give it the group
+or to set its mode ends the start with exit code 1 (an object that another
+user made first, in the shared memory folder the group can write, must not
+leave the service running without the sink). The object is made 0600, given
+its group, and only then its mode (--jpeg-sink-mode and the like), so it is
+never open to the process's own group.
 ---
 diff --git a/src/libs/memsink.c b/src/libs/memsink.c
-index 15d83bf..0366a8e 100644
+index 15d83bf..5ef10b5 100644
 --- a/src/libs/memsink.c
 +++ b/src/libs/memsink.c
 @@ -26,6 +26,9 @@
@@ -46,7 +49,7 @@ index 15d83bf..0366a8e 100644
  us_memsink_s *us_memsink_init_opened(
  	const char *name, const char *obj, bool server,
  	mode_t mode, bool rm, uint client_ttl, uint timeout
-@@ -62,7 +77,10 @@ us_memsink_s *us_memsink_init_opened(
+@@ -62,14 +77,34 @@ us_memsink_s *us_memsink_init_opened(
  	}
  
  	const mode_t mask = umask(0);
@@ -58,14 +61,19 @@ index 15d83bf..0366a8e 100644
  	umask(mask);
  	if (sink->fd == -1) {
  		umask(mask);
-@@ -70,6 +88,18 @@ us_memsink_s *us_memsink_init_opened(
+ 		US_LOG_PERROR("%s-sink: Can't open shared memory", name);
++		if (regroup) {
++			// An object another user made first (the group of the process can write /dev/shm) must not leave the
++			// service running without this sink: the start fails (exit code 1).
++			exit(1);
++		}
  		goto error;
  	}
  
 +	if (regroup) {
 +		// Not a sink left out: a service that reads this one would find nothing, so start fails (exit code 1).
 +		if (fchown(sink->fd, (uid_t)-1, _sink_gid) < 0) {
-+			US_LOG_PERROR("%s-sink: Can't change the group of the shared memory (is the process a member?)", name);
++			US_LOG_PERROR("%s-sink: Can't change the group of the shared memory (is the process a member, and is the object its own?)", name);
 +			exit(1);
 +		}
 +		if (fchmod(sink->fd, mode) < 0) {

@@ -2,6 +2,7 @@
 sysctls and kernel options. They read the files that go into the image; what the device does with them is
 in docs/dev/device-tests.md ("Hardening")."""
 
+import glob
 import os
 import re
 import unittest
@@ -109,7 +110,7 @@ class SandboxTest(unittest.TestCase):
         # Nothing else in the folders of the units: no stray drop-in on a name that is not in the list.
         mine = {path.split("/")[0] for path, _caps in DROP_INS.values()}
         for name in os.listdir(SYSTEMD):
-            if name.endswith(".service.d") and os.path.isfile(os.path.join(SYSTEMD, name, "10-sandbox.conf")):
+            if name.endswith(".service.d") and glob.glob(os.path.join(SYSTEMD, name, "*-sandbox.conf")):
                 self.assertIn(name, mine)
 
     def test_nothing_that_uses_sudo_gets_no_new_privileges(self) -> None:
@@ -137,7 +138,9 @@ class SandboxTest(unittest.TestCase):
         defconfig = directives(read(ROOT, "os", "configs", "rm10_defconfig"))
         self.assertIn("BR2_PACKAGE_LIBSECCOMP=y", defconfig, "unit directives that need seccomp: %s" % sorted(used))
         # and the build cleans systemd when that changes, since Buildroot does not
-        self.assertIn("systemd-dirclean", read(ROOT, "scripts", "build-os.sh"))
+        # (the script's text is inside a quoted string, so the dollar signs are escaped there)
+        lines = [line.strip() for line in read(ROOT, "scripts", "build-os.sh").splitlines()]
+        self.assertIn('[ \\"\\$(cat $out/.systemd-seccomp 2>/dev/null)\\" = \\"\\$seccomp\\" ] || make -s O=$out systemd-dirclean', lines)
 
     def test_janus_has_no_system_call_filter(self) -> None:
         # Left out until it has been tried on the device (plugins, libnice).
