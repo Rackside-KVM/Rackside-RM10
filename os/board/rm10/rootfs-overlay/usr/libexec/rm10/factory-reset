@@ -84,14 +84,9 @@ else
 	rm -f "$R/reset-incomplete" 2>/dev/null
 fi
 sync || :
-# The restart is the one thing that must happen. reboot-self is the development image's way too; if it
-# fails, a forced reboot is the last resort, the way reboot-self does it: from the recovery system (the
-# development image only, booted=dev) back into it, otherwise a plain one.
+# The restart is the one thing that must happen. If reboot-self fails, a plain forced reboot is the last
+# resort. Never a reboot into the recovery partition: it holds the vendor's system, not ours.
 "${RESET_REBOOT:-/usr/libexec/rm10/reboot-self}" || {
 	echo "factory-reset: restart failed, forcing it" >&2
-	if [ "$(/usr/libexec/rm10/os-slot status 2>/dev/null | sed 's/^booted=\([^ ]*\).*/\1/')" = dev ]; then
-		systemctl reboot -f --reboot-argument=recovery || reboot -f
-	else
-		reboot -f
-	fi
+	reboot -f
 }
