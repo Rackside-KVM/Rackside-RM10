@@ -45,7 +45,8 @@ wakes and when the device starts. The live preview also stays behind the PIN, si
 computer's screen.
 
 - Create it in **Display**, **Lock with PIN** (typed twice), or with the **Lock** block.
-- After five wrong PINs, the screen makes you wait, longer after each new mistake.
+- After five wrong PINs, the screen makes you wait, longer after each new mistake. The count survives
+  a restart: cutting the power does not give the tries back.
 - Forgot it? Sign in on the web and use **Remove PIN** on the Privacy and ports page.
 
 ## The reset button

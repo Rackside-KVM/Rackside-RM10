@@ -324,6 +324,15 @@ class NoticeTest(unittest.TestCase):
         self.assertIn("0.2.1 did not finish starting, so the device went back to 0.2.0", n["text"])
         self.assertIsNone(notices.failed_notice({"booted": "a", "failed": ""}))
 
+    def test_serial_lockout(self) -> None:
+        self.assertIsNone(notices.serial_notice("/nonexistent/serial-lockout"))
+        with tempfile.NamedTemporaryFile("w") as file:
+            file.write("1a2b3c4d\n")
+            file.flush()
+            n = notices.serial_notice(file.name)
+        self.assertEqual(n["id"], "serial-lockout-1a2b3c4d")
+        self.assertEqual(n["level"], "warn")
+
     def test_clock(self) -> None:
         self.assertIsNone(notices.clock_notice(True, 9999, "abc"))
         self.assertIsNone(notices.clock_notice(False, 60, "abc"))

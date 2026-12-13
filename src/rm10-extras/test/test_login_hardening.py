@@ -1,0 +1,249 @@
+"""Checks of the serial console's login guard and of root's password handling: the shell scripts of the image
+(os/board/rm10/rootfs-overlay/usr/libexec/rm10) run here against a scratch tree, and port-apply's checks."""
+
+import importlib.machinery
+import importlib.util
+import os
+import stat
+import subprocess
+import tempfile
+import unittest
+
+HERE = os.path.dirname(__file__)
+LIBEXEC = os.path.join(HERE, "..", "..", "..", "os", "board", "rm10", "rootfs-overlay", "usr", "libexec", "rm10")
+_PATH = os.path.join(HERE, "..", "helpers", "port-apply")
+_LOADER = importlib.machinery.SourceFileLoader("port_apply_login", _PATH)
+_SPEC = importlib.util.spec_from_loader("port_apply_login", _LOADER)
+assert _SPEC is not None
+port_apply = importlib.util.module_from_spec(_SPEC)
+_LOADER.exec_module(port_apply)
+
+SHA512 = "$6$" + "saltsalt" + "$" + "a" * 86
+SHA256 = "$5$rounds=5000$saltsalt$" + "b" * 43
+MD5 = "$1$saltsalt$" + "c" * 22
+
+
+def script(name: str) -> str:
+    return os.path.join(LIBEXEC, name)
+
+
+def fake(directory: str, name: str, body: str) -> None:
+    path = os.path.join(directory, name)
+    with open(path, "w") as file:
+        file.write("#!/bin/sh\n" + body)
+    os.chmod(path, 0o755)
+
+
+class SerialLoginTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.bin = os.path.join(self.tmp.name, "bin")
+        os.mkdir(self.bin)
+        self.log = os.path.join(self.tmp.name, "log")
+        self.state = os.path.join(self.tmp.name, "state")
+        # The programs serial-login calls: login (what it was given, and the hook it was told), systemctl, sleep.
+        fake(self.bin, "login", f'echo "login $* hook=$LOGIN_PRE_SUID_SCRIPT" >> {self.log}\n')
+        fake(self.bin, "systemctl", f'echo "systemctl $*" >> {self.log}\n')
+        fake(self.bin, "sleep", f'echo "sleep $*" >> {self.log}\n')
+        self.env = {**os.environ, "PATH": self.bin + ":" + os.environ["PATH"], "SERIAL_LOGIN_STATE": self.state,
+                    "SERIAL_LOGIN_PROGRAM": os.path.join(self.bin, "login"), "SERIAL_LOGIN_HOOK": "/hook"}
+
+    def run_login(self) -> int:
+        return subprocess.run([script("serial-login"), "--", "root"], env=self.env, check=False,
+                              stderr=subprocess.DEVNULL).returncode
+
+    def lines(self) -> list[str]:
+        try:
+            with open(self.log) as file:
+                return file.read().splitlines()
+        except OSError:
+            return []
+
+    def count(self) -> str:
+        with open(os.path.join(self.state, "count")) as file:
+            return file.read().strip()
+
+    def test_counts_and_hands_over_to_login(self) -> None:
+        self.assertEqual(self.run_login(), 0)
+        self.assertEqual(self.lines(), ["login -- root hook=/hook"])
+        self.assertEqual(self.count(), "1")
+
+    def test_backoff_grows_from_the_third_session(self) -> None:
+        for _ in range(5):
+            self.run_login()
+        sleeps = [line for line in self.lines() if line.startswith("sleep")]
+        self.assertEqual(sleeps, ["sleep 5", "sleep 10", "sleep 15"])
+
+    def test_locks_out_after_ten_sessions(self) -> None:
+        for _ in range(10):
+            self.run_login()
+        self.assertEqual(len([ln for ln in self.lines() if ln.startswith("login")]), 10)
+        self.assertEqual(self.run_login(), 1)
+        self.assertEqual(self.lines()[-1], "systemctl --no-block start rm10-serial-lockout.service")
+        # Still locked while nobody turns the console on again.
+        self.assertEqual(self.run_login(), 1)
+        self.assertEqual(len([ln for ln in self.lines() if ln.startswith("login")]), 10)
+
+    def test_right_password_starts_over(self) -> None:
+        for _ in range(9):
+            self.run_login()
+        subprocess.run([script("serial-login-ok")], env=self.env, check=True)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "count")))
+        for _ in range(10):
+            self.assertEqual(self.run_login(), 0)
+
+    def test_broken_count_is_zero(self) -> None:
+        os.makedirs(self.state)
+        with open(os.path.join(self.state, "count"), "w") as file:
+            file.write("x9\n")
+        self.assertEqual(self.run_login(), 0)
+        self.assertEqual(self.count(), "1")
+
+
+class RootPasswdTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = self.tmp.name
+        os.makedirs(os.path.join(self.root, "etc"))
+        os.makedirs(os.path.join(self.root, "userdata", "system"))
+        self.saved = os.path.join(self.root, "userdata", "system", "root-passwd")
+        self.shadow = os.path.join(self.root, "etc", "shadow")
+        self.env = {**os.environ, "ROOT_PASSWD_ROOT": self.root}
+
+    def put_shadow(self, h: str) -> None:
+        with open(self.shadow, "w") as file:
+            file.write(f"root:{h}:::::::\ndaemon:*:::::::\n")
+
+    def put_saved(self, h: str) -> None:
+        with open(self.saved, "w") as file:
+            file.write(h + "\n")
+
+    def run_cmd(self, cmd: str) -> None:
+        subprocess.run([script("root-passwd"), cmd], env=self.env, check=True, stderr=subprocess.DEVNULL)
+
+    def root_field(self) -> str:
+        with open(self.shadow) as file:
+            return file.readline().split(":")[1]
+
+    def test_load_puts_back_strong_hashes(self) -> None:
+        for h in (SHA512, SHA256):
+            self.put_shadow("*")
+            self.put_saved(h)
+            self.run_cmd("load")
+            self.assertEqual(self.root_field(), h)
+            self.assertEqual(stat.S_IMODE(os.stat(self.shadow).st_mode), 0o600)
+
+    def test_load_refuses_weak_or_odd_values(self) -> None:
+        for h in (MD5, "$y$j9T$x$y", "$", "$6$", "$5$", "plain", "$6$a b"):
+            self.put_shadow("*")
+            self.put_saved(h)
+            self.run_cmd("load")
+            self.assertEqual(self.root_field(), "*", msg=h)
+
+    def test_save_keeps_strong_and_forgets_weak(self) -> None:
+        self.put_shadow(SHA512)
+        self.run_cmd("save")
+        with open(self.saved) as file:
+            self.assertEqual(file.read().strip(), SHA512)
+        self.put_shadow(MD5)
+        self.run_cmd("save")
+        self.assertFalse(os.path.exists(self.saved))
+        self.put_shadow(SHA256)
+        self.run_cmd("save")
+        self.put_shadow("*")
+        self.run_cmd("save")
+        self.assertFalse(os.path.exists(self.saved))
+
+
+class SetRootPasswordTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = self.tmp.name
+        os.makedirs(os.path.join(self.root, "etc"))
+        self.shadow = os.path.join(self.root, "etc", "shadow")
+        with open(self.shadow, "w") as file:
+            file.write("root:*:::::::\ndaemon:*:::::::\n")
+        # /bin/busybox is the real one on the image; here a stand-in that prints what mkpasswd was asked.
+        self.fake = os.path.join(self.root, "busybox")
+        with open(self.fake, "w") as file:
+            file.write('#!/bin/sh\n[ "$1" = mkpasswd ] && { read -r p; echo "$HASH"; exit 0; }\necho "busybox $*"\n')
+        os.chmod(self.fake, 0o755)
+        # The script calls /bin/busybox and id: only the former needs a stand-in.
+        with open(script("set-root-password")) as file:
+            text = file.read().replace("/bin/busybox", self.fake)
+        self.script = os.path.join(self.root, "set-root-password")
+        with open(self.script, "w") as file:
+            file.write(text)
+        os.chmod(self.script, 0o755)
+        # The script hands over to busybox passwd unless root runs it: id says who.
+        fake(self.root, "id", "echo 0\n")
+        self.env = {**os.environ, "SET_ROOT_PASSWORD_ROOT": self.root, "HASH": SHA512,
+                    "PATH": self.root + ":" + os.environ["PATH"]}
+
+    def run_pw(self, stdin: str) -> subprocess.CompletedProcess:
+        return subprocess.run([self.script], input=stdin, text=True, env=self.env, check=False,
+                              capture_output=True)
+
+    def root_field(self) -> str:
+        with open(self.shadow) as file:
+            return file.readline().split(":")[1]
+
+    def test_sets_a_long_password(self) -> None:
+        done = self.run_pw("a-long-enough-password\na-long-enough-password\n")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.root_field(), SHA512)
+
+    def test_refuses_short_and_mismatched(self) -> None:
+        for text in ("elevenchars\nelevenchars\n", "a-long-enough-password\nanother-long-password\n"):
+            self.assertEqual(self.run_pw(text).returncode, 1)
+            self.assertEqual(self.root_field(), "*")
+
+    def test_refuses_a_hash_that_is_not_sha512(self) -> None:
+        self.env["HASH"] = MD5
+        self.assertEqual(self.run_pw("a-long-enough-password\na-long-enough-password\n").returncode, 1)
+        self.assertEqual(self.root_field(), "*")
+
+    def test_other_users_go_to_busybox(self) -> None:
+        fake(self.root, "id", "echo 1000\n")
+        done = self.run_pw("")
+        self.assertEqual(done.stdout.strip(), "busybox passwd")
+
+    def test_options_go_to_busybox(self) -> None:
+        done = subprocess.run([self.script, "-l", "root"], env=self.env, text=True, capture_output=True,
+                              check=False)
+        self.assertEqual(done.stdout.strip(), "busybox passwd -l root")
+
+
+class PortApplyHashTest(unittest.TestCase):
+    def shadow(self, h: str) -> str:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = os.path.join(directory.name, "shadow")
+        with open(path, "w") as file:
+            file.write(f"daemon:*:::::::\nroot:{h}:20000:0:99999:7:::\n")
+        return path
+
+    def test_root_hash_ok(self) -> None:
+        self.assertTrue(port_apply.root_hash_ok(self.shadow(SHA512)))
+        self.assertTrue(port_apply.root_hash_ok(self.shadow(SHA256)))
+        for h in (MD5, "*", "!", "", "$6$short$" + "a" * 20, "$y$j9T$salt$" + "a" * 43, SHA512 + "x"):
+            self.assertFalse(port_apply.root_hash_ok(self.shadow(h)), msg=h)
+        self.assertFalse(port_apply.root_hash_ok("/nonexistent/shadow"))
+
+    def test_serial_on_needs_a_strong_hash(self) -> None:
+        saved = (port_apply.DEV_YAML, port_apply.ROOT_PASSWD, port_apply.SHADOW)
+        self.addCleanup(lambda: [setattr(port_apply, n, v) for (n, v) in
+                                 zip(("DEV_YAML", "ROOT_PASSWD", "SHADOW"), saved)])
+        with tempfile.NamedTemporaryFile() as present:
+            port_apply.DEV_YAML = "/nonexistent/dev.yaml"
+            port_apply.ROOT_PASSWD = present.name
+            port_apply.SHADOW = self.shadow(MD5)
+            with self.assertRaises(port_apply.Refused):
+                port_apply.serial(["on"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,8 @@
 
   - a newer release (from the updates' last check),
   - a new version that did not start, so the device went back (os-slot failed=),
-  - the clock not set five minutes after the start (no time server answered).
+  - the clock not set five minutes after the start (no time server answered),
+  - the USB serial console turned off after too many failed logins (port-apply serial lockout).
 
 Each has an id that names its occasion, so a dismissed one stays dismissed until something new happens.
 
@@ -25,6 +26,7 @@ from .update import Updates
 BASE = "/api/extras/notices"
 DISMISSED_MAX = 64
 CLOCK_GRACE = 300
+SERIAL_LOCKOUT = "/userdata/system/kvmd/serial-lockout"  # Made by port-apply; its content names the occasion
 
 
 def _uptime() -> float:
@@ -80,6 +82,18 @@ def clock_notice(synced: bool, uptime: float, boot_id: str) -> (dict | None):
             "link": "/system/", "link_text": "Time servers"}
 
 
+def serial_notice(path: str = SERIAL_LOCKOUT) -> (dict | None):
+    try:
+        with open(path) as file:
+            token = file.read(64).strip()
+    except OSError:
+        return None
+    return {"id": f"serial-lockout-{token}", "level": "warn", "title": "The serial console was turned off",
+            "text": "The computer plugged into the KVM USB failed to log in too many times. Turn it on "
+                    "again in Privacy and ports only if you trust that computer, and check root's password.",
+            "link": "/privacy/", "link_text": "Open Privacy and ports"}
+
+
 class Notices:
     def __init__(self, updates: Updates) -> None:
         self.updates = updates
@@ -109,6 +123,7 @@ class Notices:
             found.append(clock_notice(show.get("NTPSynchronized") == "yes", _uptime(), _boot_id()))
         except Exception:  # noqa: BLE001
             pass
+        found.append(serial_notice())
         gone = set(self._dismissed())
         return [n for n in found if n and n["id"] not in gone]
 

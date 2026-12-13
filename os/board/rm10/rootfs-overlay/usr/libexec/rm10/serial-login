@@ -1,0 +1,33 @@
+#!/bin/sh
+# Login program of the USB serial console: agetty runs it (--login-program, in
+# kvmd-otg-getty@.service.d) after the user name is typed, in place of busybox login, and this one
+# counts the sessions that did not end in a right password. The count lives in /run, so it survives
+# the getty restarts that were the way around busybox's 3 tries (the count is taken before login
+# runs, so a session cut short by unplugging the cable still counts). A right password runs
+# serial-login-ok (busybox login's LOGIN_PRE_SUID_SCRIPT), which zeroes it. From the 3rd session each
+# one waits 5 s longer than the one before; after LIMIT sessions the console turns itself off
+# (rm10-serial-lockout.service, which also leaves a notice in the web's bell). Turning it on again
+# from the web or the front screen starts the count over.
+set -u
+S="${SERIAL_LOGIN_STATE:-/run/rm10/serial-login}"
+LOGIN="${SERIAL_LOGIN_PROGRAM:-/bin/login}"
+HOOK="${SERIAL_LOGIN_HOOK:-/usr/libexec/rm10/serial-login-ok}"
+LIMIT=10
+
+umask 077
+mkdir -p "$S"
+n=$(cat "$S/count" 2>/dev/null) || n=0
+case "$n" in '' | *[!0-9]*) n=0 ;; esac
+n=$((n + 1))
+echo "$n" > "$S/count.new" && mv "$S/count.new" "$S/count"
+
+if [ "$n" -gt "$LIMIT" ]; then
+	echo "Serial console turned off after too many failed logins." >&2
+	systemctl --no-block start rm10-serial-lockout.service
+	exit 1
+fi
+[ "$n" -gt 2 ] && sleep $(((n - 2) * 5))
+
+LOGIN_PRE_SUID_SCRIPT="$HOOK"
+export LOGIN_PRE_SUID_SCRIPT
+exec "$LOGIN" "$@"
