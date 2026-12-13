@@ -646,7 +646,9 @@ and read their numbers. The tokens are never sent: root keeps only their hashes.
 
 - (a) The opening gesture's 3 presses, and any burst that starts within 5 s after the window opened, never
   reach `claim-confirm`.
-- (b) A burst ends 3 s after its last press, and each press must come less than 1 s after the one before.
+- (b) A burst is presses less than 3 s apart, and it ends 3 s after its last press. Each press is a short one:
+  the button is down for less than 1 s (a longer press is not counted, and a hold of 10 s is the factory
+  reset). The page asks for about one press a second, well inside both limits.
 - (c) Opening a window (the gesture) deletes `claims.json`, so claims of an earlier window are gone.
 - (d) The web reset recreates `/run/rm10/web-setup` before the window opens, because `claim` is gated on
   that flag.
