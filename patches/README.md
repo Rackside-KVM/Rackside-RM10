@@ -104,12 +104,12 @@ already knows, without touching the chip.
 `0007-preview-sink.patch`, on top of 0001: the front screen's preview took `/snapshot` twice a second, and
 each one has the CPU encode a 3840x2160 NV12 frame to a JPEG of about 490 kB, then the app decoded it:
 ustreamer used about 180% of a core for 2 frames a second, and a faster rate made it worse. With
-`--preview-sink=PATH` ustreamer writes the picture itself: a file in shared memory in a format of its own
+`--preview-sink=PATH` ustreamer writes the picture itself: a file (in `/run/kvmd`, not `/dev/shm`) in a format of its own
 (`src/ustreamer/preview.h`, the same table is in `docs/dev/front-screen.md`), a 64 byte header with a
 seqlock and the frame in XRGB8888 (`--preview-size`, 320x180 by default, the source's aspect ratio kept,
-black around; `--preview-fps`, at most 15 by default; `--preview-sink-mode`, 0660 by default).
+black around; `--preview-fps`, at most 15 by default; `--preview-sink-mode`, 0640 by default).
 
-- It is made only while a client has written its time (`client_ts`) in the header in the last 2 s. Then it
+- It is made only while a client has written its time in the last 2 s in a file of its own (`--preview-client-file`, which has to be a regular file of `--preview-client-user`, read with `pread`). Then it
   counts as a client for the stream, so the capture runs at full rate; without one the preview thread only
   lets the frames go.
 - Each output pixel is the mean of 4x4 luma samples and 2x2 chroma samples of its block of the source

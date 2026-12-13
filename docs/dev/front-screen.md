@@ -15,7 +15,7 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 | Device | system and build, serial number, uptime, web address | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | Error | hardware failure, hold 1 s to restart | ready-made text; nothing triggers the screen yet |
 | HDMI input | signal, resolution and Hz, who is watching, HDMI output, Preview (Prévia) button; with no signal, a Wake (Acordar) button | HDMI chip (timings), kvmd, privacy mode in `/userdata/system/kvmd/privacy` |
-| HdmiPreview | the input image at 320x180, up to 15 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/dev/shm/rm10-preview`; `/snapshot` as the fallback) |
+| HdmiPreview | the input image at 320x180, up to 15 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/run/kvmd/rm10-preview`; `/snapshot` as the fallback) |
 | Credits | the main image packages, with version and license, and the total; points to the /legal page | `/usr/share/rm10-screen/credits.tsv`, generated at build |
 | Display | light, time until it turns off (30 s, 1 min, 5 min, never), language, time zone and PIN | `/userdata/system/screen/settings`; the time zone through the extras |
 | TimeZone | region, then city, with the difference from UTC; the current one highlighted | `network/timezones` of the extras (the system's `zone.tab`) |
@@ -72,14 +72,27 @@ red and the bottom strip invites setting it up. The amber label is the first wor
 
 kvmd only turns the video on while someone is watching. With the preview screen open, the app opens the
 kvmd websocket with `stream=1` (the same request as the web page), and the streamer (ustreamer, patch 0007)
-writes a 320x180 picture for it in `/dev/shm/rm10-preview`, 15 times a second at most: no JPEG, the 4K
+writes a 320x180 picture for it in `/run/kvmd/rm10-preview`, 15 times a second at most: no JPEG, the 4K
 NV12 frame is reduced to the small size (4x4 luma and 2x2 chroma samples a pixel, fitted with black bars).
-The app maps the file, writes its time in it every 66 ms (the streamer makes pictures only for 2 s after
-that) and takes each new picture with the seqlock. When leaving the screen, the websocket closes and
-kvmd turns the video off if nobody else is watching. The file is made by the streamer (user kvmd, group
-kvmd, mode 0660; the app's user is in the group kvmd, as for kvmd's socket).
+The app maps the file (read only) and takes each new picture with the seqlock. It says it wants pictures by
+writing its time every 66 ms in a file of its own, `/run/rm10-screen/preview-client` (the streamer makes
+pictures only for 2 s after that). When leaving the screen, the websocket closes and kvmd turns the video
+off if nobody else is watching.
 
-The file, all numbers little endian:
+Who can write what, and why two files: the picture file is made by the streamer (user kvmd, group kvmd, mode
+0640) in `/run/kvmd`, where only the group kvmd creates files (`/dev/shm` is for everyone, so any local user
+could have made the file first). The group kvmd includes the web proxy, Janus and VNC, which face the
+network: they can read the picture, not change it, and the app only maps it read only. The streamer
+refuses a file that is not a regular file of its own user with one link (and opens it without following
+links), and the app refuses one that is not a regular file of the user kvmd with one link and at least the
+size of the picture; a link, another owner or a short file are not used. The signal that the app wants
+pictures is the other file, in the folder of the app (`RuntimeDirectory` of its service, mode 0755, the
+user rm10-screen), 8 bytes: milliseconds of CLOCK_MONOTONIC, little endian. The streamer reads it with
+`pread` (it never maps it) and only from a regular file of the user rm10-screen; a time more than 100 ms
+ahead of its own clock does not count. So nobody who can write in the group's files can make the streamer
+work for no one, or stop it.
+
+The picture file, all numbers little endian:
 
 | Offset | Size | Field |
 | :--- | :--- | :--- |
@@ -89,14 +102,14 @@ The file, all numbers little endian:
 | 16 | 4 | seq: odd while the streamer writes, even when the frame is whole; 0 before its first frame |
 | 20, 24 | 4, 4 | width, height of the picture in the file (bars included) |
 | 28 | 4 | online: 1 for the capture, 0 for the "no live video" frame |
-| 32 | 8 | client_ts: milliseconds of CLOCK_MONOTONIC, written by the app |
+| 32 | 8 | reserved |
 | 40 | 8 | frame_ts: the same clock, when the streamer made the frame |
 | 48 | 16 | reserved |
 | 64 | w * h * 4 | XRGB8888 (`0xFFRRGGBB`), row after row |
 
 The app reads seq, copies the pixels, reads seq again and tries again if it changed or was odd; it ignores a
 frame made (frame_ts) before it opened the screen, since the file outlives the streamer. The file never gets
-smaller. Without the file, or without a frame in it for 5 seconds (a streamer without the patch), the app
+smaller, and the app maps no more than the picture. Without the file, or without a frame in it for 5 seconds (a streamer without the patch), the app
 goes back to the old way: `/snapshot` through the streamer's socket twice a second, the JPEG decoded at 1/8
 by libjpeg.
 
