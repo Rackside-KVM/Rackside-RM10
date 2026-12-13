@@ -99,6 +99,28 @@ bool update_pending(const struct update_view *u);
 /* A check or an update step is running: the screen reads the state every second, so the bar moves. */
 bool update_busy(const struct update_view *u);
 
+/* A request from the web for a change that gives root: adding an SSH key, or installing an image that is not
+ * verified. The root helper `approval` writes it to /run/rm10-approval/request.json, with the code the person
+ * must type on the web page (never shown anywhere but the screen). */
+enum web_kind { WEB_NONE, WEB_SSH_KEY, WEB_INSTALL };
+struct web_request {
+	enum web_kind kind;
+	char id[17];            /* 16 hex digits, not secret */
+	char code[7];           /* 6 digits */
+	char fingerprint[52];   /* ssh key: "SHA256:" and 43 base64 characters */
+	char comment[65];       /* ssh key: the key's own comment, may be empty */
+	char sha256[65];        /* install: 64 hex digits */
+	long long size;         /* install: bytes */
+	double expires_at;      /* CLOCK_BOOTTIME seconds */
+};
+/* The fields as read from the file; a string is NULL when the field is missing or is not a string. */
+struct web_fields {
+	const char *kind, *id, *code, *fingerprint, *comment, *sha256;
+	bool has_size, has_expires;
+	long long size;
+	double expires_at;
+};
+
 struct wifi_view {
 	bool scanning, scanned, scan_failed;
 	int count;
@@ -140,6 +162,8 @@ struct wifi_view {
 		int phones, left;
 	} phone;
 	struct update_view update;
+	/* The web request waiting for its code, kind WEB_NONE without one (read from the file, not the extras). */
+	struct web_request web;
 };
 
 /* Touch point (panel axes, 0..max) to screen point. */
@@ -265,3 +289,30 @@ const char *lang_code(enum lang lang);
 bool lang_parse(const char *code, enum lang *lang);
 /* A clock before 2025 was not set by the network yet. */
 bool clock_is_set(time_t now);
+
+/* Checks every field strictly (the file is written by root, but the screen trusts nothing it reads): false,
+ * and out untouched, when anything is wrong. */
+bool web_request_parse(const struct web_fields *f, struct web_request *out);
+/* Seconds since boot, the clock the helper counts the request's lifetime in (CLOCK_BOOTTIME). */
+double boot_seconds(void);
+/* Whole seconds left, rounded up; 0 once it expired. */
+int web_left(const struct web_request *r, double now);
+/* "5 min" from 5 minutes down to the last one, then "45 s" */
+void format_left(char *buf, size_t len, int seconds);
+/* "527 064" from "527064" */
+void format_code(char *buf, size_t len, const char *code);
+/* What the person is asked to approve, as two short lines under the title: the key's fingerprint cut in the
+ * middle (or the image's sha256 start and size), then the key's own comment in quotes ("" when there is none,
+ * and for an image). */
+void web_subject(char *buf, size_t len, const struct web_request *r);
+void web_comment(char *buf, size_t len, const struct web_request *r);
+/* A request this screen made itself (the screen's own install) is not "a web request": its id is set here
+ * by that flow, and the web screen skips it. "" clears. */
+void web_own_id_set(const char *id);
+bool web_is_own(const char *id);
+/* What a request asks of the screen:
+ * WEB_VIEW_CODE shows the code; WEB_VIEW_NOTE: one line on the PIN pad (locked, the code stays hidden);
+ * WEB_VIEW_WAIT: it would show, but a PIN or a Wi-Fi password is being typed; NONE: nothing (no request,
+ * expired, the screen's own, or refused here). */
+enum web_view { WEB_VIEW_NONE, WEB_VIEW_CODE, WEB_VIEW_NOTE, WEB_VIEW_WAIT };
+enum web_view web_view_of(const struct web_request *r, double now, bool locked, bool entering, const char *refused_id);

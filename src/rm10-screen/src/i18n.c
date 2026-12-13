@@ -235,6 +235,13 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_SETUP_CODE] = { "Setup code", "Código" },
 	[T_SETUP_CODE_TEXT] = { "Type it on the web page to create the admin password.",
 				"Digite na página web para criar a senha." },
+	[T_WEB_REQUEST] = { "WEB REQUEST", "PEDIDO DA WEB" },
+	[T_WEB_ADD_KEY] = { "Add SSH key?", "Adicionar chave?" },
+	[T_WEB_INSTALL] = { "Install unverified?", "Instalar sem verificação?" },
+	[T_WEB_CODE_TEXT] = { "Type it only on the page that asked. Never read it out.",
+			      "Digite só na página que pediu. Nunca diga a ninguém." },
+	[T_WEB_REFUSE] = { "Refuse", "Recusar" },
+	[T_WEB_LOCKED_NOTE] = { "Web request: unlock to see the code", "Pedido da web: desbloqueie para ver o código" },
 };
 
 void i18n_set(enum lang lang)

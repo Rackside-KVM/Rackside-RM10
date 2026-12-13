@@ -9,6 +9,7 @@
 #include "preview.h"
 #include "settings.h"
 #include "wake.h"
+#include "webreq.h"
 #include "sources.h"
 #include "ui.h"
 
@@ -47,14 +48,16 @@ static void fast(lv_timer_t *timer)
 	sources_poll_fast(&st);
 	ui_update(&st);
 	netsetup_get(&v);
-	code_shown = v.setup_code[0];
-	/* A setup code lights the screen: someone at the web page needs to read it. */
-	if (v.setup_code[0] && asleep) {
+	/* The web request is read here, once a second, from root's file (a stat; the file is read when it changes). */
+	webreq_poll(&v.web);
+	ui_wifi_update(&v);
+	code_shown = v.setup_code[0] || webcode_active();
+	/* A setup code or a web request lights the screen: someone at the web page needs to read it (or to unlock). */
+	if (code_shown && asleep) {
 		asleep = false;
 		panel_set_asleep(false);
 		panel_backlight(set.brightness);
 	}
-	ui_wifi_update(&v);
 	/* Online again (a cable, a network that came back): leave No network. */
 	if (st.address[0] && ui_current() == SCR_OFFLINE)
 		ui_show(SCR_MAIN);
@@ -212,6 +215,7 @@ int main(void)
 	ui_access_ops.set_media = netsetup_media;
 	ui_access_ops.set_ssh = netsetup_ssh;
 	ui_phone_ops.set = netsetup_phone;
+	ui_web_ops.refuse = webreq_refuse;
 	ui_update_ops.check = netsetup_update_check;
 	ui_update_ops.apply = netsetup_update_apply;
 	ui_update_ops.cancel = netsetup_update_cancel;

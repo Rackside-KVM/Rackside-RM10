@@ -168,6 +168,41 @@ the padlock becomes a back arrow (the Lock canvas only draws the unlock).
 PIN; the front screen rereads the file within 3 s and, if it was on the PIN keyboard, goes back to home.
 Without the web password too, the way out is the factory reset with the button.
 
+## Web request for root
+
+`webcode.c` draws the canvas frame WebCode (`SCR_WEB_CODE`) for a request that root's `approval` helper keeps
+in `/run/rm10-approval/request.json` (0640 root:rm10-screen; see Approval of root actions in `system.md`). The
+screen reads it itself, so the extras service never has the code.
+
+- **Reading** (`webreq.c`, from the 1 s `fast` timer, not from the extras worker: a request must show within a
+  second and the worker polls every 5 s): `stat` each pass, and the file is opened (`O_NOFOLLOW`, 4 KiB at most)
+  and parsed with jansson only when inode, mtime or size changed. The fields go to `web_request_parse`
+  (`logic.c`, tested without jansson): kind `ssh-key` or `install`; id 16 lowercase hex; code exactly 6
+  digits; `subject.fingerprint` `SHA256:` plus 43 base64 characters and `subject.comment` of `[A-Za-z0-9@._ -]`,
+  up to 64 (key); `subject.sha256` 64 lowercase hex and `subject.size` an integer from 1 to 999999999999
+  (image); `expires_at` a finite positive number. Anything else is no request, with no log. The code is never
+  printed, logged or kept in a label longer than the screen shows it.
+- **Time**: `expires_at` is `CLOCK_BOOTTIME` seconds, as in the helper; the screen counts `web_left` against
+  `boot_seconds()` each second, so an expired file nobody swept yet is ignored.
+- **When it shows** (`web_view_of`): unlocked, a valid unexpired request is `SCR_WEB_CODE` (the panel wakes and
+  does not sleep meanwhile, like the setup code; `ui_home` returns it, so the 30 s back-to-home does not take it
+  away; setup code first, if both exist). Locked, the code is not shown and not even kept on a label (it is wiped
+  and filled again when the screen is unlocked): the PIN pad gets one amber line (`lock_web_note`), and unlocking goes to `ui_home`. While the PIN is
+  typed (new PIN, with the screen unlocked), a Wi-Fi password is typed or a join runs, it waits and shows when
+  that screen is left (within a second). A request that ends, expires or is refused here returns to home.
+- **Refuse**: runs `sudo -n /usr/libexec/rm10-extras/approval refuse >/dev/null 2>&1` on a detached thread
+  (the sudoers line is exact, no arguments) and hides that id at once; a failure only logs "refuse failed".
+- **The screen's own requests**: `web_own_id_set(id)` marks a request the screen itself made (the later unsigned
+  install from the Update screen); it is not shown as a web request. Nothing sets it yet.
+- **Subject lines**: the fingerprint is cut as `SHA256:` + first 8 + `…` + last 6 of the digest (an image:
+  `sha256` + first 16 hex + size in MB), then the key's comment in quotes on a second line (cut with an ellipsis
+  if long: a stranger writes it). The web dialog must show the same fingerprint start and end, and the same
+  short sha256.
+- **Deviations from the frame**: the subject takes two lines (the frame has one, cut with an ellipsis) so the
+  comment is readable and labelled by its quotes; the small text is the safety line (type it only on the page
+  that asked, never read it out) in place of "Type this code on the web page to allow it"; the Portuguese
+  title "Instalar sem verificação?" does not fit at 22 px next to the code, so it steps down to 19 or 17 px.
+
 ## Factory reset
 
 Holding the reset button (the `gpio-keys` "keys", `KEY_RESTART`) for 10 s with the device on erases the
@@ -248,7 +283,8 @@ and with no network), to check that the Portuguese fits.
 
 Own user, `rm10-screen`, in the groups `video` (framebuffer and backlight, through a udev rule), `input`
 (touch), `kvmd` (HDMI chip) and `kvmd-selfauth` (kvmd accepts members of this group on the unix socket
-without a password). `sudo` allows only `systemctl reboot`, for the error screen.
+without a password). `sudo` allows only `systemctl reboot`, for the error screen, and `approval refuse`, for the
+Web request screen. The group also reads `/run/rm10-approval/request.json`.
 
 To configure Wi-Fi, the front screen talks to the extras through a socket of its own,
 `/run/rm10-extras/screen.sock` (group `rm10-screen`), which serves only the network routes (with the time

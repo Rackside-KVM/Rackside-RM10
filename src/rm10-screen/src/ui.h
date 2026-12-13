@@ -51,6 +51,7 @@ enum screen_id {
 	SCR_RESET,
 	SCR_PHONE,
 	SCR_UPDATE,
+	SCR_WEB_CODE,
 	SCR_COUNT
 };
 
@@ -83,6 +84,7 @@ struct fonts {
 	lv_font_t *code;       /* JetBrains Mono 44 semibold, the setup code */
 	lv_font_t *mono15;  /* Space Grotesk 19, the PIN pad's title */
 	lv_font_t *mono14_bold;
+	lv_font_t *grotesk16;    /* Space Grotesk 16, the Refuse button */
 	lv_font_t *mono16_bold;  /* JetBrains Mono 16 semibold, the setup by phone's name and password */
 };
 
@@ -183,6 +185,21 @@ void timezone_update(const struct wifi_view *v);
 void setup_code_build(void);
 void setup_code_update(const struct wifi_view *v);
 void setup_code_address(const char *address);
+/* A web request for root (webcode.c): its code in front, as the canvas frame WebCode draws it. The request comes
+ * with the view (wifi_view.web, from the file webreq.c reads). Refuse drops it through ops.refuse (device: root's
+ * helper, on a thread of its own). Locked, the code is not shown: the PIN pad gets one line (lock_web_note). */
+struct ui_web_ops {
+	void (*refuse)(void);
+};
+extern struct ui_web_ops ui_web_ops;
+void webcode_build(void);
+void webcode_update(const struct wifi_view *v);
+enum web_view webcode_view(void);
+/* The code or the locked note is up: keep the panel awake. */
+bool webcode_active(void);
+/* ui_home: the code while a request waits and the screen is unlocked. */
+bool webcode_home(void);
+void lock_web_note(bool on);
 /* Factory reset (reset.c): the countdown while the reset button is held, over everything, the PIN pad
  * included. held_ms 10 s and more: erasing. */
 #define RESET_HOLD_MS 10000

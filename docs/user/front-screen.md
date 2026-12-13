@@ -50,6 +50,23 @@ computer's screen.
 - Forgot it? Sign in on the web and use **Remove PIN** on the Privacy and ports page. Removing the PIN, or
   creating a new one, starts the count of wrong PINs over.
 
+## A web request
+
+Some changes made on the web page give the person who makes them full control of the device: adding an SSH
+key, or installing an image that is not verified. For these, the page asks for a code that only the front
+screen shows, so someone must be at the device.
+
+When one is asked, the screen lights up and shows **WEB REQUEST**: what is being approved (the key's
+fingerprint and its comment, or the image's checksum and size), a 6 digit code and the time left (5 minutes).
+
+- If you asked for it: type the code on the web page, and only there. Compare the fingerprint or checksum
+  with the one the page shows.
+- If you did not ask for it: tap **Refuse**. Nobody needs to see the code, and you should never read it
+  out to anyone, however they ask. A request nobody answers ends by itself after 5 minutes.
+- With a PIN, the code is not shown while the screen is locked: the keypad says that a web request waits.
+  Type the PIN and the code appears.
+- A PIN or a Wi-Fi password being typed is never interrupted: the code appears when you leave that screen.
+
 ## The reset button
 
 The pinhole on the device is also a button.
