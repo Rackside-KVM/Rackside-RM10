@@ -31,7 +31,7 @@ Rackside OS replaces everything above the bootloader. The table is the whole pic
 | Init and network | BusyBox init scripts, GL.iNet's `repeater` and `gl-hw-info` | systemd, `systemd-networkd`, `systemd-resolved`, `wpa_supplicant` | [system.md](system.md) |
 | Wi-Fi driver | Old copy of the AIC8800 driver, tied to `gl-hw-info` | The chip maker's public driver | [Wi-Fi](#wi-fi) |
 | Cloud | GoodCloud agent, AstroWarp tunnel, P2P daemon, remote root shell through GL.iNet's servers (`rtty`), factory tests that post the MAC and IP to an outside webhook | None of it | Not built at all; the only outgoing connections are listed in [SECURITY.md](../../SECURITY.md) |
-| Web interface | Closed `glweb` | PiKVM's own web interface, with small patches, plus our pages: network, privacy and ports, identity, system | `patches/kvmd`, `src/rm10-extras`, [phase4.md](phase4.md), [parity.md](parity.md) |
+| Web interface | Closed `glweb` | PiKVM's own web interface, with small patches, plus our pages: network, privacy and ports, system | `patches/kvmd`, `src/rm10-extras`, [phase4.md](phase4.md), [parity.md](parity.md) |
 | Front screen | Closed `gl_kvm_gui` | Our app in C with LVGL, in English and Portuguese | `src/rm10-screen`, [front-screen.md](front-screen.md) |
 | WebRTC | Closed `gl-pion` | Janus, as on PiKVM | [parity.md](parity.md#janus-or-gl-pion) |
 | Video encoding | Closed Rockit library (`rkipc`) | Rockchip's open MPP library, inside PiKVM's `ustreamer` | [Video](#video) |

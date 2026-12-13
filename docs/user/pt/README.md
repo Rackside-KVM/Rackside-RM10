@@ -18,8 +18,8 @@ o sistema operacional dele iniciar. Estes guias são para quem usa o aparelho; n
 
 - [Usando o KVM](using-the-kvm.md): veja e controle o outro computador pelo navegador.
 - [A tela frontal](front-screen.md): o que a telinha de toque mostra e o que ela faz.
-- [Configurações](settings.md): as páginas Network, Privacy and ports,
-  Identity e System.
+- [Configurações](settings.md): as páginas Network, Privacy and ports
+  e System.
 
 ## Mantendo tudo funcionando
 

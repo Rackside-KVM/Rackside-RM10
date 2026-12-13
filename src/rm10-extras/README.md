@@ -16,7 +16,7 @@ The service runs as `rm10-extras`. systemd makes its socket (`rm10-extras.socket
 `/run/rm10-extras/extras.sock`) readable only by nginx's user, and nginx checks the web login before
 proxying `/api/extras/...` to it. Changes must be JSON (a form on another site cannot send one) and come
 from the same origin. The front screen gets a second socket, `/run/rm10-extras/screen.sock`, with only
-the network routes, the SSH and serial console switches (`/api/extras/privacy/ssh` and `/serial`) and the
+the network routes, the SSH, serial console and virtual media switches (`/api/extras/privacy/ssh`, `/serial` and `/media`) and the
 setup code (`/api/extras/setup/code`); the screen changes them only behind its PIN, and cannot add keys. Anything that needs root goes through a small helper called with `sudo`, one rule
 each.
 
@@ -101,23 +101,24 @@ network.
   before it is written; on needs a key, and removing the last key turns SSH off. `sshd` starts only while
   `/userdata/system/ssh/enabled` exists (`sshd.service.d/10-rm10.conf`); the development image clears that
   condition (`overlay-dev`, `90-dev.conf`) and keeps SSH on.
-- **Serial console**: kvmd-otg's serial port with a root login prompt, through `helpers/port-apply`. It turns
+- **Serial console** (shown read only on the web page; changed on the front screen or over SSH): kvmd-otg's serial port with a root login prompt, through `helpers/port-apply`. It turns
   on only once root has a password (set over SSH with `passwd`, kept in `/userdata/system/root-passwd`);
   `kvmd-state` repeats it at boot. In the development image it is always on. Tested on the device.
 
-## USB identity
+## USB identity and EDID: not on the web
 
-Manufacturer, product, Vendor and Product ID, serial, and the virtual CD-ROM and flash drive names the
-controlled computer sees (kvmd's `otg` settings), through `helpers/port-apply usb`. The helper checks every
-field, writes `/etc/kvmd/override.d/40-usb-identity.yaml` (kept in `/userdata/system/kvmd`, put back by
-`kvmd-state` at boot) and rebuilds the USB gadget; if kvmd does not start with it, the previous identity
-comes back by itself. Tested on the device with new names on the same IDs (2026-12-07): live gadget, after
-a reboot, and back to PiKVM's defaults.
+As on PiKVM, no page changes the USB identity (manufacturer, product, IDs, serial) or the EDID the computer
+reads. An Identity page and its `port-apply usb` and `edid` commands existed from 2026-12-07 and were removed on
+2026-12-13: a page that renames the USB device and the monitor would let anyone with the web login hide the
+device from endpoint detection tools. Only root changes the USB identity, in kvmd's `override.yaml`
+(`/etc/kvmd/override.yaml`, kept in `/userdata/system/kvmd`); `kvmd-state` erases the files the old page saved
+(`usb-identity.json`, `usb-identity.yaml`, `edid-identity`) so updated devices return to the defaults. `lt86102d`
+no longer reads an identity file; it still passes the loop-out monitor's name and colours to the computer.
 
-## Screen identity (EDID)
+## Virtual media switch
 
-On the same page: the monitor name, maker code, product code and serial the controlled computer reads
-from the HDMI port, in place of the capture chip's ("Lontium semi", `LTM`). `port-apply edid` writes
-`/userdata/system/kvmd/edid-identity`; `lt86102d` (`-i`) checks it again, notices the change within a
-second and rewrites the EDID with a hot-plug pulse. Resolutions are not touched. Tested with a Mac as the
-controlled computer (2026-12-07): the new name live, after restarting `lt86102d`, and back to the chip's.
+The front screen's Access screen turns the virtual drives on and off through `/api/extras/privacy/media` (screen
+socket only, behind its PIN; the web page shows the state read only) and `helpers/port-apply media on|off`. Off
+writes `/etc/kvmd/override.d/55-media.yaml` (`kvmd.msd.type: disabled`, `otg.devices.msd.enabled: false`) and the flag
+`/userdata/system/kvmd/media` (`0`), and restarts `kvmd-otg` and `kvmd`; `kvmd-state` repeats it at boot. On is the
+default. Needs a device check.

@@ -41,7 +41,7 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   servers it ships by default.
 - **Factory reset**: hold the reset button for 10 s (`reset-button`, `factory-reset`). It erases the web
   password, the TOTP, the IPMI and VNC passwords, kvmd's local settings, the HDMI output privacy, the
-  serial console, the USB identity and EDID, the root password, the front screen's configuration and PIN,
+  serial console, the virtual media switch, the root password, the front screen's configuration and PIN,
   the Wi-Fi networks, the cable, the name, the time zone, the authorized SSH keys and SSH's switch. What stays is the
   system, the HTTPS certificate, the SSH host keys and the logs. Afterwards the web interface asks for a
   new password with the code from the front screen. The development image keeps the authorized SSH keys
@@ -199,6 +199,20 @@ The Comet platform (the place of PiKVM's `kvmd-platform-*` package) lives in `bo
 through `kvmd-otg`, no ATX for now) and `99-kvmd.rules` (fixed `/dev/kvmd-*` names and `video` group
 access to the encoder). Only `kvmd`, `kvmd-otg`, `kvmd-nginx`, `kvmd-media` and `kvmd-janus` come up; the
 other PiKVM services belong to its hardware or are optional.
+
+**USB identity.** As on PiKVM there is no web page for it: the device shows PiKVM's default USB identity, and
+only root changes it, in kvmd's `otg` settings (`manufacturer`, `product`, `vendor_id`, `product_id`, `serial`).
+`/etc` returns to the image's state on every boot, so a file root drops in `/etc/kvmd/override.d` is lost at
+the next restart. What persists is `/etc/kvmd/override.yaml`, which is `/userdata/system/kvmd/override.yaml`
+(then `systemctl restart kvmd-otg kvmd`). The files `kvmd-state` writes to `override.d` (serial console, virtual
+media) come from flags in `/userdata/system/kvmd` and are rebuilt at boot. `kvmd-state` also erases
+`usb-identity.json`, `usb-identity.yaml` and `edid-identity`, which older versions saved.
+
+**Virtual media switch.** `port-apply media on|off` (behind the front screen's PIN, through the screen socket)
+writes the flag `/userdata/system/kvmd/media` (`0` is off, no file is on) and
+`/etc/kvmd/override.d/55-media.yaml` (`kvmd.msd.type: disabled` and `otg.devices.msd.enabled: false`), then
+restarts `kvmd-otg` and `kvmd`: the mass storage function leaves the USB gadget, and the keyboard and mouse
+reconnect for a moment. `kvmd-state` repeats it at boot; a factory reset erases the flag.
 
 **What persists.** Web passwords, the TOTP secret, `override.yaml` and the HTTPS certificate live in
 `/userdata/system/kvmd`, prepared by `kvmd-state` on every boot. There is no default password: until

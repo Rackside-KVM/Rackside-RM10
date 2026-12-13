@@ -15,8 +15,7 @@ The device needs two cables to the computer you want to control:
 
 A local monitor can stay on the computer: plug it into the device's HDMI output and it shows the same
 picture ([Settings](settings.md) has a privacy option for it). The computer then sees that monitor: its
-name, its colour profile and, if it shows HDR, HDR (see [HDR](#hdr)). A name set on the **Identity** page
-takes the place of the monitor's.
+name, its colour profile and, if it shows HDR, HDR (see [HDR](#hdr)).
 
 ## Open the KVM
 

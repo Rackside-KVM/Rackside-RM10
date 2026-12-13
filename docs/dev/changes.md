@@ -142,8 +142,7 @@ that recording the register sequences were worked out and rewritten as
   monitor accepts 4K30, and limits the EDID to 1080p otherwise, so the monitor always gets a picture;
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - tunes the receiver equaliser as the vendor program did, without its race between threads;
-- writes the name, maker, product code and serial from the Identity page into the EDID, so the computer
-  no longer sees a "Lontium semi" screen;
+- (until 2026-12-13 it also wrote an identity from a web page into the EDID; removed, see section 9)
 - closes the loop-out for privacy. In mode 3 it does so while someone watches, by watching the
   `ustreamer` socket (`-w`), instead of waiting for signals from another root program.
 
@@ -255,7 +254,7 @@ without logging in. Our nginx serves requests from its own user (`kvmd-nginx`), 
 **No default password.** Until the owner sets one, nobody gets into the web interface. The first password
 is set on the `/setup/` page with a short code that only the front screen shows.
 
-## 9. Web extras: network, privacy, identity, system
+## 9. Web extras: network, privacy, system
 
 **Factory.** The closed React app `glweb` holds every Comet-specific setting.
 
@@ -268,9 +267,15 @@ checks every argument and takes files without following links.
 | Page | What it does |
 | :--- | :--- |
 | Network | Wi-Fi scan, join, forget and order, with automatic fallback when a new network fails; cable with DHCP or static IP; device name; time zone |
-| Privacy and ports | HDMI loop-out privacy, the serial console, SSH on or off and its keys |
-| Identity | USB identity (maker, product, VID, PID, serial) and the screen identity written into the EDID |
+| Privacy and ports | HDMI loop-out privacy, SSH on or off and its keys; the serial console and virtual media shown read only |
 | System | Both firmware copies and going back to the previous one, updates, time servers, logs, restart, factory reset |
+
+Decision of 2026-12-13: the Identity page (USB identity and EDID) is gone, with its API and helper commands. PiKVM
+has no such page and only root changes the USB identity, in kvmd's `override.yaml`; a page that renames the device
+and its monitor would let anyone with the web login hide it from endpoint detection tools. The serial console
+moved off the web too (it stays on the front screen, behind its PIN, and over SSH), and a new switch on the
+front screen (Access) takes the virtual drives off the USB cable. Boot erases the identity files older versions
+saved, so updated devices return to the defaults.
 
 Phone setup: when the front screen asks, the device opens its own Wi-Fi with a new password each time,
 shown as a QR code. nginx answers that page only to addresses of that Wi-Fi.

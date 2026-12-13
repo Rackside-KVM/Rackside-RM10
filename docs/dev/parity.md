@@ -101,7 +101,7 @@ Taken from the 1,161 English strings of `glweb` and compared with the original P
 | 4G modem | SIM and PIN, APN, AT commands, cellular network firewall |
 | Security | Admin password, turn on 2FA, trusted addresses (with a default of private networks), own TLS certificate |
 | System | Date, time, time zone and sync; restart; restore factory default; export logs; firmware update (over the internet and by file) |
-| USB | USB identity (manufacturer, product, VID, PID, serial, names of the camera, microphone, flash drive and CD-ROM), choice of emulated devices within the endpoint limit, own EDID synced with the identity |
+| USB | USB identity (manufacturer, product, VID, PID, serial, names of the camera, microphone, flash drive and CD-ROM), choice of emulated devices within the endpoint limit, own EDID synced with the identity | Deliberately not on the web (decision of 2026-12-13): PiKVM has no page for it, only root changes it, in kvmd's `override.yaml`. A page that renames the USB device and the monitor would let anyone with the web login disguise the device from endpoint detection tools, which we do not offer. The device shows PiKVM's default USB identity and the monitor's own EDID |
 | Video and audio | Screen privacy (turns off the HDMI pass-through output), microphone with push-to-talk key |
 | Storage | Read-write flash drive to exchange files with the controlled computer, external storage in place of the internal one |
 | Front screen | Wallpaper, clock, world clock, date and time format, lock |

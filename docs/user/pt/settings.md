@@ -1,6 +1,6 @@
 ---
 title: Configurações
-description: As páginas web do próprio aparelho, Network, Privacy and ports, Identity e System, e o que cada ajuste faz.
+description: As páginas web do próprio aparelho, Network, Privacy and ports e System, e o que cada ajuste faz.
 ---
 
 # Configurações
@@ -30,16 +30,18 @@ Entre na página do aparelho. Ao lado de **KVM**, a página inicial tem as pági
   **Add key**, e depois ligue. Remover a última chave desliga o SSH.
 - **Serial console over USB**: para administradores. Acrescenta uma porta serial no mesmo cabo USB, para
   alcançar o aparelho quando a rede falha. Vem desligado e precisa de uma senha de root: ligue o SSH,
-  entre e rode `passwd`.
+  entre e rode `passwd`. A página só mostra: liga e desliga na tela frontal (**Acesso**) ou por SSH.
+- **Virtual media over USB**: se os drives virtuais (CD-ROM e flash) existem no cabo USB. Vem ligado. A
+  página só mostra: liga e desliga na tela frontal (**Acesso**, pede um PIN). Desligar tira os drives do
+  cabo; os dispositivos USB reconectam, então o teclado e o mouse caem por alguns segundos no outro
+  computador, e um drive que estava conectado é desconectado.
 
-## Identity
+## O que o outro computador enxerga
 
-O que o outro computador enxerga do aparelho: um teclado, um mouse e um drive USB, e um monitor na porta
-HDMI dele. A maioria das pessoas nunca muda isso. Alguns computadores e programas tratam de outro jeito
-um aparelho chamado "PiKVM"; aqui você pode dar outros nomes. Com um monitor na saída HDMI do aparelho
-e nenhum nome definido aqui, o computador vê o nome e as cores desse monitor e usa o perfil de cor dele.
-**Apply** reconecta o teclado e o mouse, ou
-deixa a tela do computador escura por um instante. **Back to the defaults** desfaz tudo.
+O aparelho se mostra ao outro computador como o dispositivo USB padrão do PiKVM (um teclado, um mouse e
+os drives virtuais) e, na porta HDMI dele, como o monitor ligado à saída HDMI do aparelho (o nome e o
+perfil de cor), ou como a tela do chip de captura quando não há monitor. Como no PiKVM, não existe página
+web para mudar isso: só o root, por SSH, muda a identidade USB (o `override.yaml` do kvmd).
 
 ## System
 
