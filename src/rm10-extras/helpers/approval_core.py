@@ -21,6 +21,8 @@ import math
 import os
 import re
 import secrets
+import stat
+import sys
 import time
 from typing import Any
 
@@ -28,7 +30,7 @@ from typing import Any
 RUN_DIR = "/run/rm10-approval"
 STATUS_DIR = "/run/rm10-approval-status"
 STATE_DIR = "/userdata/system/approval"
-SCREEN_GROUP = "rm10-screen"
+SCREEN_GROUP = "rm10-screen"  # RM10_APPROVAL_GROUP overrides it, for tests
 
 KINDS = ("ssh-key", "install")
 LIFETIME = 300  # Seconds a request can be answered
@@ -41,7 +43,7 @@ LOCK_BURNS = 10  # From this many burns in a row (no right code between) every w
 LOCK_WAIT = 86400
 
 _FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
-_COMMENT = re.compile(r"[ -~]{0,64}")
+_COMMENT = re.compile(r"[A-Za-z0-9@._ -]{0,64}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SIZE = re.compile(r"[1-9][0-9]{0,11}")
 _CODE = re.compile(r"[0-9]{6}")
@@ -78,7 +80,8 @@ def is_root_direct() -> bool:
 
 
 def _now() -> float:
-    return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+    # Only Linux has CLOCK_BOOTTIME; elsewhere (a developer's machine) the tests use a fake clock anyway
+    return time.clock_gettime(time.CLOCK_BOOTTIME if sys.platform == "linux" else time.CLOCK_MONOTONIC)
 
 
 def _boot_id() -> str:
@@ -91,10 +94,11 @@ def _boot_id() -> str:
 
 def _screen_gid() -> int | None:
     try:
-        return grp.getgrnam(SCREEN_GROUP).gr_gid
+        name = os.environ.get("RM10_APPROVAL_GROUP") or SCREEN_GROUP
+        return grp.getgrnam(name).gr_gid
     except KeyError:
         if os.geteuid() == 0:
-            raise Refused(f"The group {SCREEN_GROUP} does not exist", "invalid") from None
+            raise Refused("The screen's group does not exist", "invalid") from None
         return None  # A test, not root: nothing to hand over
 
 
@@ -102,6 +106,8 @@ def _screen_gid() -> int | None:
 
 def _mkdir(path: str, mode: int, gid: int | None) -> None:
     os.makedirs(path, mode=mode, exist_ok=True)
+    if not stat.S_ISDIR(os.lstat(path).st_mode):  # A link or file in its place: do not chown or chmod through it
+        raise Refused("An approval folder is not a plain folder", "invalid")
     if os.geteuid() == 0:
         os.chown(path, 0, gid if gid is not None else 0)
     os.chmod(path, mode)
@@ -163,7 +169,13 @@ class _Lock:
 # Budget: what a wrong guess costs, kept across requests, expiry and boots
 
 def _budget() -> dict[str, Any]:
-    data = _read(os.path.join(state_dir(), "budget.json")) or {}
+    path = os.path.join(state_dir(), "budget.json")
+    data = _read(path)
+    if data is None and os.path.lexists(path):
+        # Damaged or replaced: not a way to forget the wrong codes. Lock, as after too many burns.
+        data = {"wrong": 0, "burns": LOCK_BURNS, "until": _now() + LOCK_WAIT, "span": LOCK_WAIT, "boot_id": _boot_id()}
+        _save_budget(data)  # Kept, or the lock would slide forward at every look
+    data = data or {}
     out: dict[str, Any] = {"wrong": 0, "burns": 0, "until": 0.0, "span": 0.0, "boot_id": ""}
     for key in ("wrong", "burns"):
         if isinstance(data.get(key), int) and 0 <= data[key] < 10**6:
@@ -214,7 +226,7 @@ def _subject(kind: str, info: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if not (isinstance(fp, str) and _FINGERPRINT.fullmatch(fp)):
             raise Refused("The fingerprint must be SHA256: and 43 base64 characters")
         if not (isinstance(comment, str) and _COMMENT.fullmatch(comment)):
-            raise Refused("The comment: up to 64 plain characters")
+            raise Refused("The comment: up to 64 of letters, digits, space and @ . _ -")
         return ({"fingerprint": fp, "comment": comment}, fp + (" " + comment if comment else ""))
     if kind == "install":
         (digest, size) = (info.get("sha256"), info.get("size"))
@@ -263,7 +275,8 @@ def _current() -> dict[str, Any] | None:
 def _end(req: dict[str, Any], state: str) -> None:
     """The request is over: the code goes away and the pages are told how it ended."""
     _remove(os.path.join(run_dir(), "request.json"))
-    _publish(_public(req, state))
+    previous = (_read(os.path.join(status_dir(), "status.json")) or {}).get("previous")
+    _publish(_public(req, state, previous))
 
 
 def _sweep() -> dict[str, Any] | None:
@@ -368,15 +381,22 @@ def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:
             return True
         budget["wrong"] += 1
         req["tries"] -= 1
-        if req["tries"] > 0:
+        path = os.path.join(run_dir(), "request.json")
+        try:
+            if req["tries"] > 0:
+                _save_budget(budget)
+                _write(path, json.dumps(req) + "\n", 0o640, _screen_gid())
+                _publish(_public(req, "waiting", (_read(os.path.join(status_dir(), "status.json")) or {}).get("previous")))
+                raise Refused(f"Wrong code: {req['tries']} tries left", "wrong")
+            budget["burns"] += 1
+            _block(budget, _burn_wait(budget["burns"]))
+            _remove(path)  # First: removing needs no space, so a full disk cannot keep a spent request alive
             _save_budget(budget)
-            _write(os.path.join(run_dir(), "request.json"), json.dumps(req) + "\n", 0o640, _screen_gid())
-            _publish(_public(req, "waiting", (_read(os.path.join(status_dir(), "status.json")) or {}).get("previous")))
-            raise Refused(f"Wrong code: {req['tries']} tries left", "wrong")
-        budget["burns"] += 1
-        _block(budget, _burn_wait(budget["burns"]))
-        _save_budget(budget)
-        _end(req, "burnt")
+            _end(req, "burnt")
+        except OSError:
+            # A guess must never go uncounted while the request stays open with its tries
+            _remove(path)
+            raise Refused("Wrong code, and the count could not be saved: this request is closed", "burnt") from None
         raise Refused("Wrong code: no tries left, this request is spent", "burnt")
 
 

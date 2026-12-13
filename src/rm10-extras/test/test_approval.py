@@ -1,6 +1,7 @@
 """Checks of the approval helper: request, confirm, the budget of wrong codes, files and the -I load."""
 
 import contextlib
+import grp
 import importlib.util
 import io
 import json
@@ -9,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -39,6 +41,10 @@ class Base(unittest.TestCase):
         patch = mock.patch.dict(os.environ, self.dirs)
         patch.start()
         self.addCleanup(patch.stop)
+        # Not root, whoever runs the tests (the image build runs them as root): root-only paths patch it back
+        geteuid = mock.patch("os.geteuid", return_value=1000)
+        geteuid.start()
+        self.addCleanup(geteuid.stop)
         self.t = 1000.0
         self.boot = "boot-1"
         self.boot_up()
@@ -116,10 +122,19 @@ class RequestConfirmTest(Base):
         self.assertEqual("expired", self.core.status()["state"])
         self.assertFalse(os.path.exists(self.run_path("request.json")))
 
-    def test_wall_clock_does_not_matter(self) -> None:
-        req = self.ask()
-        with mock.patch("time.time", return_value=10**10):
-            self.assertTrue(self.confirm(req))
+    def test_expiry_runs_on_the_boot_clock_not_the_wall_clock(self) -> None:
+        core = load()  # The real clock this time
+        core._boot_id = lambda: self.boot
+        want = time.CLOCK_BOOTTIME if sys.platform == "linux" else time.CLOCK_MONOTONIC
+        with mock.patch("time.time", return_value=10**10), \
+                mock.patch("time.clock_gettime", wraps=time.clock_gettime) as clock:
+            req = core.request("ssh-key", self.subject())
+            self.assertEqual({want}, {call.args[0] for call in clock.call_args_list})
+            with mock.patch("time.time", return_value=0):  # The wall clock jumps back: nothing moves
+                self.assertGreaterEqual(core.status()["expires_in"], 299)
+                with open(self.run_path("request.json")) as file:
+                    code = json.load(file)["code"]
+                self.assertTrue(core.confirm("ssh-key", self.subject(), req["id"], code))
 
     def test_no_request(self) -> None:
         self.assertEqual("none", self.reason({"id": "0" * 16}))
@@ -158,6 +173,7 @@ class RequestConfirmTest(Base):
             ("ssh-key", {"fingerprint": "SHA256:short", "comment": ""}),
             ("ssh-key", {"fingerprint": FP, "comment": "x" * 65}),
             ("ssh-key", {"fingerprint": FP, "comment": "café"}),
+            ("ssh-key", {"fingerprint": FP, "comment": "a<b>\"c\""}),
             ("install", {"sha256": "AB" * 32, "size": 1}),
             ("install", {"sha256": SUM, "size": 0}),
             ("install", {"sha256": SUM, "size": "12a"}),
@@ -165,6 +181,21 @@ class RequestConfirmTest(Base):
         ):
             with self.assertRaises(self.core.Refused, msg=str((kind, info))):
                 self.core.request(kind, info)
+        self.assertFalse(os.path.exists(self.run_path("request.json")))
+
+    def test_replaced_id_still_answers_replaced_after_the_new_one_ends(self) -> None:
+        old = self.ask()
+        self.t += 10
+        new = self.ask()
+        self.assertEqual("wrong", self.reason(new, "000000"))
+        self.t += 400
+        self.assertEqual("expired", self.reason(new))
+        self.assertEqual("replaced", self.reason(old))
+
+    def test_a_failed_write_after_a_wrong_code_closes_the_request(self) -> None:
+        req = self.ask()
+        with mock.patch.object(self.core, "_save_budget", side_effect=OSError("disk full")):
+            self.assertEqual("burnt", self.reason(req, "000000"))
         self.assertFalse(os.path.exists(self.run_path("request.json")))
 
     def test_corrupt_request_is_dropped(self) -> None:
@@ -259,6 +290,20 @@ class BudgetTest(Base):
         self.assertEqual(0, self.core.status()["wait"])
         self.ask()
 
+    def test_a_damaged_budget_file_locks_instead_of_forgetting(self) -> None:
+        self.burn()
+        with open(os.path.join(self.dirs["RM10_APPROVAL_STATE"], "budget.json"), "w") as file:
+            file.write("{broken")
+        self.assertEqual(86400, self.core.status()["wait"])
+        self.t += 1000
+        self.assertEqual(85400, self.core.status()["wait"])  # Saved: it does not slide
+
+    def test_a_link_in_place_of_a_folder_is_refused(self) -> None:
+        os.makedirs(os.path.dirname(self.dirs["RM10_APPROVAL_RUN"]), exist_ok=True)
+        os.symlink(self.dirs["RM10_APPROVAL_STATE"], self.dirs["RM10_APPROVAL_RUN"])
+        with self.assertRaises(self.core.Refused):
+            self.core.status()
+
     def test_refuse_pauses(self) -> None:
         req = self.ask()
         self.t += 20
@@ -314,7 +359,9 @@ class FilesTest(Base):
         target = os.path.join(self.dirs["RM10_APPROVAL_STATE"], "victim")
         os.symlink(target, self.run_path("request.json.new"))
         self.t += 20
-        self.ask()
+        with mock.patch("os.unlink"):  # Without the clean-up that would remove the link first
+            with self.assertRaises(OSError):
+                self.ask()
         self.assertFalse(os.path.exists(target))
 
     def test_request_file_holds_the_code_status_does_not(self) -> None:
@@ -346,8 +393,10 @@ class CodeSecrecyTest(Base):
 
 
 class CliTest(Base):
-    def cli(self, *args: str) -> "subprocess.CompletedProcess[str]":
-        env = {**self.dirs, "PATH": os.environ.get("PATH", "")}
+    def cli(self, *args: str, **extra: str) -> "subprocess.CompletedProcess[str]":
+        group = grp.getgrgid(os.getgid()).gr_name  # The screen's group does not exist where the tests run
+        env = {**self.dirs, "RM10_APPROVAL_GROUP": group, "PATH": os.environ.get("PATH", "")}
+        env.update(extra)
         # -I as on the device: the script's folder is not on sys.path, so the module must load by its path
         return subprocess.run([sys.executable, "-I", os.path.join(_HELPERS, "approval"), *args],
                               capture_output=True, text=True, env=env, check=False)
@@ -374,7 +423,7 @@ class CliTest(Base):
             res = self.cli(*args)
             self.assertEqual((2, ""), (res.returncode, res.stdout), args)
             self.assertNotEqual("", res.stderr)
-        res = self.cli("reset")  # Not root
+        res = self.cli("reset", SUDO_UID="1000")  # Through sudo, or not root: never
         self.assertEqual(2, res.returncode)
 
     def test_cli_second_request_waits(self) -> None:

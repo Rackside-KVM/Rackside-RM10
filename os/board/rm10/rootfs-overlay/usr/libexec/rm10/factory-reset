@@ -39,6 +39,8 @@ gone kvmd/totp.wrong kvmd/totp.wrong.lock kvmd/override.yaml kvmd/privacy kvmd/s
 	kvmd/usb-identity.json kvmd/edid-identity
 # Root's password, the front screen's settings and PIN, Wi-Fi networks, cable settings, name, time zone.
 gone root-passwd serial-login screen/settings screen/lockout wifi/wpa_supplicant-wlan0.conf
+# The wrong codes and waits of web approvals (a 24 h lock after 10 burns ends here; the web sessions end too).
+gone approval
 # Updates: the GitHub token, the last check, a downloaded image, dismissed notifications.
 gone update
 for f in "$R"/network/*; do
