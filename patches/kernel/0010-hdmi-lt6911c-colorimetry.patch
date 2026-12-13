@@ -22,7 +22,7 @@ word: bt2020, bt709, bt601, srgb or unknown. A reader that does read,
 lseek(0) and poll(POLLPRI | POLLERR) is woken up when the word changes.
 
 diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
-index 2f2bd90..0308671 100644
+index 3ca2496..11cca3c 100644
 --- a/drivers/media/i2c/lt6911c.c
 +++ b/drivers/media/i2c/lt6911c.c
 @@ -95,6 +95,12 @@ MODULE_PARM_DESC(debug, "debug level (0-3)");
@@ -348,7 +348,7 @@ index 2f2bd90..0308671 100644
  	lt6911c_i2c_disable(sd);
  	if (err)
  		return -EAGAIN;
-@@ -665,7 +920,9 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -667,7 +922,9 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
  	};
  	struct v4l2_dv_timings timings;
@@ -359,7 +359,7 @@ index 2f2bd90..0308671 100644
  	unsigned long delay = FW_RETRY_MS;
  	unsigned int seq;
  	int ret;
-@@ -673,12 +930,13 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -675,12 +932,13 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  	mutex_lock(&lt6911c->confctl_mutex);
  	seq = lt6911c->seq;
  	verify = lt6911c->verify && !lt6911c->nosignal;
@@ -375,7 +375,7 @@ index 2f2bd90..0308671 100644
  		mutex_lock(&lt6911c->confctl_mutex);
  		if (seq == lt6911c->seq && !lt6911c->nosignal) {
  			if (ret < 0 && ++lt6911c->tries < FW_RETRIES) {
-@@ -692,15 +950,36 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -694,15 +952,36 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  				delay = FW_CHECK_MS;
  			} else {
  				lt6911c->tries = 0;
@@ -413,7 +413,7 @@ index 2f2bd90..0308671 100644
  
  	mutex_lock(&lt6911c->confctl_mutex);
  	if (seq != lt6911c->seq) {
-@@ -731,15 +1010,21 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -733,15 +1012,21 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  		changed = !lt6911c->nosignal;
  		lt6911c->nosignal = true;
  	} else {
@@ -438,7 +438,7 @@ index 2f2bd90..0308671 100644
  			/* Only now: a query in between would get the old mode as the source's. */
  			changed = kept || !lt6911c->nosignal;
  			lt6911c->nosignal = !kept;
-@@ -752,11 +1037,19 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -754,11 +1039,19 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  					 __func__);
  		}
  		if (kept) {
@@ -458,7 +458,7 @@ index 2f2bd90..0308671 100644
  	mutex_unlock(&lt6911c->confctl_mutex);
  
  out:
-@@ -829,9 +1122,11 @@ static int lt6911c_isr(struct v4l2_subdev *sd, u32 status, bool *handled)
+@@ -831,9 +1124,11 @@ static int lt6911c_isr(struct v4l2_subdev *sd, u32 status, bool *handled)
  	lt6911c->seq++;
  	lt6911c->tries = 0;
  	lt6911c->verify = false;
@@ -470,7 +470,7 @@ index 2f2bd90..0308671 100644
  	mutex_unlock(&lt6911c->confctl_mutex);
  	if (lost) {
  		v4l2_info(sd, "interrupt with a mode kept: the input lost\n");
-@@ -1090,6 +1385,10 @@ static int lt6911c_get_fmt(struct v4l2_subdev *sd,
+@@ -1093,6 +1388,10 @@ static int lt6911c_get_fmt(struct v4l2_subdev *sd,
  		lt6911c->timings.bt.interlaced ?
  		V4L2_FIELD_INTERLACED : V4L2_FIELD_NONE;
  	format->format.colorspace = V4L2_COLORSPACE_SRGB;
@@ -481,7 +481,7 @@ index 2f2bd90..0308671 100644
  	mutex_unlock(&lt6911c->confctl_mutex);
  
  	v4l2_dbg(1, debug, sd, "%s: fmt code:%d, w:%d, h:%d, field code:%d\n",
-@@ -1614,6 +1913,33 @@ static int lt6911c_check_chip_id(struct lt6911c_state *lt6911c)
+@@ -1617,6 +1916,33 @@ static int lt6911c_check_chip_id(struct lt6911c_state *lt6911c)
  	return ret;
  }
  
@@ -515,7 +515,7 @@ index 2f2bd90..0308671 100644
  static int lt6911c_probe(struct i2c_client *client,
  			  const struct i2c_device_id *id)
  {
-@@ -1788,6 +2114,7 @@ MODULE_DEVICE_TABLE(of, lt6911c_of_match);
+@@ -1791,6 +2117,7 @@ MODULE_DEVICE_TABLE(of, lt6911c_of_match);
  static struct i2c_driver lt6911c_driver = {
  	.driver = {
  		.name = LT6911C_NAME,

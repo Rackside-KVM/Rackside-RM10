@@ -189,8 +189,9 @@ So the driver reads the status, the output size, the clock and the totals (`0xD2
   the next pulse. A mode with no standard is also refused when its width or height is odd (it is noise:
   the NV12 capture and the encoder need both even). A reading begun before a pulse is dropped.
 - `VIDIOC_SUBDEV_S_DV_TIMINGS` is open to every user of the `kvmd` group, and the chip decides the mode,
-  not them: the driver only accepts the timings it detects (what `QUERY_DV_TIMINGS` just gave, which
-  `ustreamer` sets back) and answers `ERANGE` to any other. Rockchip's code accepted anything up to
+  not them: the driver only accepts the timings it detects and answers `ERANGE` to any other. Nothing in
+  the image calls `S_DV_TIMINGS` (`ustreamer` runs with `--subdev` and only queries); a round trip of the
+  queried timings, as `v4l2-ctl --set-dv-bt-timings query` does, is accepted. Rockchip's code accepted anything up to
   10000x10000, and kept it for `G_DV_TIMINGS` and the format.
 - 0.5 s after a mode is taken, the status alone is read once more: a loss while the pulse that said
   the output runs is still high has no edge of its own.

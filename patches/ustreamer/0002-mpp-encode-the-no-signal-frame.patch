@@ -17,7 +17,7 @@ picture until they asked for a new keyframe.
 Reported by wstock (wstock/glkvm-open on GitHub), Rackside-KVM/Rackside-RM10#1.
 ---
 diff --git a/src/ustreamer/mpp.c b/src/ustreamer/mpp.c
-index 04f82f3..7cf9156 100644
+index 7de9db0..4051053 100644
 --- a/src/ustreamer/mpp.c
 +++ b/src/ustreamer/mpp.c
 @@ -45,6 +45,7 @@ struct us_mpp_encoder_s {
@@ -98,7 +98,7 @@ index 04f82f3..7cf9156 100644
  	) {
  		if (enc->failed && enc->p_width == src->width && enc->p_height == src->height) {
  			return -1; // Already tried with this geometry
-@@ -307,6 +335,66 @@ static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBu
+@@ -317,6 +345,66 @@ static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBu
  	return 0;
  }
  
