@@ -32,6 +32,14 @@ The device makes new keys at that start. The browser warns about a certificate i
 SSH client warns that the host key changed (`REMOTE HOST IDENTIFICATION HAS CHANGED`) until you remove the
 old line with `ssh-keygen -R <address>`. Both are expected after a reset.
 
+## A new web password with the reset button
+
+For when the front screen does not work and no other way in is left. Pressing the reset button a few times
+will open a ten-minute window in which the setup page asks you to press the button a number of times it shows,
+to prove that the browser in front of you is the one at the device, and then lets you set a new password.
+The button gesture comes with the next release; until then the web password can be recovered with a factory
+reset (above).
+
 ## Back to the vendor firmware
 
 Rackside OS never changes the vendor's U-Boot or its recovery mode (only the pictures U-Boot shows while

@@ -2,9 +2,14 @@
 asks for a code that only the front screen shows, then creates the admin password once.
 
 Web socket (nginx lets these through without a login):
-  GET  /api/extras/setup/state      {"needed": bool}
+  GET  /api/extras/setup/state      {"needed": bool, "button": {"window": seconds left of the reset button's window, or 0}}
   POST /api/extras/setup/code       makes a code for the screen (or keeps the one showing)
-  POST /api/extras/setup/password   {"code", "password", "zone"?}
+  POST /api/extras/setup/password   {"code" or "token", "password", "zone"?}
+  POST /api/extras/setup/claim      while the button's window is open: {"token", "n", "expires_in"}; 409 without
+                                    a window, 429 at the limit. The browser then asks for n presses of the button
+  POST /api/extras/setup/claim-state {"token"}: {"state": pending|confirmed|refused|expired|unknown, "window"}
+The token stands in for the screen's code: the root helper (auth-apply) holds the claims and takes the
+confirmation only from the button's daemon, so this service cannot confirm a claim by itself.
 Screen socket only:
   GET  /api/extras/setup/code       {"code": "481902", "expires_in": seconds}, or {"code": ""}
 """
@@ -12,13 +17,14 @@ Screen socket only:
 import asyncio
 import hmac
 import ipaddress
+import json
 import secrets
 import time
 from collections.abc import Mapping
 
 from aiohttp import web
 
-from .errors import BadRequest, HelperError
+from .errors import BadRequest, HelperError, run_helper_out
 from .network import Network, body_of, str_of
 
 HELPER = "/usr/libexec/rm10-extras/auth-apply"
@@ -50,6 +56,10 @@ SOURCE_BUDGET_MAX = 10  # One source spends at most this much of CODE_WRONG_MAX 
 MAX_NEW_CODE_SECONDS = 3600
 MAX_SOURCES = 256
 UNKNOWN_SOURCE = "unknown"
+CLAIMS_PER_SOURCE = 6  # Claims one source may ask for in CLAIM_PERIOD_SECONDS
+CLAIM_PERIOD_SECONDS = 60
+MAX_TOKEN_LENGTH = 100
+NO_WINDOW = "The reset button was not pressed in the last minutes"
 BURNED = "Too many wrong codes were tried on this one: ask for a new one"
 
 
@@ -72,6 +82,10 @@ class Refused(Exception):
     pass
 
 
+class Limited(Exception):
+    """Too many claims: answered 429."""
+
+
 class Setup:
     def __init__(self, net: (Network | None)) -> None:
         self.__net = net
@@ -87,6 +101,8 @@ class Setup:
         self.__burned = False  # The code was burned (not expired): until a new one is made
         self.__burns = 0
         self.__next_code = 0.0
+        self.__window = (0, -NO_PASSWORD_CACHE_SECONDS * 2.0)  # The button's window left, and when it was read
+        self.__claims: dict[str, list[float]] = {}  # Per source: when its claims were asked
 
     async def needed(self) -> bool:
         # Once there is a password it stays; while the cache says there is none, ask again each time: the
@@ -102,6 +118,53 @@ class Setup:
             self.__needed = (code == 1)
             self.__asked = time.monotonic()
         return self.__needed
+
+    async def window(self) -> int:
+        """Seconds left of the reset button's window (0: none). Read through the helper, at most every 2 s."""
+        now = time.monotonic()
+        if now - self.__window[1] >= NO_PASSWORD_CACHE_SECONDS:
+            try:
+                state = json.loads(await run_helper_out(HELPER, "claim-state", stdin="\n"))
+                left = state["window"] if isinstance(state["window"], int) and state["window"] > 0 else 0
+            except (BadRequest, HelperError, ValueError, KeyError, TypeError):
+                left = 0
+            self.__window = (left, now)
+        return max(0, self.__window[0] - int(now - self.__window[1]))
+
+    async def claim(self, source: str = UNKNOWN_SOURCE) -> dict:
+        if not await self.needed():
+            raise Refused("The web already has a password: log in")
+        now = time.monotonic()
+        self.__claims = {k: [t for t in v if now - t < CLAIM_PERIOD_SECONDS] for k, v in self.__claims.items()}
+        self.__claims = {k: v for k, v in self.__claims.items() if v}
+        if source not in self.__claims and len(self.__claims) >= MAX_SOURCES:
+            raise Limited("Too many numbers asked for: wait a minute")
+        asked = self.__claims.setdefault(source, [])
+        if len(asked) >= CLAIMS_PER_SOURCE:
+            raise Limited("Too many numbers asked for: wait a minute")
+        asked.append(now)
+        self.__window = (0, -NO_PASSWORD_CACHE_SECONDS * 2.0)  # Read it fresh
+        if not await self.window():
+            raise Refused(NO_WINDOW)
+        try:
+            claim = json.loads(await run_helper_out(HELPER, "claim"))
+            return {"token": str(claim["token"]), "n": int(claim["n"]), "expires_in": int(claim["expires_in"])}
+        except BadRequest as ex:  # The helper refused: the window ended meanwhile, or too many are asking
+            self.__window = (0, -NO_PASSWORD_CACHE_SECONDS * 2.0)
+            if not await self.window():
+                raise Refused(NO_WINDOW) from ex
+            raise Limited(str(ex)) from ex
+        except (ValueError, KeyError, TypeError) as ex:
+            raise HelperError("The claim could not be read") from ex
+
+    async def claim_state(self, token: str) -> dict:
+        if not token or len(token) > MAX_TOKEN_LENGTH or not token.isprintable():
+            return {"state": "unknown", "window": await self.window()}
+        try:
+            state = json.loads(await run_helper_out(HELPER, "claim-state", stdin=token + "\n"))
+            return {"state": str(state["state"]), "window": int(state["window"])}
+        except (ValueError, KeyError, TypeError) as ex:
+            raise HelperError("The claim could not be read") from ex
 
     def shown(self) -> dict:
         left = self.__expires - time.monotonic()
@@ -171,28 +234,38 @@ class Setup:
                 self.__burned = False
             return {"expires_in": int(self.__expires - now)}
 
-    async def create(self, code: str, password: str, zone: str, source: str = UNKNOWN_SOURCE) -> None:
+    def __check_code(self, code: str, source: str) -> None:
+        code = "".join(ch for ch in code if ch.isdigit())
+        now = time.monotonic()
+        if not self.__code or self.__expires <= now:
+            self.__drop()
+            raise BadRequest(BURNED if self.__burned else "The code expired: ask for a new one")
+        spent = self.__spent_by(source, now)
+        if spent is not None and spent[0] >= SOURCE_BUDGET_MAX:
+            raise BadRequest(self.__share_used(spent, now))
+        entry = self.__sources.get(source)
+        if entry is not None and now < entry[2]:
+            raise BadRequest(f"Too many wrong codes: wait {int(entry[2] - now) + 1} s and try again")
+        if not hmac.compare_digest(code.encode(), self.__code.encode()):
+            raise BadRequest(self.__wrong_guess(source, now))
+
+    async def create(self, code: str, password: str, zone: str, source: str = UNKNOWN_SOURCE,
+                     token: str = "") -> None:
+        """The password, once: with the screen's code, or with the token of a claim the button confirmed (then
+        the helper is the one that checks it, and the screen's code is not asked)."""
         async with self.__lock:
             if not await self.needed():
                 raise Refused("The web already has a password: log in")
-            code = "".join(ch for ch in code if ch.isdigit())
-            now = time.monotonic()
-            if not self.__code or self.__expires <= now:
-                self.__drop()
-                raise BadRequest(BURNED if self.__burned else "The code expired: ask for a new one")
-            spent = self.__spent_by(source, now)
-            if spent is not None and spent[0] >= SOURCE_BUDGET_MAX:
-                raise BadRequest(self.__share_used(spent, now))
-            entry = self.__sources.get(source)
-            if entry is not None and now < entry[2]:
-                raise BadRequest(f"Too many wrong codes: wait {int(entry[2] - now) + 1} s and try again")
-            if not hmac.compare_digest(code.encode(), self.__code.encode()):
-                raise BadRequest(self.__wrong_guess(source, now))
+            if token:
+                if len(token) > MAX_TOKEN_LENGTH or not token.isprintable():
+                    raise BadRequest("This browser was not confirmed at the device")
+            else:
+                self.__check_code(code, source)
             proc = await asyncio.create_subprocess_exec(
                 "sudo", "-n", HELPER, "first", "admin",
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             )
-            (_, err) = await proc.communicate((password + "\n").encode())
+            (_, err) = await proc.communicate((password + "\n" + (token + "\n" if token else "")).encode())
             text = err.decode("utf-8", "replace").strip().splitlines()
             if proc.returncode == 2:
                 raise BadRequest(text[-1] if text else "Refused")
@@ -204,6 +277,7 @@ class Setup:
             self.__burns = 0
             self.__code_wrong = 0
             self.__next_code = 0.0
+            self.__window = (0, time.monotonic())
             self.__drop()
         # The password is in; a zone that does not take is not worth failing the page for.
         if zone and self.__net is not None:
@@ -217,13 +291,18 @@ def _refused(ex: Refused) -> web.Response:
     return web.json_response({"error": str(ex)}, status=409)
 
 
+def _limited(ex: Limited) -> web.Response:
+    return web.json_response({"error": str(ex)}, status=429)
+
+
 def setup_web(app: web.Application, net: Network) -> Setup:
     s = Setup(net)
     routes = web.RouteTableDef()
 
     @routes.get(f"{BASE}/state")
     async def get_state(_: web.Request) -> web.Response:
-        return web.json_response({"needed": await s.needed()})
+        needed = await s.needed()
+        return web.json_response({"needed": needed, "button": {"window": await s.window() if needed else 0}})
 
     @routes.post(f"{BASE}/code")
     async def post_code(_: web.Request) -> web.Response:
@@ -236,11 +315,29 @@ def setup_web(app: web.Application, net: Network) -> Setup:
     async def post_password(request: web.Request) -> web.Response:
         body = await body_of(request)
         try:
-            await s.create(str_of(body, "code"), str_of(body, "password"), str_of(body, "zone", ""),
-                           source_of_request(request.headers))
+            if "token" in body:  # A browser the reset button confirmed, in place of the screen's code
+                await s.create("", str_of(body, "password"), str_of(body, "zone", ""),
+                               source_of_request(request.headers), token=str_of(body, "token"))
+            else:
+                await s.create(str_of(body, "code"), str_of(body, "password"), str_of(body, "zone", ""),
+                               source_of_request(request.headers))
         except Refused as ex:
             return _refused(ex)
         return web.json_response({})
+
+    @routes.post(f"{BASE}/claim")
+    async def post_claim(request: web.Request) -> web.Response:
+        try:
+            return web.json_response(await s.claim(source_of_request(request.headers)))
+        except Refused as ex:
+            return _refused(ex)
+        except Limited as ex:
+            return _limited(ex)
+
+    @routes.post(f"{BASE}/claim-state")
+    async def post_claim_state(request: web.Request) -> web.Response:
+        body = await body_of(request)
+        return web.json_response(await s.claim_state(str_of(body, "token")))
 
     app.add_routes(routes)
     return s

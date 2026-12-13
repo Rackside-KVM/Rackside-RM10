@@ -359,5 +359,171 @@ class SetupCodeTest(unittest.TestCase):
         self.assertEqual(setup.source_of("::ffff:c0a8:105"), "192.168.1.5")
 
 
+class _Helper:
+    """create_subprocess_exec stand-in that answers each auth-apply command from a table and notes the stdin."""
+
+    def __init__(self, **answers: tuple[int, str, str]) -> None:
+        self.answers = answers
+        self.calls: list[tuple[str, bytes]] = []
+
+    async def __call__(self, *argv: object, **_: object) -> "_Proc":
+        helper = self
+        command = str(argv[3])
+        (code, out, err) = self.answers.get(command, (0, "", ""))
+
+        class Proc(_Proc):
+            returncode = code
+
+            async def communicate(self, data: bytes = b"") -> tuple[bytes, bytes]:
+                helper.calls.append((command, data or b""))
+                return (out.encode(), err.encode())
+
+        return Proc()
+
+
+class ButtonClaimTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.now = 1000.0
+        clock = mock.patch.object(setup.time, "monotonic", lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.s = setup.Setup(None)
+        self.s.needed = mock.AsyncMock(return_value=True)  # type: ignore[method-assign]
+
+    def run_with(self, helper: _Helper, coro):  # type: ignore[no-untyped-def]
+        with mock.patch("asyncio.create_subprocess_exec", helper):
+            return asyncio.run(coro)
+
+    WINDOW = (0, '{"state":"unknown","window":540}', "")
+    CLAIM = (0, '{"token":"' + "t" * 43 + '","n":3,"expires_in":120}', "")
+
+    def test_the_window_is_in_the_state_as_seconds_left(self) -> None:
+        helper = _Helper(**{"claim-state": self.WINDOW})
+        self.assertEqual(self.run_with(helper, self.s.window()), 540)
+        self.now += 1
+        self.assertEqual(self.run_with(helper, self.s.window()), 539)  # Read 1 s ago: counted down, not read again
+        self.assertEqual(len(helper.calls), 1)
+        self.now += 5
+        helper.answers = {"claim-state": (0, '{"state":"unknown","window":0}', "")}
+        self.assertEqual(self.run_with(helper, self.s.window()), 0)
+
+    def test_a_helper_that_fails_means_no_window(self) -> None:
+        self.assertEqual(self.run_with(_Helper(**{"claim-state": (1, "", "boom")}), self.s.window()), 0)
+        self.assertEqual(self.run_with(_Helper(**{"claim-state": (0, "not json", "")}), self.s.window()), 0)
+
+    def test_a_claim_gives_the_token_and_the_number(self) -> None:
+        helper = _Helper(**{"claim-state": self.WINDOW, "claim": self.CLAIM})
+        self.assertEqual(self.run_with(helper, self.s.claim()), {"token": "t" * 43, "n": 3, "expires_in": 120})
+
+    def test_a_claim_without_a_window_is_a_conflict(self) -> None:
+        helper = _Helper(**{"claim-state": (0, '{"state":"unknown","window":0}', "")})
+        with self.assertRaises(setup.Refused):
+            self.run_with(helper, self.s.claim())
+        self.assertNotIn("claim", [c for (c, _) in helper.calls])  # The helper was not even asked
+
+    def test_a_claim_with_a_password_is_a_conflict(self) -> None:
+        self.s.needed = mock.AsyncMock(return_value=False)  # type: ignore[method-assign]
+        with self.assertRaises(setup.Refused):
+            self.run_with(_Helper(), self.s.claim())
+
+    def test_the_helper_refusing_at_the_cap_is_a_429_and_a_closed_window_a_409(self) -> None:
+        full = _Helper(**{"claim-state": self.WINDOW, "claim": (2, "", "Too many browsers are asking")})
+        with self.assertRaises(setup.Limited):
+            self.run_with(full, self.s.claim())
+        self.now += 5
+        closed = _Helper(**{"claim-state": (0, '{"state":"unknown","window":0}', ""), "claim": (2, "", "no")})
+        self.s = setup.Setup(None)
+        self.s.needed = mock.AsyncMock(return_value=True)  # type: ignore[method-assign]
+        with self.assertRaises(setup.Refused):
+            self.run_with(closed, self.s.claim())
+
+    def test_a_source_that_asks_too_often_is_limited_and_others_are_not(self) -> None:
+        helper = _Helper(**{"claim-state": self.WINDOW, "claim": self.CLAIM})
+        for _ in range(setup.CLAIMS_PER_SOURCE):
+            self.run_with(helper, self.s.claim("10.0.0.1"))
+        with self.assertRaises(setup.Limited):
+            self.run_with(helper, self.s.claim("10.0.0.1"))
+        self.run_with(helper, self.s.claim("10.0.0.2"))
+        self.now += setup.CLAIM_PERIOD_SECONDS + 1
+        self.run_with(helper, self.s.claim("10.0.0.1"))
+
+    def test_claim_state_goes_by_stdin_not_argv(self) -> None:
+        helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":500}', "")})
+        self.assertEqual(self.run_with(helper, self.s.claim_state("tok")), {"state": "pending", "window": 500})
+        self.assertEqual(helper.calls, [("claim-state", b"tok\n")])
+        self.assertEqual(self.run_with(helper, self.s.claim_state(""))["state"], "unknown")  # Not asked
+        self.assertEqual(helper.calls[1:], [("claim-state", b"\n")])  # Only the window was read: no token to look up
+
+    def test_the_password_with_a_token_goes_to_the_helper_without_the_screens_code(self) -> None:
+        helper = _Helper()
+        self.run_with(helper, self.s.create("", "a-long-enough-password", "", "10.0.0.1", token="tok"))
+        self.assertEqual(helper.calls, [("first", b"a-long-enough-password\ntok\n")])
+
+    def test_the_old_path_still_sends_the_password_alone(self) -> None:
+        helper = _Helper()
+        with mock.patch("asyncio.create_subprocess_exec", helper):
+            asyncio.run(self.s.make_code())
+            asyncio.run(self.s.create(self.s.shown()["code"], "a-long-enough-password", "", "10.0.0.1"))
+        self.assertEqual(helper.calls, [("first", b"a-long-enough-password\n")])
+
+    def test_a_token_the_helper_refuses_is_a_bad_request(self) -> None:
+        helper = _Helper(first=(2, "", "This browser was not confirmed at the device"))
+        with self.assertRaises(BadRequest):
+            self.run_with(helper, self.s.create("", "a-long-enough-password", "", "10.0.0.1", token="tok"))
+        with self.assertRaises(BadRequest):
+            self.run_with(helper, self.s.create("", "a-long-enough-password", "", "10.0.0.1", token="x" * 200))
+
+    def test_the_routes(self) -> None:
+        class Routes:
+            def __init__(self) -> None:
+                self.handlers: dict = {}
+
+            def get(self, path: str):  # type: ignore[no-untyped-def]
+                return lambda fn: self.handlers.setdefault(("GET", path), fn)
+
+            def post(self, path: str):  # type: ignore[no-untyped-def]
+                return lambda fn: self.handlers.setdefault(("POST", path), fn)
+
+        routes = Routes()
+        fake_web = types.SimpleNamespace(RouteTableDef=lambda: routes, json_response=lambda data, status=200: (status, data))
+        app = types.SimpleNamespace(add_routes=lambda _: None)
+
+        def request(body: dict, headers: (dict | None) = None):  # type: ignore[no-untyped-def]
+            async def json() -> dict:
+                return body
+            return types.SimpleNamespace(headers=headers or {}, json=json)
+
+        with mock.patch.object(setup, "web", fake_web):
+            s = setup.setup_web(app, None)  # type: ignore[arg-type]
+            s.needed = mock.AsyncMock(return_value=True)  # type: ignore[method-assign]
+            s.window = mock.AsyncMock(return_value=540)  # type: ignore[method-assign]
+            get = routes.handlers[("GET", f"{setup.BASE}/state")]
+            self.assertEqual(asyncio.run(get(request({}))), (200, {"needed": True, "button": {"window": 540}}))
+            s.needed = mock.AsyncMock(return_value=False)  # type: ignore[method-assign]
+            self.assertEqual(asyncio.run(get(request({}))), (200, {"needed": False, "button": {"window": 0}}))
+
+            claim = routes.handlers[("POST", f"{setup.BASE}/claim")]
+            s.claim = mock.AsyncMock(return_value={"token": "t", "n": 2, "expires_in": 120})  # type: ignore[method-assign]
+            self.assertEqual(asyncio.run(claim(request({}, {"X-Real-IP": "10.0.0.7"}))),
+                             (200, {"token": "t", "n": 2, "expires_in": 120}))
+            s.claim.assert_awaited_once_with("10.0.0.7")
+            s.claim = mock.AsyncMock(side_effect=setup.Refused("no window"))  # type: ignore[method-assign]
+            self.assertEqual(asyncio.run(claim(request({})))[0], 409)
+            s.claim = mock.AsyncMock(side_effect=setup.Limited("slow down"))  # type: ignore[method-assign]
+            self.assertEqual(asyncio.run(claim(request({})))[0], 429)
+
+            state = routes.handlers[("POST", f"{setup.BASE}/claim-state")]
+            s.claim_state = mock.AsyncMock(return_value={"state": "pending", "window": 5})  # type: ignore[method-assign]
+            self.assertEqual(asyncio.run(state(request({"token": "t"}))), (200, {"state": "pending", "window": 5}))
+            s.claim_state.assert_awaited_once_with("t")
+            with self.assertRaises(BadRequest):
+                asyncio.run(state(request({})))  # A token is text
+
+            password = routes.handlers[("POST", f"{setup.BASE}/password")]
+            s.create = mock.AsyncMock()  # type: ignore[method-assign]
+            asyncio.run(password(request({"token": "t", "password": "a-long-enough-password"}, {"X-Real-IP": "10.0.0.7"})))
+            s.create.assert_awaited_once_with("", "a-long-enough-password", "", "10.0.0.7", token="t")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -376,7 +376,8 @@ class PagesTest(unittest.TestCase):
         setup.setup_screen(screen_app, s)
         self.assertEqual({(m, p) for (m, p, _) in web_app.routes}, {
             ("GET", "/api/extras/setup/state"), ("POST", "/api/extras/setup/code"),
-            ("POST", "/api/extras/setup/password"),
+            ("POST", "/api/extras/setup/password"), ("POST", "/api/extras/setup/claim"),
+        ("POST", "/api/extras/setup/claim-state"),
         })
         self.assertEqual({(m, p) for (m, p, _) in screen_app.routes}, {("GET", "/api/extras/setup/code")})
 
