@@ -423,5 +423,251 @@ class TotpTest(unittest.TestCase):
                 fn(["x"])
 
 
+class ClaimTest(unittest.TestCase):
+    """Button recovery: the window, the claims, and the first password with a confirmed claim."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.presence = os.path.join(self.tmp, "presence.json")
+        self.flag = os.path.join(self.tmp, "web-setup")
+        self.dir = os.path.join(self.tmp, "presence")
+        self.mono = 1000.0
+        for (name, value) in (("PRESENCE", self.presence), ("FLAG", self.flag), ("PRESENCE_DIR", self.dir),
+                              ("CLAIMS", os.path.join(self.dir, "claims.json")),
+                              ("CLAIMS_LOCK", os.path.join(self.dir, "lock"))):
+            patch = mock.patch.object(auth_apply, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.object(auth_apply, "_now", lambda: self.mono)
+        patch.start()
+        self.addCleanup(patch.stop)
+        open(self.flag, "w").close()  # No password yet
+        self.password_set: list[str] = []
+        patch = mock.patch.object(auth_apply, "_set_first", self.fake_set)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.sudo = False
+
+    def fake_set(self, password: str) -> None:
+        self.password_set.append(password)
+        os.unlink(self.flag)
+        auth_apply._close_window()
+
+    def window(self, seconds: float = 600.0) -> None:
+        with open(self.presence, "w") as file:
+            json.dump({"until": self.mono + seconds}, file)
+
+    def run_cmd(self, *argv: str, stdin: str = "") -> tuple[int, str, str]:
+        out = io.StringIO()
+        err = io.StringIO()
+        env = {"SUDO_UID": "1000"} if self.sudo else {}
+        with mock.patch.object(auth_apply.sys, "argv", ["auth-apply", *argv]), \
+                mock.patch.object(auth_apply.sys, "stdin", io.StringIO(stdin)), \
+                mock.patch.object(auth_apply.sys, "stdout", out), mock.patch.object(auth_apply.sys, "stderr", err), \
+                mock.patch.object(auth_apply.os, "geteuid", lambda: os.stat(self.tmp).st_uid), \
+                mock.patch.object(auth_apply, "direct_root", lambda: not self.sudo), \
+                mock.patch.dict(auth_apply.os.environ, env, clear=True):
+            try:
+                auth_apply.main()
+            except SystemExit as ex:
+                return (int(ex.code or 0), out.getvalue(), err.getvalue())
+        return (0, out.getvalue(), err.getvalue())
+
+    def claim(self) -> dict:
+        (code, out, _) = self.run_cmd("claim")
+        self.assertEqual(code, 0)
+        return json.loads(out)
+
+    def state(self, token: str) -> str:
+        (code, out, _) = self.run_cmd("claim-state", stdin=token + "\n")
+        self.assertEqual(code, 0)
+        return json.loads(out)["state"]
+
+    def confirm(self, count: int) -> str:
+        (code, out, _) = self.run_cmd("claim-confirm", str(count))
+        self.assertEqual(code, 0)
+        return json.loads(out)["result"]
+
+    def test_claim_is_refused_without_a_window(self) -> None:
+        self.assertEqual(self.run_cmd("claim")[0], 2)
+        self.window(-1)  # Past
+        self.assertEqual(self.run_cmd("claim")[0], 2)
+        self.assertFalse(os.path.exists(self.dir))  # Nothing written
+
+    def test_claim_is_refused_with_a_damaged_window(self) -> None:
+        for text in ("", "nonsense", "[]", '{"until": "soon"}', '{"until": true}', '{"until": -5}'):
+            with open(self.presence, "w") as file:
+                file.write(text)
+            self.assertEqual(self.run_cmd("claim")[0], 2, text)
+
+    def test_claim_is_refused_with_a_symlinked_window(self) -> None:
+        real = os.path.join(self.tmp, "real.json")
+        with open(real, "w") as file:
+            json.dump({"until": self.mono + 600}, file)
+        os.symlink(real, self.presence)
+        self.assertEqual(self.run_cmd("claim")[0], 2)
+        self.assertFalse(os.path.exists(self.dir))
+
+    def test_claim_is_refused_when_there_is_a_password(self) -> None:
+        self.window()
+        os.unlink(self.flag)
+        self.assertEqual(self.run_cmd("claim")[0], 2)
+
+    def test_claim_with_a_window(self) -> None:
+        self.window()
+        got = self.claim()
+        self.assertEqual(len(got["token"]), 43)
+        self.assertIn(got["n"], (2, 3, 4, 5))
+        self.assertEqual(got["expires_in"], 120)
+        self.assertEqual(oct(os.stat(self.dir).st_mode & 0o777), "0o700")
+        self.assertEqual(oct(os.stat(os.path.join(self.dir, "claims.json")).st_mode & 0o777), "0o600")
+        with open(os.path.join(self.dir, "claims.json")) as file:
+            self.assertNotIn(got["token"], file.read())  # Only its hash is kept
+
+    def test_n_takes_every_value_from_2_to_5(self) -> None:
+        self.window()
+        seen = set()
+        for _ in range(60):
+            seen.add(self.claim()["n"])
+            self.mono += auth_apply.CLAIM_SECONDS + 1  # Let each expire
+            self.window()
+        self.assertEqual(seen, {2, 3, 4, 5})
+
+    def test_claim_state_by_token(self) -> None:
+        self.window()
+        got = self.claim()
+        (_, out, _) = self.run_cmd("claim-state", stdin=got["token"] + "\n")
+        self.assertEqual(json.loads(out), {"state": "pending", "window": 600})
+        self.assertEqual(self.state("A" * 43), "unknown")
+        self.assertEqual(self.state("short"), "unknown")
+        self.assertEqual(self.state(""), "unknown")
+
+    def test_claim_state_without_any_claim(self) -> None:
+        (code, out, _) = self.run_cmd("claim-state", stdin="x\n")
+        self.assertEqual((code, json.loads(out)), (0, {"state": "unknown", "window": 0}))
+        self.assertFalse(os.path.exists(self.dir))
+
+    def test_the_right_count_confirms_one_claim(self) -> None:
+        self.window()
+        got = self.claim()
+        self.assertEqual(self.confirm(got["n"]), "confirmed")
+        self.assertEqual(self.state(got["token"]), "confirmed")
+
+    def test_a_wrong_count_refuses_the_claim(self) -> None:
+        self.window()
+        got = self.claim()
+        self.assertEqual(self.confirm(got["n"] % 5 + 1 if got["n"] != 5 else 2), "refused")
+        self.assertEqual(self.state(got["token"]), "refused")
+        self.assertEqual(self.confirm(got["n"]), "none")  # Refused is final: it must ask again
+
+    def test_two_claims_are_both_refused_whatever_the_count(self) -> None:
+        self.window()
+        (one, two) = (self.claim(), self.claim())
+        self.assertEqual(self.confirm(one["n"]), "refused")
+        self.assertEqual((self.state(one["token"]), self.state(two["token"])), ("refused", "refused"))
+
+    def test_confirm_with_no_claim_or_no_window_does_nothing(self) -> None:
+        self.window()
+        self.assertEqual(self.confirm(3), "none")
+        got = self.claim()
+        os.unlink(self.presence)
+        self.assertEqual(self.confirm(got["n"]), "none")
+        self.window()
+        self.assertEqual(self.state(got["token"]), "pending")
+
+    def test_confirm_is_refused_through_sudo(self) -> None:
+        self.window()
+        got = self.claim()
+        self.sudo = True
+        self.assertEqual(self.run_cmd("claim-confirm", str(got["n"]))[0], 2)
+        self.sudo = False
+        self.assertEqual(self.state(got["token"]), "pending")
+        for bad in ((), ("x",), ("1", "2"), ("-1",)):
+            self.assertEqual(self.run_cmd("claim-confirm", *bad)[0], 2, bad)
+
+    def test_no_new_claim_once_one_is_confirmed(self) -> None:
+        self.window()
+        got = self.claim()
+        self.confirm(got["n"])
+        self.assertEqual(self.run_cmd("claim")[0], 2)
+        self.assertEqual(self.state(got["token"]), "confirmed")
+
+    def test_first_with_a_confirmed_token_sets_the_password_and_closes_everything(self) -> None:
+        self.window()
+        got = self.claim()
+        self.confirm(got["n"])
+        (code, _, _) = self.run_cmd("first", "admin", stdin=f"correct horse\n{got['token']}\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.password_set, ["correct horse"])
+        self.assertFalse(os.path.exists(self.presence))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "claims.json")))
+
+    def test_first_with_a_token_that_is_not_confirmed_is_refused(self) -> None:
+        self.window()
+        pending = self.claim()
+        self.mono += 1
+        refused = self.claim()
+        self.confirm(pending["n"])  # Two pending: both refused
+        third = self.claim()
+        for token in (third["token"], refused["token"], "A" * 43, "", "short"):
+            (code, _, _) = self.run_cmd("first", "admin", stdin=f"correct horse\n{token}\n")
+            self.assertEqual(code, 2, token)
+        self.assertEqual(self.password_set, [])
+        self.assertTrue(os.path.exists(self.presence))
+
+    def test_first_with_a_confirmed_token_needs_the_window(self) -> None:
+        self.window()
+        got = self.claim()
+        self.confirm(got["n"])
+        os.unlink(self.presence)
+        self.assertEqual(self.run_cmd("first", "admin", stdin=f"correct horse\n{got['token']}\n")[0], 2)
+        self.window(-1)
+        self.assertEqual(self.run_cmd("first", "admin", stdin=f"correct horse\n{got['token']}\n")[0], 2)
+        self.assertEqual(self.password_set, [])
+
+    def test_first_takes_one_extra_line_at_most(self) -> None:
+        self.assertEqual(self.run_cmd("first", "admin", stdin="correct horse\na\nb\n")[0], 2)
+        self.assertEqual(self.password_set, [])
+
+    def test_first_by_the_old_path_works_and_closes_the_window(self) -> None:
+        self.window()
+        self.claim()
+        self.assertEqual(self.run_cmd("first", "admin", stdin="correct horse\n")[0], 0)
+        self.assertEqual(self.password_set, ["correct horse"])
+        self.assertFalse(os.path.exists(self.presence))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "claims.json")))
+
+    def test_the_ninth_claim_is_refused(self) -> None:
+        self.window()
+        for _ in range(auth_apply.CLAIM_MAX):
+            self.claim()
+        self.assertEqual(self.run_cmd("claim")[0], 2)
+        self.mono += auth_apply.CLAIM_SECONDS + 1  # They expire, and there is room again
+        self.window()
+        self.claim()
+
+    def test_claims_expire_after_120_seconds(self) -> None:
+        self.window()
+        got = self.claim()
+        self.mono += 119
+        self.assertEqual(self.state(got["token"]), "pending")
+        self.mono += 2
+        self.assertEqual(self.state(got["token"]), "expired")
+        self.assertEqual(self.confirm(got["n"]), "none")  # It cannot be confirmed late
+        self.mono += auth_apply.CLAIM_GRACE
+        self.assertEqual(self.state(got["token"]), "unknown")  # Pruned
+
+    def test_a_confirmed_claim_lives_until_the_window_ends(self) -> None:
+        self.window()
+        got = self.claim()
+        self.confirm(got["n"])
+        self.mono += 400  # Past the claim's 120 s, inside the window
+        self.assertEqual(self.state(got["token"]), "confirmed")
+        self.mono += 300
+        self.assertEqual(self.state(got["token"]), "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

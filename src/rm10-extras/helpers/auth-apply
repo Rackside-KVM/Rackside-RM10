@@ -5,7 +5,10 @@ Checks every value itself.
 
   auth-apply has             exit 0 when the web has a password, 1 when not; with one, it also removes the
                              setup flag (a password set over SSH leaves it behind)
-  auth-apply first admin     sets the first password, read from stdin; refused once there is one
+  auth-apply first admin     sets the first password, read from stdin; refused once there is one. Stdin is
+                             the password, and then, for a browser that proved itself with the reset button,
+                             a second line with its claim token (see below); without it, the caller has
+                             checked the code of the front screen itself. A set password closes the window
   auth-apply totp-has        exit 0 when two-factor login is on (the secret file is not empty), 3 when off;
                              any other exit is an error
   auth-apply totp-set        turns two-factor login on: stdin has the secret, then a code from an app that
@@ -21,10 +24,23 @@ Checks every value itself.
   auth-apply totp-tick       the timer's look at the wrong-code count, so the time left of a wait is on disk
                              (a reboot resumes from it). Root without sudo only: refused through sudo
 
+  Button recovery: whoever is at the device sets the password by pressing the reset button. The button's daemon
+  writes /run/rm10/presence.json ({"until": CLOCK_BOOTTIME seconds}, root's) and this helper only reads it.
+  The setup page is open to the LAN, so the presses must confirm one browser: it asks for a claim (a token
+  and a number N of presses), the daemon counts the presses and confirms or refuses.
+  auth-apply claim           while the window is open and the web has no password: makes a claim and prints
+                             {"token", "n", "expires_in"}; exit 2 without a window, or at 8 live claims
+  auth-apply claim-state     stdin has the token: prints {"state": pending|confirmed|refused|expired|unknown,
+                             "window": seconds left}
+  auth-apply claim-confirm N the presses counted by the button's daemon. Root without sudo only. One pending
+                             claim and N equal to its number: confirmed. A wrong count, or two or more
+                             pending claims (whatever the count): refused. Prints {"result"}
+
 kvmd reads the secret file at every login, so none of these restarts anything.
 """
 
 import base64
+import contextlib
 import fcntl
 import hashlib
 import hmac
@@ -33,6 +49,8 @@ import math
 import os
 import pwd
 import re
+import secrets
+import stat
 import struct
 import subprocess
 import sys
@@ -51,6 +69,16 @@ SAVE_EVERY = 60  # A look during a wait saves the time left only when this many 
 EXIT_WRONG = 4
 EXIT_WAIT = 5
 OWNER: (str | None) = "kvmd"  # User and group of the secret file; None in the tests
+PRESENCE = "/run/rm10/presence.json"  # The button's window: {"until": CLOCK_BOOTTIME seconds}; root's, 0644
+PRESENCE_DIR = "/run/rm10/presence"  # Root's, 0700
+CLAIMS = PRESENCE_DIR + "/claims.json"
+CLAIMS_LOCK = PRESENCE_DIR + "/lock"
+CLAIM_SECONDS = 120  # A claim waits this long for its presses
+CLAIM_GRACE = 60  # An expired claim is kept this much longer, so the browser that holds it is told so
+CLAIM_MAX = 8  # Live claims
+CLAIM_MIN_N = 2
+CLAIM_MAX_N = 5
+TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")  # 32 bytes, urlsafe base64 without padding
 USER = "admin"
 MIN_LENGTH = 8
 MAX_LENGTH = 128
@@ -107,10 +135,25 @@ def check_password(password: str) -> None:
 def first(args: list[str]) -> None:
     if args != [USER]:
         raise Refused(f"usage: auth-apply first {USER}")
-    password = sys.stdin.readline().rstrip("\n")
+    lines = sys.stdin.read(4096).split("\n")
+    password = lines[0]
+    if lines[-1] == "":
+        lines.pop()  # The line break that ends the last line
+    if len(lines) > 2:
+        raise Refused("usage: auth-apply first admin: the password, then a claim token")
+    token = lines[1] if len(lines) == 2 else None  # None: the caller checked the screen's code itself
     check_password(password)
     if has_password():
         raise Refused("The web already has a password")
+    if token is None:
+        _set_first(password)
+        return
+    with _claims_locked():  # Held until the password is in: two confirmed browsers cannot both set it
+        _require_confirmed(token)
+        _set_first(password)
+
+
+def _set_first(password: str) -> None:
     proc = subprocess.run(
         ["kvmd-htpasswd", "add", "-i", "-q", USER],
         input=password + "\n", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False,
@@ -120,6 +163,7 @@ def first(args: list[str]) -> None:
         print(lines[-1] if lines else "kvmd-htpasswd failed", file=sys.stderr)
         sys.exit(1)
     remove_flag()
+    _close_window()
 
 
 # RFC 6238: HMAC-SHA1, 30 s steps, 6 digits, as pyotp (what kvmd checks with); the previous and the next
@@ -191,6 +235,189 @@ def totp_set(args: list[str]) -> None:
 def direct_root() -> bool:
     """Root on a shell of its own (SSH), not the extras service going through sudo, which sets SUDO_UID."""
     return os.geteuid() == 0 and "SUDO_UID" not in os.environ
+
+
+def _owned_by_root(info: os.stat_result) -> bool:
+    return info.st_uid == os.geteuid() and not info.st_mode & 0o022
+
+
+def _window_left() -> float:
+    """Seconds left of the button's window; 0 when the file is missing, damaged, not root's, a link or past."""
+    try:
+        fd = os.open(PRESENCE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return 0.0
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not _owned_by_root(info):
+            return 0.0
+        with os.fdopen(fd, "rb", closefd=False) as file:
+            data = json.loads(file.read(4096))
+    except (OSError, ValueError):
+        return 0.0
+    finally:
+        os.close(fd)
+    until = data.get("until") if isinstance(data, dict) else None
+    if isinstance(until, bool) or not isinstance(until, (int, float)) or not 0 <= until < 10 ** 9:
+        return 0.0
+    return max(0.0, until - _now())
+
+
+@contextlib.contextmanager
+def _claims_locked():  # type: ignore[no-untyped-def]
+    os.makedirs(PRESENCE_DIR, mode=0o700, exist_ok=True)
+    info = os.lstat(PRESENCE_DIR)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise Refused("The claims folder is not root's")
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        os.chmod(PRESENCE_DIR, 0o700)
+    lock = os.open(CLAIMS_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)  # Closing drops the lock
+
+
+def _load_claims() -> list[dict]:
+    """[{"hash": sha256 of the token, "n", "created": CLOCK_BOOTTIME, "state"}]. A file that cannot be read is
+    no claims: nothing is confirmed by it."""
+    try:
+        fd = os.open(CLAIMS, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as file:
+            data = json.loads(file.read(1 << 16))
+        claims = data["claims"]
+        for claim in claims:
+            if not (isinstance(claim["hash"], str) and isinstance(claim["n"], int)
+                    and isinstance(claim["created"], (int, float)) and claim["state"] in ("pending", "confirmed", "refused")):
+                raise ValueError("claim")
+        return claims
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _save_claims(claims: list[dict]) -> None:
+    fd, temp = tempfile.mkstemp(dir=PRESENCE_DIR, prefix=".claims.")  # Mode 0600
+    try:
+        with os.fdopen(fd, "w") as file:
+            json.dump({"claims": claims}, file)
+            file.flush()
+            os.fsync(file.fileno())
+        os.rename(temp, CLAIMS)
+    finally:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+
+
+def _is_live(claim: dict, now: float) -> bool:
+    return claim["state"] == "confirmed" or 0 <= now - claim["created"] < CLAIM_SECONDS
+
+
+def _pruned(claims: list[dict], now: float, window: bool) -> list[dict]:
+    """Confirmed claims last as long as the window; the others for CLAIM_SECONDS, and a little more."""
+    return [c for c in claims if (window if c["state"] == "confirmed" else 0 <= now - c["created"] < CLAIM_SECONDS + CLAIM_GRACE)]
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _find(claims: list[dict], token: str) -> (dict | None):
+    found = None
+    if TOKEN_RE.fullmatch(token):
+        digest = _hash(token)
+        for claim in claims:  # All of them, so the time taken says nothing
+            if hmac.compare_digest(claim["hash"], digest):
+                found = claim
+    return found
+
+
+def _require_confirmed(token: str) -> None:
+    if not _window_left():
+        raise Refused("The reset button was not pressed: there is no window to set the password")
+    claim = _find(_load_claims(), token)
+    if claim is None or claim["state"] != "confirmed":
+        raise Refused("This browser was not confirmed at the device")
+
+
+def _close_window() -> None:
+    """A password is set: the window and every claim go, so nothing is left to use again."""
+    try:
+        for path in (PRESENCE, CLAIMS):
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+    except OSError as ex:
+        print(f"Could not close the button window: {ex.strerror or ex}", file=sys.stderr)  # Has a password: harmless
+
+
+def claim(args: list[str]) -> None:
+    if args:
+        raise Refused("usage: auth-apply claim")
+    if not _window_left():
+        raise Refused("The reset button was not pressed in the last minutes")
+    if not os.path.exists(FLAG):
+        raise Refused("The web already has a password")
+    with _claims_locked():
+        now = _now()
+        claims = _pruned(_load_claims(), now, bool(_window_left()))
+        live = [c for c in claims if _is_live(c, now)]
+        if any(c["state"] == "confirmed" for c in live):
+            raise Refused("A browser was already confirmed at the device")
+        if len(live) >= CLAIM_MAX:
+            raise Refused("Too many browsers are asking: wait a little")
+        token = secrets.token_urlsafe(32)
+        n = CLAIM_MIN_N + secrets.randbelow(CLAIM_MAX_N - CLAIM_MIN_N + 1)
+        claims.append({"hash": _hash(token), "n": n, "created": now, "state": "pending"})
+        _save_claims(claims)
+    print(json.dumps({"token": token, "n": n, "expires_in": CLAIM_SECONDS}, separators=(",", ":")))
+
+
+def claim_state(args: list[str]) -> None:
+    if args:
+        raise Refused("usage: auth-apply claim-state")
+    token = sys.stdin.readline().rstrip("\n")
+    left = _window_left()
+    state = "unknown"
+    if os.path.isdir(PRESENCE_DIR):
+        with _claims_locked():
+            now = _now()
+            claims = _load_claims()
+            kept = _pruned(claims, now, bool(left))
+            if kept != claims:
+                _save_claims(kept)
+            found = _find(kept, token)
+            if found is not None:
+                state = found["state"] if _is_live(found, now) else "expired"
+    print(json.dumps({"state": state, "window": math.ceil(left)}, separators=(",", ":")))
+
+
+def claim_confirm(args: list[str]) -> None:
+    if not direct_root():
+        raise Refused("claim-confirm is for root, directly")
+    if len(args) != 1 or not re.fullmatch(r"[0-9]{1,3}", args[0]):
+        raise Refused("usage: auth-apply claim-confirm <count>")
+    count = int(args[0])
+    result = "none"
+    left = _window_left()
+    if os.path.isdir(PRESENCE_DIR):
+        with _claims_locked():
+            now = _now()
+            claims = _pruned(_load_claims(), now, bool(left))
+            pending = [c for c in claims if c["state"] == "pending" and _is_live(c, now)]
+            if left and pending and not any(c["state"] == "confirmed" for c in claims):
+                if len(pending) == 1 and pending[0]["n"] == count:
+                    pending[0]["state"] = "confirmed"
+                    result = "confirmed"
+                else:
+                    for c in pending:
+                        c["state"] = "refused"
+                    result = "refused"
+            _save_claims(claims)
+    print(json.dumps({"result": result}, separators=(",", ":")))
 
 
 def _now() -> float:
@@ -354,6 +581,12 @@ def main() -> None:
             sys.exit(has())
         elif cmd == "first":
             first(args)
+        elif cmd == "claim":
+            claim(args)
+        elif cmd == "claim-state":
+            claim_state(args)
+        elif cmd == "claim-confirm":
+            claim_confirm(args)
         elif cmd == "totp-has" and not args:
             sys.exit(0 if has_totp() else TOTP_OFF)
         elif cmd == "totp-set":
@@ -363,7 +596,7 @@ def main() -> None:
         elif cmd == "totp-tick":
             totp_tick(args)
         else:
-            raise Refused("usage: auth-apply has|first|totp-has|totp-set|totp-off|totp-tick ...")
+            raise Refused("usage: auth-apply has|first|claim|claim-state|claim-confirm|totp-has|totp-set|totp-off|totp-tick ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)
