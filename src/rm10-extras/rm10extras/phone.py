@@ -62,6 +62,37 @@ def clash(addresses: dict[str, list[dict]]) -> bool:
     return False
 
 
+_ROUTE_KINDS = {"local", "broadcast", "unicast", "blackhole", "unreachable", "prohibit", "throw", "multicast",
+                "anycast"}
+
+
+def route_clash(routes: str) -> bool:
+    """`ip -4 route show table all`: a route that overlaps the own Wi-Fi's network and does not go out of ap0
+    (net-apply checks the same before it starts). Its own routes, local and broadcast ones too, are expected."""
+    for line in routes.splitlines():
+        tokens = line.split()
+        if tokens and tokens[0] in _ROUTE_KINDS:
+            tokens = tokens[1:]
+        if not tokens or tokens[0] in ("default", "nexthop"):
+            continue
+        if "dev" in tokens[:-1] and tokens[tokens.index("dev") + 1] == "ap0":
+            continue
+        try:
+            if ipaddress.IPv4Network(tokens[0], strict=False).overlaps(AP_NET):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+async def _routes() -> str:
+    proc = await asyncio.create_subprocess_exec(
+        "ip", "-4", "route", "show", "table", "all", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    (out, _) = await proc.communicate()
+    return out.decode("utf-8", "replace")
+
+
 class Phone:
     def __init__(self, net: Network) -> None:
         self.__net = net
@@ -140,7 +171,7 @@ class Phone:
             except WpaError:
                 pass
             try:
-                gone = clash(await _addresses())  # A network joined while it is on can be the one it needs
+                gone = clash(await _addresses()) or route_clash(await _routes())  # A network joined while it is on can be the one it needs
             except OSError:
                 gone = False
             if gone:

@@ -57,7 +57,7 @@ button.
 password and starts `rm10-ap.service`) and shows it as a QR code. On that Wi-Fi nginx serves only the page
 (`web/phone`) and `/api/extras/phone/` on 10.42.0.1:80, without the web login, and only to clients in 10.42.0.0/24 (`allow`/`deny` in the nginx
 server block; Linux accepts 10.42.0.1 on eth0 too); the logged-in server does not route those paths. The page scans, joins (the network page's own join job) and follows the job. Every page
-route answers 409 while the own Wi-Fi is off. `net-apply ap start` refuses (exit 2, "ap-clash:", the screen shows its own text for the 409) while any interface but ap0 and lo has an address in 10.42.0.0/24, and the watcher closes it if one appears. It closes after 10 minutes, on the screen's X, or 30 s after
+route answers 409 while the own Wi-Fi is off. `net-apply ap start` refuses (exit 2, "ap-clash:", the screen shows its own text for the 409) while any interface but ap0 and lo has an address in 10.42.0.0/24 or `ip -4 route show table all` has a route there that does not go out of ap0, and the watcher closes it if one appears. `totp-off` and `totp-set` clear the count of wrong codes where root (direct) or a new key makes it moot; the count is written before a code is compared, and a failed write exits 1 with nothing compared. It closes after 10 minutes, on the screen's X, or 30 s after
 a join from the page succeeds. The on flag is cleared only after `net-apply ap stop` succeeds (a failed stop
 keeps it on and the watcher retries), the service runs the same stop at startup, and `rm10-ap.service` has
 `StopPropagatedFrom=rm10-extras.service` and `RuntimeMaxSec=660`, so the own Wi-Fi never outlives its timer.

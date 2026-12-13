@@ -36,7 +36,13 @@ class PhoneFlagTest(unittest.TestCase):
         async def addresses() -> dict[str, list[dict]]:
             return self.addrs
 
-        for patch in (mock.patch.object(phone, "_helper_out", helper), mock.patch.object(phone, "_addresses", addresses)):
+        self.routes = "192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.5\n"
+
+        async def routes() -> str:
+            return self.routes
+
+        for patch in (mock.patch.object(phone, "_helper_out", helper), mock.patch.object(phone, "_addresses", addresses),
+                      mock.patch.object(phone, "_routes", routes)):
             patch.start()
             self.addCleanup(patch.stop)
         self._real = _REAL_HELPER_OUT
@@ -87,6 +93,32 @@ class PhoneFlagTest(unittest.TestCase):
 
         asyncio.run(run())
         self.assertEqual(self.calls, [("ap", "start"), ("ap", "stop")])
+
+    def test_watcher_closes_it_when_a_route_overlaps_its_network(self) -> None:
+        async def run() -> None:
+            with mock.patch.object(phone, "WATCH_EVERY", 0.01), \
+                    mock.patch.object(phone.Phone, "_Phone__count_phones", mock.AsyncMock(return_value=0)):
+                await self.phone.start()
+                await asyncio.sleep(0.05)
+                self.routes += "10.42.0.0/24 dev ap0 proto kernel scope link src 10.42.0.1\n"  # Its own
+                await asyncio.sleep(0.05)
+                self.assertTrue(self.phone.state()["on"])
+                self.routes += "10.42.0.0/25 via 192.168.1.1 dev eth0\n"
+                await asyncio.sleep(0.1)
+            self.assertEqual(self.phone.state(), {"on": False})
+
+        asyncio.run(run())
+        self.assertEqual(self.calls, [("ap", "start"), ("ap", "stop")])
+
+    def test_route_clash(self) -> None:
+        for text in ("10.42.0.0/25 via 192.168.1.1 dev eth0 proto dhcp\n", "local 10.42.0.5 dev eth0 table local\n",
+                     "broadcast 10.42.0.255 dev usb0 table local\n", "10.0.0.0/8 dev br0 scope link\n",
+                     "unreachable 10.42.0.0/24\n"):
+            self.assertTrue(phone.route_clash(text), text)
+        for text in ("", "default via 10.42.0.1 dev eth0\n", "10.42.1.0/24 dev eth0\n",
+                     "10.42.0.0/24 dev ap0 proto kernel scope link src 10.42.0.1\n",
+                     "local 10.42.0.1 dev ap0 table local\n", "broadcast 10.42.0.255 dev ap0 table local\n"):
+            self.assertFalse(phone.route_clash(text), text)
 
     def test_clash(self) -> None:
         def one(name: str, address: str, prefix: int = 24) -> dict:

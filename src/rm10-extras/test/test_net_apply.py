@@ -100,6 +100,42 @@ class NetApplyTest(unittest.TestCase):
         ):
             self.assertFalse(net_apply.ap_clash(text), text)
 
+    def test_ap_refused_when_a_route_overlaps_its_network(self) -> None:
+        for text in (
+            "10.42.0.0/25 via 192.168.1.1 dev eth0 proto dhcp metric 100\n",
+            "10.42.0.0/24 dev usb0 proto kernel scope link src 10.42.0.9\n",
+            "10.0.0.0/8 via 192.168.1.1 dev eth0\n",
+            "local 10.42.0.5 dev eth0 table local proto kernel scope host src 10.42.0.5\n",
+            "broadcast 10.42.0.255 dev eth0 table local proto kernel scope link src 10.42.0.5\n",
+            "10.42.0.77 via 192.168.1.1 dev wlan0\n",
+            "blackhole 10.42.0.0/24\n",
+            "default via 192.168.1.1 dev eth0\n10.42.0.128/25 dev br0 scope link\n",
+        ):
+            self.assertTrue(net_apply.route_clash(text), text)
+        for text in (
+            "",
+            "default via 192.168.1.1 dev eth0 proto dhcp\n",  # Not a route of that network
+            "192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.5\n",
+            "10.42.1.0/24 dev eth0 scope link\n",
+            "10.42.0.0/24 dev ap0 proto kernel scope link src 10.42.0.1\n",  # Its own
+            "local 10.42.0.1 dev ap0 table local proto kernel scope host src 10.42.0.1\n",
+            "broadcast 10.42.0.255 dev ap0 table local proto kernel scope link src 10.42.0.1\n",
+            "local 127.0.0.0/8 dev lo table local\n",
+            "nexthop via 192.168.1.1 dev eth0 weight 1\n",
+        ):
+            self.assertFalse(net_apply.route_clash(text), text)
+
+    def test_ap_start_refuses_on_a_route_before_it_touches_anything(self) -> None:
+        def run(cmd: list, **_: object) -> mock.Mock:
+            routes = cmd[:3] == ["ip", "-4", "route"]
+            return mock.Mock(returncode=0, stdout="10.42.0.0/25 via 192.168.1.1 dev eth0\n" if routes else "")
+        with mock.patch.object(net_apply.subprocess, "run", side_effect=run) as shell, \
+                mock.patch.object(net_apply.os, "makedirs") as makedirs:
+            with self.assertRaisesRegex(net_apply.Refused, "ap-clash: "):
+                net_apply.ap(["start"])
+        makedirs.assert_not_called()
+        self.assertEqual(shell.call_count, 2)  # The addresses, then the routes: no unit restarted
+
     def test_ap_start_refuses_before_it_touches_anything(self) -> None:
         run = mock.Mock(return_value=mock.Mock(returncode=0, stdout="2: eth0    inet 10.42.0.77/24 scope global eth0\n"))
         with mock.patch.object(net_apply.subprocess, "run", run), \
