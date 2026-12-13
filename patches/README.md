@@ -171,8 +171,8 @@ user, as on PiKVM, or this option must stay empty.
 
 On `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), applied in order with `git apply`,
 plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Two patches carry the board's hardware
-(its device tree, the HDMI splitter driver), four are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
-Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset) and three are Maxim Devaev's, from
+(its device tree, the HDMI splitter driver), five are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
+Rockchip's open driver; `0010`, the colours the HDMI source says it sends, to tell HDR input; `0008`, front screen touch; `0009`, front screen panel reset) and three are Maxim Devaev's, from
 PiKVM's kernel (`pikvm/packages`, `packages/linux-rpi-pikvm`): `0006` and `0007`, virtual media (commit
 `f8291808`, unchanged), and `0003`, keyboard and mouse wake the computer (`1002`, unchanged, offsets refreshed for this kernel).
 `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of Solomon

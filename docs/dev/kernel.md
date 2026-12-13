@@ -56,6 +56,7 @@ Rockchip's `develop-6.1` kernel at `77168c8d5` (Linux 6.1.172) with the patches 
 | `0005` | ours | HDMI chip through Rockchip's open driver (`lt6911c.c`), with what the RM10 needs (below) |
 | `0006` | PiKVM | Virtual media: separate identification for flash drive and CD-ROM (`inquiry_string_cdrom`), which `kvmd-otg` writes; without it the USB gadget does not come up (`pikvm/packages`, `linux-rpi-pikvm/1101`) |
 | `0007` | PiKVM | Virtual media: an image larger than a CD becomes a DVD (`linux-rpi-pikvm/1102`) |
+| `0010` | ours | HDMI chip: the colours the source says it sends (AVI InfoFrame), to tell HDR input (below) |
 
 The fragment enables the open encoder driver (`ROCKCHIP_MPP_SERVICE`, `RKVENC2`, `JPGENC`) and the
 hardware lock (`HWSPINLOCK_ROCKCHIP`). Without the lock, the OTP reader waits until the kernel's 10 s
@@ -220,6 +221,54 @@ chip's subdevice. `/dev/video0` (`rkcif`) does not pass it on, so `ustreamer` st
 
 GL.iNet's HDMI script (`S23hdmi`) recognizes the chip by the name `lt6911`; with Rockchip's driver the name
 is `lt6911c`, the script falls into "unknown device" and does not try to rewrite the chip's firmware.
+
+## HDR input: the colours the source sends (patch `0010`, 2026-12-13)
+
+A computer with HDR on sends the picture as BT.2020 instead of BT.709, and the Comet has to know it: without
+that, an HDR screen is shown pale. The chip passes the picture on as it is and does not say it. What the
+source sends about the colours is in the AVI InfoFrame, a packet of every frame, and the chip's HDMI receiver
+keeps it in bank `0xC0` (passive packet registers: the firmware reads them too). Measured on the device with a
+Mac sending 3840x2160 at 30 frames, HDR switched on and off in the display settings:
+
+| Register | Byte | HDR off | HDR on |
+| :--- | :--- | :--- | :--- |
+| `0xC071` | data byte 1: Y (colour format, bits 6:5) | `0x52`: Y=10, YCbCr 4:4:4 | `0x32`: Y=01, YCbCr 4:2:2 |
+| `0xC072` | data byte 2: C (colorimetry, bits 7:6) | `0xA8`: C=10, BT.709 | `0xE8`: C=11, extended |
+| `0xC073` | data byte 3: EC (bits 6:4), Q (bits 3:2) | `0x00` | `0x60`: EC=110, BT.2020 |
+| `0xC074` | data byte 4: VIC | `0x5F` (95) | `0x5F` (95) |
+
+`0xC075` (data byte 5, which has YQ, the range of YCbCr) is `0x00` in both, so the range of a YCbCr source is
+not known and stays at the default. `0xC016` also changes between the two (`0x03` in one of them); what it
+is, is unknown, and the driver does not read it.
+
+**What the driver does.** In the same window of host access in which it reads the mode (the firmware's
+status, size, clock and totals), it reads these four bytes with one more transfer, and nothing else. They are
+kept with the mode, under the driver's lock, and everything below comes from that copy:
+
+- The subdevice format (`VIDIOC_SUBDEV_G_FMT`, so `v4l2-ctl` and `ustreamer --subdev` see it): `colorspace`,
+  `ycbcr_enc`, `quantization` (RGB only, from Q, as for YCbCr it is YQ) and `xfer_func`. BT.2020 gives
+  `V4L2_COLORSPACE_BT2020`, `V4L2_YCBCR_ENC_BT2020` and `V4L2_XFER_FUNC_SMPTE2084`; BT.709 gives
+  `REC709`; BT.601 gives `SMPTE170M`. With no signal, or nothing the chip says, the format stays as it was
+  (`SRGB`, the rest default).
+- `/sys/bus/i2c/devices/<bus>-002b/colorimetry` (`1-002b` on the RM10), mode `0444`, one word and a line
+  feed: `bt2020`, `bt709`, `bt601` or `unknown` (no signal, the four bytes not read, or colours none of
+  these). A read does no I2C; there is no writable file.
+- One line in the log when a mode is taken or its colours change, for example
+  `colorimetry bt2020 (AVI 32 e8 60 5f)`.
+
+**PQ is assumed.** The chip does not show the packet that says the transfer function (the Dynamic Range and
+Mastering InfoFrame, type `0x87`; it was not found in bank `0xC0`), so PQ and HLG cannot be told apart. A
+source sending BT.2020 is taken as HDR10 with PQ (SMPTE ST 2084), which is what macOS and Windows send. An
+HLG source would be shown as PQ.
+
+**Every HDR switch makes the link lock again.** The driver logs `firmware status 0xff: no signal` and then
+`Format_change: New format: 3840x2160p30.00`, the same path as any change of mode. So the bytes are read at
+the readings the driver already makes after that, and nothing polls. The other registers seen to disturb the
+chip when the host reads them (`0xB8B1`-`0xB8B3`, `0xD28B`, `0xD299`) are not read. A colour change
+the link does not lock again for would be seen only at the next mode taken (not seen so far).
+
+Not yet tested on the device with the built kernel: it compiled, and the register values above come from a
+read with `i2ctransfer`.
 
 ## Front screen touch (2026-12-07)
 
