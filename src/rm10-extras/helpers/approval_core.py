@@ -517,3 +517,14 @@ def reset() -> None:
         raise Refused("reset is for root, directly", "invalid")
     with _Lock():
         _save_budget({"wrong": 0, "burns": 0, "until": 0.0, "span": 0.0, "boot_id": ""})
+
+
+def reset_web() -> None:
+    """Web access is being reset: drop the live request (and tell the pages) and delete the budget, so no wrong
+    code or wait follows the owner into the first setup. Root typing it, or the web reset: never through sudo."""
+    if not is_root_direct():
+        raise Refused("reset-web is for root, directly", "invalid")
+    with _Lock():
+        _remove(os.path.join(run_dir(), "request.json"))
+        _publish({"state": "none"})
+        _remove(os.path.join(state_dir(), "budget.json"))

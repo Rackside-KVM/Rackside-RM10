@@ -45,6 +45,23 @@ key is damaged). Fix that cause (turn SSH off in Privacy and ports, or do a fact
 host keys and turns SSH off) and install the update again. If you have a root shell on the new version
 during its trial (the first 10 minutes), `os-slot commit` confirms it by hand.
 
+## Reset web access
+
+For an owner who lost the web password or the phone with the two-factor key, and wants to get in again without
+erasing the device. It clears web access only: the web, IPMI and VNC passwords, the two-factor key and every
+open web session (a live stream included), and any approval waiting for a code, with the wrong codes and waits
+of earlier ones. The web then asks for a new password, with a code shown on the front screen, as after a factory
+reset.
+
+It keeps everything else: the network and Wi-Fi settings, SSH and its keys, the device's HTTPS certificate (the
+browser does not warn again), the front screen's settings and PIN, both system copies and the device's identity.
+
+It starts only at the device, never from the web. The action on the front screen and the one on the reset
+button arrive in later releases.
+
+If it ends with a failure at the password step, two-factor is already off and the old password still works: run it
+again.
+
 ## Back to the vendor firmware
 
 Rackside OS never changes the vendor's U-Boot or its recovery mode (only the pictures U-Boot shows while

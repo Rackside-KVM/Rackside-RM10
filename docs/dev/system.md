@@ -338,6 +338,7 @@ code, so the extras service never sees it: it asks, shows the answer and relays 
 | `approval status` | `rm10-extras` (sudo) | JSON without the code; the pages may also read `status.json` |
 | `approval refuse <id>` | `rm10-screen` (sudo, `refuse [0-9a-f]*`: a sudoers wildcard also matches spaces, so the helper checks one 16 hex id and that it is the live request's) | drops that request; the next one waits 30 s |
 | `approval reset` | root over SSH or console only | forgets wrong codes and waits; refused when `SUDO_UID` is set |
+| `approval reset-web` | root only (the web reset) | `reset`, and drops the live request and deletes `budget.json`; refused when `SUDO_UID` is set |
 
 There is no confirm command. The module's `confirm(kind, subject, id, code)` checks kind, subject and id
 exactly, takes the lock (`flock`), compares with `hmac.compare_digest`, and spends the request before it
@@ -570,6 +571,70 @@ kept awake only for the first 2 minutes of each new id, so asking again and agai
 new ids come; the lock screen's note stays while a request waits. A web session that burns codes (3 wrong codes
 spend a request) also delays the screen's own unsigned install, because the waits (60 s doubling to 1 h, 24 h from
 10 burns in a row, and 1 h again for the next burn once a 24 h wait is served) are shared by every request: the person waits it out or runs `approval reset` over SSH.
+
+## Web reset
+
+`/usr/libexec/rm10/web-reset`, run as root by `rm10-web-reset.service` (oneshot, `RequiresMountsFor=/userdata`, no
+`[Install]`: started on demand, by the device only). For an owner who lost the password or the two-factor phone:
+it clears web access and nothing else.
+
+**Clears:** the live approval request and `budget.json` (`approval reset-web`, under the approval lock);
+`totp.secret` and `totp.wrong` (`auth-apply totp-off` as direct root); `htpasswd`, `ipmipasswd` and `vncpasswd`,
+emptied in place so owner and mode stay (as in `factory-reset`); and every open web session. It makes
+`/run/rm10/web-setup`, so nginx sends `/login` to `/setup/`.
+
+**Keeps:** network, Wi-Fi (the setup hotspot, which stops with extras, comes back after them if it was on, so a setup
+by phone is not dropped; a failure to start it is only logged), SSH keys and the SSH switch, the HTTPS key and certificate, the front screen's
+settings and PIN, both OS slots and the device's identity (what `factory-reset` erases on top of this).
+
+Order, and why:
+
+1. Stop `kvmd-nginx`, `rm10-extras.socket`, `rm10-extras-screen.socket` and `rm10-extras.service` before any file changes. Every web session ends, and the extras service (which
+   may run `auth-apply` through sudo) is down, so an old session cannot set a key of its own between the steps and
+   lock the owner behind it. If the stop fails, or one of the four units is still active, no file is touched (as when
+   `totp-off` fails), the web comes back at the end and the result is `failed` at `stop-web`. The sockets go too: the front screen polls extras all the time, and a socket still
+   listening would start the service again before `htpasswd` is empty, and `setup.py` would cache `needed()` as
+   false.
+2. Approval, so no wait or request outlives the reset.
+3. TOTP before the password: a run that stops half way never leaves a device with no password and a key an old
+   phone must answer. If `totp-off` fails, nothing after it is touched (run it again). As direct root, `totp-off`
+   also takes `totp.wrong.lock` and removes `totp.wrong` even when the key is already empty.
+4. The three password files, then the flag. Each is emptied with `true >`, not `: >`: a failed redirection on a
+   special builtin ends a POSIX shell (dash), and the steps after it and the status file would be lost. A file that
+   cannot be emptied is logged (step `passwords`) and the others still are. The flag is made anyway: while `htpasswd`
+   still has the old password, the setup page asks for it (`needed()` reads `htpasswd`), finds one and sends the
+   person to the login, so the flag does no harm. The result is `failed`, two-factor is already off, the old password
+   still works, and the reset can be run again.
+5. `restart kvmd`, then `try-restart kvmd-janus kvmd-vnc kvmd-ipmi`: after every file has changed, so no stream or
+   client survives with the old state. `try-restart` leaves alone a unit the owner stopped (the VNC and IPMI units are
+   off unless turned on). Setup works without kvmd.
+6. Whatever failed before, the web comes back: `start` the two sockets, `restart` (not start) `rm10-extras.service`, so it
+   always comes up after `htpasswd` is empty even if something woke it, because `setup.py` caches `needed()` once a
+   password exists; then `start kvmd-nginx`. The web never stays down.
+7. `restart --no-block os-commit.service` last (as `port-apply` does), so os-health does not watch the restarts above
+   and fail a good update trial. Its `ExecCondition` makes it do nothing outside a trial.
+   A reset in the last minute or two of an update trial can still roll the update back: `os-slot guard` reboots at a fixed
+   600 s, and os-health needs its 60 s hold after the restart. The data and the first setup survive. The script does not
+   refuse during a trial: that would block the owner's recovery for up to 10 minutes.
+
+`/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","at":<seconds since boot>}`.
+It says `running` (step `start`) before the first step, so the screen reads progress and not the last run's result.
+`step` is the last step on success (`os-commit`) and the first one that failed otherwise: `stop-web`, `approval`, `totp`,
+`passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-sockets`, `restart-extras`, `start-web` or `os-commit`; `killed` is written by `--after`. The script exits 1 when it is `failed`.
+The unit has `TimeoutStartSec=5min`, and two `ExecStopPost` lines: `web-reset --after` rewrites a status that still says
+`running` (the run died: the timeout, a hung `systemctl`, a stop from outside) as `failed`, step `killed`, and leaves an
+`ok` or `failed` one alone; then `systemctl --no-block start` of the sockets, extras and nginx, so the web never stays
+down with the script.
+
+**For the callers (the screen and the button, next):** start the unit with `systemctl start --no-block rm10-web-reset.service`,
+and never from inside `rm10-extras`' cgroup (the reset stops that service, and what runs in its cgroup goes with it).
+
+**Not reachable from the web.** No line of `os/package/rm10-extras/sudoers` names the script or the unit (a test
+checks it). Starting a system unit as `rm10-extras` would go through systemd's D-Bus interface, where a non-root
+caller needs polkit to be let in. `rm10_defconfig` and the packages do not enable polkit and no D-Bus rule or sudoers
+line gives that user the right (read from the build files, not yet checked on a built image: try
+`systemctl start rm10-web-reset.service` as `rm10-extras` on a device). The
+screen's sudoers line comes with the screen action.
 
 ## How to build
 
