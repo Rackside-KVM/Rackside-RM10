@@ -186,7 +186,12 @@ So the driver reads the status, the output size, the clock and the totals (`0xD2
   12 or 16 bits a colour) is taken at once, with its porches; any other only when the next reading
   shows it too (while a source switched to 1080p60 the firmware once said `0x55` with 1080 lines in a
   total of 1687). Otherwise it is read again 0.3 s later, six readings in all, and then no signal until
-  the next pulse. A reading begun before a pulse is dropped.
+  the next pulse. A mode with no standard is also refused when its width or height is odd (it is noise:
+  the NV12 capture and the encoder need both even). A reading begun before a pulse is dropped.
+- `VIDIOC_SUBDEV_S_DV_TIMINGS` is open to every user of the `kvmd` group, and the chip decides the mode,
+  not them: the driver only accepts the timings it detects (what `QUERY_DV_TIMINGS` just gave, which
+  `ustreamer` sets back) and answers `ERANGE` to any other. Rockchip's code accepted anything up to
+  10000x10000, and kept it for `G_DV_TIMINGS` and the format.
 - 0.5 s after a mode is taken, the status alone is read once more: a loss while the pulse that said
   the output runs is still high has no edge of its own.
 

@@ -73,7 +73,10 @@ viewers kept the last picture. The driver still says so through `QUERY_DV_TIMING
 (`ENOLINK`), and `--subdev` now asks that when it opens the capture and once a second while capturing.
 The kernel side is in `0005`: right after a loss the chip can read part of the last mode and noise for the
 rest (seen on the device: 3840x2160 with a total width of 131070 at 9 frames per second), which the driver
-now takes as no signal; it takes a mode, or no signal, only when two readings in a row agree. Reported by
+now takes as no signal; it takes a mode, or no signal, only when two readings in a row agree. A mode with
+no standard and an odd width or height is not taken, and `VIDIOC_SUBDEV_S_DV_TIMINGS` from user space only
+accepts the timings the chip detects (`ERANGE` otherwise), where Rockchip's driver took anything up to
+10000x10000. Reported by
 wstock in #8.
 
 ### Room for a 4K keyframe (2026-12-10)
