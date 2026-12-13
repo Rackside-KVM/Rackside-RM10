@@ -78,7 +78,7 @@ class PortApplyTest(unittest.TestCase):
             self.assertTrue(port_apply._restart_usb())
         # os-commit is started again last: a stop of kvmd must not leave an update trial unconfirmed.
         self.assertEqual(calls, [["stop", "kvmd.service"], ["restart", "kvmd-otg.service"], ["start", "kvmd.service"],
-                                 ["start", "--no-block", "os-commit.service"]])
+                                 ["restart", "--no-block", "os-commit.service"]])
         calls.clear()
 
         def fail(cmd: list[str], check: bool = False) -> mock.Mock:
@@ -86,7 +86,7 @@ class PortApplyTest(unittest.TestCase):
             return mock.Mock(returncode=1 if cmd[2] == "kvmd-otg.service" else 0)
         with mock.patch.object(port_apply.subprocess, "run", fail):
             self.assertFalse(port_apply._restart_usb())  # kvmd still starts again, and os-commit runs
-        self.assertEqual(calls[-2:], [["start", "kvmd.service"], ["start", "--no-block", "os-commit.service"]])
+        self.assertEqual(calls[-2:], [["start", "kvmd.service"], ["restart", "--no-block", "os-commit.service"]])
 
     def test_media_kept_on_by_root_override(self) -> None:
         import tempfile

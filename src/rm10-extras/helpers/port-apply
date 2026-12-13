@@ -140,9 +140,11 @@ def _restart_usb() -> bool:
     ok = subprocess.run(["systemctl", "stop", "kvmd.service"], check=False).returncode == 0
     ok = subprocess.run(["systemctl", "restart", "kvmd-otg.service"], check=False).returncode == 0 and ok
     ok = subprocess.run(["systemctl", "start", "kvmd.service"], check=False).returncode == 0 and ok
-    # An update trial's os-commit waits for kvmd: make sure it runs again after the stop above (its
-    # ExecCondition makes it do nothing outside a trial).
-    subprocess.run(["systemctl", "start", "--no-block", "os-commit.service"], check=False)
+    # An update trial's os-commit must start over after the stop above: a plain start is a no-op while it runs
+    # (os-health would meet a stopped kvmd, or a changed NRestarts, and nothing would run it again), a restart
+    # kills a running os-health and begins again. os-slot commit writes its state beside and renames it, so
+    # killing it is safe. Its ExecCondition makes this do nothing outside a trial.
+    subprocess.run(["systemctl", "restart", "--no-block", "os-commit.service"], check=False)
     return ok
 
 

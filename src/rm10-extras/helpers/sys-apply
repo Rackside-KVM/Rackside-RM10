@@ -72,6 +72,13 @@ def _read_release_file(mnt: str) -> str:
         os.close(fd)
 
 
+def _unlink(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
 def _release_of(image: str) -> dict:
     """Reads os-release from an image that is not running, once per image (cached beside it)."""
     cache = image + ".release"
@@ -91,9 +98,17 @@ def _release_of(image: str) -> dict:
             text = _read_release_file(mnt)
         finally:
             subprocess.run(["umount", mnt], check=False)
-    with open(cache + ".new", "w") as file:
-        file.write(mtime + "\n" + text)
-    os.replace(cache + ".new", cache)
+    try:  # The cache only saves a mount; failing to write it must not turn a good read into an unreadable image
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(cache), prefix=".release-")
+        try:
+            with os.fdopen(fd, "w") as file:
+                file.write(mtime + "\n" + text)
+            os.replace(tmp, cache)
+        except OSError:
+            _unlink(tmp)
+            raise
+    except OSError:
+        pass
     return os_release(text)
 
 
@@ -134,7 +149,8 @@ def rollback_refusal(booted: str, other_release: dict) -> str:
     return ""
 
 
-RESTART_WAIT = "The update is still being checked; restart in a minute"
+RESTART_WAIT = ("The update is still being checked; restart in a few minutes. "
+                "If it is not confirmed, the device goes back by itself.")
 
 
 def restart_refusal(state: dict) -> str:
@@ -281,6 +297,12 @@ def main() -> None:
             subprocess.run(["sync"], check=False)
             os.execv(REBOOT, [REBOOT])
         elif args == ["factory-reset"]:
+            # The same wait as the restart: the reset ends in one, and on an unconfirmed trial that boots the
+            # active image. The reset button calls factory-reset directly and is not held back.
+            why = restart_refusal(slot_state(subprocess.run([OS_SLOT, "status"], check=True, capture_output=True,
+                                                            text=True).stdout))
+            if why:
+                raise Refused(why)
             os.execv(RESET, [RESET])
         elif args == ["install-update"]:
             staged = take_update()

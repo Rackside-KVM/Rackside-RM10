@@ -83,6 +83,13 @@ class SysApplyTest(unittest.TestCase):
         self.assertIn(["execv"], log)
         log = []  # Not a trial: nothing to wait for
         self.assertEqual(self._main(["restart"], "booted=a active=a trial= tried=0 failed=\n", {"NAME": "x"}, log), 0)
+        # The web's factory reset waits the same way; it execs the reset only when allowed
+        log = []
+        self.assertEqual(self._main(["factory-reset"], trial, {"NAME": "x"}, log), 2)
+        self.assertNotIn(["execv"], log)
+        log = []
+        self.assertEqual(self._main(["factory-reset"], trial, {"NAME": "x", "ACCESS_POLICY": "1"}, log), 0)
+        self.assertIn(["execv"], log)
         self.assertEqual(sys_apply.restart_refusal(sys_apply.slot_state(trial.replace("trial=b", "trial="))), "")
         with mock.patch.object(sys_apply, "_release_of", mock.Mock(side_effect=OSError)), \
                 mock.patch.object(sys_apply, "_running_level", lambda: 1):
@@ -123,6 +130,36 @@ class SysApplyTest(unittest.TestCase):
             os.mkfifo(path)
             with self.assertRaises(OSError):
                 sys_apply._read_release_file(d)  # Not a plain file
+
+    def test_a_failed_cache_write_keeps_the_read(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            image = os.path.join(d, "a.squashfs")
+            with open(image, "w") as file:
+                file.write("one")
+            real = tempfile.TemporaryDirectory
+            with mock.patch.object(sys_apply, "_read_release_file", lambda _m: "NAME=x\n"), \
+                    mock.patch.object(sys_apply.subprocess, "run", lambda *_a, **_k: mock.Mock()), \
+                    mock.patch.object(sys_apply.tempfile, "TemporaryDirectory", lambda dir=None: real()), \
+                    mock.patch.object(sys_apply.tempfile, "mkstemp", mock.Mock(side_effect=OSError("disk full"))):
+                self.assertEqual(sys_apply._release_of(image), {"NAME": "x"})  # Not "unreadable"
+            self.assertEqual([n for n in os.listdir(d) if n != "a.squashfs"], [])
+
+    def test_release_cache_uses_its_own_temp_file(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            image = os.path.join(d, "a.squashfs")
+            with open(image, "w") as file:
+                file.write("one")
+            real = tempfile.TemporaryDirectory
+            seen: list[str] = []
+            replace = os.replace
+            with mock.patch.object(sys_apply, "_read_release_file", lambda _m: "NAME=x\n"), \
+                    mock.patch.object(sys_apply.subprocess, "run", lambda *_a, **_k: mock.Mock()), \
+                    mock.patch.object(sys_apply.tempfile, "TemporaryDirectory", lambda dir=None: real()), \
+                    mock.patch.object(sys_apply.os, "replace", lambda a, b: seen.append(a) or replace(a, b)):
+                sys_apply._release_of(image)
+            self.assertEqual(len(seen), 1)
+            self.assertNotEqual(seen[0], image + ".release.new")  # Not a name two calls would share
+            self.assertTrue(os.path.exists(image + ".release"))
 
     def test_release_cache_key_follows_the_file(self) -> None:
         with tempfile.TemporaryDirectory() as d:

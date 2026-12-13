@@ -227,11 +227,11 @@ Root over SSH can still run `os-slot try` directly.
 The web's **Restart** (`sys-apply restart`) has the same rule: while the booted image is an unconfirmed trial,
 a restart boots the active image back and marks the new one failed, which is the same downgrade when the
 active image has a lower level (or cannot be read). The helper refuses with "The update is still being
-checked; restart in a minute" (the System page disables the button and shows it); once `os-commit` confirms the
-trial (about a minute) it works. Root over SSH is unaffected. `os-commit.service` has `Wants=` on kvmd,
+checked; restart in a few minutes. If it is not confirmed, the device goes back by itself" (the System page disables
+the button and shows it, and draws it again every 30 s); the web's **Factory reset** waits the same way, since it ends in a restart (the physical reset button calls `factory-reset` directly and is not held back). Once `os-commit` confirms the
+trial (a few minutes) it works. Root over SSH is unaffected. `os-commit.service` has `Wants=` on kvmd,
 nginx and the extras (not `Requires=`; `os-health` checks all three itself), so a stop of kvmd by the USB
-switches does not take it down, and `port-apply` starts it again after every USB rebuild (a no-op outside a
-trial). `os-slot install` removes the other slot's `.release` cache, which is keyed on the image's mtime, size
+switches does not take it down, and `port-apply` restarts it after every USB rebuild (a plain start is a no-op while it runs; the restart makes `os-health` begin again, and `os-slot commit` writes its state by rename, so killing it is safe; a no-op outside a trial). `os-slot install` removes the other slot's `.release` cache, which is keyed on the image's mtime, size
 and inode. The other slot's os-release is read from a mount with `nodev,nosuid,noexec`, only if it stays inside
 the mount, as a plain file, up to 64 KiB. Raise the level when a later change tightens what the web can do.
 
