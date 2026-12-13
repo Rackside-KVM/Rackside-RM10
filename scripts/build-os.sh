@@ -10,6 +10,7 @@
 #   when the variant changes the target is cleaned first: target/ and the stamps that say it was installed
 #   (a target-only clean, checked against Buildroot's package/pkg-generic.mk), keeping the rest of the build.
 # Buildroot, downloads and output live in the podman volume rs-br (/b/buildroot, /b/dl, /b/out).
+# Our own packages (os/package, built from this repository) are built again from a fresh copy every time.
 # Buildroot gets the patches in patches/buildroot before it builds.
 # OUT_DIR=/b/<folder> builds in another folder of the volume (to compare two builds from scratch). Never for a
 #   release: the output path ends up in the image, and releases are built in /b/out, like in CI.
@@ -84,6 +85,12 @@ exec podman run --rm --arch arm64 \
             grep -q 'board/rm10/overlay-dev\"\$' $out/.config || { echo 'could not add overlay-dev' >&2; exit 1; }
             make -s O=$out olddefconfig
         fi
+        # Our own packages (SITE_METHOD local) are copied from the repository into build/ once, and the copy
+        # keeps any file newer than the repository's (rsync -u): a build would ship their old code. They are
+        # small, so every build starts them from a fresh copy.
+        for mk in /repo/os/package/*/*.mk; do
+            if grep -q '_SITE_METHOD = local\$' \"\$mk\"; then make -s O=$out \"\$(basename \"\$mk\" .mk)-dirclean\"; fi
+        done
         make O=$out $targets
         # legal-info leaves Buildroot itself out when it comes from git; the GPL also asks for the scripts that
         # control the build. So: Buildroot's source at this version, our patches to it and our external tree.
