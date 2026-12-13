@@ -28,3 +28,20 @@ jobs:
       - name: Front screen (unit tests)
         working-directory: src/rm10-screen
         run: make test BUILD=/tmp/screen-build
+      - name: ustreamer patches (apply, and the preview scaler under sanitizers)
+        run: |
+          set -eu
+          U="$RUNNER_TEMP/ustreamer"
+          # The commit patches/ustreamer is made against (os/package/pikvm-ustreamer): checked by hash
+          COMMIT=922590b3bd40f5db9e60389f257a78c6ebaddfe8
+          git clone --quiet --filter=blob:none https://github.com/pikvm/ustreamer.git "$U"
+          git -C "$U" checkout --quiet "$COMMIT"
+          [ "$(git -C "$U" rev-parse HEAD)" = "$COMMIT" ]
+          for p in patches/ustreamer/*.patch; do
+            echo "applying $p"
+            git -C "$U" apply "$GITHUB_WORKSPACE/$p"
+          done
+          cc -std=c17 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src/ustreamer" -o "$RUNNER_TEMP/test_scale" \
+            patches/ustreamer/test/test_scale.c "$U/src/ustreamer/preview_scale.c"
+          "$RUNNER_TEMP/test_scale"
