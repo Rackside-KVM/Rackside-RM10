@@ -56,7 +56,9 @@ Nothing changes until a code matches, so a mistake cannot lock you out.
   access, set a local time server on the System page before turning this on. A wrong clock on the phone
   makes codes fail too.
 - To turn it off, press **Turn off** on the same page, then type the code the app shows now. Being logged in
-  is not enough: a session left open on a computer cannot take the second factor away.
+  is not enough to turn it off on that page. It is not a full lock yet: whoever is logged in can still add an SSH
+  key and turn SSH on, or install an unsigned update, and either gives root, which can take the second factor away.
+  Log out on shared computers, and keep SSH off unless you use it.
 - Lost the phone and logged out? Hold the reset button for 10 seconds: a factory reset erases the key
   ([Recovery](recovery.md)). Over SSH as root, `/usr/libexec/rm10-extras/auth-apply totp-off` (or
   `kvmd-totp del`) turns it off without a code and without erasing anything else.

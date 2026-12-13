@@ -71,10 +71,14 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
 
 - **Turning two-factor login off**: `auth-apply totp-off` run through sudo (the web page, user
   `rm10-extras`) reads the current code from stdin and checks it against the key with `totp_matches`
-  before it empties the file, so a web session alone cannot take the second factor away and enrol its
-  own. Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
-  when the phone is lost (SSH, or a factory reset, see the user's Recovery page). The page's route also makes
-  wrong codes wait, as the first password's code does (`twofa.py`).
+  before it empties the file, so the page's own toggle no longer works for a session alone. That is not a
+  full lock yet: a web session can still add an SSH key (`ports.py` ssh/keys) and turn SSH on, or install an
+  unsigned image, and either gives root, which can run `totp-off` with no code and enrol its own key. Another
+  branch makes those two need a code from the front screen. Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
+  when the phone is lost (SSH, or a factory reset, see the user's Recovery page). Wrong codes are counted by root, in
+  `kvmd/totp.wrong` (root's, 0600, across restarts and reboots, erased by the factory reset): 5 free, then
+  waits of 30 s doubling to 300 s, measured with CLOCK_BOOTTIME and the boot id, so a reboot restarts a wait
+  whole. A wait compares nothing. Exit 4 is a wrong code and exit 5 a wait; `twofa.py` maps the exit codes.
 
 ## Boot
 

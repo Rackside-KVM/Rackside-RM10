@@ -69,6 +69,15 @@ class TotpTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.now = 1111111109.0
+        (self.mono, self.boot) = (1000.0, "boot-1")
+        for (name, value) in (("WRONG", os.path.join(tmp.name, "totp.wrong")),):
+            patch = mock.patch.object(auth_apply, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        for (name, fake) in (("_now", lambda: self.mono), ("_boot_id", lambda: self.boot)):
+            patch = mock.patch.object(auth_apply, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
         clock = mock.patch.object(auth_apply.time, "time", lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
@@ -154,23 +163,104 @@ class TotpTest(unittest.TestCase):
             auth_apply.totp_off([])
 
     def test_off_through_sudo_needs_the_current_code(self) -> None:
-        for stdin in ("", "\n", "000000\n", "08180\n", "081804 \n", "abcdef\n", "0818041\n"):
-            self.write(RFC_SECRET + "\n")
-            with self.assertRaisesRegex(auth_apply.Refused, "does not match", msg=repr(stdin)):
+        self.write(RFC_SECRET + "\n")
+        for stdin in ("", "\n", "000000\n", "08180\n"):  # The first FREE_TRIES wrong ones
+            with self.assertRaisesRegex(auth_apply.WrongCode, "Wrong code, \\d tries before a wait", msg=repr(stdin)):
                 self.off_through_sudo(stdin)
             self.assertTrue(auth_apply.has_totp(), repr(stdin))
-        self.write(RFC_SECRET + "\n")
         self.now = 1111111109.0 + 120  # An old code
-        with self.assertRaises(auth_apply.Refused):
+        with self.assertRaises(auth_apply.WrongCode):
             self.off_through_sudo("081804\n")
         self.assertTrue(auth_apply.has_totp())
         self.now = 1111111109.0
         self.off_through_sudo("081804\n")
         self.assertFalse(auth_apply.has_totp())
 
+    def test_the_count_is_kept_between_calls_and_a_wait_compares_nothing(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for tries_left in (4, 3, 2, 1, 0):
+            with self.assertRaisesRegex(auth_apply.WrongCode, f"Wrong code, {tries_left} tries"):
+                self.off_through_sudo("000000\n")
+        with self.assertRaises(auth_apply.WrongCode):  # The sixth is wrong too, and starts the wait
+            self.off_through_sudo("000000\n")
+        for stdin in ("000000\n", "081804\n"):  # The right one waits as well: it is not compared
+            with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 30 s"):
+                self.off_through_sudo(stdin)
+        self.assertTrue(auth_apply.has_totp())
+        self.assertEqual(stat.S_IMODE(os.stat(auth_apply.WRONG).st_mode), 0o600)
+        self.mono += 29
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 1 s"):
+            self.off_through_sudo("081804\n")
+        self.mono += 2
+        with self.assertRaises(auth_apply.WrongCode):  # Wrong again: the wait doubles
+            self.off_through_sudo("000000\n")
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 60 s"):
+            self.off_through_sudo("081804\n")
+        self.mono += 61
+        self.off_through_sudo("081804\n")  # Right: off, and the count is gone
+        self.assertFalse(auth_apply.has_totp())
+        self.assertFalse(os.path.exists(auth_apply.WRONG))
+
+    def test_the_wait_stops_growing(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for _ in range(auth_apply.FREE_TRIES + 8):
+            self.mono += 1000
+            with self.assertRaises(auth_apply.WrongCode):
+                self.off_through_sudo("000000\n")
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 300 s"):
+            self.off_through_sudo("081804\n")
+
+    def test_a_reboot_keeps_the_count_and_restarts_the_wait_whole(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for _ in range(auth_apply.FREE_TRIES + 2):  # The second wait: 60 s
+            self.mono += 1000
+            with self.assertRaises(auth_apply.WrongCode):
+                self.off_through_sudo("000000\n")
+        self.mono += 50
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 10 s"):
+            self.off_through_sudo("081804\n")
+        (self.boot, self.mono) = ("boot-2", 3.0)  # Rebooted: the clock started again
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 60 s"):
+            self.off_through_sudo("081804\n")
+        self.mono += 10
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 50 s"):  # Kept from the first look
+            self.off_through_sudo("081804\n")
+        self.mono += 52
+        with self.assertRaises(auth_apply.WrongCode):  # The count came through: this one is 8th, wait 120 s
+            self.off_through_sudo("000000\n")
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 120 s"):
+            self.off_through_sudo("081804\n")
+
+    def test_a_damaged_counter_is_the_longest_wait(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for text in ("", "not json", "[1]", '{"wrong": -1, "until": 0, "span": 0, "boot_id": ""}',
+                     '{"wrong": true}'):
+            with open(auth_apply.WRONG, "w") as file:
+                file.write(text)
+            with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 300 s", msg=text):
+                self.off_through_sudo("081804\n")
+            os.unlink(auth_apply.WRONG)
+
+    def test_direct_root_needs_no_code_and_is_not_counted(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        with open(auth_apply.WRONG, "w") as file:
+            file.write('{"wrong": 9, "until": 99999, "span": 300, "boot_id": "boot-1"}')
+        with mock.patch.object(auth_apply, "direct_root", lambda: True):
+            auth_apply.totp_off([])
+        self.assertFalse(auth_apply.has_totp())
+
+    def test_exit_codes(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        with mock.patch.object(auth_apply, "direct_root", lambda: False), \
+                mock.patch.object(auth_apply.sys, "stdin", io.StringIO("000000\n" * 8)):
+            self.assertEqual(self.run_main("totp-off"), 4)
+            for _ in range(auth_apply.FREE_TRIES):
+                self.run_main("totp-off")
+            self.assertEqual(self.run_main("totp-off"), 5)
+
     def test_off_with_a_broken_secret_file_refuses_cleanly(self) -> None:
         self.write("not base32\n")
-        with self.assertRaises(auth_apply.Refused):
+        with self.assertRaises(auth_apply.WrongCode):
             self.off_through_sudo("081804\n")
         self.assertTrue(auth_apply.has_totp())
 

@@ -12,14 +12,19 @@ Checks every value itself.
                              holds it; refused unless the code matches now, and once it is on
   auth-apply totp-off        turns it off: empties the secret file, as `kvmd-totp del` does. Through sudo
                              (the web page) stdin must hold the current code, checked here; root on a shell
-                             (SSH, no sudo) needs none: that is the way back when the phone is lost
+                             (SSH, no sudo) needs none: that is the way back when the phone is lost.
+                             Exit 4: wrong code ("Wrong code, N tries before a wait"); exit 5: a wait from
+                             earlier wrong codes is not over ("Wait N s"), and nothing was compared
 
 kvmd reads the secret file at every login, so none of these restarts anything.
 """
 
 import base64
+import fcntl
 import hashlib
 import hmac
+import json
+import math
 import os
 import pwd
 import re
@@ -33,16 +38,27 @@ HTPASSWD = "/userdata/system/kvmd/htpasswd"
 FLAG = "/run/rm10/web-setup"  # kvmd-state makes it while there is no password; nginx sends /login to /setup/
 TOTP_OFF = 3  # totp-has: 0 is on, 3 is off, anything else is an error
 SECRET = "/userdata/system/kvmd/totp.secret"  # kvmd reads it at every login; empty is off
+WRONG = "/userdata/system/kvmd/totp.wrong"  # Root's own: wrong codes to turn it off (kvmd cannot read it)
+FREE_TRIES = 5  # Wrong codes before the first wait
+FIRST_WAIT = 30  # Seconds, doubling with each wrong code up to MAX_WAIT
+MAX_WAIT = 300
+EXIT_WRONG = 4
+EXIT_WAIT = 5
 OWNER: (str | None) = "kvmd"  # User and group of the secret file; None in the tests
 USER = "admin"
 MIN_LENGTH = 8
 MAX_LENGTH = 128
 
 
-WRONG_CODE = "The code does not match"  # totp-off's refusal; the page counts these
-
-
 class Refused(Exception):
+    pass
+
+
+class WrongCode(Exception):  # Exit 4
+    pass
+
+
+class MustWait(Exception):  # Exit 5
     pass
 
 
@@ -166,19 +182,86 @@ def direct_root() -> bool:
     return os.geteuid() == 0 and "SUDO_UID" not in os.environ
 
 
+def _now() -> float:
+    # Only Linux has CLOCK_BOOTTIME; elsewhere (a developer's machine) the tests use a fake clock anyway
+    return time.clock_gettime(time.CLOCK_BOOTTIME if sys.platform == "linux" else time.CLOCK_MONOTONIC)
+
+
+def _boot_id() -> str:
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as file:
+            return file.read().strip()
+    except OSError:
+        return ""
+
+
+def _load_wrong() -> dict:
+    """The wrong-code counter: {"wrong", "until", "span", "boot_id"}. Times are CLOCK_BOOTTIME seconds, so
+    the wall clock moves nothing. After a reboot the clock restarted: the wait starts again, whole, from the
+    first look, so a reboot never shortens it. A damaged file is not a way to forget: it is the longest wait."""
+    state = {"wrong": 0, "until": 0.0, "span": 0.0, "boot_id": ""}
+    try:
+        with open(WRONG) as file:
+            data = json.load(file)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        for key in ("wrong", "until", "span"):
+            value = data[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 10 ** 9:
+                raise ValueError(key)
+            state[key] = float(value) if key != "wrong" else int(value)
+        if not isinstance(data["boot_id"], str):
+            raise ValueError("boot_id")
+        state["boot_id"] = data["boot_id"]
+    except FileNotFoundError:
+        return state
+    except (OSError, ValueError, KeyError):
+        state = {"wrong": FREE_TRIES + 10, "until": _now() + MAX_WAIT, "span": float(MAX_WAIT), "boot_id": _boot_id()}
+        _save_wrong(state)
+        return state
+    if state["boot_id"] != _boot_id() and state["span"] > 0:
+        state["until"] = _now() + state["span"]
+        state["boot_id"] = _boot_id()
+        _save_wrong(state)
+    return state
+
+
+def _save_wrong(state: dict) -> None:
+    directory = os.path.dirname(WRONG)
+    fd, temp = tempfile.mkstemp(dir=directory, prefix=".wrong.")  # Root's, mode 0600
+    try:
+        with os.fdopen(fd, "w") as file:
+            json.dump(state, file)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.rename(temp, WRONG)
+    finally:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+
+
+def _forget_wrong() -> None:
+    try:
+        os.unlink(WRONG)
+    except FileNotFoundError:
+        pass
+
+
 def totp_off(args: list[str]) -> None:
     if args:
         raise Refused("usage: auth-apply totp-off")
     if not has_totp():
         return  # Nothing to turn off
     if not direct_root():
-        code = sys.stdin.readline().rstrip("\n")
-        with open(SECRET) as file:
-            secret = file.read().strip()
-        # A key that is not valid base32 never matches (and does not fail with a trace)
-        valid = bool(SECRET_RE.fullmatch(secret)) and re.fullmatch(r"[0-9]{6}", code) is not None
-        if not valid or not totp_matches(secret, code, time.time()):
-            raise Refused(WRONG_CODE)
+        lock = os.open(WRONG + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # Two at once cannot both count the same free try
+            _check_code()
+        finally:
+            os.close(lock)  # Closing drops the lock
     try:
         with open(SECRET, "r+") as file:  # In place: the owner and mode stay
             file.truncate(0)
@@ -186,6 +269,29 @@ def totp_off(args: list[str]) -> None:
             os.fsync(file.fileno())
     except FileNotFoundError:
         pass
+
+
+def _check_code() -> None:
+    code = sys.stdin.readline().rstrip("\n")
+    state = _load_wrong()
+    left = state["until"] - _now() if state["boot_id"] == _boot_id() else state["span"]
+    if left > 0:
+        raise MustWait(f"Wait {math.ceil(left)} s")  # Not even compared: the wait leaks nothing
+    with open(SECRET) as file:
+        secret = file.read().strip()
+    # A key that is not valid base32 never matches (and does not fail with a trace)
+    valid = bool(SECRET_RE.fullmatch(secret)) and re.fullmatch(r"[0-9]{6}", code) is not None
+    if valid and totp_matches(secret, code, time.time()):
+        _forget_wrong()
+        return
+    state["wrong"] += 1
+    over = state["wrong"] - FREE_TRIES
+    if over > 0:
+        state["span"] = float(min(FIRST_WAIT * 2 ** (over - 1), MAX_WAIT))
+        state["until"] = _now() + state["span"]
+        state["boot_id"] = _boot_id()
+    _save_wrong(state)
+    raise WrongCode(f"Wrong code, {max(0, FREE_TRIES - state['wrong'])} tries before a wait")
 
 
 def main() -> None:
@@ -208,6 +314,12 @@ def main() -> None:
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)
+    except WrongCode as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(EXIT_WRONG)
+    except MustWait as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(EXIT_WAIT)
 
 
 if __name__ == "__main__":
