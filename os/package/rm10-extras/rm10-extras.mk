@@ -7,12 +7,14 @@
 RM10_EXTRAS_VERSION = local
 RM10_EXTRAS_SITE = $(BR2_EXTERNAL_RM10_PATH)/../src/rm10-extras
 RM10_EXTRAS_SITE_METHOD = local
-RM10_EXTRAS_LICENSE = LicenseRef-PolyForm-Shield-1.0.0
-RM10_EXTRAS_LICENSE_FILES = LICENSE.md
+RM10_EXTRAS_LICENSE = LicenseRef-PolyForm-Shield-1.0.0, GPL-3.0+ (kvmd ATX plugin)
+RM10_EXTRAS_LICENSE_FILES = LICENSE.md kvmd-plugins/COPYING
 RM10_EXTRAS_DEPENDENCIES = kvmd host-python3
 
 # Its own user; netdev may drive wpa_supplicant through its control socket (network-state sets it).
+# kvmd-atx: a group only for kvmd, which owns the USB ATX board's serial device (99-kvmd.rules).
 define RM10_EXTRAS_USERS
+	- - kvmd-atx -1 - - - - -
 	rm10-extras -1 rm10-extras -1 * - - netdev Extras pages API
 endef
 
@@ -22,7 +24,7 @@ define RM10_EXTRAS_BUILD_CMDS
 		&& $(HOST_DIR)/bin/python3 -B test/test_port_apply.py && $(HOST_DIR)/bin/python3 -B test/test_auth_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_pages.py && $(HOST_DIR)/bin/python3 -B test/test_sys_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_update.py \
-		&& $(HOST_DIR)/bin/python3 -B test/test_twofa.py
+		&& $(HOST_DIR)/bin/python3 -B test/test_twofa.py && $(HOST_DIR)/bin/python3 -B test/test_atx_usb.py
 endef
 
 define RM10_EXTRAS_INSTALL_TARGET_CMDS
@@ -34,6 +36,10 @@ define RM10_EXTRAS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(BR2_EXTERNAL_RM10_PATH)/../config/release-key.pub.pem \
 		$(TARGET_DIR)/usr/share/rm10/release-key.pub.pem
 	$(INSTALL) -D -m 0440 $(RM10_EXTRAS_PKGDIR)/sudoers $(TARGET_DIR)/etc/sudoers.d/rm10-extras
+	# The USB ATX board's plugin: kvmd loads plugins by module name (kvmd.plugins.atx.usb), so it goes
+	# into kvmd's own package. Python's byte-compile step at the build's end covers it.
+	$(INSTALL) -D -m 0644 $(@D)/kvmd-plugins/atx/usb.py \
+		$(TARGET_DIR)/usr/lib/python$(PYTHON3_VERSION_MAJOR)/site-packages/kvmd/plugins/atx/usb.py
 endef
 
 # The pages go into kvmd's /usr/share/kvmd, which kvmd's own install empties first. Copied at every

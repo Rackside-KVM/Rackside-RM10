@@ -86,5 +86,8 @@ disappear and come back.
 ## More
 
 The KVM page is [PiKVM](https://docs.pikvm.org/)'s, the open-source project Rackside OS builds on. Its
-documentation covers every menu in detail. Some PiKVM features need hardware this device does not have
-(power buttons through ATX, for example), so they do not show.
+documentation covers every menu in detail. Some PiKVM features need hardware this device does not have, so they do not show.
+
+**Power buttons (ATX).** With the optional USB ATX board plugged into the device and wired to the
+computer, an **ATX** entry appears in the menu, with the power and reset buttons. Without the
+board, the entry stays hidden.
