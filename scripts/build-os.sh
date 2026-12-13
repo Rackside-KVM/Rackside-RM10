@@ -31,7 +31,7 @@ variant=${variant:-release}
 out=${OUT_DIR:-/b/out}
 # It goes into the container's shell unquoted, and under an rm -rf: only plain names inside the volume.
 case $out in
-/b/*[!A-Za-z0-9._/-]* | */../* | */..) echo "OUT_DIR must be a plain folder inside /b: $out" >&2; exit 1 ;;
+/b/*[!A-Za-z0-9._/-]* | */../* | */.. | */. | */./* | *//*) echo "OUT_DIR must be a plain folder inside /b: $out" >&2; exit 1 ;;
 /b/?*) ;;
 *) echo "OUT_DIR must be a plain folder inside /b: $out" >&2; exit 1 ;;
 esac

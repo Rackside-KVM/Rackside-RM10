@@ -102,11 +102,14 @@ printf '%s\n' "$build" | grep -qxE '[0-9a-f]{7,40}' \
 # commit; a new file is covered with no edit here). Buildroot never removes an overlay file from the target, so
 # a build without DEV=1 made after one with it, in the same output folder, would carry them all (scripts/build-os.sh
 # cleans the target when the variant changes). A dev file that overrides one of the main overlay (reboot-self)
-# is looked for by content: the image must not have the dev copy. Everything fails closed.
+# is looked for by content: the image's copy must be the main one (post-build does not touch it), so a dev copy
+# or any other content is refused. Everything fails closed.
 guard=$(mktemp -d)
 trap 'rm -rf "$guard"' EXIT
-# The listing has no pipefail to protect it: a failed unsquashfs must not look like an image with no dev files.
-unsquashfs -l "$image" | sed -n 's#^squashfs-root##p' > "$guard/listing" || true
+# The listing goes to a file first: sh has no pipefail, so a pipe would let an unsquashfs that dies midway
+# leave a partial listing, which would look like an image with no dev files.
+unsquashfs -l "$image" > "$guard/raw" || { echo "could not list the image" >&2; exit 1; }
+sed -n 's#^squashfs-root##p' "$guard/raw" > "$guard/listing"
 grep -qxF /usr/lib/os-release "$guard/listing" || { echo "could not list the image" >&2; exit 1; }
 git -C "$repo" ls-tree -r --name-only "$build" -- os/board/rm10/overlay-dev > "$guard/dev" 2> /dev/null \
 	|| { echo "could not read overlay-dev at commit $build (is it in this checkout?)" >&2; exit 1; }
@@ -119,7 +122,8 @@ while IFS= read -r path; do
 		git -C "$repo" show "$build:$path" > "$guard/devcopy"
 		git -C "$repo" show "$build:os/board/rm10/rootfs-overlay$f" > "$guard/maincopy"
 		unsquashfs -cat "$image" "${f#/}" > "$guard/incopy" 2> /dev/null || { echo "could not read $f from the image" >&2; exit 1; }
-		cmp -s "$guard/incopy" "$guard/devcopy" && ! cmp -s "$guard/incopy" "$guard/maincopy" || continue
+		# The main overlay's own copy is what an image of any variant may have; anything else is refused.
+		if cmp -s "$guard/incopy" "$guard/maincopy"; then continue; fi
 	fi
 	echo "the image carries a file of overlay-dev ($f): build it without DEV=1, from a clean target" >&2; exit 1
 done < "$guard/dev"
