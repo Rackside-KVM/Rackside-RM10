@@ -40,6 +40,10 @@ kvmd:
             - "--process-name-prefix={process_name_prefix}"
             - "--notify-parent"
             - "--no-log-colors"
+            # The video memory sinks (mode 0660) belong to the group kvmd-media-read, not kvmd: the web server
+            # is in kvmd (for the sockets) and has no business reading or writing the video memory
+            # (patches/ustreamer 0008; kvmd, the user of ustreamer, is a member).
+            - "--sink-group=kvmd-media-read"
             - "--jpeg-sink=kvmd::ustreamer::jpeg"
             - "--jpeg-sink-mode=0660"
             - "--h264-sink=kvmd::ustreamer::h264"
