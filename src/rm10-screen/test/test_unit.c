@@ -323,7 +323,7 @@ static void test_settings(void)
 static void test_lockout(void)
 {
 	char path[] = "/tmp/rm10-screen-lockout-XXXXXX";
-	struct lockout l = { .wrong = 3, .waits = 2 }, r;
+	struct lockout l = { .wrong = 3, .waits = 2, .pending = 1 }, r;
 	struct stat sb;
 	char tmp[64];
 	int fd = mkstemp(path);
@@ -341,10 +341,11 @@ static void test_lockout(void)
 	snprintf(tmp, sizeof(tmp), "%s.new", path);
 	CHECK(stat(tmp, &sb) != 0);  /* no temporary file left */
 	lockout_load(path, &r);
-	CHECK(r.wrong == 3 && r.waits == 2);
+	CHECK(r.wrong == 3 && r.waits == 2 && r.pending == 1);
 	/* Nothing to keep removes the file; a missing file is no failures. */
 	l.wrong = 0;
 	l.waits = 0;
+	l.pending = 0;
 	CHECK(lockout_save(path, &l));
 	CHECK(stat(path, &sb) != 0);
 	CHECK(lockout_save(path, &l));
@@ -352,13 +353,23 @@ static void test_lockout(void)
 	r.waits = 9;
 	lockout_load(path, &r);
 	CHECK(r.wrong == 0 && r.waits == 0);
-	/* Values out of range count as none: the file is not a way to lower the wait, only a broken one is read as clean. */
+	/* A number out of range saturates, so a big value is no way to a small one; what is no number is 0. */
 	f = fopen(path, "w");
 	CHECK(f != NULL);
-	fputs("wrong=7\nwaits=x\n", f);
+	fputs("wrong=7\nwaits=5000\npending=9\n", f);
 	fclose(f);
 	lockout_load(path, &r);
-	CHECK(r.wrong == 0 && r.waits == 0);
+	CHECK(r.wrong == LOCKOUT_TRIES - 1 && r.waits == LOCKOUT_WAITS_MAX && r.pending == 1);
+	f = fopen(path, "w");
+	fputs("wrong=-3\nwaits=x\n", f);
+	fclose(f);
+	lockout_load(path, &r);
+	CHECK(r.wrong == 0 && r.waits == 0 && r.pending == 0);
+	/* A wait served before the restart is kept as served. */
+	l.waits = 3;
+	CHECK(lockout_save(path, &l) && stat(path, &sb) == 0);
+	lockout_load(path, &r);
+	CHECK(r.waits == 3 && r.pending == 0);
 	unlink(path);
 }
 

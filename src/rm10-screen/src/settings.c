@@ -176,6 +176,18 @@ unsigned lockout_wait_ms(int n)
 	return ms > LOCKOUT_WAIT_MAX_MS ? LOCKOUT_WAIT_MAX_MS : ms;
 }
 
+/* A decimal number, kept within [0, hi] (saturating, so a big value is not a way to a small one); 0 when it is
+ * not a number. */
+static int saturated(const char *v, int hi)
+{
+	char *end;
+	long n = strtol(v, &end, 10);
+
+	if (!*v || *end)
+		return 0;
+	return n < 0 ? 0 : n > hi ? hi : (int)n;
+}
+
 void lockout_load(const char *path, struct lockout *l)
 {
 	FILE *f = fopen(path, "r");
@@ -183,6 +195,7 @@ void lockout_load(const char *path, struct lockout *l)
 
 	l->wrong = 0;
 	l->waits = 0;
+	l->pending = 0;
 	if (!f)
 		return;
 	while (fgets(line, sizeof(line), f)) {
@@ -193,9 +206,11 @@ void lockout_load(const char *path, struct lockout *l)
 		*v++ = '\0';
 		v[strcspn(v, "\r\n")] = '\0';
 		if (!strcmp(line, "wrong"))
-			l->wrong = number(v, 0, LOCKOUT_TRIES - 1, 0);
+			l->wrong = saturated(v, LOCKOUT_TRIES - 1);
 		else if (!strcmp(line, "waits"))
-			l->waits = number(v, 0, 1000, 0);
+			l->waits = saturated(v, LOCKOUT_WAITS_MAX);
+		else if (!strcmp(line, "pending"))
+			l->pending = saturated(v, 1);
 	}
 	fclose(f);
 }
@@ -208,7 +223,7 @@ bool lockout_save(const char *path, const struct lockout *l)
 	int fd;
 	bool ok;
 
-	if (!l->wrong && !l->waits)
+	if (!l->wrong && !l->waits && !l->pending)
 		return unlink(path) == 0 || errno == ENOENT;
 	snprintf(tmp, sizeof(tmp), "%s.new", path);
 	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
@@ -220,7 +235,7 @@ bool lockout_save(const char *path, const struct lockout *l)
 		close(fd);
 		return false;
 	}
-	fprintf(f, "wrong=%d\nwaits=%d\n", l->wrong, l->waits);
+	fprintf(f, "wrong=%d\nwaits=%d\npending=%d\n", l->wrong, l->waits, l->pending);
 	ok = fflush(f) == 0 && fsync(fd) == 0;
 	ok = fclose(f) == 0 && ok;
 	if (!ok || rename(tmp, path))

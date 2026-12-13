@@ -39,14 +39,17 @@ bool settings_changed(const char *path);
 #define LOCKOUT_WAIT_MS 30000      /* the first wait; each one after doubles, up to LOCKOUT_WAIT_MAX_MS */
 #define LOCKOUT_WAIT_MAX_MS (16 * 60 * 1000)
 
+#define LOCKOUT_WAITS_MAX 1000     /* the count of waits saturates here (a wait is 16 min from the 5th on) */
+
 struct lockout {
 	int wrong;
 	int waits;
+	int pending;   /* 1 while a wait is running: a restart starts it again; 0 once it was served */
 };
 
 /* How long the wait number n (counted from 0) lasts. */
 unsigned lockout_wait_ms(int n);
-/* Reads path; a missing or broken file is no failures. */
+/* Reads path; a missing file is no failures, a number out of range saturates, what is not a number is 0. */
 void lockout_load(const char *path, struct lockout *l);
 /* Writes path (temporary file, fsync, rename, fsync of the folder) or removes it when there is nothing to
  * keep; false on error. */
