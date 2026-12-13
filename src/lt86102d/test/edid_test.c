@@ -28,6 +28,17 @@ static void dump(const char *name, const uint8_t *e)
 	}
 }
 
+/* True when the HDMI VSDB of the EDID's CEA block declares any deep colour (DC_48, 36, 30 bit, Y444). */
+static bool deep_colour(const uint8_t edid[256])
+{
+	struct cea c;
+	cea_parse(edid + 128, &c);
+	for (int n = 0; n < c.nblocks; n++)
+		if (is_hdmi_vsdb(&c.b[n]) && c.b[n].len >= 6 && (c.b[n].data[5] & 0x78))
+			return true;
+	return false;
+}
+
 int main(int argc, char **argv)
 {
 	uint8_t cap[256], mon[256], ref[256], out[256];
@@ -60,12 +71,33 @@ int main(int argc, char **argv)
 			if (is_hdmi_vsdb(&c.b[n])) vsdb = n;
 		if (!h || h->len != 6 || memcmp(h->data, want_h, 6)) { puts("HDR block wrong"); fails++; }
 		if (!k || k->len != 3 || memcmp(k->data, want_k, 3)) { puts("colorimetry block wrong"); fails++; }
-		if (vsdb < 0 || (c.b[vsdb].len >= 6 && (c.b[vsdb].data[5] & 0x78))) { puts("deep colour declared"); fails++; }
+		if (vsdb < 0) { puts("no HDMI VSDB"); fails++; }
+		else if (c.b[vsdb].len >= 6 && (c.b[vsdb].data[5] & 0x78)) { puts("deep colour declared"); fails++; }
 		if (c.ndtd != r.ndtd) { puts("HDR pushed out a timing"); fails++; }
 		if (!block_sum_ok(out + 128) || memcmp(out, ref, 128)) { puts("HDR broke a block"); fails++; }
 		if (sink_takes_4k30(out, 2) != sink_takes_4k30(ref, 2)) { puts("HDR changed 4K30"); fails++; }
 	}
 	if (build_rx_edid(cap, false, mon, out, &hdr) || !hdr || !block_sum_ok(out + 128)) { puts("HDR at 1080p failed"); fails++; }
+	else if (deep_colour(out)) { puts("deep colour declared at 1080p"); fails++; }
+	/* A capture chip firmware that declares deep colour itself: removed too, at 4K and at 1080p. */
+	{
+		uint8_t cap_dc[256];
+		memcpy(cap_dc, cap, 256);
+		struct cea cc;
+		cea_parse(cap_dc + 128, &cc);
+		for (int n = 0; n < cc.nblocks; n++)
+			if (is_hdmi_vsdb(&cc.b[n])) {
+				while (cc.b[n].len < 6)
+					cc.b[n].data[cc.b[n].len++] = 0;
+				cc.b[n].data[5] |= 0x78;
+			}
+		if (cea_build(&cc, cap_dc + 128)) { puts("could not build the deep colour fixture"); fails++; }
+		for (int k = 0; k < 2; k++)
+			if (build_rx_edid(cap_dc, k == 0, mon, out, &hdr) || deep_colour(out)) {
+				printf("capture chip's deep colour passed (%s)\n", k == 0 ? "4K" : "1080p");
+				fails++;
+			}
+	}
 	if (build_rx_edid(cap, true, cap, out, &hdr) || hdr || memcmp(out, ref, 256)) { puts("HDR offered for a monitor without it"); fails++; }
 
 	/* The monitor's identity and colours; a name from the Identity page wins over the monitor's. */

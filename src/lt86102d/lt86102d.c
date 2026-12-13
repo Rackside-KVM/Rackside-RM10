@@ -670,8 +670,8 @@ static int cea_size(const struct cea *c)
  * capture chip's. False, with c unchanged, when the monitor has no HDR or the blocks would push out a
  * timing. The monitor's deep colour flags are not passed: 10 bits at 4:4:4 needs 1.25 times the pixel
  * clock (371 MHz for 4K30, 186 MHz for 1080p60), above the TMDS clock this EDID declares (300 and
- * 165 MHz), and a Mac sends it anyway, which the loop-out monitor shows as out of range. HDR goes as
- * YCbCr 4:2:2, which carries 10 or 12 bits at the 8-bit clock.
+ * 165 MHz), and a Mac sends it anyway, which the loop-out monitor shows as out of range. A Mac sends
+ * HDR as YCbCr 4:2:2, which carries 10 or 12 bits at the 8-bit clock; other computers may send 8 bits.
  */
 static bool add_hdr(struct cea *c, const uint8_t mon[256])
 {
@@ -708,6 +708,9 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *m
 	if (vsdb < 0)
 		return -1;                       /* the capture chip always has one; refuse anything else */
 	struct cea_block *v = &c.b[vsdb];
+	/* No deep colour, whatever the capture chip's firmware declares: see add_hdr. */
+	if (v->len >= 6)
+		v->data[5] &= (uint8_t)~0x78;
 
 	if (allow_4k) {
 		while (v->len < 7)
