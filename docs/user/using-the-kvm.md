@@ -55,9 +55,9 @@ Turn **HDR input** off when the computer stops sending HDR, or the picture looks
   computer's screen goes dark once for a moment.
 - Without a monitor on the HDMI output, or with one that does not show HDR, the computer does not offer
   HDR for the device.
-- The device takes at most 4K at 30 Hz with 8 bits for each colour at full colour (RGB or YCbCr 4:4:4). A Mac sends HDR at
-  half colour (YCbCr 4:2:2), which carries 10 bits and fits. A computer that only offers HDR with 10 bits
-  at full colour may not offer it for the device. Tested with a Mac at 4K30.
+- The device takes at most 4K at 30 Hz with 8 bits for each colour at full colour (RGB or YCbCr 4:4:4).
+  A Mac sends HDR at half colour (YCbCr 4:2:2), which carries 10 bits and fits. A computer that only
+  offers HDR with 10 bits at full colour may not offer it for the device. Tested with a Mac at 4K30.
 - The KVM page and the menu are PiKVM's, in English.
 
 ## Keys your computer keeps for itself
