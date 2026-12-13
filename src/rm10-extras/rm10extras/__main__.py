@@ -16,7 +16,7 @@ import socket
 from aiohttp import web
 
 from . import network, notices, phone, ports, setup, system, twofa, update
-from .errors import BadRequest, HelperError, same_origin
+from .errors import BadRequest, HelperError, host_refused, same_origin
 from .wpa import WpaError
 
 SOCKET = "/run/rm10-extras/extras.sock"
@@ -25,7 +25,16 @@ SCREEN_SOCKET = "/run/rm10-extras/screen.sock"
 
 @web.middleware
 async def guard(request: web.Request, handler):  # type: ignore[no-untyped-def]
-    # nginx has already checked the login. A change must also come from this site's own pages: a JSON
+    # The web socket: nginx's proxy sets X-Extras-Host from the browser's Host. Routes served without a login
+    # answer only under the device's own names.
+    if host_refused(request.path, request.headers, socket.gethostname()):
+        return _error(403, "Open this page by the device's address or name")
+    return await screen_guard(request, handler)
+
+
+@web.middleware
+async def screen_guard(request: web.Request, handler):  # type: ignore[no-untyped-def]
+    # The screen socket's: no host to check (its client is the screen app). nginx has already checked the login. A change must also come from this site's own pages: a JSON
     # body (a form on another site cannot send one) and, when the browser says, the same origin.
     if request.method not in ("GET", "HEAD"):
         # The update's image is the one raw body; a form on another site cannot send that type either.
@@ -86,7 +95,7 @@ async def _serve() -> None:
     first = setup.setup_web(web_app, net)
     by_phone = phone.Phone(net)
     phone.setup_web(web_app, by_phone)
-    screen_app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
+    screen_app = web.Application(middlewares=[screen_guard], client_max_size=64 * 1024)
     network.setup(screen_app, net)
     ports.setup_screen(screen_app)
     setup.setup_screen(screen_app, first)
