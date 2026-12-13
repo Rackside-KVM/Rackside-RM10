@@ -370,7 +370,9 @@ bool reset_gave_up(uint32_t erasing_ms);
 /* The unit gives up after 5 minutes (TimeoutStartSec) and a margin more: after that the screen says failed. */
 #define WEB_RESET_GIVE_UP_S 330
 /* A hold while a run is already going (root started it over SSH, say) joins that job: systemd writes no new running
- * record. After this many seconds without a record of its own, an end that came after the hold is taken as the result. */
+ * record. Only when a running record of an older run was read after the hold (that is what a run already active looks
+ * like, the file being polled every second), and after this many seconds without a record of its own, an end that came
+ * after the hold is taken as the result. Without that, the screen waits for its own record or gives up. */
 #define WEB_RESET_JOIN_S 5
 enum web_reset_result { WRR_NONE, WRR_RUNNING, WRR_OK, WRR_FAILED };
 /* The three ends that are not Done, by what the run left behind: UNCHANGED (nothing was touched), PARTIAL (some of
@@ -390,12 +392,15 @@ struct web_reset {
 	double started_at;      /* boot seconds, read just before the start was asked */
 	double ended_at;        /* boot seconds, when the state became a result */
 	bool saw_own;           /* a record of this run's own was seen */
+	bool saw_foreign;       /* a running record of an older run was read after the hold: a run was already going */
 };
 enum web_reset_result web_reset_result_of(const char *text);
-/* The end a failed run is, from the step web-reset names (the first step that failed): stop-web and totp stop before
- * any file changes (UNCHANGED); approval, passwords, flag, restart-kvmd and restart-others run after the key is gone and
- * leave part of it (PARTIAL); os-commit is last and the web is back, so the reset is DONE; start-sockets, restart-extras,
- * start-web, killed and any step not known are FAILED. */
+/* The end a failed run is, from the step web-reset names: the first step that failed, except that a step that leaves the
+ * web down (start-sockets, restart-extras, start-web) wins over an earlier one. stop-web and totp stop before any file
+ * changes, and approval runs before the key (UNCHANGED for stop-web and totp; approval is PARTIAL, as its failure leaves
+ * an approval behind while the run goes on); passwords, flag, restart-kvmd and restart-others run after the key is gone
+ * and leave part of it (PARTIAL); os-commit is last and the web is back, so the reset is DONE; start-sockets,
+ * restart-extras, start-web, killed and any step not known are FAILED. */
 enum web_reset_state web_reset_end_of(const char *step);
 /* The status file's text, exactly as web-reset writes it ({"result":"..","step":"..","started":N,"at":N} and a newline):
  * false, and out left with result WRR_NONE, for anything else (cut short, a sign or a fraction in a number, an unknown

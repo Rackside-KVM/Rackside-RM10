@@ -490,7 +490,7 @@ static void test_web_reset_joined_run(void)
 
 	web_reset_press(&w);
 	web_reset_launch(&w, 1000.5, true);
-	/* The older run is still going (its running record, started long before): nothing yet */
+	/* The older run is still going: its running record, started long before, is read after the hold */
 	v = wrv(WRR_RUNNING, 940);
 	web_reset_poll(&w, &v, 1002);
 	CHECK(w.state == WR_WORKING);
@@ -505,15 +505,44 @@ static void test_web_reset_joined_run(void)
 	web_reset_ack(&w);
 	web_reset_press(&w);
 	web_reset_launch(&w, 2000.5, true);
+	v = wrv(WRR_RUNNING, 1950);
+	web_reset_poll(&w, &v, 2001);
 	v = wrv(WRR_FAILED, 1950);
 	v.at = 2020;
 	snprintf(v.step, sizeof(v.step), "totp");
 	web_reset_poll(&w, &v, 2021);
 	CHECK(w.state == WR_UNCHANGED);
-	/* An end from before the hold is never taken, however long the wait */
-	web_reset_ack(&w);
+	/* An old run that ended in the hold's second, and no foreign running record seen after the hold: not ours, however
+	 * long our own record takes (the script writes it at once, but a slow start must not be mistaken) */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 2500.5, true);
+	v = wrv(WRR_OK, 2400);
+	v.at = 2500;
+	web_reset_poll(&w, &v, 2501);
+	web_reset_poll(&w, &v, 2510);
+	CHECK(w.state == WR_WORKING);
+	/* then our own record arrives and ends */
+	v = wrv(WRR_RUNNING, 2511);
+	web_reset_poll(&w, &v, 2512);
+	v = wrv(WRR_OK, 2511);
+	v.at = 2530;
+	web_reset_poll(&w, &v, 2531);
+	CHECK(w.state == WR_DONE);
+	/* Or nothing ever comes: the give-up ends it */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 2600.5, true);
+	v = wrv(WRR_OK, 2400);
+	v.at = 2600;
+	web_reset_poll(&w, &v, 2600.5 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+	/* An end from before the hold is never taken, even with a foreign run seen */
+	memset(&w, 0, sizeof(w));
 	web_reset_press(&w);
 	web_reset_launch(&w, 3000.5, true);
+	v = wrv(WRR_RUNNING, 2900);
+	web_reset_poll(&w, &v, 3001);
 	v = wrv(WRR_OK, 2900);
 	v.at = 2999;
 	web_reset_poll(&w, &v, 3100);

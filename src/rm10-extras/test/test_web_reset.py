@@ -53,7 +53,7 @@ echo "systemctl $* | status=$(cat "$SHIM_STATUS" 2>/dev/null | tr -d ' ') htpass
 [ -n "${FAKE_FAIL_CMD:-}" ] && [ "$*" = "$FAKE_FAIL_CMD" ] && exit 1
 for a; do [ "$a" = "${FAKE_FAIL:-}" ] && exit 1; done
 # Time passes while the units stop: the final record's "at" is later than the running one's
-[ "$1" = stop ] && echo "900.5 1.0" > "$SHIM_UPTIME"
+[ "$1" = stop ] && [ "$(cut -d. -f1 "$SHIM_UPTIME")" -lt 900 ] && echo "900.5 1.0" > "$SHIM_UPTIME"
 if [ "$1" = is-active ]; then
 	case "$*" in *rm10-ap.service*) [ -n "${FAKE_AP_ACTIVE:-}" ]; exit;; esac
 	[ -n "${FAKE_ACTIVE:-}" ]; exit
@@ -225,13 +225,12 @@ class WebResetTest(unittest.TestCase):
         self.assertEqual(("running", 812, 812), (running["result"], running["started"], running["at"]))
         doc = self.status()
         self.assertEqual(("ok", 812, 900), (doc["result"], doc["started"], doc["at"]))
-        # A run that stops half way and the killed one keep it too
-        self.assertEqual(0, self.run_script().returncode)
+        # A run that fails half way keeps it too, in the final record: it started at 1000, and the stop made no earlier time
         put(f"{self.tmp}/proc/uptime", "1000.0 1.0\n")
         res = self.run_script(FAKE_FAIL="kvmd.service")
         self.assertEqual(1, res.returncode)
         doc = self.status()
-        self.assertEqual(("failed", "restart-kvmd", 1000), (doc["result"], doc["step"], doc["started"]))
+        self.assertEqual(("failed", "restart-kvmd", 1000, 1000), (doc["result"], doc["step"], doc["started"], doc["at"]))
 
     STOP = "systemctl stop kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service"
     CUT = "systemctl is-active -q kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service"
@@ -292,24 +291,31 @@ class WebResetTest(unittest.TestCase):
 
     def test_a_web_that_does_not_come_back_is_named_over_an_earlier_failure(self) -> None:
         start_web = "start kvmd-nginx.service"
-        # totp failed, then the web did not start: the web is what the owner must know
-        self.assertEqual(("failed", "start-web"), self.down_result(FAKE_FAIL="auth-apply", FAKE_FAIL_CMD=start_web))
-        # kvmd-nginx fails both its stop and its start
-        self.assertEqual(("failed", "start-web"), self.down_result(FAKE_FAIL="kvmd-nginx.service"))
-        # passwords failed, then the web did not start
-        os.unlink(f"{self.kvmd}/htpasswd")
-        os.mkdir(f"{self.kvmd}/htpasswd")
-        self.assertEqual(("failed", "start-web"), self.down_result(FAKE_FAIL_CMD=start_web))
-        os.rmdir(f"{self.kvmd}/htpasswd")
-        put(f"{self.kvmd}/htpasswd", "admin:x\n", 0o600)
-        # the extras that do not restart, after a totp that failed; and the sockets before both
-        self.assertEqual(("failed", "restart-extras"),
-                         self.down_result(FAKE_FAIL="auth-apply", FAKE_FAIL_CMD="restart rm10-extras.service"))
-        self.assertEqual(("failed", "start-sockets"),
-                         self.down_result(FAKE_FAIL="auth-apply",
-                                          FAKE_FAIL_CMD="start rm10-extras.socket rm10-extras-screen.socket"))
-        # Without a web step failing, the first failure still names the result
-        self.assertEqual(("failed", "totp"), self.down_result(FAKE_FAIL="auth-apply"))
+        # (name, environment of the fake, whether htpasswd is a directory, the step the record names)
+        cases = [
+            # totp failed, then the web did not start: the web is what the owner must know
+            ("totp and start-web", {"FAKE_FAIL": "auth-apply", "FAKE_FAIL_CMD": start_web}, False, "start-web"),
+            # kvmd-nginx fails both its stop and its start
+            ("stop-web and start-web", {"FAKE_FAIL": "kvmd-nginx.service"}, False, "start-web"),
+            ("passwords and start-web", {"FAKE_FAIL_CMD": start_web}, True, "start-web"),
+            ("totp and restart-extras", {"FAKE_FAIL": "auth-apply", "FAKE_FAIL_CMD": "restart rm10-extras.service"},
+             False, "restart-extras"),
+            ("totp and start-sockets",
+             {"FAKE_FAIL": "auth-apply", "FAKE_FAIL_CMD": "start rm10-extras.socket rm10-extras-screen.socket"},
+             False, "start-sockets"),
+            # Without a web step failing, the first failure still names the result
+            ("totp alone", {"FAKE_FAIL": "auth-apply"}, False, "totp"),
+        ]
+        for name, env, passwords_fail, step in cases:
+            with self.subTest(name):
+                path = f"{self.kvmd}/htpasswd"
+                if os.path.isdir(path):
+                    os.rmdir(path)
+                put(path, "admin:x\n", 0o600)
+                if passwords_fail:
+                    os.unlink(path)
+                    os.mkdir(path)
+                self.assertEqual(("failed", step), self.down_result(**env))
 
     def test_a_file_that_cannot_be_emptied_is_named_and_the_rest_runs(self) -> None:
         # A directory where htpasswd should be: the redirection fails for root too. A POSIX shell (dash) would end the

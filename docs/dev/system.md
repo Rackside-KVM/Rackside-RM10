@@ -636,11 +636,13 @@ first of `start-sockets`, `restart-extras`, `start-web` that failed names the re
 "try again" is never said with the web down). `stop-web` or `totp` (password not changed), `approval`, `passwords`, `flag`, `restart-kvmd` or `restart-others` (part may remain, hold again),
 `start-sockets`, `restart-extras`, `start-web`, `killed` or an unknown step (the web did not come back). A failed
 `os-commit` alone is shown as Done: the web is back and every file is cleared. The start command failing is
-"password not changed". A hold while a run is already going (root started it over SSH) joins it: systemd writes no
-new running record, so after 5 s without a record of the screen's own, an end with `at` after the hold counts. A file from an earlier run is not this run's result: every record carries `started` (the boot second of the run's own
-`running` record, kept by the final one and by the `--after` one), the screen reads the boot second just before it runs
-the command, and a record counts only when its `started` is at least that second (whole seconds). A run that root
-started by hand and ended before the hold has an earlier `started` and an earlier `at`, and is ignored. A result stays on the screen
+"password not changed". A file from an earlier run is not this run's result. Every record carries `started` (the boot second of the run's own
+`running` record, kept by the final one and by the `--after` one). The screen reads the boot second just before it runs
+the command, and a record is this run's when its `started` is at least the whole second of that read. So a run that
+ended in the hold's second, or before it, is ignored. A hold while a run is already going (root started it over SSH)
+joins it: systemd writes no new running record, so the screen takes that run's end (an `at` from the hold's second on)
+only after it read a `running` record with an older `started` since the hold, and 5 s without a record of its own.
+Without that sight it waits for its own record, or gives up. A result stays on the screen
 for 30 s before it may go home or to sleep (counted from when it came), only while that screen is the one shown. After 330 s (the unit's 5 min and a margin) with no result
 of this run, the screen says Failed. While the extras' sockets are gone (tens of seconds) the screen keeps working: its
 calls to them fail and it shows what it last knew. It knows whether the web has a password from the flag
