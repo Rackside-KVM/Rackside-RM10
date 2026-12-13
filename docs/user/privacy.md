@@ -78,7 +78,7 @@ control of the device, so adding one needs someone at the device:
 
 Type the code only on the page where you asked for the key, and never read it to anyone. The comment is a label
 the key's owner wrote, not proof of who it is: the device shows it with any character it cannot draw safely as a `?`,
-cut to 64 characters, and the key is added with its whole comment. **Later** on the screen hides the code on the
+cut to 64 characters on the page (the front screen, which has one line of about 25 characters for it, may cut it shorter), and the key is added with its whole comment. **Later** on the screen hides the code on the
 screen without refusing the request; it stays valid for its 5 minutes. Removing a key, or turning SSH on or off with keys already there,
 needs no code. An administrator logged in over SSH as root can add a key without one.
 

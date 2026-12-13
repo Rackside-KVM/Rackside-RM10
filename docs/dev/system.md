@@ -447,8 +447,9 @@ has no signature). Root never trusts the service's own verdict:
   the bar at 100%), then the job is `approving` with `id`, `kind`, `what` (`sha256 <16 hex>, <bytes> bytes`) and
   `expires_in`. The staged files are gone by then (root took the copy), so a request that ends without an
   install ends the job too (`error`: "Nothing was installed. Download or send the image again."). `state()` makes that
-  turn by reading root's `status.json` (`_reconcile`): expired, refused, cancelled, burnt, replaced, done. An
-  unreadable status file says nothing.
+  turn by reading root's `status.json` (`_reconcile`): expired, refused, cancelled, burnt, replaced, done. A
+  status file that cannot be read ends the job too: `approval.status()` returns none on an `OSError`, and `_reconcile`
+  ends the job on none (a missing file is the same as a request that is gone).
 - `POST update/install {"id": ..., "code": ...}` validates 16 hex and 6 digits first, then runs
   `sys-apply install-update --id <id> --code -` with the code on **stdin**. Root's one-line refusals map to the job
   by `approval.reason_of`: `wrong` keeps the request (the dialog shows the tries left), `burnt`, `expired`,
@@ -470,7 +471,7 @@ so the screen does both halves itself: it reads `/run/rm10-approval/request.json
 the code of the id the job gave, and posts `{id, code}` to `screen/approve`, which runs the same
 `install-update --id --code -` and restarts. The hold on the "not signed" warning is the person's yes, and the
 screen reads the code only because of it: `approve_own` acts only while a hold armed it (one-shot, 60 s, cleared at
-first use), only for a request made after the hold (`expires_at - 300 >= hold - 1`) and only when the request's
+first use; see below for the new download), only for a request made after the hold (`expires_at - 300 >= hold - 1`) and only when the request's
 sha256 and size are those the job names (`web_own_accept`; the extras computes them from the image it staged). Without
 that rule a compromised extras service could serve `job: approving` with a request id of its own and have the code
 posted back to it. The limit that remains: a compromised extras can still swap the staged image at the moment of a
@@ -481,14 +482,25 @@ hold until the id arrives (at most 60 s, ended as soon as the id, an error or a 
 not shown either, because root copies the image before the id exists. If the code cannot be read (the request was
 replaced or expired) the screen posts `screen/cancel`, which discards the job. A request the web made is not the
 screen's: `screen_state` shows it as an image that is ready, not verified (no id), and the screen's own hold makes a
-new request that replaces it.
+new request that replaces it. The screen's own hold also works through a new download: the hold arms the
+screen for a window of 60 s counted from the first `copying` or `approving` the job shows after it (a download that
+starts after the hold moves the start of the window with it), and never more than 10 min after the hold itself.
+Past either limit the hold is spent and the person holds again.
 
-Who can read the panel (to check on the device, see device-tests): the screen app is in group `video`, and so is
-`kvmd` (`kvmd.mk`: it needs `video` for `/dev/mpp_service` and `dma_heap`, which `99-kvmd.rules` gives to that
-group). The repo sets no rule for `/dev/fb0`, so it has the kernel's default (group `video`): kvmd, and anything that
-runs as it, could read the code off the framebuffer. A web session is not kvmd; this is the same class as a compromised
-service, and it is listed so that it is checked and, if it is open, closed with a udev rule that gives the
-framebuffer to the screen's own group.
+**Who can read the panel.** `kvmd` is in group `video` (`kvmd.mk`: it needs `video` for `/dev/mpp_service` and
+`dma_heap`, which `99-kvmd.rules` gives to that group). The kernel has `CONFIG_FB=y` and
+`CONFIG_DRM_FBDEV_EMULATION=y`, and `50-udev-default.rules` gives `fb0` and the DRM `card*` nodes to group `video`
+with mode 0660, and `/sys/class/backlight/*/bl_power` and `brightness` were set to `video` by the screen's rule. So
+kvmd, and anything that runs as it, could read the code off the panel, draw a fake screen over it, or turn the
+backlight off. `os/package/rm10-screen/61-rm10-screen.rules` (it runs after the default rules) now gives
+`/dev/fb[0-9]*` and `/dev/dri/card[0-9]*` to group `rm10-screen`, mode 0660, and the backlight files to
+`rm10-screen`. The screen app opens only `/dev/fb0`, `/dev/input/*` and the capture chip's subdevice (group `kvmd`),
+so it no longer needs `video`, and `rm10-screen.mk` does not put it there. kvmd keeps `video` for `mpp_service` and
+`dma_heap`. Nothing else in kvmd's code (the built `site-packages/kvmd` has only `edidconf` naming a backlight-like
+string, unrelated) or in ustreamer's source (`libs/drm`, the DRM output of the original, which this build does not
+use for the panel; it opens `/dev/video*` and the subdevice) opens the framebuffer or `/dev/dri/card*`. The DRM render
+nodes (`renderD*`, mode 0666 by default) draw nothing on the panel and are left alone. To check on the device, see
+[device-tests.md](device-tests.md).
 
 ### Threat model and known limits
 
@@ -504,7 +516,16 @@ page:
 - it holds `sudo` to the helpers with any arguments, and relays what the person types, so it can show the person a
   different key than the one it asks root for (the screen shows root's, so the fingerprint on the screen is the
   truth: compare it);
-- it reaches the Wi-Fi supplicant's control socket (group `netdev`);
+- it reaches the Wi-Fi supplicant's control socket (group `netdev`). The earlier worry was loading code into root
+  through it. An audit of this build found `wpa_supplicant` 2.11 has no `dlopen`, no OpenSSL engine support and no
+  EAP compiled in, so `SET pkcs11_module_path`, `SET opensc_engine_path` and `SET load_dynamic_eap` load nothing.
+  What remains is a file-system effect: `SET ctrl_interface DIR=<dir> GROUP=netdev`, `SAVE_CONFIG`,
+  `SET ctrl_interface <original>`, `RECONFIGURE` can make root `chown` or `chmod` a directory of its choosing to the
+  group. That is a step toward root only with a directory whose ownership matters, and it is the reason the socket stays
+  in the "out of scope" list rather than the closed ones;
+- it can read and write the framebuffer only if the panel's group is wrong: the udev rule of the screen gives
+  `fb0`, the DRM card and the backlight to `rm10-screen` alone, so a compromised extras or kvmd cannot read the code
+  off the panel or draw a fake one (see "Who can read the panel" above; check it on the device);
 - it serves the pages, so it decides what the page shows;
 - it writes the staged image and manifest, so it can swap them for others before root copies them; the person is
   shown root's hash, which is what to compare;
