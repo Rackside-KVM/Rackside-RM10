@@ -53,6 +53,8 @@ enum screen_id {
 	SCR_UPDATE,
 	SCR_WEB_CODE,
 	SCR_WEB_ACCESS,
+	SCR_BUTTON_RECOVERY,
+	SCR_FORGOT_PIN,
 	SCR_COUNT
 };
 
@@ -86,6 +88,7 @@ struct fonts {
 	lv_font_t *mono15;  /* Space Grotesk 19, the PIN pad's title */
 	lv_font_t *mono14_bold;
 	lv_font_t *grotesk16;    /* Space Grotesk 16, the Refuse button */
+	lv_font_t *mono18_bold;  /* JetBrains Mono 18 semibold, the button recovery counters */
 	lv_font_t *mono16_bold;  /* JetBrains Mono 16 semibold, the setup by phone's name and password */
 };
 
@@ -267,6 +270,23 @@ bool web_access_holding(void);
 bool web_access_busy(void);
 /* Simulator: draws a state (pct of the hold when holding). */
 void web_access_sim(enum web_reset_state state, int pct, bool no_password);
+
+/* Button recovery (btnrec.c), the canvas board ButtonRecovery: the reset button pressed 3 times opened a window, and
+ * the person at the device presses the button as many times as a browser asks. main reads the daemon's file every
+ * second (btnread.c) and gives it to btnrec_update, which brings the screen forward (over the PIN pad too: it shows
+ * no secret, and never the numbers to press), and takes it away when the window ends or the password is set.
+ * A tap on it is its Back: hidden until the phase or the last result changes. */
+void btnrec_build(void);
+void btnrec_update(const struct button_recovery_view *v);
+void btnrec_address(const char *address);
+/* The window is open (hidden by Back or not): the panel stays lit and awake. */
+bool btnrec_active(void);
+/* In front, or to be: ui_home returns it. */
+bool btnrec_shown(void);
+/* Simulator: draws a view (hidden_by_back: as if the person tapped Back). */
+void btnrec_sim(const struct button_recovery_view *v, bool hidden_by_back);
+/* Forgot PIN (forgot.c), the canvas board ForgotPin: the link on the PIN pad opens it, its Back is the PIN pad. */
+void forgot_build(void);
 
 /* The setup screens (setup.c), built and updated with the others. */
 void setup_build(void);

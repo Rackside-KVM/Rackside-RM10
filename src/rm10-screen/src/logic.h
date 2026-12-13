@@ -423,6 +423,40 @@ void web_reset_launch(struct web_reset *w, double now, bool launched);
 void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now);
 /* OK on Done or Failed: back to idle. */
 void web_reset_ack(struct web_reset *w);
+/* Button recovery: an owner with no way in presses the reset button 3 times, quickly. The root daemon runs the web
+ * reset and opens a 10 minute window, and writes its view to /run/rm10/button-recovery.json (root, 0644, atomically;
+ * docs/dev/system.md, "Button recovery"). The screen reads it, says what the person at the device is to do, and
+ * NEVER shows the numbers to press: they belong to one browser, and showing them here would let whoever asked
+ * first, even a stranger on the network, have the owner press for them. */
+enum br_phase { BRP_NONE, BRP_RESETTING, BRP_OPEN, BRP_CLOSED };
+enum br_last { BRL_NULL, BRL_SECOND, BRL_CONFIRMED, BRL_REFUSED, BRL_NONE_RESULT };
+enum br_reason { BRR_NONE, BRR_TWO, BRR_COUNT, BRR_EXPIRED };
+struct button_recovery_view {
+	enum br_phase phase;        /* BRP_NONE: no file, or not valid */
+	double until;               /* boot seconds the window ends */
+	int presses;                /* the burst in progress, 0 when none */
+	int asking;                 /* active claims */
+	bool confirmed;
+	enum br_last last;          /* the daemon's last result (BRL_NULL: null) */
+	enum br_reason reason;      /* of a refusal */
+	double last_at;             /* boot seconds */
+};
+enum br_state { BR_HIDDEN, BR_RESETTING, BR_OPEN, BR_ASKING, BR_PRESSING, BR_TWO, BR_COUNT, BR_CONFIRMED };
+/* The file's text, exactly as the daemon writes it, in this order and on one line:
+ * {"phase":"open","until":N,"presses":N,"asking":N,"confirmed":false,"last":null} and a newline, where last is null or
+ * {"result":"second|confirmed|refused|none","reason":"two|count|expired","at":N} (the reason is optional). Numbers
+ * are whole and not negative, presses and asking at most 9999. False, and out left with phase BRP_NONE, for anything
+ * else (cut short, an unknown word, a fraction or a sign, a missing or extra field). */
+bool button_recovery_parse(const char *text, struct button_recovery_view *out);
+/* A refusal is said for this long, then the screen says what is there now. */
+#define BR_REFUSAL_S 20
+/* What the screen says at boot second now. BR_HIDDEN: no window (closed, no file, or its end has passed). */
+enum br_state button_recovery_state(const struct button_recovery_view *v, double now);
+/* Whole seconds left of the window, rounded up, 0 once it ended, never more than the 10 minutes. */
+#define BR_WINDOW_S 600
+int button_recovery_left(const struct button_recovery_view *v, double now);
+/* Same phase and same last result: a Back hides the screen until this is false. */
+bool button_recovery_same_event(const struct button_recovery_view *a, const struct button_recovery_view *b);
 /* factory-reset could not erase a credential and says so in a file: each start shows it for this long. */
 #define RESET_INCOMPLETE_MS 30000
 bool reset_incomplete_due(bool marker, uint32_t since_start_ms);

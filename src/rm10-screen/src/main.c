@@ -10,6 +10,7 @@
 #include "settings.h"
 #include "wake.h"
 #include "webreq.h"
+#include "btnread.h"
 #include "webreset.h"
 #include "sources.h"
 #include "ui.h"
@@ -58,6 +59,7 @@ static void fast(lv_timer_t *timer)
 {
 	struct wifi_view v;
 	struct web_reset_view wr;
+	struct button_recovery_view br;
 
 	sources_poll_fast(&st);
 	ui_update(&st);
@@ -67,8 +69,12 @@ static void fast(lv_timer_t *timer)
 	ui_wifi_update(&v);
 	webreset_read(&wr);
 	web_access_status(&wr);
-	code_shown = v.setup_code[0] || webcode_active();
-	/* A setup code or a web request lights the screen: someone at the web page needs to read it (or to unlock). */
+	/* The button recovery's window: in front, over the PIN pad too, until it ends or the password is set. */
+	btnread_read(&br);
+	btnrec_update(&br);
+	code_shown = v.setup_code[0] || webcode_active() || btnrec_active();
+	/* A setup code, a web request or the button recovery lights the screen: someone at the web page needs to read it
+	 * (or to unlock), or is at the device with the button. */
 	if (code_shown && asleep) {
 		asleep = false;
 		panel_set_asleep(false);

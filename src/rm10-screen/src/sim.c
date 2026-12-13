@@ -159,6 +159,7 @@ int main(int argc, char **argv)
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
 		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network", [SCR_LOCK] = "Lock", [SCR_ACCESS] = "Serial",
 		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold", [SCR_PHONE] = "PhoneStep1", [SCR_UPDATE] = "Update", [SCR_WEB_CODE] = "WebCode", [SCR_WEB_ACCESS] = "WebAccess",
+		[SCR_BUTTON_RECOVERY] = "ButtonRecovery", [SCR_FORGOT_PIN] = "ForgotPin",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
@@ -245,6 +246,11 @@ int main(int argc, char **argv)
 			/* After the show: the Wi-Fi list resets to Searching when it opens. */
 			setup_choose(&wv.nets[0], "minhasenha");
 			ui_wifi_update(&wv);
+			if (i == SCR_BUTTON_RECOVERY) {
+				struct button_recovery_view bv = { .phase = BRP_OPEN, .until = boot_seconds() + 580.5, .asking = 1 };
+
+				btnrec_sim(&bv, false);
+			}
 			settle();
 			snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], names[i], lang_code((enum lang)lang));
 			write_bmp(path);
@@ -439,6 +445,58 @@ int main(int argc, char **argv)
 				write_bmp(path);
 			}
 			web_access_sim(WR_IDLE, 0, false);
+		}
+		/* Button recovery, every state of the canvas board ButtonRecovery (ButtonRecovery<State>-<lang>; the first,
+		 * the plain screen above, is asking), then in front of the PIN pad. */
+		{
+			static const struct {
+				const char *name;
+				struct button_recovery_view v;
+			} brs[] = {
+				{ "ButtonRecoveryResetting", { .phase = BRP_RESETTING } },
+				{ "ButtonRecoveryOpen", { .phase = BRP_OPEN } },
+				{ "ButtonRecoveryAsking", { .phase = BRP_OPEN, .asking = 1 } },
+				{ "ButtonRecoveryPressing", { .phase = BRP_OPEN, .asking = 1, .presses = 2 } },
+				{ "ButtonRecoveryTwo", { .phase = BRP_OPEN, .asking = 2, .last = BRL_REFUSED, .reason = BRR_TWO } },
+				{ "ButtonRecoveryCount", { .phase = BRP_OPEN, .last = BRL_REFUSED, .reason = BRR_COUNT } },
+				{ "ButtonRecoveryConfirmed", { .phase = BRP_OPEN, .asking = 1, .presses = 3, .confirmed = true } },
+			};
+			size_t k;
+
+			for (k = 0; k < sizeof(brs) / sizeof(brs[0]); k++) {
+				struct button_recovery_view bv = brs[k].v;
+
+				bv.until = boot_seconds() + 580.5;
+				bv.last_at = boot_seconds() - 3;
+				ui_show(SCR_MAIN);
+				btnrec_update(&bv);
+				settle();
+				if (ui_current() != SCR_BUTTON_RECOVERY)
+					fprintf(stderr, "sim: %s is not on the screen\n", brs[k].name);
+				snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], brs[k].name, lang_code((enum lang)lang));
+				write_bmp(path);
+			}
+			/* Over the PIN pad, and gone with the window: back to the PIN pad. */
+			{
+				struct button_recovery_view bv = { .phase = BRP_OPEN, .until = boot_seconds() + 580.5, .asking = 1 };
+
+				ui_lock(true);
+				ui_show(SCR_LOCK);
+				btnrec_update(&bv);
+				if (ui_current() != SCR_BUTTON_RECOVERY)
+					fprintf(stderr, "sim: the button recovery is not over the PIN pad\n");
+				bv.phase = BRP_CLOSED;
+				btnrec_update(&bv);
+				if (ui_current() != SCR_LOCK)
+					fprintf(stderr, "sim: the PIN pad did not come back\n");
+				ui_lock(false);
+				ui_show(SCR_MAIN);
+				btnrec_update(&bv);
+				if (ui_current() != SCR_MAIN)
+					fprintf(stderr, "sim: the button recovery left the home screen\n");
+			}
+			/* Out of the way for the next pictures */
+			ui_show(SCR_MAIN);
 		}
 		/* By phone, step 2: a phone joined. */
 		wv.phone.phones = 1;

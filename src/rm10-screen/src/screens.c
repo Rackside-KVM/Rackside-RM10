@@ -741,6 +741,8 @@ void ui_init(enum screen_id first)
 	phone_build();
 	update_build();
 	web_access_build();
+	btnrec_build();
+	forgot_build();
 	build_error();
 	setup_build();
 	hdmi_build();
@@ -769,4 +771,5 @@ void ui_update(const struct state *st)
 	hdmi_update(st);
 	setup_code_address(st->address);
 	web_access_address(st->address);
+	btnrec_address(st->address);
 }

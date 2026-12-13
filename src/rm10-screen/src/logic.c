@@ -1034,6 +1034,130 @@ bool web_reset_parse(const char *text, struct web_reset_view *out)
 	return true;
 }
 
+/* A whole count from 0 to 9999. */
+static bool read_count(const char **p, int *out)
+{
+	double n;
+
+	if (!read_seconds(p, &n) || n > 9999)
+		return false;
+	*out = (int)n;
+	return true;
+}
+
+static bool read_flag(const char **p, bool *out)
+{
+	if (skip_text(p, "true"))
+		*out = true;
+	else if (skip_text(p, "false"))
+		*out = false;
+	else
+		return false;
+	return true;
+}
+
+static bool br_last_parse(const char **p, struct button_recovery_view *v)
+{
+	char word[16];
+
+	if (skip_text(p, "null")) {
+		v->last = BRL_NULL;
+		return true;
+	}
+	if (!skip_text(p, "{\"result\":\"") || !read_word(p, word, sizeof(word)))
+		return false;
+	if (!strcmp(word, "second"))
+		v->last = BRL_SECOND;
+	else if (!strcmp(word, "confirmed"))
+		v->last = BRL_CONFIRMED;
+	else if (!strcmp(word, "refused"))
+		v->last = BRL_REFUSED;
+	else if (!strcmp(word, "none"))
+		v->last = BRL_NONE_RESULT;
+	else
+		return false;
+	if (skip_text(p, "\",\"reason\":\"")) {
+		if (!read_word(p, word, sizeof(word)))
+			return false;
+		if (!strcmp(word, "two"))
+			v->reason = BRR_TWO;
+		else if (!strcmp(word, "count"))
+			v->reason = BRR_COUNT;
+		else if (!strcmp(word, "expired"))
+			v->reason = BRR_EXPIRED;
+		else
+			return false;
+	}
+	return skip_text(p, "\",\"at\":") && read_seconds(p, &v->last_at) && skip_text(p, "}");
+}
+
+bool button_recovery_parse(const char *text, struct button_recovery_view *out)
+{
+	struct button_recovery_view v;
+	char word[16];
+	const char *p = text;
+
+	memset(&v, 0, sizeof(v));
+	memset(out, 0, sizeof(*out));
+	if (!skip_text(&p, "{\"phase\":\"") || !read_word(&p, word, sizeof(word)))
+		return false;
+	if (!strcmp(word, "resetting"))
+		v.phase = BRP_RESETTING;
+	else if (!strcmp(word, "open"))
+		v.phase = BRP_OPEN;
+	else if (!strcmp(word, "closed"))
+		v.phase = BRP_CLOSED;
+	else
+		return false;
+	if (!skip_text(&p, "\",\"until\":") || !read_seconds(&p, &v.until) || !skip_text(&p, ",\"presses\":") ||
+	    !read_count(&p, &v.presses) || !skip_text(&p, ",\"asking\":") || !read_count(&p, &v.asking) ||
+	    !skip_text(&p, ",\"confirmed\":") || !read_flag(&p, &v.confirmed) || !skip_text(&p, ",\"last\":") ||
+	    !br_last_parse(&p, &v) || !skip_text(&p, "}") || (*p == '\n' && p[1]) || (*p && *p != '\n')) {
+		return false;
+	}
+	*out = v;
+	return true;
+}
+
+/* A refusal the person may still be looking at: at most BR_REFUSAL_S old, and not from the future. */
+static bool br_refusal_recent(const struct button_recovery_view *v, double now)
+{
+	double age = now - v->last_at;
+
+	return v->last == BRL_REFUSED && age >= -1 && age <= BR_REFUSAL_S;
+}
+
+enum br_state button_recovery_state(const struct button_recovery_view *v, double now)
+{
+	if ((v->phase != BRP_RESETTING && v->phase != BRP_OPEN) || !(v->until > now))
+		return BR_HIDDEN;
+	if (v->phase == BRP_RESETTING)
+		return BR_RESETTING;
+	if (v->confirmed)
+		return BR_CONFIRMED;
+	if (v->presses > 0)
+		return BR_PRESSING;
+	if (br_refusal_recent(v, now) && v->reason == BRR_TWO)
+		return BR_TWO;
+	if (br_refusal_recent(v, now) && v->reason == BRR_COUNT)
+		return BR_COUNT;
+	return v->asking >= 1 ? BR_ASKING : BR_OPEN;
+}
+
+int button_recovery_left(const struct button_recovery_view *v, double now)
+{
+	double left = v->until - now;
+
+	if (!(left > 0))
+		return 0;
+	return left > BR_WINDOW_S ? BR_WINDOW_S : (int)(left + 0.999999);
+}
+
+bool button_recovery_same_event(const struct button_recovery_view *a, const struct button_recovery_view *b)
+{
+	return a->phase == b->phase && a->last == b->last && a->reason == b->reason && a->last_at == b->last_at;
+}
+
 void web_reset_ack(struct web_reset *w)
 {
 	if (w->state >= WR_DONE)
