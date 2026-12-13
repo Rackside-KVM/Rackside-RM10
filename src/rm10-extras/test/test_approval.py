@@ -351,20 +351,50 @@ class BudgetTest(Base):
 
     def test_wait_survives_a_restart_and_a_reboot_resumes_the_time_left(self) -> None:
         self.burn()
-        self.t += 50
+        self.t += 100000
+        self.burn()  # The second burn: a wait of 120 s
+        self.t += 100
         self.boot_up()
-        with self.assertRaises(self.core.Refused):  # This look keeps the 10 s that are left
+        with self.assertRaises(self.core.Refused):  # This look keeps the 20 s that are left
             self.ask()
-        # Reboot: the clock starts from near zero, the wait goes on from what was left, not from 60 again
+        # Reboot: the clock starts from near zero, the wait goes on from what was left, not from 120 again
         self.boot = "boot-2"
         self.t = 5.0
         self.boot_up()
-        self.assertEqual(10, self.core.status()["wait"])
-        self.t += 9
+        self.assertEqual(20, self.core.status()["wait"])
+        self.t += 19
         with self.assertRaises(self.core.Refused):
             self.ask()
         self.t += 1
         self.ask()
+
+    def test_a_look_saves_the_time_left_once_a_minute_not_every_second(self) -> None:
+        for _ in range(10):
+            self.t += 100000
+            self.burn()  # A wait of a day
+        saves = []
+        real = self.core._save_budget
+        with mock.patch.object(self.core, "_save_budget", lambda b: (saves.append(1), real(b))[1]):
+            for _ in range(120):
+                self.t += 1
+                self.core.status()
+        self.assertLessEqual(len(saves), 2)
+        self.assertGreaterEqual(len(saves), 1)
+
+    def test_after_a_reboot_that_resumed_a_day_the_served_wait_still_lowers_the_burns(self) -> None:
+        for _ in range(10):
+            self.t += 100000
+            self.burn()
+        self.t += 80000
+        self.core.status()  # Saves the 6400 s left
+        self.boot = "boot-2"
+        self.t = 5.0
+        self.boot_up()
+        self.assertEqual(6400, self.core.status()["wait"])
+        self.t += 6400 + 1
+        self.assertEqual(0, self.core.status()["wait"])
+        self.burn()
+        self.assertEqual(3600, self.core.status()["wait"])
 
     def test_a_reboot_never_shortens_a_wait_that_nobody_looked_at(self) -> None:
         self.burn()
@@ -641,10 +671,6 @@ class CliTest(Base):
         self.assertEqual(0, self.cli("refuse", req["id"]).returncode)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TimerFilesTest(unittest.TestCase):
     """The image's wiring of the tick. These files are outside src/rm10-extras: skipped on a copy of the folder."""
 
@@ -670,3 +696,7 @@ class TimerFilesTest(unittest.TestCase):
         sudoers = self.text("package", "rm10-screen", "sudoers")
         self.assertNotIn("tick", sudoers)
         self.assertEqual(1, sudoers.count("rm10-extras/approval"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -280,6 +280,13 @@ saved, so updated devices return to the defaults.
 Phone setup: when the front screen asks, the device opens its own Wi-Fi with a new password each time,
 shown as a QR code. nginx answers that page only to addresses of that Wi-Fi.
 
+Waits after wrong approval or two-factor codes no longer come back: a served wait is cleared, and a reboot resumes
+the time left (saved by a timer every 10 minutes) instead of starting the wait again. One exception on the update
+that brings this: the budget file the older version wrote keeps the whole span of a running or already served wait,
+and the files do not say whether the wait was served before the update's own reboot (the clock of the old boot is
+not kept). So a device that was locked for 24 h at update time may see that lock once more, and a wait of a few
+minutes may run again. Root clears it at once with `approval reset`.
+
 Details: [phase4.md](phase4.md), [src/rm10-extras/README.md](../../src/rm10-extras/README.md).
 
 ## 10. Front screen

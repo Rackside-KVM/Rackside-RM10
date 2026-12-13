@@ -207,7 +207,11 @@ def _read_budget(path: str) -> tuple[dict[str, Any] | None, bool]:
     return (data, False) if isinstance(data, dict) else (None, True)
 
 
-def _budget() -> dict[str, Any]:
+SAVE_EVERY = 60  # A look during a wait saves the time left only when this many seconds went by (flash wear)
+
+
+def _budget(always: bool = False) -> dict[str, Any]:
+    """The budget as it stands now. Always: the timer's look, which saves the time left whatever the change."""
     path = os.path.join(state_dir(), "budget.json")
     (data, damaged) = _read_budget(path)
     if damaged:
@@ -239,7 +243,7 @@ def _budget() -> dict[str, Any]:
             if out["burns"] >= LOCK_BURNS:
                 out["burns"] = LOCK_BURNS - 2  # The next burn is the ninth: one hour
             _keep_budget(out)
-        elif out["span"] - left >= 1:
+        elif out["span"] - left >= (0 if always else SAVE_EVERY):
             out["span"] = left  # The time left, for a reboot to resume
             _keep_budget(out)
     return out
@@ -504,7 +508,7 @@ def tick() -> None:
     if not is_root_direct():
         raise Refused("tick is for root, directly", "invalid")
     with _Lock():
-        _budget()
+        _budget(always=True)
 
 
 def reset() -> None:

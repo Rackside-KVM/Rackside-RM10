@@ -213,24 +213,40 @@ class TotpTest(unittest.TestCase):
 
     def test_a_reboot_keeps_the_count_and_resumes_the_time_left(self) -> None:
         self.write(RFC_SECRET + "\n")
-        for _ in range(auth_apply.FREE_TRIES + 2):  # The second wait: 60 s
+        for _ in range(auth_apply.FREE_TRIES + 4):  # The fourth wait: 240 s
             self.mono += 1000
             with self.assertRaises(auth_apply.WrongCode):
                 self.off_through_sudo("000000\n")
-        self.mono += 50
-        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 10 s"):  # This look keeps the 10 s
+        self.mono += 200
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 40 s"):  # This look keeps the 40 s
             self.off_through_sudo("081804\n")
         (self.boot, self.mono) = ("boot-2", 3.0)  # Rebooted: the clock started again
-        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 10 s"):
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 40 s"):
             self.off_through_sudo("081804\n")
         self.mono += 4
-        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 6 s"):  # Kept from the first look
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 36 s"):  # Kept from the first look
             self.off_through_sudo("081804\n")
-        self.mono += 7
-        with self.assertRaises(auth_apply.WrongCode):  # The count came through: this one is 8th, wait 120 s
+        self.mono += 37
+        with self.assertRaises(auth_apply.WrongCode):  # The count came through: the 10th, wait 300 s
             self.off_through_sudo("000000\n")
-        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 120 s"):
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 300 s"):
             self.off_through_sudo("081804\n")
+
+    def test_a_look_saves_the_time_left_once_a_minute_not_every_second(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for _ in range(auth_apply.FREE_TRIES + 4):  # A wait of 240 s
+            self.mono += 1000
+            with self.assertRaises(auth_apply.WrongCode):
+                self.off_through_sudo("000000\n")
+        saves = []
+        real = auth_apply._save_wrong
+        with mock.patch.object(auth_apply, "_save_wrong", lambda s: (saves.append(1), real(s))[1]):
+            for _ in range(120):
+                self.mono += 1
+                with self.assertRaises(auth_apply.MustWait):
+                    self.off_through_sudo("081804\n")
+        self.assertLessEqual(len(saves), 2)
+        self.assertGreaterEqual(len(saves), 1)
 
     def test_a_reboot_never_shortens_a_wait_nobody_looked_at(self) -> None:
         self.write(RFC_SECRET + "\n")

@@ -47,6 +47,7 @@ WRONG = "/userdata/system/kvmd/totp.wrong"  # Root's own: wrong codes to turn it
 FREE_TRIES = 5  # Wrong codes before the first wait
 FIRST_WAIT = 30  # Seconds, doubling with each wrong code up to MAX_WAIT
 MAX_WAIT = 300
+SAVE_EVERY = 60  # A look during a wait saves the time left only when this many seconds went by (flash wear)
 EXIT_WRONG = 4
 EXIT_WAIT = 5
 OWNER: (str | None) = "kvmd"  # User and group of the secret file; None in the tests
@@ -205,12 +206,12 @@ def _boot_id() -> str:
         return ""
 
 
-def _load_wrong() -> dict:
+def _load_wrong(always: bool = False) -> dict:
     """The wrong-code counter: {"wrong", "until", "span", "boot_id"}. Times are CLOCK_BOOTTIME seconds, so
-    the wall clock moves nothing. Each look keeps the time left (span), so after a reboot, when the clock
-    restarted, the wait goes on from there: a reboot never shortens a wait that is running. A wait that was
-    served is cleared at the look, so a reboot never brings it back. A damaged file is not a way to forget: it
-    is the longest wait."""
+    the wall clock moves nothing. A look keeps the time left (span) at most once a minute, and the timer's look
+    (always) every time, so after a reboot, when the clock restarted, the wait goes on from there: a reboot never
+    shortens a wait that is running. A wait that was served is cleared at the look, so a reboot never brings it
+    back. A damaged file is not a way to forget: it is the longest wait."""
     state = {"wrong": 0, "until": 0.0, "span": 0.0, "boot_id": ""}
     try:
         with open(WRONG) as file:
@@ -240,7 +241,7 @@ def _load_wrong() -> dict:
         left = state["until"] - _now()
         if left <= 0:
             (state["span"], state["until"]) = (0.0, 0.0)  # Served: a reboot must not start it again
-        elif state["span"] - left >= 1:
+        elif state["span"] - left >= (0 if always else SAVE_EVERY):
             state["span"] = left  # The time left, for a reboot to resume
         else:
             return state
@@ -311,7 +312,7 @@ def totp_tick(args: list[str]) -> None:
     lock = os.open(WRONG + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)  # As a try holds it: the look and the try never write at once
-        _load_wrong()
+        _load_wrong(always=True)
     finally:
         os.close(lock)
 
