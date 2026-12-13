@@ -689,6 +689,13 @@ static bool add_hdr(struct cea *c, const uint8_t mon[256])
 	struct cea_block h = *hdr, k;
 	if (h.len > 6)
 		h.len = 6;
+	/*
+	 * Only SDR and PQ (SMPTE ST 2084) reach the computer: the capture chip's driver takes BT.2020 as PQ and
+	 * cannot tell HLG, so a source that sent HLG would be shown wrong. A monitor with no PQ is one without HDR.
+	 */
+	h.data[1] &= 0x05;
+	if (!(h.data[1] & 0x04))
+		return false;
 	if (colo) {
 		k = *colo;
 		k.len = 3;
