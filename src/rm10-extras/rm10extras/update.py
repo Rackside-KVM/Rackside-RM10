@@ -48,7 +48,7 @@ import time
 from aiohttp import web
 
 from . import approval
-from .errors import BadRequest, run_helper, run_helper_out
+from .errors import BadRequest, Conflict, run_helper, run_helper_out
 from .network import body_of
 
 BASE = "/api/extras/update"
@@ -442,7 +442,8 @@ class Updates:
         if result["signed"]:
             info = result["manifest"]
             self.job = {"state": "ready", "signed": True, "version": info.get("version", ""),
-                        "build": info.get("build", ""), "source": self.job.get("source", "")}
+                        "build": info.get("build", ""), "source": self.job.get("source", ""),
+                        "sha256": info.get("sha256", "")}
         elif required and manifest and sig:
             self._clear()
             self.job = {"state": "error", "error": result["why"] + ". Nothing was installed.",
@@ -455,14 +456,20 @@ class Updates:
                         "version": latest.get("version", "") if required else "",
                         "source": self.job.get("source", "")}
 
-    async def install(self, unsigned: bool, by: str = "web") -> None:
+    async def install(self, unsigned: bool, by: str = "web", sha256: (str | None) = None) -> None:
         """A signed image installs (root checks it again). One that is not asks for the code: the job turns to
-        approving, with the request's id, and approve() finishes it. unsigned is the person's yes to that."""
+        approving, with the request's id, and approve() finishes it. unsigned is the person's yes to that. A page
+        names the image it showed (sha256): a second session may have sent another since, and that one is not what
+        the person looked at."""
         state = self.job.get("state")
         if state not in ("ready", "approving") or (state == "ready" and not os.path.exists(self.path("image.squashfs"))):
             raise BadRequest("There is no image ready to install")
         if not self.job.get("signed") and not unsigned:
             raise BadRequest("This image is not verified: confirm to install it anyway")
+        if by == "web" and state == "ready" and (sha256 or not self.job.get("signed")):
+            if not (isinstance(sha256, str) and sha256 == self.job.get("sha256")):
+                raise Conflict("The image on the device is not the one this page showed: another session sent a "
+                               "different one. Reload the page and check it.")
         version = self.job.get("version", "")
         signed = self.job.get("signed", False)
         if not signed:
@@ -689,6 +696,11 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
     def _busy() -> bool:
         return up.job.get("state") in BUSY
 
+    def _not_screens() -> None:
+        """An install the front screen started is the screen's to finish: the web does not replace or drop it."""
+        if up.job.get("state") == "approving" and up.job.get("by") == "screen":
+            raise BadRequest("The device is installing an update it started itself: wait for it")
+
     async def _replacing(was: str) -> None:
         """A new image replaces one that waits for a code: root's copy and its request go. The busy state is set
         first, so a second request does not start while root is asked."""
@@ -719,6 +731,7 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
         latest = up.available()
         if not latest or not latest.get("image"):
             raise BadRequest("There is no newer release with an image")
+        _not_screens()
         was = up.job.get("state", "")
         # Busy from now, before anything is awaited: a second request in between must not start another.
         up.job = {"state": "downloading", "pct": 0, "version": latest["version"], "source": "release"}
@@ -730,6 +743,7 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
     async def post_upload(request: web.Request) -> web.Response:
         if _busy():
             raise BadRequest("Wait for the current step to end")
+        _not_screens()
         was = up.job.get("state", "")
         up.job = {"state": "uploading", "pct": 0, "source": "file"}
         try:
@@ -748,12 +762,14 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
             # The code goes in stdin: arguments land in sudo's log and the process list
             await up.approve(body.get("id"), body.get("code"))  # type: ignore[arg-type]
         else:
-            await up.install(body.get("unsigned") is True)
+            sha = body.get("sha256")
+            await up.install(body.get("unsigned") is True, sha256=sha if isinstance(sha, str) else None)
         return web.json_response(up.state())
 
     @routes.post(f"{BASE}/discard")
     async def post_discard(request: web.Request) -> web.Response:
         await body_of(request)
+        _not_screens()
         await up.discard()
         return web.json_response(up.state())
 

@@ -12,6 +12,10 @@ class BadRequest(Exception):
     pass
 
 
+class Conflict(Exception):
+    """The state the page acted on is not the state now (another session changed it): answered 409."""
+
+
 class HelperError(Exception):
     pass
 

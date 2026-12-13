@@ -16,7 +16,7 @@ import socket
 from aiohttp import web
 
 from . import colorimetry, network, notices, phone, ports, setup, system, twofa, update
-from .errors import BadRequest, HelperError, host_refused, same_origin
+from .errors import BadRequest, Conflict, HelperError, host_refused, same_origin
 from .wpa import WpaError
 
 SOCKET = "/run/rm10-extras/extras.sock"
@@ -56,6 +56,8 @@ async def screen_guard(request: web.Request, handler):  # type: ignore[no-untype
         return await handler(request)
     except BadRequest as ex:
         return _error(400, str(ex))
+    except Conflict as ex:
+        return _error(409, str(ex))
     except WpaError as ex:
         return _error(502, str(ex))
     except HelperError as ex:
