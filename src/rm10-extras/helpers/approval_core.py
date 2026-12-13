@@ -13,6 +13,7 @@ typed. The person reads the code on the front screen, which reads request.json t
 Times are CLOCK_BOOTTIME seconds, so a changed wall clock (NTP, the web's own time zone page) moves nothing.
 """
 
+import contextlib
 import fcntl
 import grp
 import hashlib
@@ -22,6 +23,7 @@ import math
 import os
 import re
 import secrets
+import signal
 import stat
 import sys
 import time
@@ -101,6 +103,17 @@ def _screen_gid() -> int | None:
         if os.geteuid() == 0:
             raise Refused("The screen's group does not exist", "invalid") from None
         return None  # A test, not root: nothing to hand over
+
+
+@contextlib.contextmanager
+def _signals_blocked() -> Any:
+    """Catchable signals wait while a guess is being counted, so a caller cannot end its own process between the
+    writes and the answer. (SIGKILL cannot be blocked: the order of the writes covers it.)"""
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
 
 
 # Files and folders
@@ -381,7 +394,7 @@ def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:
         raise Refused("The request id is not valid", "malformed")
     if not (isinstance(code, str) and _CODE.fullmatch(code)):
         raise Refused("The code is six digits", "malformed")
-    with _Lock():
+    with _signals_blocked(), _Lock():
         req = _sweep()
         if req is None or req["id"] != req_id:
             doc = _read(os.path.join(status_dir(), "status.json")) or {}
@@ -400,39 +413,43 @@ def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:
             }[reason], reason)
         if req["kind"] != kind or req["subject"] != want:
             raise Refused("This is not what the screen is showing", "mismatch")
-        # Count first, compare only when the count is saved: a guess is never free, and a full disk cannot make one so
+        # The guess is paid for before the code is looked at: the decremented request (or, on the last try, the
+        # burn and its wait) is written first, together with the budget, and only then compared. A process killed
+        # anywhere has then either spent the try or never learned anything. The budget is the truth for the tries.
         budget = _budget()
+        before = dict(budget)
+        req["tries"] = min(req["tries"], TRIES - budget["wrong"] % TRIES)
         budget["wrong"] += 1
         req["tries"] -= 1
         path = os.path.join(run_dir(), "request.json")
+        last = req["tries"] <= 0
         try:
-            _save_budget(budget)
+            if last:
+                budget["burns"] += 1
+                _block(budget, _burn_wait(budget["burns"]))
+                _remove(path)  # First: removing needs no space, so a full disk cannot keep a spent request alive
+                _save_budget(budget)
+            else:
+                _save_budget(budget)
+                _write(path, json.dumps(req) + "\n", 0o640, _screen_gid())
         except OSError:
             _remove(path)
             raise Refused("The count could not be saved, so the code was not checked: this request is closed", "burnt") from None
         if hmac.compare_digest(code.encode(), req["code"].encode()):
-            budget["wrong"] = 0
-            budget["burns"] = 0
-            try:
-                _save_budget(budget)  # Failing to reset only keeps the count; the code is spent either way
+            try:  # The right code: the guess costs nothing and the burn, if it was the last try, is undone
+                _save_budget({**before, "wrong": 0, "burns": 0})
             except OSError:
-                pass
+                pass  # The count stays; the code is spent either way
             _end(req, "done")
             return True
-        try:
-            if req["tries"] > 0:
-                _write(path, json.dumps(req) + "\n", 0o640, _screen_gid())
-                _publish(_public(req, "waiting", (_read(os.path.join(status_dir(), "status.json")) or {}).get("previous")))
-                raise Refused(f"Wrong code: {req['tries']} tries left", "wrong")
-            budget["burns"] += 1
-            _block(budget, _burn_wait(budget["burns"]))
-            _remove(path)  # First: removing needs no space, so a full disk cannot keep a spent request alive
-            _save_budget(budget)
+        if last:
             _end(req, "burnt")
+            raise Refused("Wrong code: no tries left, this request is spent", "burnt")
+        try:
+            _publish(_public(req, "waiting", (_read(os.path.join(status_dir(), "status.json")) or {}).get("previous")))
         except OSError:
-            _remove(path)
-            raise Refused("Wrong code, and the state could not be saved: this request is closed", "burnt") from None
-        raise Refused("Wrong code: no tries left, this request is spent", "burnt")
+            pass  # The page reads the tries from the request's own file at the next look
+        raise Refused(f"Wrong code: {req['tries']} tries left", "wrong")
 
 
 def reset() -> None:

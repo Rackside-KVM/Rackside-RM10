@@ -200,6 +200,60 @@ class RequestConfirmTest(Base):
         self.assertEqual("mismatch", cm.exception.reason)
         self.assertTrue(self.core.confirm("ssh-key", {"fingerprint": FP, "comment": long}, req["id"], CODE))
 
+    def test_a_process_ended_between_the_writes_has_still_paid(self) -> None:
+        """Whatever the order, an end between the budget and the request leaves the try spent."""
+        req = self.ask()
+        real = self.core._write
+
+        def killed(path: str, *args: object) -> None:
+            if path.endswith("request.json"):
+                raise KeyboardInterrupt  # As if the process was taken away here
+            real(path, *args)  # type: ignore[arg-type]
+        with mock.patch.object(self.core, "_write", killed):
+            with self.assertRaises(KeyboardInterrupt):
+                self.confirm(req, "000000")
+        # The request file still says 3 tries, the budget says one is gone: the budget is the truth
+        self.assertEqual(self.reason(req, "000001"), "wrong")
+        with self.assertRaises(self.core.Refused) as cm:
+            self.confirm(req, "000002")
+        self.assertEqual(cm.exception.reason, "burnt")  # Three guesses made, three spent
+
+    def test_the_last_try_is_burnt_before_it_is_compared(self) -> None:
+        req = self.ask()
+        self.assertEqual(self.reason(req, "000000"), "wrong")
+        self.assertEqual(self.reason(req, "000001"), "wrong")
+        seen: list = []
+        real = self.core.hmac.compare_digest
+
+        def spy(a: bytes, b: bytes) -> bool:
+            seen.append(os.path.exists(self.run_path("request.json")))  # Looked at only after the burn is on disk
+            return real(a, b)
+        with mock.patch.object(self.core.hmac, "compare_digest", spy):
+            self.assertEqual(self.reason(req, "000002"), "burnt")
+        self.assertEqual(seen, [False])
+        # The right code on the last try still wins, and undoes the burn
+        self.t += 10000
+        req = self.ask()
+        self.assertEqual(self.reason(req, "000000"), "wrong")
+        self.assertEqual(self.reason(req, "000001"), "wrong")
+        self.assertTrue(self.confirm(req))
+        self.t += 10
+        self.ask()  # No burn wait
+
+    def test_catchable_signals_wait_during_a_confirm(self) -> None:
+        import signal
+        req = self.ask()
+        seen: list = []
+        real = self.core.hmac.compare_digest
+
+        def spy(a: bytes, b: bytes) -> bool:
+            seen.append(signal.SIGTERM in signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+            return real(a, b)
+        with mock.patch.object(self.core.hmac, "compare_digest", spy):
+            self.assertTrue(self.confirm(req))
+        self.assertEqual(seen, [True])
+        self.assertNotIn(signal.SIGTERM, signal.pthread_sigmask(signal.SIG_BLOCK, set()))  # Unblocked after
+
     def test_the_guess_is_counted_before_it_is_compared(self) -> None:
         req = self.ask()
         with mock.patch.object(self.core, "_save_budget", side_effect=OSError("disk full")):

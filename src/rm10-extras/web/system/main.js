@@ -160,6 +160,7 @@ async function act(path, button, text) {
 const BUSY = ["downloading", "uploading", "verifying", "installing", "copying"];
 const UP_BOXES = ["up-idle", "up-available", "up-busy", "up-unsigned", "up-approve", "up-ready", "up-installed", "up-error"];
 let upPoll = null;
+let shownSha = "";  // The image this page showed: Install names it, and the device refuses another
 let autoInstall = false; // "Download and install": a verified download installs without a second click
 
 function since(seconds) {
@@ -211,6 +212,7 @@ function renderUpdate(s) {
 		return;
 	}
 	closeApproval();
+	shownSha = job.sha256 || "";
 	if (job.state === "ready" && job.signed) {
 		$("up-ready-text").textContent = `${name} ${job.version} is verified`;
 		upShow("up-ready");
@@ -223,6 +225,7 @@ function renderUpdate(s) {
 		$("up-unsigned-what").textContent = job.source === "file" ? "This file is not signed by the project." :
 			"This release is not signed by the project.";
 		$("up-unsigned-why").textContent = job.why ? `(${job.why}.)` : "";
+		$("up-unsigned-hash").textContent = job.sha256 ? `sha256 ${job.sha256.slice(0, 16)} \u00b7 ${imageMb(job.size)} MB` : "";
 		$("up-trust").checked = false;
 		$("up-install-anyway").disabled = true;
 		upShow("up-unsigned");
@@ -275,14 +278,16 @@ const APPROVAL_ENDED = {
 };
 let ia = null;  // {id, timer, sending, ended} while the dialog is open
 
-// As the front screen shows it: "sha256 ", the first 16 hex digits, then the size in MB with one decimal
+// The size in MB with one decimal, as the front screen shows it
+function imageMb(bytes) {
+	const tenth = Math.floor((Number(bytes) * 10 + 500000) / 1000000);
+	return `${Math.floor(tenth / 10)}.${tenth % 10}`;
+}
+
+// As the front screen shows it, on two lines: "sha256 " and the first 16 hex digits, then the size in MB
 function shortImage(what) {
 	const m = /^sha256 ([0-9a-f]{16}), ([0-9]+) bytes$/.exec(String(what));
-	if (!m) {
-		return String(what);
-	}
-	const tenth = Math.floor((Number(m[2]) * 10 + 500000) / 1000000);
-	return `sha256 ${m[1]} · ${Math.floor(tenth / 10)}.${tenth % 10} MB`;
+	return m ? [`sha256 ${m[1]}`, `${imageMb(m[2])} MB`] : [String(what), ""];
 }
 
 function showApprovalError(text) {
@@ -317,6 +322,7 @@ function closeApproval() {
 	ia = null;
 	$("ia-code").value = "";
 	$("ia-what").textContent = "";
+	$("ia-size").textContent = "";
 	showApprovalError(null);
 }
 
@@ -326,7 +332,9 @@ function openApproval(job) {
 	}
 	closeApproval();
 	ia = {id: job.id, timer: null, sending: false, ended: false};
-	$("ia-what").textContent = shortImage(job.what);
+	const [line1, line2] = shortImage(job.what);
+	$("ia-what").textContent = line1;
+	$("ia-size").textContent = line2;
 	$("ia-why").textContent = job.why ? `Not signed by the project: ${job.why}.` : "Not signed by the project.";
 	$("ia-code").disabled = false;
 	$("ia-code").value = "";
@@ -424,7 +432,7 @@ async function upAct(path, body, button) {
 }
 
 function install(unsigned) {
-	return upAct("install", {unsigned: unsigned}, null);
+	return upAct("install", {unsigned: unsigned, sha256: shownSha}, null);
 }
 
 // fetch cannot report an upload's progress; XMLHttpRequest can.
@@ -506,7 +514,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	});
 	$("up-install").addEventListener("click", () => install(false));
 	$("up-trust").addEventListener("change", () => $("up-install-anyway").disabled = !$("up-trust").checked);
-	$("up-install-anyway").addEventListener("click", (ev) => upAct("install", {unsigned: true}, ev.currentTarget));
+	$("up-install-anyway").addEventListener("click", (ev) => upAct("install", {unsigned: true, sha256: shownSha}, ev.currentTarget));
 	$("ia-form").addEventListener("submit", (ev) => {
 		ev.preventDefault();
 		sendInstallCode();

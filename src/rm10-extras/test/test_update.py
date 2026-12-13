@@ -40,7 +40,10 @@ from rm10extras import notices, update  # noqa: E402
 from rm10extras.errors import BadRequest  # noqa: E402
 
 
+import hashlib  # noqa: E402
+
 ID = "0123456789abcdef"
+SHA = hashlib.sha256(b"hsqs").hexdigest()  # What _stage writes
 ALG = "ML-DSA-65"  # The project key's algorithm (post-quantum, FIPS 204)
 
 
@@ -253,7 +256,7 @@ class UpdatesTest(unittest.TestCase):
         with open(self.up.path("image.squashfs"), "wb") as file:
             file.write(b"hsqs")
         self.up.job = {"state": "ready", "signed": signed, "version": "0.3.0", "source": source, "size": 4,
-                       "why": "" if signed else "The release has no signature"}
+                       "sha256": SHA, "why": "" if signed else "The release has no signature"}
 
     ASKED = json.dumps({"id": ID, "kind": "install", "what": "sha256 9f2c1b7a3d4e5f60, 57400000 bytes",
                         "expires_in": 300})
@@ -280,7 +283,7 @@ class UpdatesTest(unittest.TestCase):
         with self.assertRaises(BadRequest):  # Not confirmed: nothing asked
             asyncio.run(self.up.install(False))
         self.assertEqual(calls, [])
-        asyncio.run(self.up.install(True))
+        asyncio.run(self.up.install(True, sha256=SHA))
         self.assertEqual(calls, [("out", ("install-request",), None)])
         job = self.up.job
         self.assertEqual((job["state"], job["id"], job["kind"], job["expires_in"], job["by"]),
@@ -290,11 +293,47 @@ class UpdatesTest(unittest.TestCase):
         self.assertEqual(job["what"], "sha256 9f2c1b7a3d4e5f60, 57400000 bytes")
         self.assertEqual(self.up.state()["job"]["id"], ID)
 
+    def test_the_install_is_bound_to_the_image_the_page_showed(self) -> None:
+        from rm10extras.errors import Conflict
+        calls = self._helpers(out=self.ASKED)
+        self._stage(False)
+        for sha in (None, "", "0" * 64, SHA.upper()):  # Another image went up since: not what the person looked at
+            with self.assertRaises(Conflict, msg=repr(sha)):
+                asyncio.run(self.up.install(True, sha256=sha))
+        self.assertEqual(calls, [])
+        self.assertEqual(self.up.job["state"], "ready")
+        self._stage(True)
+        with self.assertRaises(Conflict):  # A signed one too, when the page names one
+            asyncio.run(self.up.install(False, sha256="0" * 64))
+        asyncio.run(self.up.install(False))  # A signed image without a name is the old path
+        self.assertEqual(calls, [("run", ("install-update",))])
+        self._stage(False)
+        asyncio.run(self.up.install(True, by="screen"))  # The screen's own hold names no hash: it has its own checks
+        self.assertEqual(self.up.job["state"], "approving")
+
+    def test_the_web_does_not_replace_or_drop_the_screens_install(self) -> None:
+        self._helpers()
+        app = _App()
+        update.setup(app, self.up)
+        app.on_startup = []
+        routes = {p: f for (m, p, f) in app.routes if m == "POST"}
+        saved = update.body_of
+
+        async def body_of(_: object) -> dict:
+            return {}
+        update.body_of = body_of  # type: ignore[assignment]
+        self.addCleanup(lambda: setattr(update, "body_of", saved))
+        self._approving(by="screen")
+        for name in ("download", "upload", "discard"):
+            with self.assertRaises(BadRequest, msg=name):
+                asyncio.run(routes[f"/api/extras/update/{name}"](types.SimpleNamespace(content_length=1)))
+        self.assertEqual(self.up.job["state"], "approving")
+
     def test_request_refused_leaves_the_image_ready(self) -> None:
         self._helpers(fail=BadRequest("Too many tries or requests: wait 60 seconds"))
         self._stage(False)
         with self.assertRaises(BadRequest) as ctx:
-            asyncio.run(self.up.install(True))
+            asyncio.run(self.up.install(True, sha256=SHA))
         self.assertIn("wait 60", str(ctx.exception))
         self.assertEqual((self.up.job["state"], self.up.job["signed"]), ("ready", False))
 
@@ -405,7 +444,7 @@ class UpdatesTest(unittest.TestCase):
         app = _App()
         update.setup(app, self.up)
         post = [f for (m, p, f) in app.routes if p == "/api/extras/update/install"][0]
-        bodies = iter([{"unsigned": True}, {"id": ID, "code": "482915"}, {"id": ID, "code": "bad"}])
+        bodies = iter([{"unsigned": True, "sha256": SHA}, {"id": ID, "code": "482915"}, {"id": ID, "code": "bad"}])
 
         async def body_of(_: object) -> dict:
             return next(bodies)
