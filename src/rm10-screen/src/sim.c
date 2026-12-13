@@ -460,6 +460,10 @@ int main(int argc, char **argv)
 		settle();
 		snprintf(path, sizeof(path), "%s/ResetErasing-%s.bmp", argv[2], lang_code((enum lang)lang));
 		write_bmp(path);
+		reset_stuck();
+		settle();
+		snprintf(path, sizeof(path), "%s/ResetStuck-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
 		/* Waiting states: the Wi-Fi list searching, the serial switch reading and changing, the preview
 		 * before its first frame. */
 		{

@@ -132,14 +132,21 @@ static void slow(lv_timer_t *timer)
 }
 
 /* The reset button: the countdown shows while it is held; let go before 10 s, the screen goes home. Past
- * 10 s reset-button.service erases and restarts, and the screen stays on Erasing. */
+ * 10 s reset-button.service erases and restarts, and the screen stays on Erasing. If the device has not
+ * restarted RESET_GIVE_UP_MS later, the reset is stuck: the screen says to power-cycle the device. */
 static bool watch_reset(void)
 {
-	static bool showing, erasing;
+	static bool showing, erasing, stuck;
+	static uint32_t erasing_since;
 	uint32_t held = panel_reset_held_ms();
 
-	if (erasing)
+	if (erasing) {
+		if (!stuck && reset_gave_up(now_ms() - erasing_since)) {
+			stuck = true;
+			reset_stuck();
+		}
 		return true;
+	}
 	if (held) {
 		if (asleep || !showing) {
 			asleep = false;
@@ -148,6 +155,8 @@ static bool watch_reset(void)
 		}
 		showing = true;
 		erasing = held >= RESET_HOLD_MS;
+		if (erasing)
+			erasing_since = now_ms();
 		reset_update(held);
 		ui_show(SCR_RESET);
 		return true;

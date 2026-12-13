@@ -23,6 +23,15 @@ void reset_update(uint32_t held_ms)
 	lv_obj_set_width(rs.fill, LV_PCT(going ? 100 : (int32_t)((RESET_HOLD_MS - left * 1000) / 100)));
 }
 
+void reset_stuck(void)
+{
+	if (!rs.big)
+		return;
+	lv_label_set_text(rs.title, tx(T_RESET_STUCK));
+	lv_label_set_text(rs.text, tx(T_RESET_STUCK_TEXT));
+	lv_label_set_text(rs.big, "");
+}
+
 void reset_build(void)
 {
 	lv_obj_t *scr = ui_screen(), *top, *tag, *mid, *words, *track;
