@@ -204,10 +204,12 @@ class WebResetTest(unittest.TestCase):
         for secret in ("secret", "admin", "A" * 32):
             self.assertNotIn(secret, text)
 
-    ORDER = ["systemctl stop kvmd-nginx.service rm10-extras.service", "approval reset-web", "auth-apply totp-off",
+    ORDER = ["systemctl stop kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service", "approval reset-web", "auth-apply totp-off",
              "systemctl restart kvmd.service",
              "systemctl try-restart kvmd-janus.service kvmd-vnc.service kvmd-ipmi.service",
-             "systemctl start kvmd-nginx.service rm10-extras.service",
+             "systemctl start rm10-extras.socket rm10-extras-screen.socket",
+             "systemctl restart rm10-extras.service",
+             "systemctl start kvmd-nginx.service",
              "systemctl restart --no-block os-commit.service"]
 
     def test_the_order(self) -> None:
@@ -237,7 +239,7 @@ class WebResetTest(unittest.TestCase):
                          {k: v for k, v in second.items() if not k.endswith("web-reset.json")})
         self.assertEqual(modes, {p: stat.S_IMODE(os.stat(f"{self.tmp}/{p}").st_mode) for p in second})
         self.assertEqual((first_status["result"], first_status["step"]), (self.status()["result"], self.status()["step"]))
-        self.assertEqual(7, len(self.lines()))
+        self.assertEqual(len(self.ORDER), len(self.lines()))
 
     def test_a_kvmd_that_does_not_restart_is_named_and_the_rest_runs(self) -> None:
         res = self.run_script(FAKE_FAIL="kvmd.service")
@@ -290,7 +292,7 @@ class WebResetTest(unittest.TestCase):
         self.assertGreater(os.stat(f"{self.kvmd}/htpasswd").st_size, 0)
         self.assertFalse(os.path.exists(self.flag))
         # No file changed after it, and the web was stopped and is started again
-        self.assertEqual([self.ORDER[i] for i in (0, 1, 2, 5, 6)], [ln.split(" |")[0] for ln in self.lines()])
+        self.assertEqual([self.ORDER[i] for i in (0, 1, 2, 5, 6, 7, 8)], [ln.split(" |")[0] for ln in self.lines()])
 
 
 class ApprovalResetWebTest(unittest.TestCase):

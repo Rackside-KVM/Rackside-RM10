@@ -588,9 +588,11 @@ settings and PIN, both OS slots and the device's identity (what `factory-reset` 
 
 Order, and why:
 
-1. Stop `kvmd-nginx` and `rm10-extras` before any file changes. Every web session ends, and the extras service (which
+1. Stop `kvmd-nginx`, `rm10-extras.socket`, `rm10-extras-screen.socket` and `rm10-extras.service` before any file changes. Every web session ends, and the extras service (which
    may run `auth-apply` through sudo) is down, so an old session cannot set a key of its own between the steps and
-   lock the owner behind it. A failed stop is logged and the run goes on.
+   lock the owner behind it. The sockets go too: the front screen polls extras all the time, and a socket still
+   listening would start the service again before `htpasswd` is empty, and `setup.py` would cache `needed()` as
+   false. A failed stop is logged and the run goes on.
 2. Approval, so no wait or request outlives the reset.
 3. TOTP before the password: a run that stops half way never leaves a device with no password and a key an old
    phone must answer. If `totp-off` fails, nothing after it is touched (run it again). As direct root, `totp-off`
@@ -604,15 +606,16 @@ Order, and why:
 5. `restart kvmd`, then `try-restart kvmd-janus kvmd-vnc kvmd-ipmi`: after every file has changed, so no stream or
    client survives with the old state. `try-restart` leaves alone a unit the owner stopped (the VNC and IPMI units are
    off unless turned on). Setup works without kvmd.
-6. `start kvmd-nginx rm10-extras`, whatever failed before: the web never stays down. Extras starts after `htpasswd` is
-   empty, because `setup.py` caches `needed()` once a password exists.
+6. Whatever failed before, the web comes back: `start` the two sockets, `restart` (not start) `rm10-extras.service`, so it
+   always comes up after `htpasswd` is empty even if something woke it, because `setup.py` caches `needed()` once a
+   password exists; then `start kvmd-nginx`. The web never stays down.
 7. `restart --no-block os-commit.service` last (as `port-apply` does), so os-health does not watch the restarts above
    and fail a good update trial. Its `ExecCondition` makes it do nothing outside a trial.
 
 `/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","at":<seconds since boot>}`.
 It says `running` (step `start`) before the first step, so the screen reads progress and not the last run's result.
 `step` is the last step on success (`os-commit`) and the first one that failed otherwise: `stop-web`, `approval`, `totp`,
-`passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-web` or `os-commit`. The script exits 1 when it is `failed`.
+`passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-sockets`, `restart-extras`, `start-web` or `os-commit`. The script exits 1 when it is `failed`.
 The unit has `TimeoutStartSec=5min`.
 
 **Not reachable from the web.** No line of `os/package/rm10-extras/sudoers` names the script or the unit (a test

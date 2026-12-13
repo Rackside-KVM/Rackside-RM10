@@ -6,7 +6,7 @@
 #   request and the wrong codes and waits of approvals, and every open web session (kvmd, its stream and nginx restart).
 #   Kept: network, Wi-Fi, SSH and its keys, the HTTPS key and certificate, the front screen's settings and PIN,
 #   both system slots and the device's identity.
-# The order matters (docs/dev/system.md): the web is stopped (nginx and extras) before any file changes, so no old session
+# The order matters (docs/dev/system.md): the web is stopped (nginx and extras, with its sockets) before any file changes, so no old session
 # can set a key of its own between the steps; the two-factor key goes before the password, so a run that stops half way
 # never leaves a device with no password and a key an old phone must answer; kvmd and the others restart after every
 # file has changed; the web starts again at the end, whatever failed (it never stays down); extras starts after htpasswd
@@ -67,7 +67,9 @@ status running || echo "web-reset: the status file could not be written" >&2
 # Cut the web first: nginx ends every session and the extras service (which holds sudo to auth-apply) is down, so
 # nothing old can set a key or a password while the files change. A failed stop is not a reason to go on without
 # trying the other: both are asked, and the web is started again at the end whatever happened.
-step stop-web "$SYSTEMCTL" stop kvmd-nginx.service rm10-extras.service || true
+# The sockets go with the service: the front screen polls extras all the time, and a socket still listening would start
+# the service again before htpasswd is empty (it would remember that a password exists, and refuse the setup).
+step stop-web "$SYSTEMCTL" stop kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service || true
 
 step approval "$APPROVAL" reset-web > /dev/null || true
 # The key must go before the password; if it cannot, no file changes after it and the run says so (run it again).
@@ -79,9 +81,11 @@ if step totp "$AUTH_APPLY" totp-off; then
 	step restart-kvmd "$SYSTEMCTL" restart kvmd.service || true
 	step restart-others "$SYSTEMCTL" try-restart kvmd-janus.service kvmd-vnc.service kvmd-ipmi.service || true
 fi
-# The web is back, with the files as they are. Extras after htpasswd is empty: it keeps "a password exists" once it has
-# seen one.
-step start-web "$SYSTEMCTL" start kvmd-nginx.service rm10-extras.service || true
+# The web is back, with the files as they are. The sockets, then a restart (not a start) of extras, so it always comes
+# up after htpasswd is empty even if something woke it: it keeps "a password exists" once it has seen one. Then nginx.
+step start-sockets "$SYSTEMCTL" start rm10-extras.socket rm10-extras-screen.socket || true
+step restart-extras "$SYSTEMCTL" restart rm10-extras.service || true
+step start-web "$SYSTEMCTL" start kvmd-nginx.service || true
 # Last, no-block (as port-apply does): os-health must not watch these restarts and fail an update trial. Its
 # ExecCondition makes this do nothing outside a trial.
 step os-commit "$SYSTEMCTL" restart --no-block os-commit.service || true
