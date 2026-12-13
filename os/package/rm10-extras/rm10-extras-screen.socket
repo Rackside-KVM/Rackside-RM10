@@ -1,9 +1,9 @@
 [Unit]
-Description=Extras API socket for the front screen (network only)
+Description=Extras API socket for the front screen (network, access switches and setup code)
 
 [Socket]
 ListenStream=/run/rm10-extras/screen.sock
-# Only the screen app's user reaches it, and it carries only the network routes.
+# Only the screen app's user reaches it, and it carries only the network, SSH, serial console and virtual media routes and the setup code.
 SocketUser=rm10-extras
 SocketGroup=rm10-screen
 SocketMode=0660

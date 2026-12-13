@@ -3,6 +3,7 @@ screen's PIN (removed from here when it is lost), and the state of the USB seria
 which only the front screen changes (behind its PIN)."""
 
 import asyncio
+import glob
 import json
 import os
 
@@ -15,6 +16,8 @@ HELPER = "/usr/libexec/rm10-extras/port-apply"
 PRIVACY = "/userdata/system/kvmd/privacy"
 STREAMER = "/run/kvmd/ustreamer.sock"
 SERIAL_FLAG = "/userdata/system/kvmd/serial-console"
+GADGET_DRIVES = "/sys/kernel/config/usb_gadget/*/functions/mass_storage.*"  # What the computer is offered
+GADGET_DIR = "/sys/kernel/config/usb_gadget"
 MEDIA_FLAG = "/userdata/system/kvmd/media"  # 0 is off; anything else (or none) is on
 DEV_YAML = "/etc/kvmd/override.d/90-dev-serial.yaml"
 ROOT_PASSWD = "/userdata/system/root-passwd"
@@ -35,7 +38,10 @@ def _media() -> dict:
             on = (file.read().strip() != "0")
     except OSError:
         on = True
-    return {"on": on}
+    # What the gadget has now: null while there is no gadget (kvmd-otg not up), and the screen trusts it
+    # over the flag when they disagree (a restart that failed halfway).
+    gadget = bool(glob.glob(GADGET_DRIVES)) if glob.glob(GADGET_DIR + "/*") else None
+    return {"on": on, "gadget": gadget}
 
 
 def _privacy() -> int:

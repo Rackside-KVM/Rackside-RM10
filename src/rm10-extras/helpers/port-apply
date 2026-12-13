@@ -15,7 +15,6 @@ every value itself.
 
 import base64
 import hashlib
-
 import json
 import os
 import re
@@ -31,9 +30,13 @@ ROOT_PASSWD = "/userdata/system/root-passwd"  # root-passwd keeps root's hash he
 GETTY = "kvmd-otg-getty@ttyGS0.service"
 MEDIA_FLAG = "/userdata/system/kvmd/media"  # 0 is off; anything else (or none) is on
 MEDIA_YAML = "/etc/kvmd/override.d/55-media.yaml"
-MEDIA_OFF = "kvmd:\n    msd:\n        type: disabled\notg:\n    devices:\n        msd:\n            enabled: false\n"
+# The only setting that takes the drive out of the gadget (kvmd's otg app skips mass storage with it). Repeated in
+# kvmd-state, which test_port_apply.py compares with this.
+MEDIA_OFF = "kvmd:\n    msd:\n        type: disabled\n"
+SCREEN_SETTINGS = "/userdata/system/screen/settings"  # The front screen app's, 0600: the PIN's hash
 
 _TEXT = re.compile(r"[ -~]+")  # Printable ASCII: what the comment of an SSH key takes
+
 
 class Refused(Exception):
     pass
@@ -80,23 +83,34 @@ def media(args: list[str]) -> None:
     if args not in (["on"], ["off"]):
         raise Refused("usage: media on|off")
     on = (args == ["on"])
+    try:
+        with open(MEDIA_FLAG) as file:
+            before = (file.read().strip() != "0")
+    except OSError:
+        before = True
+    _set_media(on)
+    # The gadget is rebuilt with or without the drive function; kvmd reads its settings again. The keyboard and
+    # mouse drop for a moment, and the drive too if one is connected.
+    if not _restart_usb():
+        # The gadget may still have the drive: the files go back to what they were, so they say what is there.
+        _set_media(before)
+        _restart_usb()
+        raise Refused("kvmd did not restart, so the setting was not changed")
+
+
+def _set_media(on: bool) -> None:
     _write(MEDIA_FLAG, "1\n" if on else "0\n", 0o644)
     if on:
         _remove(MEDIA_YAML)
     else:
         _write(MEDIA_YAML, MEDIA_OFF, 0o644)
-    # The gadget is rebuilt with or without the drive function; kvmd reads its settings again. The keyboard and
-    # mouse drop for a moment, and the drive too if one is connected.
-    if not _restart_usb():
-        raise Refused("kvmd did not restart: check the system log")
-
-
-SCREEN_SETTINGS = "/userdata/system/screen/settings"  # The front screen app's, 0600: the PIN's hash
 
 
 def _restart_usb() -> bool:
-    ok = subprocess.run(["systemctl", "restart", "kvmd-otg.service"], check=False).returncode == 0
-    ok = subprocess.run(["systemctl", "restart", "kvmd.service"], check=False).returncode == 0 and ok
+    """The gadget is rebuilt with kvmd stopped, so kvmd never runs against a half-made one."""
+    ok = subprocess.run(["systemctl", "stop", "kvmd.service"], check=False).returncode == 0
+    ok = subprocess.run(["systemctl", "restart", "kvmd-otg.service"], check=False).returncode == 0 and ok
+    ok = subprocess.run(["systemctl", "start", "kvmd.service"], check=False).returncode == 0 and ok
     return ok
 
 

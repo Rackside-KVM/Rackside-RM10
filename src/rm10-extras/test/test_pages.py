@@ -63,11 +63,30 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(data["hdmi"]["mode"], 0)  # No file on the build machine: the default
         self.assertEqual(data["serial"], {"on": False, "forced": False, "root_password": False})
         self.assertEqual(data["ssh"], ssh)
-        self.assertEqual(data["media"], {"on": True})  # No file: on, as it always was
+        self.assertTrue(data["media"]["on"])  # No file: on, as it always was
+        self.assertIsNone(data["media"]["gadget"])  # No gadget on the build machine
         # The USB identity and the EDID are not on the web (as on PiKVM), and the serial console and virtual
         # media are read only here.
         self.assertNotIn("usb", data)
         self.assertNotIn("edid", data)
+
+    def test_media_reports_the_gadget(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            saved = (ports.GADGET_DIR, ports.GADGET_DRIVES, ports.MEDIA_FLAG)
+            (ports.GADGET_DIR, ports.GADGET_DRIVES) = (d, d + "/*/functions/mass_storage.*")
+            ports.MEDIA_FLAG = d + "/flag"
+            try:
+                self.assertIsNone(ports._media()["gadget"])  # No gadget yet
+                os.makedirs(d + "/g/functions/hid.usb0")
+                self.assertEqual(ports._media(), {"on": True, "gadget": False})
+                os.makedirs(d + "/g/functions/mass_storage.usb0")
+                with open(ports.MEDIA_FLAG, "w") as file:
+                    file.write("0\n")
+                # The flag says off, the gadget still has the drive: both are reported.
+                self.assertEqual(ports._media(), {"on": False, "gadget": True})
+            finally:
+                (ports.GADGET_DIR, ports.GADGET_DRIVES, ports.MEDIA_FLAG) = saved
 
     def test_screen_access_only(self) -> None:
         # The screen's socket gets the SSH, serial and virtual media switches and nothing else of the ports: no

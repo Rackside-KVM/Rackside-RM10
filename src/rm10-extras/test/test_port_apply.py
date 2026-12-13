@@ -32,7 +32,7 @@ class PortApplyTest(unittest.TestCase):
                 with open(yaml) as file:
                     text = file.read()
                 self.assertIn("type: disabled", text)
-                self.assertIn("msd:\n            enabled: false", text)
+                self.assertEqual(text, port_apply.MEDIA_OFF)
                 port_apply.media(["on"])
                 with open(flag) as file:
                     self.assertEqual(file.read(), "1\n")
@@ -42,10 +42,41 @@ class PortApplyTest(unittest.TestCase):
                 for bad in ([], ["maybe"], ["on", "off"]):
                     with self.assertRaises(port_apply.Refused):
                         port_apply.media(bad)
-            with mock.patch.object(port_apply, "MEDIA_FLAG", flag), mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
-                    mock.patch.object(port_apply, "_restart_usb", lambda: False):
-                with self.assertRaises(port_apply.Refused):
-                    port_apply.media(["off"])
+            # A restart that fails puts the files back as they were (on, then off), and says so.
+            for (before, change) in (("on", "off"), ("off", "on")):
+                with mock.patch.object(port_apply, "MEDIA_FLAG", flag), \
+                        mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
+                        mock.patch.object(port_apply, "_restart_usb", lambda: True):
+                    port_apply.media([before])
+                with mock.patch.object(port_apply, "MEDIA_FLAG", flag), \
+                        mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
+                        mock.patch.object(port_apply, "_restart_usb", lambda: False):
+                    with self.assertRaises(port_apply.Refused):
+                        port_apply.media([change])
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "1\n" if before == "on" else "0\n")
+                self.assertEqual(os.path.exists(yaml), before == "off")
+
+    def test_media_text_matches_kvmd_state(self) -> None:
+        import re
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "os", "board", "rm10", "rootfs-overlay",
+                            "usr", "libexec", "rm10", "kvmd-state")
+        with open(path) as file:
+            found = re.search(r"printf '([^']*)' > /etc/kvmd/override.d/55-media.yaml", file.read())
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found.group(1).replace("\\n", "\n"), port_apply.MEDIA_OFF)
+
+    def test_usb_restart_order(self) -> None:
+        from unittest import mock
+        calls: list[list[str]] = []
+
+        def run(cmd: list[str], check: bool = False) -> mock.Mock:
+            calls.append(cmd[1:])
+            return mock.Mock(returncode=0)
+        with mock.patch.object(port_apply.subprocess, "run", run):
+            self.assertTrue(port_apply._restart_usb())
+        self.assertEqual(calls, [["stop", "kvmd.service"], ["restart", "kvmd-otg.service"], ["start", "kvmd.service"]])
 
     def test_screen_pin(self) -> None:
         import tempfile

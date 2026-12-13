@@ -119,6 +119,6 @@ no longer reads an identity file; it still passes the loop-out monitor's name an
 
 The front screen's Access screen turns the virtual drives on and off through `/api/extras/privacy/media` (screen
 socket only, behind its PIN; the web page shows the state read only) and `helpers/port-apply media on|off`. Off
-writes `/etc/kvmd/override.d/55-media.yaml` (`kvmd.msd.type: disabled`, `otg.devices.msd.enabled: false`) and the flag
+writes `/etc/kvmd/override.d/55-media.yaml` (`kvmd.msd.type: disabled`) and the flag
 `/userdata/system/kvmd/media` (`0`), and restarts `kvmd-otg` and `kvmd`; `kvmd-state` repeats it at boot. On is the
 default. Needs a device check.

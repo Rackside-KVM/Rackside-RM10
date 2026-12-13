@@ -3,9 +3,9 @@
 The web socket carries the whole API; kvmd's nginx proxies to it behind the web login, except the first
 password's routes (setup.py), which work only while the web has no password, and the setup by phone's
 (phone.py), which nginx serves only on the device's own Wi-Fi. The screen socket carries
-only the network routes, the serial console switch and the setup code, for the front screen app's user: it
-sets up Wi-Fi and the time zone, turns the serial console on or off behind the screen's PIN, and shows the
-setup code, and starts and stops the setup by phone; nothing else.
+the network routes (with the time zone), the SSH, serial console and virtual media switches and the setup code,
+for the front screen app's user: it sets up Wi-Fi and the time zone, turns those switches on or off behind the
+screen's PIN, shows the setup code, and starts and stops the setup by phone; nothing else.
 """
 
 import asyncio
