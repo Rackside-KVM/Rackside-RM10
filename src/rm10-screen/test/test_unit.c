@@ -2,12 +2,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <pthread.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "i18n.h"
 #include "logic.h"
+#include "pvshm.h"
 #include "settings.h"
 
 static int failures;
@@ -396,6 +398,115 @@ static void test_update_status(void)
 	CHECK(update_status(&u) == UPS_FAILED);
 }
 
+/* ---- the preview file the streamer writes ---- */
+
+#define PV_W 8
+#define PV_H 4
+#define PV_BYTES (PVSHM_HEADER + PV_W * PV_H * 4)
+
+/* What the streamer does for a frame: odd seq, the pixels, even seq. */
+static void pv_write(uint8_t *map, uint32_t seq, uint32_t value, uint64_t ts)
+{
+	struct pvshm_header *hd = (struct pvshm_header *)map;
+	uint32_t *px = (uint32_t *)(map + PVSHM_HEADER);
+	int i;
+
+	__atomic_store_n(&hd->seq, seq - 1, __ATOMIC_RELAXED);
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	for (i = 0; i < PV_W * PV_H; i++)
+		px[i] = value;
+	hd->frame_ts = ts;
+	__atomic_store_n(&hd->seq, seq, __ATOMIC_RELEASE);
+}
+
+static void pv_init(uint8_t *map)
+{
+	struct pvshm_header *hd = (struct pvshm_header *)map;
+
+	memset(map, 0, PV_BYTES);
+	memcpy(hd->magic, PVSHM_MAGIC, 8);
+	hd->version = PVSHM_VERSION;
+	hd->header_size = PVSHM_HEADER;
+	hd->width = PV_W;
+	hd->height = PV_H;
+}
+
+struct pv_writer {
+	uint8_t *map;
+	volatile int stop;
+};
+
+static void *pv_writer(void *arg)
+{
+	struct pv_writer *w = arg;
+	uint32_t seq = 2, value = 1;
+
+	while (!w->stop) {
+		pv_write(w->map, seq, value, 1000);
+		seq += 2;
+		value += 0x010101;
+	}
+	return NULL;
+}
+
+static void test_pvshm(void)
+{
+	static _Alignas(8) uint8_t map[PV_BYTES];
+	uint32_t got[PV_W * PV_H], seq = 0;
+	bool online = true;
+	struct pv_writer w = { .map = map };
+	pthread_t t;
+	int i, seen = 0, torn = 0;
+
+	pv_init(map);
+	CHECK(pvshm_valid(map, sizeof(map), PV_W, PV_H));
+	CHECK(!pvshm_valid(map, sizeof(map), PV_W, PV_H + 1));          /* another size than ours */
+	CHECK(!pvshm_valid(map, sizeof(map) - 4, PV_W, PV_H));          /* a file too short */
+	CHECK(!pvshm_valid(map, 10, PV_W, PV_H));
+	CHECK(!pvshm_valid(NULL, 0, PV_W, PV_H));
+	map[0] = 'X';
+	CHECK(!pvshm_valid(map, sizeof(map), PV_W, PV_H));              /* not our magic */
+	map[0] = 'R';
+	((struct pvshm_header *)map)->version = 2;
+	CHECK(!pvshm_valid(map, sizeof(map), PV_W, PV_H));
+	((struct pvshm_header *)map)->version = PVSHM_VERSION;
+
+	CHECK(!pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online));     /* seq 0: no frame yet */
+
+	pvshm_touch(map, 123456789012ull);
+	CHECK(((struct pvshm_header *)map)->client_ts == 123456789012ull);
+
+	pv_write(map, 2, 0xFF102030u, 500);
+	CHECK(pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online));
+	CHECK(seq == 2 && got[0] == 0xFF102030u && got[PV_W * PV_H - 1] == 0xFF102030u && !online);
+	CHECK(!pvshm_read(map, PV_W, PV_H, got, 501, &seq, &online));   /* made before the session began */
+	CHECK(pvshm_read(map, PV_W, PV_H, got, 500, &seq, &online));
+	CHECK(!pvshm_read(map, PV_W + 1, PV_H, got, 0, &seq, &online)); /* never reads another size */
+
+	((struct pvshm_header *)map)->seq = 5;                          /* being written */
+	CHECK(!pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online));
+	((struct pvshm_header *)map)->online = 1;
+	((struct pvshm_header *)map)->seq = 6;
+	CHECK(pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online) && online);
+
+	/* The streamer on the other thread, all the time: every frame taken is of one value only. */
+	pthread_create(&t, NULL, pv_writer, &w);
+	for (i = 0; i < 200000; i++) {
+		int k;
+
+		if (!pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online))
+			continue;
+		seen++;
+		for (k = 1; k < PV_W * PV_H; k++)
+			if (got[k] != got[0])
+				torn++;
+	}
+	w.stop = 1;
+	pthread_join(t, NULL);
+	CHECK(seen > 0);
+	CHECK(torn == 0);
+}
+
 int main(void)
 {
 	test_wifi_qr();
@@ -407,6 +518,7 @@ int main(void)
 	test_fb();
 	test_formats();
 	test_update_status();
+	test_pvshm();
 	if (failures) {
 		fprintf(stderr, "%d failed\n", failures);
 		return 1;
