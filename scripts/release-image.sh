@@ -98,25 +98,31 @@ printf '%s\n' "$build" | grep -qxE '[0-9a-f]{7,40}' \
 # Never the development image (DEV=1 scripts/build-os.sh): a root shell with no password on the USB serial
 # port, and SSH keys that survive a factory reset. Checked by its marker and by every file of overlay-dev.
 [ "$(field VARIANT_ID)" != dev ] || { echo "this is the development image (VARIANT_ID=dev)" >&2; exit 1; }
-# Every file of overlay-dev, taken from the folder (a new one is covered with no edit here). Buildroot never
-# removes an overlay file from the target, so a build without DEV=1 made after one with it, in the same output
-# folder, would carry them all (scripts/build-os.sh cleans the target when the variant changes). Files the main
-# overlay also has (a dev copy that overrides one) say nothing about the variant and are left out.
-dev_overlay=$repo/os/board/rm10/overlay-dev
-main_overlay=$repo/os/board/rm10/rootfs-overlay
-[ -d "$dev_overlay" ] || { echo "no overlay-dev folder to check the image against: $dev_overlay" >&2; exit 1; }
-listing=$(mktemp)
-unsquashfs -l "$image" | sed -n 's#^squashfs-root##p' > "$listing"
-dev_files=$(cd "$dev_overlay" && find . -type f | sed 's#^\.##' | sort)
-[ -n "$dev_files" ] || { echo "overlay-dev has no files: nothing to check the image against" >&2; rm -f "$listing"; exit 1; }
-for f in $dev_files; do
-	[ ! -e "$main_overlay$f" ] || continue
-	if grep -qxF "$f" "$listing"; then
-		rm -f "$listing"
-		echo "the image carries a file of overlay-dev ($f): build it without DEV=1, from a clean target" >&2; exit 1
+# Every file of overlay-dev, taken from the commit the image was built from (BUILD_ID, checked above to be a
+# commit; a new file is covered with no edit here). Buildroot never removes an overlay file from the target, so
+# a build without DEV=1 made after one with it, in the same output folder, would carry them all (scripts/build-os.sh
+# cleans the target when the variant changes). A dev file that overrides one of the main overlay (reboot-self)
+# is looked for by content: the image must not have the dev copy. Everything fails closed.
+guard=$(mktemp -d)
+trap 'rm -rf "$guard"' EXIT
+# The listing has no pipefail to protect it: a failed unsquashfs must not look like an image with no dev files.
+unsquashfs -l "$image" | sed -n 's#^squashfs-root##p' > "$guard/listing" || true
+grep -qxF /usr/lib/os-release "$guard/listing" || { echo "could not list the image" >&2; exit 1; }
+git -C "$repo" ls-tree -r --name-only "$build" -- os/board/rm10/overlay-dev > "$guard/dev" 2> /dev/null \
+	|| { echo "could not read overlay-dev at commit $build (is it in this checkout?)" >&2; exit 1; }
+[ -s "$guard/dev" ] || { echo "overlay-dev has no files at commit $build: nothing to check the image against" >&2; exit 1; }
+! grep -q '^"' "$guard/dev" || { echo "overlay-dev has a file name git quotes, refused" >&2; exit 1; }
+while IFS= read -r path; do
+	f=${path#os/board/rm10/overlay-dev}
+	grep -qxF "$f" "$guard/listing" || continue
+	if git -C "$repo" cat-file -e "$build:os/board/rm10/rootfs-overlay$f" 2> /dev/null; then
+		git -C "$repo" show "$build:$path" > "$guard/devcopy"
+		git -C "$repo" show "$build:os/board/rm10/rootfs-overlay$f" > "$guard/maincopy"
+		unsquashfs -cat "$image" "${f#/}" > "$guard/incopy" 2> /dev/null || { echo "could not read $f from the image" >&2; exit 1; }
+		cmp -s "$guard/incopy" "$guard/devcopy" && ! cmp -s "$guard/incopy" "$guard/maincopy" || continue
 	fi
-done
-rm -f "$listing"
+	echo "the image carries a file of overlay-dev ($f): build it without DEV=1, from a clean target" >&2; exit 1
+done < "$guard/dev"
 
 dir=$(dirname "$image")
 file="$BRAND_FILE-$version.squashfs"
