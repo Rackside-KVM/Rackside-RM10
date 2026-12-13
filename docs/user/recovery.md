@@ -72,7 +72,7 @@ early; the password and 2FA stay; tap **OK** and try again, and if it repeats, r
 **THE WEB DID NOT COME BACK** (restart the device). The action on the reset button arrives in a later release.
 
 If it ends with **DID NOT FINISH** (for example at the password step), two-factor is already off and the old password
-may still work: hold the button again to finish.
+may still work: tap **OK** and hold **HOLD TO RESET** again to finish.
 
 ## Back to the vendor firmware
 
