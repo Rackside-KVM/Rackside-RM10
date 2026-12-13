@@ -222,7 +222,18 @@ repeats the switch at boot; a factory reset erases the flag. Root's `/etc/kvmd/o
 1 for "no USB identity or serial switch on the web"). The web's rollback (`sys-apply rollback`) refuses an image
 whose level is lower than the running one's, or missing, or unreadable (it fails closed), so going back from the
 web cannot land on an image that still has the old web pages; the System page shows why instead of the button.
-Root over SSH can still run `os-slot try` directly. Raise the level when a later change tightens what the web can do.
+Root over SSH can still run `os-slot try` directly.
+
+The web's **Restart** (`sys-apply restart`) has the same rule: while the booted image is an unconfirmed trial,
+a restart boots the active image back and marks the new one failed, which is the same downgrade when the
+active image has a lower level (or cannot be read). The helper refuses with "The update is still being
+checked; restart in a minute" (the System page disables the button and shows it); once `os-commit` confirms the
+trial (about a minute) it works. Root over SSH is unaffected. `os-commit.service` has `Wants=` on kvmd,
+nginx and the extras (not `Requires=`; `os-health` checks all three itself), so a stop of kvmd by the USB
+switches does not take it down, and `port-apply` starts it again after every USB rebuild (a no-op outside a
+trial). `os-slot install` removes the other slot's `.release` cache, which is keyed on the image's mtime, size
+and inode. The other slot's os-release is read from a mount with `nodev,nosuid,noexec`, only if it stays inside
+the mount, as a plain file, up to 64 KiB. Raise the level when a later change tightens what the web can do.
 
 **What persists.** Web passwords, the TOTP secret, `override.yaml` and the HTTPS certificate live in
 `/userdata/system/kvmd`, prepared by `kvmd-state` on every boot. There is no default password: until

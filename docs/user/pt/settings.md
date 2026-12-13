@@ -33,7 +33,7 @@ Entre na página do aparelho. Ao lado de **KVM**, a página inicial tem as pági
   entre e rode `passwd`. A página só mostra: liga e desliga na tela frontal (**Acesso**) ou por SSH.
 - **Virtual media over USB**: se os drives virtuais (CD-ROM e flash) existem no cabo USB. Vem ligado. A
   página só mostra: liga e desliga na tela frontal (**Acesso**, pede um PIN) ou, por um administrador, por SSH
-  (`port-apply media on` ou `off` como root). Desligar tira os drives do
+  (`/usr/libexec/rm10-extras/port-apply media on` ou `off`, como root). Desligar tira os drives do
   cabo; os dispositivos USB reconectam, então o teclado e o mouse caem por alguns segundos no outro
   computador, e um drive que estava conectado é desconectado.
 
