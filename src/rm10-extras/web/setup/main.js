@@ -22,6 +22,9 @@ let confirmed = false;
 let token = "";
 let windowEnd = 0; // Date.now() when the button's window ends
 let claimEnd = 0; // Date.now() when the number expires
+let graceEnd = 0; // Date.now() when the device stops counting an expired number (asking again before it counts as a second browser)
+let view = "start";
+let asking = false;
 let poll = null;
 let tick = null;
 let chosenCode = false; // The owner picked the code form: the page does not move them to the button flow
@@ -87,15 +90,26 @@ function clock(seconds) {
 }
 
 // The parts of the button flow: "start", "press", "two", "expired" or "confirmed".
-function claimView(view) {
-	$("claim-start").hidden = view !== "start";
-	$("claim-press").hidden = view !== "press";
-	$("claim-two").hidden = view !== "two";
-	$("claim-expired").hidden = view !== "expired";
-	$("claim-ok").hidden = view !== "confirmed";
-	$("fields").hidden = view !== "confirmed";
-	confirmed = view === "confirmed";
+function claimView(next) {
+	view = next;
+	$("claim-start").hidden = next !== "start";
+	$("claim-press").hidden = next !== "press";
+	$("claim-two").hidden = next !== "two";
+	$("claim-expired").hidden = next !== "expired";
+	$("claim-ok").hidden = next !== "confirmed";
+	$("fields").hidden = next !== "confirmed";
+	updateAgain();
+	confirmed = next === "confirmed";
 	check();
+}
+
+// "Ask again" after an expired number waits until the device has stopped counting that number.
+function updateAgain() {
+	const wait = view === "expired" ? Math.ceil((graceEnd - Date.now()) / 1000) : 0;
+	for (const again of document.querySelectorAll(".again")) {
+		again.disabled = asking || wait > 0;
+		again.textContent = wait > 0 ? `Ask again in ${clock(wait)}` : "Ask again";
+	}
 }
 
 function stopPolling() {
@@ -114,6 +128,7 @@ function showCode() {
 	$("intro-button").hidden = true;
 	$("intro-code").hidden = false;
 	$("code-row").hidden = false;
+	$("code").required = true;
 	$("fields").hidden = false;
 	confirmed = false;
 	check();
@@ -126,6 +141,7 @@ function showButton() {
 	$("intro-button").hidden = false;
 	$("intro-code").hidden = true;
 	$("code-row").hidden = true;
+	$("code").required = false; // Hidden, so it cannot hold up the submit
 	claimView("start");
 	clearInterval(tick);
 	tick = setInterval(onTick, 500);
@@ -136,6 +152,7 @@ async function onTick() {
 	if (done) {
 		return;
 	}
+	updateAgain();
 	const left = (windowEnd - Date.now()) / 1000;
 	$("left").textContent = `${clock(left)} left`;
 	if (left <= 0) {
@@ -143,7 +160,7 @@ async function onTick() {
 		await start();
 		return;
 	}
-	if (token && !confirmed && claimEnd) {
+	if (token && !confirmed && claimEnd && view === "press") {
 		const claimLeft = (claimEnd - Date.now()) / 1000;
 		$("wait").textContent = `Waiting for the presses. The number expires in ${clock(claimLeft)}.`;
 		if (claimLeft <= 0) {
@@ -155,13 +172,13 @@ async function onTick() {
 
 async function askNumber() {
 	$("ask").disabled = true;
-	for (const again of document.querySelectorAll(".again")) {
-		again.disabled = true;
-	}
+	asking = true;
+	updateAgain();
 	try {
 		const claim = await call("POST", "claim", {});
 		token = claim.token;
 		claimEnd = Date.now() + claim.expires_in * 1000;
+		graceEnd = claimEnd + (claim.grace || 0) * 1000;
 		showNumber(1, claim.n);
 		claimView("press");
 		onTick();
@@ -173,9 +190,8 @@ async function askNumber() {
 		await start(); // No window any more: back to the code form
 	} finally {
 		$("ask").disabled = false;
-		for (const again of document.querySelectorAll(".again")) {
-			again.disabled = false;
-		}
+		asking = false;
+		updateAgain();
 	}
 }
 
@@ -183,7 +199,7 @@ function showNumber(step, n) {
 	$("step").textContent = `Step ${step} of 2`;
 	$("n").textContent = String(n);
 	$("press-text").textContent = step === 1
-		? `Press the reset button ${n} times, about once a second. This number is for this browser only.`
+		? `Press the reset button ${n} times, about once a second. This number is for this browser only. Press only when this page asks.`
 		: `Now press it ${n} times.`;
 }
 

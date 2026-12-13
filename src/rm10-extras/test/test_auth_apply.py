@@ -679,6 +679,30 @@ class ClaimTest(unittest.TestCase):
         self.claim()
         self.assertEqual(self.run_cmd("first", "admin", stdin=f"correct horse\n{got['token']}\n")[0], 2)
 
+    def test_the_busy_refusal_is_the_same_for_a_confirmed_claim_and_a_full_cap(self) -> None:
+        self.window()
+        for _ in range(auth_apply.CLAIM_MAX):
+            self.claim()
+        (_, _, full) = self.run_cmd("claim")
+        self.confirm(3)
+        got = self.claim()
+        self.confirmed(got)
+        (code, _, busy) = self.run_cmd("claim", stdin="10.0.0.9\n")
+        self.assertEqual(code, 2)
+        self.assertEqual(busy, full)  # A stranger learns nothing about the owner from it
+
+    def test_asking_again_waits_while_the_earlier_number_of_the_same_source_is_still_counted(self) -> None:
+        self.window()
+        old = self.claim("10.0.0.5")
+        self.assertEqual(old["grace"], auth_apply.CLAIM_GRACE)
+        self.mono += 121
+        (code, _, err) = self.run_cmd("claim", stdin="10.0.0.5\n")
+        self.assertEqual(code, 2)
+        self.assertIn("Wait 59 s", err)
+        self.mono += 60  # The grace is over and the old claim is gone
+        new = self.claim("10.0.0.5")
+        self.assertEqual(self.confirm(new["n"]), "second")  # Not refused as two browsers
+
     def test_refused_and_expired_claims_are_out_of_the_cap_and_a_source_holds_two(self) -> None:
         self.window()
         for _ in range(auth_apply.CLAIM_MAX):

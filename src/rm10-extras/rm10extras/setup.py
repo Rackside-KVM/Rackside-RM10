@@ -58,6 +58,8 @@ MAX_SOURCES = 256
 UNKNOWN_SOURCE = "unknown"
 CLAIMS_PER_SOURCE = 6  # Claims one source may ask for in CLAIM_PERIOD_SECONDS
 CLAIM_PERIOD_SECONDS = 60
+LOOKS_PER_SECOND = 2  # Looks at a claim's state one source may make
+HELPERS_AT_ONCE = 2  # Root helpers the open routes run at the same time
 MAX_TOKEN_LENGTH = 100
 NO_WINDOW = "The reset button was not pressed in the last minutes"
 BURNED = "Too many wrong codes were tried on this one: ask for a new one"
@@ -103,6 +105,12 @@ class Setup:
         self.__next_code = 0.0
         self.__window = (0, -NO_PASSWORD_CACHE_SECONDS * 2.0)  # The button's window left, and when it was read
         self.__claims: dict[str, list[float]] = {}  # Per source: when its claims were asked
+        self.__looks: dict[str, list[float]] = {}  # Per source: when it looked at a claim's state
+        self.__helpers = asyncio.Semaphore(HELPERS_AT_ONCE)  # Root helpers running for the open routes
+
+    async def __helper(self, command: str, stdin: str) -> str:
+        async with self.__helpers:
+            return await run_helper_out(HELPER, command, stdin=stdin)
 
     async def needed(self) -> bool:
         # Once there is a password it stays; while the cache says there is none, ask again each time: the
@@ -124,7 +132,7 @@ class Setup:
         now = time.monotonic()
         if now - self.__window[1] >= NO_PASSWORD_CACHE_SECONDS:
             try:
-                state = json.loads(await run_helper_out(HELPER, "claim-state", stdin="\n"))
+                state = json.loads(await self.__helper("claim-state", "\n"))
                 left = state["window"] if isinstance(state["window"], int) and state["window"] > 0 else 0
             except (BadRequest, HelperError, ValueError, KeyError, TypeError):
                 left = 0
@@ -147,8 +155,9 @@ class Setup:
         if not await self.window():
             raise Refused(NO_WINDOW)
         try:
-            claim = json.loads(await run_helper_out(HELPER, "claim", stdin=source + "\n"))
-            return {"token": str(claim["token"]), "n": int(claim["n"]), "expires_in": int(claim["expires_in"])}
+            claim = json.loads(await self.__helper("claim", source + "\n"))
+            return {"token": str(claim["token"]), "n": int(claim["n"]), "expires_in": int(claim["expires_in"]),
+                    "grace": int(claim.get("grace", 0))}
         except BadRequest as ex:  # The helper refused: the window ended meanwhile, or too many are asking
             self.__window = (0, -NO_PASSWORD_CACHE_SECONDS * 2.0)
             if not await self.window():
@@ -157,11 +166,23 @@ class Setup:
         except (ValueError, KeyError, TypeError) as ex:
             raise HelperError("The claim could not be read") from ex
 
-    async def claim_state(self, token: str) -> dict:
+    def __look(self, source: str) -> None:
+        now = time.monotonic()
+        self.__looks = {k: [t for t in v if now - t < 1] for k, v in self.__looks.items()}
+        self.__looks = {k: v for k, v in self.__looks.items() if v}
+        if source not in self.__looks and len(self.__looks) >= MAX_SOURCES:
+            raise Limited("Too many looks: wait a moment")
+        looks = self.__looks.setdefault(source, [])
+        if len(looks) >= LOOKS_PER_SECOND:
+            raise Limited("Too many looks: wait a moment")
+        looks.append(now)
+
+    async def claim_state(self, token: str, source: str = UNKNOWN_SOURCE) -> dict:
+        self.__look(source)
         if not token or len(token) > MAX_TOKEN_LENGTH or not token.isprintable():
             return {"state": "unknown", "window": await self.window()}
         try:
-            state = json.loads(await run_helper_out(HELPER, "claim-state", stdin=token + "\n"))
+            state = json.loads(await self.__helper("claim-state", token + "\n"))
             answer = {"state": str(state["state"]), "window": int(state["window"])}
             if answer["state"] == "second":
                 answer["n2"] = int(state["n2"])
@@ -266,11 +287,12 @@ class Setup:
                     raise BadRequest("This browser was not confirmed at the device")
             else:
                 self.__check_code(code, source)
-            proc = await asyncio.create_subprocess_exec(
-                "sudo", "-n", HELPER, "first", "admin",
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-            )
-            (_, err) = await proc.communicate((password + "\n" + (token + "\n" if token else "")).encode())
+            async with self.__helpers:
+                proc = await asyncio.create_subprocess_exec(
+                    "sudo", "-n", HELPER, "first", "admin",
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+                )
+                (_, err) = await proc.communicate((password + "\n" + (token + "\n" if token else "")).encode())
             text = err.decode("utf-8", "replace").strip().splitlines()
             if proc.returncode == 2:
                 raise BadRequest(text[-1] if text else "Refused")
@@ -342,7 +364,10 @@ def setup_web(app: web.Application, net: Network) -> Setup:
     @routes.post(f"{BASE}/claim-state")
     async def post_claim_state(request: web.Request) -> web.Response:
         body = await body_of(request)
-        return web.json_response(await s.claim_state(str_of(body, "token")))
+        try:
+            return web.json_response(await s.claim_state(str_of(body, "token"), source_of_request(request.headers)))
+        except Limited as ex:
+            return _limited(ex)
 
     app.add_routes(routes)
     return s

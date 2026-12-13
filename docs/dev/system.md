@@ -596,9 +596,12 @@ the page), but it must not open the window or confirm a claim by itself: it reac
    random bytes (urlsafe base64, 43 characters) and two numbers N and N2, each uniform from 4 to 9
    (`secrets`; never 3, the count of the opening gesture). It stores `sha256(token)`, N, N2, the creation
    time, the tag and the state `pending` in `/run/rm10/presence/claims.json` (folder `0700`, file `0600`)
-   under a `flock`, and prints `{"token", "n", "expires_in": 120}`. A claim lives 120 s from its creation
-   (an expired one is told as `expired` for 60 s more, then pruned). At most 8 claims are active (pending
-   or second; refused and expired ones are out of the cap) and 2 per tag.
+   under a `flock`, and prints `{"token", "n", "expires_in": 120, "grace": 60}`. A claim lives 120 s from its creation
+   (an expired one is told as `expired` for 60 s more, then pruned, and it is a contender meanwhile). At most
+   8 claims are active (pending or second; refused and expired ones are out of the cap) and 2 per tag. A tag
+   that still has an expired claim in its grace gets "Wait N s" (the page keeps "Ask again" disabled with a
+   countdown until then), so the owner's next burst is not counted as two browsers. A confirmed claim and a
+   full cap are refused with the very same words, so a stranger cannot tell that the owner is confirmed.
 3. **`auth-apply claim-state`**: the token on stdin (never in argv, which sudo logs). Prints
    `{"state": pending|second|confirmed|refused|expired|unknown, "window": seconds left}`; in `second` also
    `n2`, only to the token's holder; for `refused` a `reason`: `two`, `count` or `expired`. The hashes are
@@ -619,7 +622,8 @@ the page), but it must not open the window or confirm a claim by itself: it reac
 
 **What the web does** (`setup.py`): `GET state` carries `button.window`; `POST claim` is limited per source
 (6 a minute here, 2 active claims per source in the helper), answers 409 without a window and 429 at a
-limit; `POST claim-state` returns the state of one token; `POST password` takes `token` in place of `code`.
+limit; `POST claim-state` returns the state of one token (2 looks a second per source; at most 2 root
+helpers run at once for these routes); `POST password` takes `token` in place of `code`.
 The page keeps the token in memory only, and in the code form it looks at the state every 3 s, so a page
 opened before the button was pressed moves to the button flow.
 
@@ -642,8 +646,8 @@ opened before the button was pressed moves to the button flow.
   presses counted at the device. Nor learn another browser's token (only its hash is kept; 256 bits).
 - It cannot set the password without a confirmed token of its own. A burst from someone with no claim of
   their own (the owner pressing again to be sure the gesture took) confirms a stranger's claim with a
-  probability of at most 1 in 36 (a match at each of two stages, each 1 in 6), and only when exactly one
-  stranger claim exists. The gesture's own 3 never matches, since N and N2 are never 3.
+  probability of 1 in 36 per two stray bursts in a row, made with no live claim of the owner (a match at
+  each of two stages, each 1 in 6), and only when exactly one stranger claim exists. The gesture's own 3 never matches, since N and N2 are never 3.
 - Once a claim is confirmed, no new claim is made until it is used or its 120 s end, so a stranger's later
   claim cannot ride on the owner's presses.
 - What stays open: a person at the device who reads N and N2 off the screen of a browser that is not theirs

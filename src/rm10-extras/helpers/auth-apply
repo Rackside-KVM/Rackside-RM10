@@ -386,11 +386,19 @@ def claim(args: list[str]) -> None:
     with _claims_locked():
         now = _now()
         claims = _pruned(_load_claims(), now, bool(_window_left()))
+        busy = "Too many browsers are asking: wait a little"  # The same words whatever the cause
         if any(c["state"] == "confirmed" and _is_live(c, now) for c in claims):
-            raise Refused("A browser was already confirmed at the device")
+            raise Refused(busy)  # Not told apart: a stranger must not learn that the owner is confirmed
         active = [c for c in claims if _is_active(c, now)]  # Refused and expired ones are out of the cap
         if len(active) >= CLAIM_MAX:
-            raise Refused("Too many browsers are asking: wait a little")
+            raise Refused(busy)
+        # A claim of this source that expired is still a contender for its grace: asking again now would
+        # make the owner's next burst count as two browsers
+        if source:
+            grace = [CLAIM_SECONDS + CLAIM_GRACE - _age(c, now) for c in claims
+                     if c.get("source") == source and c["state"] in ("pending", "second") and not _is_live(c, now)]
+            if grace:
+                raise Refused(f"Wait {math.ceil(max(grace))} s: the earlier number is still counted")
         if source and sum(c.get("source") == source for c in active) >= CLAIM_PER_SOURCE:
             raise Refused("This address already has numbers to press: wait a little")
         token = secrets.token_urlsafe(32)
@@ -398,7 +406,7 @@ def claim(args: list[str]) -> None:
         n2 = CLAIM_MIN_N + secrets.randbelow(CLAIM_MAX_N - CLAIM_MIN_N + 1)
         claims.append({"hash": _hash(token), "n": n, "n2": n2, "created": now, "state": "pending", "source": source})
         _save_claims(claims)
-    print(json.dumps({"token": token, "n": n, "expires_in": CLAIM_SECONDS}, separators=(",", ":")))
+    print(json.dumps({"token": token, "n": n, "expires_in": CLAIM_SECONDS, "grace": CLAIM_GRACE}, separators=(",", ":")))
 
 
 def claim_state(args: list[str]) -> None:

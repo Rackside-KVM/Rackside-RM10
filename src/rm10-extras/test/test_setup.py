@@ -414,7 +414,7 @@ class ButtonClaimTest(unittest.TestCase):
 
     def test_a_claim_gives_the_token_and_the_number(self) -> None:
         helper = _Helper(**{"claim-state": self.WINDOW, "claim": self.CLAIM})
-        self.assertEqual(self.run_with(helper, self.s.claim()), {"token": "t" * 43, "n": 3, "expires_in": 120})
+        self.assertEqual(self.run_with(helper, self.s.claim()), {"token": "t" * 43, "n": 3, "expires_in": 120, "grace": 0})
 
     def test_a_claim_without_a_window_is_a_conflict(self) -> None:
         helper = _Helper(**{"claim-state": (0, '{"state":"unknown","window":0}', "")})
@@ -459,10 +459,26 @@ class ButtonClaimTest(unittest.TestCase):
         for (given, expected) in (("two", "two"), ("count", "count"), ("expired", "expired"), (None, "count")):
             body = {"state": "refused", "window": 9, **({"reason": given} if given else {})}
             helper = _Helper(**{"claim-state": (0, json.dumps(body), "")})
+            self.now += 1.1  # Past the limit on looks
             self.assertEqual(self.run_with(helper, self.s.claim_state("tok")),
                              {"state": "refused", "window": 9, "reason": expected})
         helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":9,"reason":"two"}', "")})
         self.assertNotIn("reason", self.run_with(helper, self.s.claim_state("tok")))
+
+    def test_a_source_that_looks_too_often_is_limited(self) -> None:
+        helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":500}', "")})
+        for _ in range(setup.LOOKS_PER_SECOND):
+            self.run_with(helper, self.s.claim_state("tok", "10.0.0.1"))
+        with self.assertRaises(setup.Limited):
+            self.run_with(helper, self.s.claim_state("tok", "10.0.0.1"))
+        self.run_with(helper, self.s.claim_state("tok", "10.0.0.2"))  # Others are not
+        self.now += 1.1
+        self.run_with(helper, self.s.claim_state("tok", "10.0.0.1"))
+
+    def test_the_claim_tells_the_page_how_long_the_device_keeps_counting_it(self) -> None:
+        body = '{"token":"' + "t" * 43 + '","n":5,"expires_in":120,"grace":60}'
+        helper = _Helper(**{"claim-state": self.WINDOW, "claim": (0, body, "")})
+        self.assertEqual(self.run_with(helper, self.s.claim())["grace"], 60)
 
     def test_the_second_number_comes_only_in_the_second_stage(self) -> None:
         helper = _Helper(**{"claim-state": (0, '{"state":"second","window":9,"n2":7}', "")})
@@ -536,7 +552,7 @@ class ButtonClaimTest(unittest.TestCase):
             state = routes.handlers[("POST", f"{setup.BASE}/claim-state")]
             s.claim_state = mock.AsyncMock(return_value={"state": "pending", "window": 5})  # type: ignore[method-assign]
             self.assertEqual(asyncio.run(state(request({"token": "t"}))), (200, {"state": "pending", "window": 5}))
-            s.claim_state.assert_awaited_once_with("t")
+            s.claim_state.assert_awaited_once_with("t", setup.UNKNOWN_SOURCE)
             with self.assertRaises(BadRequest):
                 asyncio.run(state(request({})))  # A token is text
 
