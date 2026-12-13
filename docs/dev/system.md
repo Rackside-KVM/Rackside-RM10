@@ -628,7 +628,11 @@ limit (the 429 carries `retry_after`; the page counts it down on "Ask for a numb
 most once a second, one read at a time and shared by every browser, so its cost does not depend on how many
 look (and a flood of `GET state` or `claim-state` makes no queue of root helpers; the window is read from the
 same snapshot). A browser finds its claim by the sha256 of its token; an unknown hash is "unknown" without a
-helper call. `POST password` runs `first` under its own lock and never waits for the other routes. A claim
+helper call. `POST password` with a token first looks the token's hash up in the same snapshot: only a claim that is
+confirmed there (read again once, twice at most, when it is known but not yet confirmed) goes on to the lock and to
+`first`; any other token is refused at once with no lock, no helper and no wrong-code count, so made-up tokens
+cannot queue ahead of the owner. Root still checks the claim in `first`. `first` runs under its own lock and
+never waits for the other routes. A claim
 costs one root helper, at most 2 at once, and at most 4 wait; `POST password` takes `token` in place of `code`.
 The page keeps the token in memory only, and in the code form it looks at the state every 3 s, so a page
 opened before the button was pressed moves to the button flow.

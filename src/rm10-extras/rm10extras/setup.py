@@ -10,6 +10,7 @@ Web socket (nginx lets these through without a login):
   POST /api/extras/setup/claim-state {"token"}: {"state": pending|second|confirmed|refused|expired|unknown, "window", "n2"? (in the second stage), "reason"? ("two", "count" or "expired", when refused)}
                                     answered from one snapshot of all claims that is read from the root helper at
                                     most once a second, whoever asks: its cost does not grow with the browsers
+A token that the snapshot does not show as confirmed is refused at once, before the lock and the helper.
 The token stands in for the screen's code: the root helper (auth-apply) holds the claims and takes the
 confirmation only from the button's daemon, so this service cannot confirm a claim by itself.
 Screen socket only:
@@ -67,6 +68,7 @@ NEW_CLAIM_SECONDS = 3  # A claim just made is answered "pending" before the snap
 HELPERS_AT_ONCE = 2  # Claims made at the same time (each runs the root helper)
 CLAIMS_WAITING_MAX = 4  # Claims waiting for one of those: more are told to try again
 MAX_TOKEN_LENGTH = 100
+NOT_CONFIRMED = "This browser was not confirmed at the device"
 NO_WINDOW = "The reset button was not pressed in the last minutes"
 BURNED = "Too many wrong codes were tried on this one: ask for a new one"
 
@@ -316,16 +318,37 @@ class Setup:
         if not hmac.compare_digest(code.encode(), self.__code.encode()):
             raise BadRequest(self.__wrong_guess(source, now))
 
+    async def __confirmed(self, token: str) -> bool:
+        """Is this token's claim confirmed, by the snapshot (root still checks it in `first`)? A claim that is
+        known but not confirmed yet may be confirmed since the snapshot was read: it is read again (once the
+        read in flight has ended, so one that began before the confirmation is not the answer)."""
+        if not token or len(token) > MAX_TOKEN_LENGTH or not token.isprintable():
+            return False
+        digest = _hash(token)
+        snap = await self.__snapshot(SNAPSHOT_SECONDS)
+        for _ in range(2):
+            found = snap["claims"].get(digest)
+            if found is None:
+                return False  # Not a claim of this window: no read, no helper
+            if found.get("state") == "confirmed":
+                return True
+            snap = await self.__snapshot(0)
+        found = snap["claims"].get(digest)
+        return found is not None and found.get("state") == "confirmed"
+
     async def create(self, code: str, password: str, zone: str, source: str = UNKNOWN_SOURCE,
                      token: str = "") -> None:
         """The password, once: with the screen's code, or with the token of a claim the button confirmed (then
         the helper is the one that checks it, and the screen's code is not asked)."""
+        if token and not await self.__confirmed(token):
+            # Before the lock and the helper: made-up tokens must not queue behind each other and the owner
+            raise BadRequest(NOT_CONFIRMED)
         async with self.__lock:
             if not await self.needed():
                 raise Refused("The web already has a password: log in")
             if token:
                 if len(token) > MAX_TOKEN_LENGTH or not token.isprintable():
-                    raise BadRequest("This browser was not confirmed at the device")
+                    raise BadRequest(NOT_CONFIRMED)
             else:
                 self.__check_code(code, source)
             # Never behind the other routes' helpers: the owner's password waits only for this lock
@@ -385,7 +408,7 @@ def setup_web(app: web.Application, net: Network) -> Setup:
         try:
             if "token" in body:  # A browser the reset button confirmed, in place of the screen's code
                 if not str_of(body, "token"):
-                    raise BadRequest("This browser was not confirmed at the device")
+                    raise BadRequest(NOT_CONFIRMED)
                 await s.create("", str_of(body, "password"), str_of(body, "zone", ""),
                                source_of_request(request.headers), token=str_of(body, "token"))
             else:

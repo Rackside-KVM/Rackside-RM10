@@ -512,7 +512,13 @@ class ButtonClaimTest(unittest.TestCase):
         async def slow(_: str, command: str, stdin: (str | None) = None) -> str:
             calls.append(command)
             await asyncio.sleep(0.5)
-            return json.dumps({"window": 500, "claims": {setup._hash("mine"): {"state": "pending"}}})  # pylint: disable=protected-access
+            return json.dumps({"window": 500, "claims": {setup._hash("mine"): {"state": "confirmed"}}})  # pylint: disable=protected-access
+
+        firsts: list[bytes] = []
+
+        async def counting(*argv: object, **kw: object) -> "_Proc":
+            firsts.append(b"first")
+            return await _helper(*argv, **kw)
 
         async def main() -> tuple[float, float, dict]:
             self.s = setup.Setup(None)
@@ -524,6 +530,7 @@ class ButtonClaimTest(unittest.TestCase):
                     for _ in range(50):
                         asyncio.ensure_future(self.s.window())
                         asyncio.ensure_future(self.s.claim_state("x" * 43))
+                        asyncio.ensure_future(self._fake_password(f"fake{len(calls)}-{_}"))
                     await asyncio.sleep(0.01)
 
             task = asyncio.ensure_future(flood())
@@ -532,7 +539,7 @@ class ButtonClaimTest(unittest.TestCase):
             answer = await asyncio.wait_for(self.s.claim_state("mine"), 5)
             looked = _REAL_MONOTONIC() - started
             started = _REAL_MONOTONIC()
-            with mock.patch("asyncio.create_subprocess_exec", _helper):
+            with mock.patch("asyncio.create_subprocess_exec", counting):
                 await asyncio.wait_for(self.s.create("", "a-long-enough-password", "", "10.0.0.1", token="mine"), 5)
             created = _REAL_MONOTONIC() - started
             stop = True
@@ -541,15 +548,22 @@ class ButtonClaimTest(unittest.TestCase):
 
         with mock.patch.object(setup.time, "monotonic", _REAL_MONOTONIC), mock.patch.object(setup, "run_helper_out", slow):
             (looked, created, answer) = asyncio.run(main())
-        self.assertEqual(answer["state"], "pending")
+        self.assertEqual(answer["state"], "confirmed")
         self.assertLess(looked, 1.5)  # One read in flight at most, whatever the flood
         self.assertLess(created, 0.5)  # The password never waits for a read
         self.assertLess(len(calls), 12)  # And the flood made a few reads, not thousands
+        self.assertEqual(len(firsts), 1)  # Only the owner's password reached the root helper: made-up tokens never did
+
+    async def _fake_password(self, token: str) -> None:
+        try:
+            await self.s.create("", "a-long-enough-password", "", "10.0.0.9", token=token)
+        except BadRequest:
+            pass
 
     def test_the_password_with_a_token_goes_to_the_helper_without_the_screens_code(self) -> None:
-        helper = _Helper()
+        helper = _Helper(**{"claim-states": self.states(tok={"state": "confirmed", "n": 5})})
         self.run_with(helper, self.s.create("", "a-long-enough-password", "", "10.0.0.1", token="tok"))
-        self.assertEqual(helper.calls, [("first", b"a-long-enough-password\ntok\n")])
+        self.assertEqual(helper.calls[-1], ("first", b"a-long-enough-password\ntok\n"))
 
     def test_the_old_path_still_sends_the_password_alone(self) -> None:
         helper = _Helper()
@@ -558,12 +572,29 @@ class ButtonClaimTest(unittest.TestCase):
             asyncio.run(self.s.create(self.s.shown()["code"], "a-long-enough-password", "", "10.0.0.1"))
         self.assertEqual(helper.calls, [("first", b"a-long-enough-password\n")])
 
+    def test_a_token_that_is_not_confirmed_never_reaches_the_lock_or_the_helper(self) -> None:
+        helper = _Helper(**{"claim-states": self.states(tok={"state": "pending", "n": 5})})
+        for token in ("made-up", "tok", "x" * 200, "tab\there"):  # Unknown, only pending, too long, not printable
+            with self.assertRaises(BadRequest) as caught:
+                self.run_with(helper, self.s.create("", "a-long-enough-password", "", "10.0.0.1", token=token))
+            self.assertEqual(str(caught.exception), setup.NOT_CONFIRMED)
+        self.assertNotIn("first", [c for (c, _) in helper.calls])
+        self.assertEqual(self.s.shown(), {"code": ""})  # And no wrong code was counted
+
+    def test_a_token_confirmed_since_the_snapshot_was_read_is_not_refused(self) -> None:
+        helper = _Helper(**{"claim-states": self.states(tok={"state": "second", "n": 5, "n2": 6})})
+        self.run_with(helper, self.s.claim_state("tok"))  # The snapshot, read now
+        self.now += 0.5  # Still fresh: the second burst comes after it
+        helper.answers = {"claim-states": self.states(tok={"state": "confirmed", "n": 5})}
+        self.run_with(helper, self.s.create("", "a-long-enough-password", "", "10.0.0.1", token="tok"))
+        self.assertEqual(helper.calls[-1][0], "first")
+
     def test_a_token_the_helper_refuses_is_a_bad_request(self) -> None:
-        helper = _Helper(first=(2, "", "This browser was not confirmed at the device"))
+        # The snapshot says confirmed (it may be a second old); root decides
+        helper = _Helper(**{"claim-states": self.states(tok={"state": "confirmed", "n": 5}),
+                            "first": (2, "", "This browser was not confirmed at the device")})
         with self.assertRaises(BadRequest):
             self.run_with(helper, self.s.create("", "a-long-enough-password", "", "10.0.0.1", token="tok"))
-        with self.assertRaises(BadRequest):
-            self.run_with(helper, self.s.create("", "a-long-enough-password", "", "10.0.0.1", token="x" * 200))
 
     def test_the_routes(self) -> None:
         class Routes:
