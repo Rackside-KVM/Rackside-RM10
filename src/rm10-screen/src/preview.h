@@ -7,7 +7,8 @@
 #define PREVIEW_W 320
 #define PREVIEW_H 180
 
-/* While wanted, the thread keeps the video on (kvmd's websocket) and fetches about 2 frames a second. */
+/* While wanted, the thread keeps the video on (kvmd's websocket) and takes about 15 frames a second from the
+ * small frame the streamer writes in a file (pvshm.h); without that file, 2 a second from its /snapshot. */
 void preview_init(void);
 void preview_want(bool on);
 /* Copies the latest frame (XRGB8888, PREVIEW_W x PREVIEW_H) when newer than *seq; false when nothing new. */

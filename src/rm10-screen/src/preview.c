@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pwd.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -10,17 +11,24 @@
 /* jpeglib.h needs FILE and size_t declared before it. */
 #include <jpeglib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "http.h"
 #include "logic.h"
+#include "pvshm.h"
 
 #define KVMD_SOCK "/run/kvmd/kvmd.sock"
 #define STREAMER_SOCK "/run/kvmd/ustreamer.sock"
-#define PERIOD_MS 500           /* about 2 frames a second */
+#define PERIOD_MS 500           /* the snapshot fallback: about 2 frames a second */
+#define PREVIEW_FILE "/run/rm10-preview/picture"  /* the small frame the streamer writes (--preview-sink) */
+#define CLIENT_FILE "/run/rm10-screen/preview-client"  /* our time, which the streamer reads (--preview-client-file) */
+#define STREAMER_USER "kvmd"   /* whose the picture file must be */
+#define SHM_PERIOD_MS 66        /* about 15 frames a second */
 #define JPEG_MAX (8u << 20)     /* a 4K frame is under 1 MB */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -295,9 +303,109 @@ static bool still_wanted(void)
 	return on;
 }
 
+/* ---- the streamer's small frame: its file mapped, read with the seqlock ---- */
+
+struct shm {
+	const void *map;        /* read only: nothing the streamer's group can do reaches what we write */
+	size_t size;
+	struct stat id;         /* of the file mapped: its st_dev and st_ino */
+};
+
+static void shm_close(struct shm *shm)
+{
+	if (shm->map)
+		munmap((void *)shm->map, shm->size);
+	shm->map = NULL;
+}
+
+/* The user the streamer runs as, looked up once. */
+static bool streamer_uid(uid_t *uid)
+{
+	static bool known;
+	static uid_t cached;
+
+	if (!known) {
+		const struct passwd *pw = getpwnam(STREAMER_USER);
+
+		if (!pw)
+			return false;
+		cached = pw->pw_uid;
+		known = true;
+	}
+	*uid = cached;
+	return true;
+}
+
+/* Maps the picture file, read only and no more than the frame; false until the streamer made a good one. */
+static bool shm_open_file(struct shm *shm)
+{
+	const size_t need = PVSHM_HEADER + (size_t)PREVIEW_W * PREVIEW_H * 4;
+	struct stat st;
+	uid_t uid;
+	void *map;
+	int fd;
+
+	if (!streamer_uid(&uid))
+		return false;
+	fd = open(PREVIEW_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);  /* a FIFO there must not block us */
+	if (fd < 0)
+		return false;
+	if (fstat(fd, &st) < 0 || !pvshm_file_ok(&st, uid, need)) {
+		close(fd);
+		return false;
+	}
+	map = mmap(NULL, need, PROT_READ, MAP_SHARED, fd, 0);
+	close(fd);
+	if (map == MAP_FAILED)
+		return false;
+	if (!pvshm_valid(map, need, PREVIEW_W, PREVIEW_H)) {
+		munmap(map, need);
+		return false;
+	}
+	shm->map = map;
+	shm->size = need;
+	shm->id = st;
+	return true;
+}
+
+/* Tells the streamer someone watches (it makes frames for 2 s after this). The file is ours, in a folder
+ * of ours; the streamer reads it with pread, and only if it is a regular file of ours. */
+static void client_touch(int *fd, uint64_t now)
+{
+	if (*fd < 0)
+		*fd = open(CLIENT_FILE, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+	if (*fd >= 0 && pwrite(*fd, &now, sizeof(now), 0) != (ssize_t)sizeof(now)) {
+		close(*fd);
+		*fd = -1;
+	}
+}
+
+static void publish(void)
+{
+	pthread_mutex_lock(&lock);
+	memcpy(frame, work, sizeof(frame));
+	frame_seq++;
+	pthread_mutex_unlock(&lock);
+}
+
+/* The streamer without --preview-sink: one JPEG from its socket, decoded. */
+static void snapshot_step(void)
+{
+	unsigned char *jpeg;
+	size_t len;
+
+	if (http_unix_get_bytes(STREAMER_SOCK, "/snapshot", &jpeg, &len, JPEG_MAX, 3) == 200 && decode(jpeg, len, work))
+		publish();
+	free(jpeg);
+}
+
 static void *worker(void *arg)
 {
 	struct ws ws = { .fd = -1 };
+	struct shm shm = { 0 };
+	int client = -1;
+	uint64_t session, last_new, opened = 0;
+	uint32_t last_seq;
 
 	for (;;) {
 		pthread_mutex_lock(&lock);
@@ -309,26 +417,65 @@ static void *worker(void *arg)
 			usleep(1000 * 1000);
 			continue;
 		}
+		/* A frame made before this moment is the last run's, left in the file. */
+		session = now_ms();
+		last_new = session;
+		last_seq = 0;
 		while (still_wanted()) {
 			uint64_t start = now_ms(), spent;
-			unsigned char *jpeg;
-			size_t len;
+			uint32_t seq;
+			int period = SHM_PERIOD_MS;
 
-			if (http_unix_get_bytes(STREAMER_SOCK, "/snapshot", &jpeg, &len, JPEG_MAX, 3) == 200 &&
-			    decode(jpeg, len, work)) {
-				pthread_mutex_lock(&lock);
-				memcpy(frame, work, sizeof(frame));
-				frame_seq++;
-				pthread_mutex_unlock(&lock);
+			bool got_new = false;
+			unsigned act;
+
+			client_touch(&client, start);
+			if (!shm.map && shm_open_file(&shm)) {
+				opened = start;
+				last_seq = 0;   /* a new file counts its frames from the start */
 			}
-			free(jpeg);
+			/* The picture only when the streamer made a new one: a still screen is still a frame a second
+			 * at least, so the live rate is the streamer's. */
+			if (shm.map && pvshm_read(shm.map, PREVIEW_W, PREVIEW_H, work, session, &seq, NULL) && seq != last_seq)
+				got_new = true;
+			if (shm.map && !got_new) {
+				/* Each run of the streamer makes a new file: when the path leads to another one, take it now,
+				 * not after the wait for a frame that will never come in the old one. */
+				struct stat now_st;
+
+				if (lstat(PREVIEW_FILE, &now_st) < 0 || !pvshm_same_file(&shm.id, &now_st)) {
+					shm_close(&shm);
+					if (shm_open_file(&shm)) {
+						opened = start;
+						last_seq = 0;
+						if (pvshm_read(shm.map, PREVIEW_W, PREVIEW_H, work, session, &seq, NULL))
+							got_new = true;
+					}
+				}
+			}
+			act = pv_step(start, shm.map != NULL, got_new, last_new, opened);
+			if (act & PV_PUBLISH) {
+				last_seq = seq;
+				last_new = start;
+				publish();
+			}
+			if (act & PV_REOPEN)
+				shm_close(&shm);
+			if (act & PV_FALLBACK) {
+				/* No preview file, or no frames in it: this streamer is older. */
+				snapshot_step();
+				/* It can take seconds: the streamer must not think nobody watches meanwhile. */
+				client_touch(&client, now_ms());
+				period = PERIOD_MS;
+			}
 			/* The streamer takes a moment to start: wait on the websocket meanwhile (and answer pings). */
 			spent = now_ms() - start;
-			if (!ws_service(&ws, spent < PERIOD_MS ? (int)(PERIOD_MS - spent) : 0)) {
+			if (!ws_service(&ws, spent < (uint64_t)period ? (int)((uint64_t)period - spent) : 0)) {
 				ws_close(&ws);
 				break;
 			}
 		}
+		shm_close(&shm);
 		/* Closing the websocket lets kvmd stop the streamer when nobody else watches. */
 		if (!still_wanted())
 			ws_close(&ws);

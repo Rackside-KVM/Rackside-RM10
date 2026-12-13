@@ -13,7 +13,7 @@ LVGL_CFLAGS = $(CFLAGS) $(COMMON_CFLAGS) -w
 LVGL_SRCS = $(sort $(shell find $(LVGL_DIR)/src -name '*.c'))
 LVGL_OBJS = $(patsubst $(LVGL_DIR)/%.c,$(BUILD)/lvgl/%.o,$(LVGL_SRCS))
 UI_OBJS := $(addprefix $(BUILD)/app/,ui.o screens.o setup.o hdmi.o credits.o display.o network.o lock.o access.o timezone.o setupcode.o reset.o phone.o update.o icons.o logic.o i18n.o settings.o)
-DEVICE_OBJS := $(addprefix $(BUILD)/app/,main.o panel.o sources.o http.o netsetup.o wake.o preview.o)
+DEVICE_OBJS := $(addprefix $(BUILD)/app/,main.o panel.o sources.o http.o netsetup.o wake.o preview.o pvshm.o)
 
 .PHONY: all sim test clean
 all: $(BUILD)/rm10-screen
@@ -37,9 +37,9 @@ $(BUILD)/lvgl/%.o: $(LVGL_DIR)/%.c lv_conf.h
 test: $(BUILD)/test-unit
 	$(BUILD)/test-unit
 
-$(BUILD)/test-unit: test/test_unit.c src/logic.c src/logic.h src/i18n.c src/i18n.h src/settings.c src/settings.h
+$(BUILD)/test-unit: test/test_unit.c src/logic.c src/logic.h src/i18n.c src/i18n.h src/settings.c src/settings.h src/pvshm.c src/pvshm.h
 	@mkdir -p $(dir $@)
-	$(CC) $(APP_CFLAGS) -o $@ test/test_unit.c src/logic.c src/i18n.c src/settings.c
+	$(CC) $(APP_CFLAGS) -o $@ test/test_unit.c src/logic.c src/i18n.c src/settings.c src/pvshm.c -lpthread
 
 clean:
 	rm -rf $(BUILD)
