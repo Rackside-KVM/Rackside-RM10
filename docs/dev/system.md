@@ -326,7 +326,7 @@ the capture recovered by itself. Tracker #31.
 `helpers/approval` (plus `approval_core.py`, which the helpers load by absolute path because they run as
 `python3 -I`). A web login must not turn into root without someone at the device: adding an SSH key and
 installing an image that is not signed will ask for a 6 digit code shown on the front screen. The helpers that
-do the action call `approval_core.confirm`; `port-apply ssh add` does (below); the image install is not wired yet. Root makes, stores and checks the
+do the action call `approval_core.confirm`; `port-apply ssh add` and `sys-apply install-update` do (below). Root makes, stores and checks the
 code, so the extras service never sees it: it asks, shows the answer and relays what the person typed.
 
 | Command | Who | What |
@@ -380,6 +380,52 @@ can approve, so this can annoy but never approve.
 A key whose comment has characters outside letters, digits, space and `@ . _ -` (up to 64) cannot be shown
 safely on the screen, so the request is refused with that reason; rename the comment and paste again. Keys added
 from the web before this version were not approved by anyone at the device: review the list.
+
+### Image install in root
+
+`sys-apply` (root) decides about an image itself. The extras service stages `image.squashfs`, and the
+`manifest.json` and `manifest.json.sig` it got with the release, in `/userdata/system/update` (0700
+`rm10-extras`); `update.py` writes the pair beside the image when it stages one (and not at all when the release
+has no signature). Root never trusts the service's own verdict:
+
+- **Copy, not link.** `take_update` opens the staged file `O_RDONLY|O_NOFOLLOW`, requires a regular file owned
+  by `rm10-extras`, and copies it through that descriptor into a new file (`O_CREAT|O_EXCL|O_NOFOLLOW`, 0600) in
+  the root-owned `/userdata/system/os`, hashing sha256 while copying, then `fsync`. The service may keep
+  a descriptor open and write after any check, so a link (which is the same inode) would not freeze anything; the
+  copy is a different inode with `st_nlink == 1` (tested, with a write through a descriptor opened before the
+  take). Then the source is removed. The manifest (64 KiB limit) and the signature (16 KiB) are taken the same
+  way into memory; missing, not the service's, or over the limit counts as unsigned.
+- **Verification by root.** The ML-DSA-65 signature of `manifest.json` against `/usr/share/rm10/release-key.pub.pem`
+  with the same `openssl pkeyutl -verify -pubin -inkey ... -rawin -in ... -sigfile ...` as `update.py:verify`;
+  the manifest's sha256 and size must equal the copy's; the signed version must be newer than the running
+  `VERSION_ID`, by the same `parse_version` as `update.py` (the helper runs `python3 -I` and cannot import it:
+  a test compares the two on a list of versions).
+- **Access policy.** Only after the signature verified, the copy's `ACCESS_POLICY` is read with `_release_of`
+  (`mount -o ro,loop,nodev,nosuid,noexec`); lower or unreadable counts as lower. An image that is not signed is
+  never mounted before the person approves it.
+- `sys-apply install-update` without arguments installs only an image that passes all of that, with no code.
+  Anything else is refused and the staged files stay. Root over SSH or the console (`is_root_direct`) installs
+  without checks or code, as with keys.
+- `sys-apply install-request` is for the rest (unsigned, bad signature, not newer, lower policy). It refuses
+  before bothering the person when nothing is staged or when the image would install without a code, makes the
+  copy (hashing it), calls `approval_core.request("install", {sha256, size})` and prints id, kind, what and
+  expires_in (never the code). The copy stays as `/userdata/system/os/incoming.squashfs` with
+  `incoming.json` (id, sha256, size): one at a time, a new request replaces the earlier copy.
+- `sys-apply install-update --id <id> --code -` (the code on **stdin**) rehashes the copy, calls
+  `approval_core.confirm("install", {sha256, size}, id, code)` (which spends the request) and installs THAT copy
+  with `os-slot install`. The copy must be a regular file of root's with one link. A wrong code leaves the copy
+  for the remaining tries; if the install itself fails after the code, the copy goes and the person asks again.
+- **Sweep.** At the start of every `sys-apply` call (without waiting for a copy in progress), and at each start of
+  `rm10-extras.service` (`ExecStartPre=-+ sys-apply sweep`), a pending copy goes unless its request is still
+  `waiting` for that id: expired, refused, burnt, replaced, done, or leftovers with no request (a copy without
+  `incoming.json`, `incoming.new`, `.release` caches). The approval helper does not sweep, so a copy of an
+  expired request stays until the next `sys-apply` call (the System page makes one) or the next start.
+- **Space.** The service's `_room_for` reserves twice the image size (the staged file and root's copy exist
+  together while root works) plus the spare, so a download or upload that would leave `/userdata` almost full is
+  refused. The copy is removed when copying fails (full disk).
+
+The web and screen flow around this (the "approving" state, the dialog, the screen's apply) comes after; until
+then `POST update/install` with `unsigned: true` is refused by root.
 
 ### Threat model and known limits
 

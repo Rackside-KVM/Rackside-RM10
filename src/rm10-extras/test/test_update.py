@@ -159,6 +159,11 @@ class SignatureTest(unittest.TestCase):
     def test_signed_for_this_release(self) -> None:
         job = self._staged("0.3.0", "0.2.0")
         self.assertEqual((job["state"], job["signed"], job["version"]), ("ready", True, "0.3.0"))
+        # Root takes the manifest and its signature beside the image and checks them itself
+        with open(os.path.join(self.tmp.name, "manifest.json"), "rb") as file:
+            self.assertEqual(file.read(), self.manifest)
+        with open(os.path.join(self.tmp.name, "manifest.json.sig"), "rb") as file:
+            self.assertEqual(len(file.read()), 3309)  # ML-DSA-65
 
     def test_signed_for_another_release(self) -> None:
         # An old signed image attached to a new tag: refused, nothing staged.
@@ -166,6 +171,16 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(job["state"], "error")
         self.assertIn("for version 0.3.0, not 0.4.0", job["error"])
         self.assertFalse(os.path.exists(self.image))
+        self.assertEqual(sorted(n for n in os.listdir(self.tmp.name) if n.startswith("manifest")), [])
+
+    def test_no_signature_stages_no_manifest(self) -> None:
+        for name in ("manifest.json", "manifest.json.sig"):
+            with open(os.path.join(self.tmp.name, name), "wb") as file:
+                file.write(b"old")
+        up = update.Updates(self.tmp.name)
+        up.release = {"VERSION_ID": "0.2.0"}
+        asyncio.run(up._verify_staged({"version": "0.3.0"}, required=False))
+        self.assertEqual(sorted(n for n in os.listdir(self.tmp.name) if n.startswith("manifest")), [])
 
     def test_signed_but_not_newer(self) -> None:
         job = self._staged("0.3.0", "0.3.0")
@@ -222,10 +237,10 @@ class UpdatesTest(unittest.TestCase):
         saved = update.shutil.disk_usage
         update.shutil.disk_usage = lambda _: types.SimpleNamespace(free=100 << 20)  # type: ignore[assignment]
         try:
-            self.up._room_for(10 << 20)
+            self.up._room_for(10 << 20)  # The file and root's copy of it: 20 + 64 of 100
             with self.assertRaises(BadRequest) as ctx:
-                self.up._room_for(60 << 20)
-            self.assertIn("free 24 MB more", str(ctx.exception))
+                self.up._room_for(20 << 20)
+            self.assertIn("free 4 MB more", str(ctx.exception))
         finally:
             update.shutil.disk_usage = saved
 
