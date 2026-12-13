@@ -596,3 +596,157 @@ bool hdr_badge_update(struct hdr_badge *b, enum color_word word, uint32_t now)
 	}
 	return b->on;
 }
+
+static bool all_in(const char *s, size_t min, size_t max, bool (*ok)(char))
+{
+	size_t n;
+
+	if (!s)
+		return false;
+	for (n = 0; s[n]; n++)
+		if (n >= max || !ok(s[n]))
+			return false;
+	return n >= min;
+}
+
+static bool is_digit(char c)
+{
+	return c >= '0' && c <= '9';
+}
+
+static bool is_hex(char c)
+{
+	return is_digit(c) || (c >= 'a' && c <= 'f');
+}
+
+static bool is_b64(char c)
+{
+	return is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '+' || c == '/';
+}
+
+static bool is_comment(char c)
+{
+	return is_b64(c) ? c != '+' && c != '/' : c == '@' || c == '.' || c == '_' || c == ' ' || c == '-';
+}
+
+bool web_request_parse(const struct web_fields *f, struct web_request *out)
+{
+	struct web_request r;
+	size_t len;
+
+	memset(&r, 0, sizeof(r));
+	if (!f || !f->kind || !f->has_expires)
+		return false;
+	if (!strcmp(f->kind, "ssh-key"))
+		r.kind = WEB_SSH_KEY;
+	else if (!strcmp(f->kind, "install"))
+		r.kind = WEB_INSTALL;
+	else
+		return false;
+	if (!all_in(f->id, 16, 16, is_hex) || !all_in(f->code, 6, 6, is_digit))
+		return false;
+	if (!(f->expires_at > 0 && f->expires_at < 1e12))     /* also false for NaN */
+		return false;
+	if (r.kind == WEB_SSH_KEY) {
+		len = f->fingerprint ? strlen(f->fingerprint) : 0;
+		if (len != 50 || strncmp(f->fingerprint, "SHA256:", 7) || !all_in(f->fingerprint + 7, 43, 43, is_b64))
+			return false;
+		if (!all_in(f->comment, 0, 64, is_comment))
+			return false;
+		snprintf(r.fingerprint, sizeof(r.fingerprint), "%s", f->fingerprint);
+		snprintf(r.comment, sizeof(r.comment), "%s", f->comment);
+	} else {
+		if (!all_in(f->sha256, 64, 64, is_hex) || !f->has_size || f->size < 1 || f->size > 999999999999LL)
+			return false;
+		snprintf(r.sha256, sizeof(r.sha256), "%s", f->sha256);
+		r.size = f->size;
+	}
+	snprintf(r.id, sizeof(r.id), "%s", f->id);
+	snprintf(r.code, sizeof(r.code), "%s", f->code);
+	r.expires_at = f->expires_at;
+	*out = r;
+	return true;
+}
+
+double boot_seconds(void)
+{
+	struct timespec ts;
+
+	/* Only Linux has CLOCK_BOOTTIME; a desktop (the simulator, the tests) counts from its own start. */
+#ifdef CLOCK_BOOTTIME
+	clock_gettime(CLOCK_BOOTTIME, &ts);
+#else
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
+	return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+int web_left(const struct web_request *r, double now)
+{
+	double left = r->expires_at - now;
+
+	if (!(left > 0))
+		return 0;
+	return left > 86400 ? 86400 : (int)(left + 0.999999);
+}
+
+void format_left(char *buf, size_t len, int seconds)
+{
+	if (seconds >= 60)
+		snprintf(buf, len, "%d min", (seconds + 59) / 60);
+	else
+		snprintf(buf, len, "%d s", seconds > 0 ? seconds : 0);
+}
+
+void format_code(char *buf, size_t len, const char *code)
+{
+	snprintf(buf, len, "%.3s %.3s", code, strlen(code) > 3 ? code + 3 : "");
+}
+
+void web_subject(char *buf, size_t len, const struct web_request *r)
+{
+	if (r->kind == WEB_SSH_KEY) {
+		/* "SHA256:" then the first 8 and the last 6 of the digest: enough to tell two keys apart, short
+		 * enough for one line next to the button. */
+		const char *digest = r->fingerprint + 7;
+
+		snprintf(buf, len, "SHA256:%.8s\u2026%s", digest, digest + 37);
+	} else if (r->kind == WEB_INSTALL) {
+		long long tenth = (r->size * 10 + 500000) / 1000000;
+
+		snprintf(buf, len, "sha256 %.16s \u00b7 %lld.%lld MB", r->sha256, tenth / 10, tenth % 10);
+	} else if (len) {
+		buf[0] = '\0';
+	}
+}
+
+void web_comment(char *buf, size_t len, const struct web_request *r)
+{
+	if (r->kind == WEB_SSH_KEY && r->comment[0])
+		snprintf(buf, len, "\"%s\"", r->comment);
+	else if (len)
+		buf[0] = '\0';
+}
+
+static char own_id[17];
+
+void web_own_id_set(const char *id)
+{
+	snprintf(own_id, sizeof(own_id), "%s", id ? id : "");
+}
+
+bool web_is_own(const char *id)
+{
+	return own_id[0] && !strcmp(id, own_id);
+}
+
+enum web_view web_view_of(const struct web_request *r, double now, bool locked, bool entering, const char *refused_id)
+{
+	if (!r || r->kind == WEB_NONE || !web_left(r, now) || web_is_own(r->id))
+		return WEB_VIEW_NONE;
+	if (refused_id && !strcmp(r->id, refused_id))
+		return WEB_VIEW_NONE;
+	if (locked)
+		return WEB_VIEW_NOTE;
+	return entering ? WEB_VIEW_WAIT : WEB_VIEW_CODE;
+}

@@ -742,6 +742,225 @@ static void test_hdr_badge(void)
 	CHECK(!hdr_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 3000));
 }
 
+/* The web request screen: what the file may hold, what shows and when. */
+static struct web_fields ssh_fields(void)
+{
+	struct web_fields f = {
+		.kind = "ssh-key", .id = "0123456789abcdef", .code = "527064",
+		.fingerprint = "SHA256:7nC2Qk3xAbCdEfGhIjKlMnOpQrStUvWxYz0123456pQ", .comment = "laptop@home.lan",
+		.has_expires = true, .expires_at = 1000.5,
+	};
+
+	return f;
+}
+
+static struct web_fields install_fields(void)
+{
+	struct web_fields f = {
+		.kind = "install", .id = "fedcba9876543210", .code = "000123",
+		.sha256 = "9f2c1b7a3d4e5f609f2c1b7a3d4e5f609f2c1b7a3d4e5f609f2c1b7a3d4e5f60",
+		.has_size = true, .size = 54700000, .has_expires = true, .expires_at = 77,
+	};
+
+	return f;
+}
+
+static void test_web_parse(void)
+{
+	struct web_request r, keep;
+	struct web_fields f;
+	const struct web_fields ok_ssh = ssh_fields(), ok_inst = install_fields();
+
+	CHECK(web_request_parse(&ok_ssh, &r));
+	CHECK(r.kind == WEB_SSH_KEY);
+	CHECK_STR(r.code, "527064");
+	CHECK_STR(r.comment, "laptop@home.lan");
+	CHECK(r.expires_at == 1000.5);
+	CHECK(web_request_parse(&ok_inst, &r));
+	CHECK(r.kind == WEB_INSTALL && r.size == 54700000);
+	CHECK_STR(r.id, "fedcba9876543210");
+	/* A key without a comment is fine, and the install's key fields are not needed. */
+	f = ok_ssh;
+	f.comment = "";
+	CHECK(web_request_parse(&f, &r));
+	f.comment = NULL;
+	CHECK(!web_request_parse(&f, &r));
+
+	memset(&keep, 0, sizeof(keep));
+	keep.size = 42;
+	r = keep;
+#define BAD(field, value)                                                  \
+	do {                                                               \
+		struct web_fields g = ok_ssh;                              \
+		g.field = value;                                           \
+		CHECK(!web_request_parse(&g, &r));                         \
+		CHECK(r.size == 42 && r.kind == WEB_NONE);                 \
+	} while (0)
+	BAD(kind, NULL);
+	BAD(kind, "");
+	BAD(kind, "ssh");
+	BAD(kind, "SSH-KEY");
+	BAD(id, NULL);
+	BAD(id, "0123456789abcde");
+	BAD(id, "0123456789abcdef0");
+	BAD(id, "0123456789ABCDEF");
+	BAD(id, "0123456789abcdeg");
+	BAD(code, NULL);
+	BAD(code, "52706");
+	BAD(code, "5270640");
+	BAD(code, "52706a");
+	BAD(code, "527 064");
+	BAD(code, "-27064");
+	BAD(fingerprint, NULL);
+	BAD(fingerprint, "SHA256:short");
+	BAD(fingerprint, "MD5:7nC2Qk3xAbCdEfGhIjKlMnOpQrStUvWxYz0123456pQxx");
+	BAD(fingerprint, "SHA256:7nC2Qk3xAbCdEfGhIjKlMnOpQrStUvWxYz0123456p-Q");
+	BAD(fingerprint, "SHA256:7nC2Qk3xAbCdEfGhIjKlMnOpQrStUvWxYz0123456pQQ");
+	BAD(comment, "semi;colon");
+	BAD(comment, "quote\"");
+	BAD(comment, "new\nline");
+	BAD(comment, "caf\xc3\xa9");
+	BAD(comment, "a+b");
+	BAD(comment, "0123456789012345678901234567890123456789012345678901234567890123x");
+	BAD(has_expires, false);
+	BAD(expires_at, 0);
+	BAD(expires_at, -5);
+	BAD(expires_at, 1.0 / 0.0);
+	BAD(expires_at, 0.0 / 0.0);
+#undef BAD
+	{
+		/* 64 characters is the limit, and the limit is fine. */
+		struct web_fields g = ok_ssh;
+
+		g.comment = "0123456789012345678901234567890123456789012345678901234567890123";
+		CHECK(web_request_parse(&g, &r));
+	}
+#define BAD_I(field, value)                                                \
+	do {                                                               \
+		struct web_fields g = ok_inst;                             \
+		g.field = value;                                           \
+		CHECK(!web_request_parse(&g, &r));                         \
+	} while (0)
+	BAD_I(sha256, NULL);
+	BAD_I(sha256, "9f2c");
+	BAD_I(sha256, "9F2C1B7A3D4E5F609F2C1B7A3D4E5F609F2C1B7A3D4E5F609F2C1B7A3D4E5F60");
+	BAD_I(sha256, "9f2c1b7a3d4e5f609f2c1b7a3d4e5f609f2c1b7a3d4e5f609f2c1b7a3d4e5f6g");
+	BAD_I(has_size, false);
+	BAD_I(size, 0);
+	BAD_I(size, -1);
+	BAD_I(size, 1000000000000LL);
+#undef BAD_I
+}
+
+static void test_web_format(void)
+{
+	char buf[128];
+	struct web_fields f = ssh_fields();
+	struct web_request r;
+
+	format_code(buf, sizeof(buf), "527064");
+	CHECK_STR(buf, "527 064");
+	format_code(buf, sizeof(buf), "000123");
+	CHECK_STR(buf, "000 123");
+	format_left(buf, sizeof(buf), 300);
+	CHECK_STR(buf, "5 min");
+	format_left(buf, sizeof(buf), 299);
+	CHECK_STR(buf, "5 min");
+	format_left(buf, sizeof(buf), 61);
+	CHECK_STR(buf, "2 min");
+	format_left(buf, sizeof(buf), 60);
+	CHECK_STR(buf, "1 min");
+	format_left(buf, sizeof(buf), 59);
+	CHECK_STR(buf, "59 s");
+	format_left(buf, sizeof(buf), 1);
+	CHECK_STR(buf, "1 s");
+	format_left(buf, sizeof(buf), 0);
+	CHECK_STR(buf, "0 s");
+	format_left(buf, sizeof(buf), -4);
+	CHECK_STR(buf, "0 s");
+
+	CHECK(web_request_parse(&f, &r));
+	web_subject(buf, sizeof(buf), &r);
+	CHECK_STR(buf, "SHA256:7nC2Qk3x\u20263456pQ");
+	web_comment(buf, sizeof(buf), &r);
+	CHECK_STR(buf, "\"laptop@home.lan\"");
+	f.comment = "";
+	CHECK(web_request_parse(&f, &r));
+	web_subject(buf, sizeof(buf), &r);
+	CHECK_STR(buf, "SHA256:7nC2Qk3x\u20263456pQ");
+	web_comment(buf, sizeof(buf), &r);
+	CHECK_STR(buf, "");
+	f = install_fields();
+	CHECK(web_request_parse(&f, &r));
+	web_comment(buf, sizeof(buf), &r);
+	CHECK_STR(buf, "");
+	web_subject(buf, sizeof(buf), &r);
+	CHECK_STR(buf, "sha256 9f2c1b7a3d4e5f60 \u00b7 54.7 MB");
+	f.size = 999;
+	CHECK(web_request_parse(&f, &r));
+	web_subject(buf, sizeof(buf), &r);
+	CHECK_STR(buf, "sha256 9f2c1b7a3d4e5f60 \u00b7 0.0 MB");
+	/* Never overflows a small buffer. */
+	web_subject(buf, 8, &r);
+	CHECK(strlen(buf) < 8);
+}
+
+static void test_web_left(void)
+{
+	struct web_request r = { .kind = WEB_INSTALL, .expires_at = 1000 };
+
+	CHECK(web_left(&r, 700) == 300);
+	CHECK(web_left(&r, 700.4) == 300);
+	CHECK(web_left(&r, 999.2) == 1);
+	CHECK(web_left(&r, 1000) == 0);
+	CHECK(web_left(&r, 1500) == 0);
+	{
+		double a = boot_seconds(), b = boot_seconds();
+
+		CHECK(a > 0 && b >= a);
+	}
+}
+
+static void test_web_view(void)
+{
+	struct web_fields f = ssh_fields();
+	struct web_request r;
+
+	f.expires_at = 1000;
+	CHECK(web_request_parse(&f, &r));
+	web_own_id_set("");
+	/* now, locked, entering a PIN or password, refused id */
+	CHECK(web_view_of(NULL, 0, false, false, NULL) == WEB_VIEW_NONE);
+	CHECK(web_view_of(&r, 700, false, false, NULL) == WEB_VIEW_CODE);
+	CHECK(web_view_of(&r, 700, false, false, "") == WEB_VIEW_CODE);
+	CHECK(web_view_of(&r, 700, false, false, "ffffffffffffffff") == WEB_VIEW_CODE);
+	/* Locked: only the note, whatever else. */
+	CHECK(web_view_of(&r, 700, true, false, NULL) == WEB_VIEW_NOTE);
+	CHECK(web_view_of(&r, 700, true, true, NULL) == WEB_VIEW_NOTE);
+	/* A PIN or password being typed is not interrupted. */
+	CHECK(web_view_of(&r, 700, false, true, NULL) == WEB_VIEW_WAIT);
+	/* Expired: nothing, even while locked. */
+	CHECK(web_view_of(&r, 1000, false, false, NULL) == WEB_VIEW_NONE);
+	CHECK(web_view_of(&r, 1000, true, false, NULL) == WEB_VIEW_NONE);
+	CHECK(web_view_of(&r, 5000, false, true, NULL) == WEB_VIEW_NONE);
+	/* Refused on the screen. */
+	CHECK(web_view_of(&r, 700, false, false, r.id) == WEB_VIEW_NONE);
+	CHECK(web_view_of(&r, 700, true, false, r.id) == WEB_VIEW_NONE);
+	/* The screen's own request is not a web request. */
+	web_own_id_set(r.id);
+	CHECK(web_is_own(r.id));
+	CHECK(web_view_of(&r, 700, false, false, NULL) == WEB_VIEW_NONE);
+	CHECK(web_view_of(&r, 700, true, false, NULL) == WEB_VIEW_NONE);
+	web_own_id_set("0000000000000000");
+	CHECK(!web_is_own(r.id));
+	CHECK(web_view_of(&r, 700, false, false, NULL) == WEB_VIEW_CODE);
+	web_own_id_set("");
+	CHECK(!web_is_own(r.id) && !web_is_own(""));
+	/* Nothing to show for the empty kind. */
+	memset(&r, 0, sizeof(r));
+	CHECK(web_view_of(&r, 0, false, false, NULL) == WEB_VIEW_NONE);
+}
+
 int main(void)
 {
 	test_http_status();
@@ -750,6 +969,10 @@ int main(void)
 	test_blank();
 	test_hdr_badge();
 	test_texts();
+	test_web_parse();
+	test_web_format();
+	test_web_left();
+	test_web_view();
 	test_media_row();
 	test_settings();
 	test_lockout();

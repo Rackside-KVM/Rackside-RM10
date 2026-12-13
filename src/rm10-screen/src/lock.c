@@ -20,7 +20,7 @@ static uint32_t wait_until;
 static enum text note;     /* T_COUNT: the mode's title */
 
 static struct {
-	lv_obj_t *icon_box, *title, *dots[PIN_LEN];
+	lv_obj_t *icon_box, *title, *dots[PIN_LEN], *note;
 } lk;
 
 static void clear(char *s)
@@ -227,6 +227,13 @@ void lock_new_pin(enum screen_id back_to)
 	refresh();
 }
 
+void lock_web_note(bool on)
+{
+	if (!lk.note)
+		return;
+	lv_obj_set_hidden(lk.note, !on);
+}
+
 void lock_engage(void)
 {
 	if (!settings_has_pin(ui_settings()))
@@ -300,6 +307,13 @@ void lock_build(void)
 		lv_obj_set_style_border_width(lk.dots[i], 2, 0);
 		lv_obj_set_style_bg_color(lk.dots[i], lv_color_hex(C_AMBER), 0);
 	}
+
+	/* A web request waits: the code itself stays hidden until the PIN is typed. */
+	lk.note = ui_label(left, fonts.small, C_AMBER, 0, tx(T_WEB_LOCKED_NOTE));
+	lv_obj_set_width(lk.note, 118);
+	lv_obj_set_style_text_align(lk.note, LV_TEXT_ALIGN_CENTER, 0);
+	lv_label_set_long_mode(lk.note, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_hidden(lk.note, true);
 
 	grid = ui_box(scr);
 	lv_obj_set_height(grid, LV_PCT(100));

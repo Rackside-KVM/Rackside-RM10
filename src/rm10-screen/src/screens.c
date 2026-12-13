@@ -709,6 +709,7 @@ void ui_init(enum screen_id first)
 	access_build();
 	timezone_build();
 	setup_code_build();
+	webcode_build();
 	reset_build();
 	phone_build();
 	update_build();
