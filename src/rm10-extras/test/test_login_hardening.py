@@ -184,6 +184,11 @@ class RootPasswdTest(unittest.TestCase):
         self.put_shadow(MD5)
         self.run_cmd("save")
         self.assertFalse(os.path.exists(self.saved))
+        self.put_shadow(SHA512)
+        self.run_cmd("save")
+        self.put_shadow("!" + SHA512)  # a locked hash is not kept either
+        self.run_cmd("save")
+        self.assertFalse(os.path.exists(self.saved))
         self.put_shadow(SHA256)
         self.run_cmd("save")
         self.put_shadow("*")
@@ -273,10 +278,17 @@ class SetRootPasswordTest(unittest.TestCase):
             self.assertEqual(done.returncode, 1, msg=args)
             self.assertEqual(done.stdout, "")
 
-    def test_options_go_to_busybox(self) -> None:
-        done = subprocess.run([self.script, "-l", "root"], env=self.env, text=True, capture_output=True,
-                              check=False)
-        self.assertEqual(done.stdout.strip(), "busybox passwd -l root")
+    def test_locking_root_is_refused_and_deleting_is_not(self) -> None:
+        # "!" before the hash makes OpenSSH refuse root's keys too.
+        for args in (["-l"], ["-l", "root"], ["-u"], ["-u", "root"]):
+            done = subprocess.run([self.script, *args], env=self.env, text=True, capture_output=True, check=False)
+            self.assertEqual(done.returncode, 1, msg=args)
+            self.assertEqual(done.stdout, "")
+            self.assertIn("passwd -d", done.stderr)
+        for (args, said) in ((["-d"], "busybox passwd -d"), (["-d", "root"], "busybox passwd -d root"),
+                             (["-l", "daemon"], "busybox passwd -l daemon")):
+            done = subprocess.run([self.script, *args], env=self.env, text=True, capture_output=True, check=False)
+            self.assertEqual(done.stdout.strip(), said)
 
 
 class PortApplyHashTest(unittest.TestCase):
@@ -291,7 +303,7 @@ class PortApplyHashTest(unittest.TestCase):
     def test_root_hash_ok(self) -> None:
         self.assertTrue(port_apply.root_hash_ok(self.shadow(SHA512)))
         self.assertTrue(port_apply.root_hash_ok(self.shadow(SHA256)))
-        for h in (MD5, "*", "!", "", "$6$short$" + "a" * 20, "$y$j9T$salt$" + "a" * 43, SHA512 + "x"):
+        for h in (MD5, "*", "!", "", "!" + SHA512, "!" + SHA256, "$6$short$" + "a" * 20, "$y$j9T$salt$" + "a" * 43, SHA512 + "x"):
             self.assertFalse(port_apply.root_hash_ok(self.shadow(h)), msg=h)
         self.assertFalse(port_apply.root_hash_ok("/nonexistent/shadow"))
 

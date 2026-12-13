@@ -65,7 +65,7 @@ The image ships with the `root` password locked (`*`): no password login, neithe
 serial (`ttyFIQ0`, which used to accept `root` without a password) nor over USB, until the administrator
 sets one. The password set with `passwd` is kept in `/userdata/system/root-passwd` (hash only, root only):
 `root-passwd-save.path` saves it from `/etc/shadow` on every change, and `root-passwd` restores it at
-boot. `passwd -l root` locks it again and deletes the saved hash. SSH stays key-only.
+boot. `passwd -d root` (an empty field, which sshd still takes keys with) removes the password and the saved hash. `passwd -l root` is refused: it writes `!` before the hash, and OpenSSH without PAM takes that for a locked account and refuses keys too. SSH stays key-only.
 
 ### Guarding the login (2026-12-13)
 
@@ -100,7 +100,7 @@ The getty used to restart at once, so busybox login's 3 tries per session were u
   image with MD5 must be set again.
 - Length: busybox `passwd` only warns root about a short password, so `/usr/bin/passwd` is
   `set-root-password`, which asks twice, refuses fewer than 12 characters and writes a `$6$` hash into
-  `/etc/shadow` itself. For root only `-l`, `-u` and `-d` go on to busybox passwd; another option (`-a md5`) is refused. For another
+  `/etc/shadow` itself. For root only `-d` goes on to busybox passwd (`-l` and `-u` are refused with a message, see above); another option (`-a md5`) is refused. For another
   user it is busybox passwd.
   `busybox mkpasswd -m sha512 -P 0` is what makes the hash. Changing `/etc/shadow` with another tool
   (`vi`) skips the length check, as it always could for root.
