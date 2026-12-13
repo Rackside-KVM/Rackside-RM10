@@ -575,8 +575,8 @@ spend a request) also delays the screen's own unsigned install, because the wait
 ## Button recovery
 
 An owner whose front screen is dead, or who lost every way in, sets a new web password by being at the device.
-This part of the work is the protocol in root, the setup API and the setup page. The reset button's gesture
-(the daemon that writes the window and counts the presses) comes in a later change; until then only tests do.
+This part of the work is the protocol in root, the setup API and the setup page, and the reset button's daemon
+(`reset-button`), which writes the window and counts the presses.
 
 **The threat.** `/setup/` and `/api/extras/setup/` are served to the whole LAN without a login. A rule such as
 "setup takes no code for 10 minutes after the button" would let any device on the network poll the page and
@@ -642,7 +642,7 @@ in the second stage), keyed by the hash of the token. That is fine: confirming t
 the device, which rm10-extras cannot make, and a compromised rm10-extras can already make claims of its own
 and read their numbers. The tokens are never sent: root keeps only their hashes.
 
-**What the reset-button daemon must do** (the next change implements it; the protocol relies on it):
+**What the reset-button daemon does** (`/usr/libexec/rm10/reset-button`; the protocol relies on it):
 
 - (a) The opening gesture's 3 presses, and any burst that starts within 5 s after the window opened, never
   reach `claim-confirm`.
@@ -652,6 +652,50 @@ and read their numbers. The tokens are never sent: root keeps only their hashes.
 - (c) Opening a window (the gesture) deletes `claims.json`, so claims of an earlier window are gone.
 - (d) The web reset recreates `/run/rm10/web-setup` before the window opens, because `claim` is gated on
   that flag.
+
+The daemon is a class with no I/O (`Gesture`: events and ticks in, actions out) and a thin shell around it, so
+`test_reset_button.py` feeds it presses and a clock and runs it against the image's own `auth-apply`. Details:
+
+- A press is down less than 1 s to count. A press of 1 s or more is not counted and ends the burst at once. A burst
+  ends 3 s after its last release (presses 2.9 s apart are one burst, 3.1 s apart two). The factory reset is
+  unchanged (10 s held, released earlier cancels) and works at all times, a web reset in progress included.
+- Durations come from the events' timestamps, with the event clock set to `CLOCK_MONOTONIC` (`EVIOCSCLOCKID`), so a
+  change of the wall clock cannot distort a press; timers are monotonic, and the window is `CLOCK_BOOTTIME`.
+  If the ioctl fails, the time a press was read is used instead.
+- A burst of exactly 3, window or no window: `systemctl --no-block start rm10-web-reset.service`, then
+  `claims.json` is deleted (contract c). The daemon follows `web-reset.json` without blocking, until a record
+  that is this run's (`started` at least the boot second read before the start; `web-reset` writes `started`) says
+  `ok` or `failed`, and gives up after 330 s. With the result in and `/run/rm10/web-setup` present (contract d) it
+  writes `presence.json` (`root:root 0644`, `until` = `CLOCK_BOOTTIME` + 600, a temporary file made with
+  `O_EXCL|O_NOFOLLOW` and renamed). Without the flag it opens no window and logs why. A `failed` run with the flag
+  still opens the window: the flag is what `claim` needs, and the page tells the owner what is left.
+  Bursts that end while the web reset runs are ignored.
+- A burst of 1 or more that is not 3, while a window is open and when it started 5 s or more after the window
+  opened (contract a), runs `auth-apply claim-confirm <count>` as root (no sudo) and logs the burst and the
+  result, never a token. A window found at start (the daemon was restarted) has no 5 s rule. Every other burst
+  is logged and ignored.
+- No exception ends the loop (each action fails alone and is logged). A missing input device at start is
+  today's behavior: exit 1, and the unit restarts it.
+- For tests only, `RESET_BUTTON_ROOT`, `RESET_BUTTON_SYSTEMCTL`, `RESET_BUTTON_AUTH_APPLY` and
+  `RESET_BUTTON_FACTORY_RESET` move the paths and commands (a test checks that the unit sets none).
+
+**The view file** `/run/rm10/button-recovery.json` (`root:root 0644`, written atomically when it changes and at most
+once a second, no secret) is what the front screen reads:
+
+```json
+{"phase": "closed", "until": null, "presses": 0, "asking": 0, "confirmed": false, "last": null}
+```
+
+- `phase`: `resetting` (the web reset runs), `open` (a valid window) or `closed`. It is `closed` also when
+  `presence.json` is gone (a set password deletes it) or past its `until`; the file then says `closed` and stays.
+- `until`: the window's end in `CLOCK_BOOTTIME` seconds while `open`, else `null`.
+- `presses`: short presses of the burst in progress (counted at release), 0 when none.
+- `asking`: claims that are `pending` or `second` and not expired; `confirmed`: a confirmed claim that is not past
+  its 120 s. Both are 0 and false unless `open`. The daemon reads `claims.json` itself (it is root), under a shared
+  `flock` on the lock file `auth-apply` uses, only when the file's modification time, inode or size changes (no
+  helper is started every second). A bad file means 0.
+- `last`: `null`, or `{"result": "second"|"confirmed"|"refused"|"none", "reason": "two"|"count"|"expired"|"", "at": <boot seconds>}`
+  of the last confirm burst (the reason of a refusal is read from the claims it refused). A new gesture clears it.
 
 **What a stranger on the LAN can and cannot do.**
 
@@ -715,7 +759,8 @@ Order, and why:
    600 s, and os-health needs its 60 s hold after the restart. The data and the first setup survive. The script does not
    refuse during a trial: that would block the owner's recovery for up to 10 minutes.
 
-`/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","at":<seconds since boot>}`.
+`/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","started":<seconds since boot>,"at":<seconds since boot>}`
+(`started` is when the run began and never changes during it, `--after` keeps it: the button tells this run's result from an older one by it).
 It says `running` (step `start`) before the first step, so the screen reads progress and not the last run's result.
 `step` is the last step on success (`os-commit`) and the first one that failed otherwise: `stop-web`, `approval`, `totp`,
 `passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-sockets`, `restart-extras`, `start-web` or `os-commit`; `killed` is written by `--after`. The script exits 1 when it is `failed`.

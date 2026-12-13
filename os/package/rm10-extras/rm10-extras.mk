@@ -23,7 +23,8 @@ define RM10_EXTRAS_BUILD_CMDS
 		&& $(HOST_DIR)/bin/python3 -B test/test_pages.py && $(HOST_DIR)/bin/python3 -B test/test_sys_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_update.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_twofa.py && $(HOST_DIR)/bin/python3 -B test/test_approval.py \
-		&& $(HOST_DIR)/bin/python3 -B test/test_web_reset.py
+		&& $(HOST_DIR)/bin/python3 -B test/test_web_reset.py \
+		&& $(HOST_DIR)/bin/python3 -B test/test_reset_button.py
 endef
 
 define RM10_EXTRAS_INSTALL_TARGET_CMDS

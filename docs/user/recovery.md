@@ -39,11 +39,19 @@ old line with `ssh-keygen -R <address>`. Both are expected after a reset.
 
 ## A new web password with the reset button
 
-For when the front screen does not work and no other way in is left. Pressing the reset button a few times
-will open a ten-minute window in which the setup page asks you to press the button a number of times it shows,
-to prove that the browser in front of you is the one at the device, and then lets you set a new password.
-The button gesture comes with the next release; until then the web password can be recovered with a factory
-reset (above).
+For when the front screen does not work and no other way in is left. Lost every way in:
+
+1. Press the reset button 3 times quickly (each press shorter than a second, less than 3 seconds apart).
+   The device clears web access (see "Reset web access" below) and then opens a ten-minute window.
+2. Open the device's address in a browser. The setup page asks for numbers.
+3. Ask for the numbers. The page shows a number of presses.
+4. Press the button that many times, as shown. The page may then show a second number: press that many
+   times too.
+5. Set the new password.
+
+The page proves that the browser in front of you is the one at the device. Pressing is only counted
+in the ten minutes after the reset, starting 5 seconds after the window opens. If the page says "ask again",
+ask again and use the new numbers. A hold of 10 seconds is still the factory reset (above).
 
 ## An update that did not start
 
@@ -64,8 +72,8 @@ reset.
 It keeps everything else: the network and Wi-Fi settings, SSH and its keys, the device's HTTPS certificate (the
 browser does not warn again), the front screen's settings and PIN, both system copies and the device's identity.
 
-It starts only at the device, never from the web. The action on the front screen and the one on the reset
-button arrive in later releases.
+It starts only at the device, never from the web: with the reset button (3 quick presses, see above). The action
+on the front screen arrives in a later release.
 
 If it ends with a failure at the password step, two-factor is already off and the old password still works: run it
 again.

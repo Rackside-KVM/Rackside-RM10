@@ -203,9 +203,11 @@ class WebResetTest(unittest.TestCase):
         self.assertEqual(0, self.run_script().returncode)
         self.assertEqual(0o644, stat.S_IMODE(os.stat(self.status_file).st_mode))
         doc = self.status()
-        self.assertEqual({"result", "step", "at"}, set(doc))
+        self.assertEqual({"result", "step", "started", "at"}, set(doc))
         self.assertEqual(("ok", "os-commit"), (doc["result"], doc["step"]))
         self.assertIsInstance(doc["at"], int)
+        self.assertIsInstance(doc["started"], int)
+        self.assertLessEqual(doc["started"], doc["at"])  # `started` is when the run began: the button follows its own
         with open(self.status_file) as file:
             text = file.read()
         for secret in ("secret", "admin", "A" * 32):
@@ -348,11 +350,12 @@ class WebResetTest(unittest.TestCase):
             return file.read()
 
     def test_after_turns_a_dead_run_into_killed_and_leaves_the_rest(self) -> None:
-        running = '{"result":"running","step":"start","at":5}\n'
+        running = '{"result":"running","step":"start","started":4,"at":5}\n'
         doc = json.loads(self.after(running, "timeout"))
-        self.assertEqual(("failed", "killed"), (doc["result"], doc["step"]))
+        self.assertEqual(("failed", "killed", 4), (doc["result"], doc["step"], doc["started"]))  # still the same run
         self.assertEqual(0o644, stat.S_IMODE(os.stat(self.status_file).st_mode))
-        for other in ('{"result":"ok","step":"os-commit","at":5}\n', '{"result":"failed","step":"totp","at":5}\n'):
+        for other in ('{"result":"ok","step":"os-commit","started":4,"at":5}\n',
+                      '{"result":"failed","step":"totp","started":4,"at":5}\n'):
             self.assertEqual(other, self.after(other, "timeout"))
         self.assertEqual(running, self.after(running, "success"))
         self.assertIsNone(self.after(None))  # Nothing was run: nothing to say
