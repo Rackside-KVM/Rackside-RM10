@@ -307,10 +307,14 @@ static void set_serial(bool on)
 	pthread_mutex_unlock(&lock);
 }
 
+static bool media_asked_on;     /* what the last change asked for: a poll that reads it clears the failure */
+
 /* The helper rebuilds the USB gadget and restarts kvmd: a few seconds. */
 static void set_media(bool on)
 {
 	struct wifi_view v;
+
+	media_asked_on = on;
 	bool ok = http_unix_wait(SOCK, "POST", MEDIA_PATH, on ? "{\"on\":true}" : "{\"on\":false}", body,
 				 sizeof(body), 30) == 200;
 
@@ -546,6 +550,7 @@ static void *worker(void *arg)
 		read_state(&v, saved, ids, &n_saved, current);
 		read_serial(&v);
 		read_media(&v);
+		v.media.failed = media_failed_after_poll(v.media.failed, v.media.known, v.media.on, media_asked_on);
 		read_ssh(&v);
 		read_setup(&v);
 		read_phone(&v);

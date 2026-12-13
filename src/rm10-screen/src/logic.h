@@ -235,6 +235,8 @@ bool media_can_change(bool known, bool busy, bool pin);
 /* Whether virtual media is on: what the USB gadget really has (1 drive, 0 none) wins over the saved switch
  * when they disagree; -1 is "no gadget to ask", and the saved switch stands. */
 bool media_is_on(bool saved_on, int gadget);
+/* A failed change stays on the row until the state read matches what was asked for (or the next tap). */
+bool media_failed_after_poll(bool failed, bool known, bool on, bool asked_on);
 
 /* "en", "pt" */
 const char *lang_code(enum lang lang);

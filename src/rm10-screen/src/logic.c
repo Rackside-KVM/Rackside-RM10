@@ -538,3 +538,8 @@ bool media_is_on(bool saved_on, int gadget)
 {
 	return gadget < 0 ? saved_on : gadget > 0;
 }
+
+bool media_failed_after_poll(bool failed, bool known, bool on, bool asked_on)
+{
+	return failed && !(known && on == asked_on);
+}

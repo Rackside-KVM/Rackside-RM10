@@ -260,6 +260,12 @@ static void test_media_row(void)
 	CHECK(media_is_on(true, -1) && !media_is_on(false, -1));  /* no gadget to ask: the saved switch */
 	CHECK(media_is_on(false, 1));   /* the gadget still has the drive: on, whatever the switch says */
 	CHECK(!media_is_on(true, 0));   /* the gadget has none: off */
+
+	/* failed, known, on, asked_on: the failure stays until the state read matches the request */
+	CHECK(media_failed_after_poll(true, true, true, false));
+	CHECK(!media_failed_after_poll(true, true, false, false));
+	CHECK(media_failed_after_poll(true, false, false, false));
+	CHECK(!media_failed_after_poll(false, true, true, false));
 }
 
 static void test_settings(void)
