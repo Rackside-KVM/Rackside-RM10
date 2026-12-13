@@ -14,7 +14,9 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
   YCbCr 4:2:2, other computers may send 8 bits); the computer decides whether to send HDR. The monitor's
   EDID is not trusted: HDR is passed only when its HDR block has the 3 bytes CTA-861 needs at least and its
   colorimetry block, when there is one, has 3 (longer blocks are cut to the 6 and 3 bytes that standard
-  defines); otherwise the computer sees a monitor without HDR;
+  defines); otherwise the computer sees a monitor without HDR. Only SDR and PQ (SMPTE ST 2084) are passed,
+  not HLG (the capture chip's driver takes BT.2020 as PQ and cannot tell HLG), so a monitor with no PQ is one
+  without HDR;
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - writes the EDID again when the input has a picture and the capture chip has had none for 9 s (up to
   3 times, 30 s apart): a computer that switches HDR on or off can leave the capture chip without it;

@@ -73,7 +73,7 @@ int main(int argc, char **argv)
 		cea_parse(out + 128, &c);
 		cea_parse(ref + 128, &r);
 		const struct cea_block *h = find_ext(&c, 0x06), *k = find_ext(&c, 0x05);
-		static const uint8_t want_h[] = { 0x06, 0x0d, 0x01, 0x67, 0x4f, 0x02 }, want_k[] = { 0x05, 0xc3, 0x01 };
+		static const uint8_t want_h[] = { 0x06, 0x05, 0x01, 0x67, 0x4f, 0x02 }, want_k[] = { 0x05, 0xc3, 0x01 };
 		int vsdb = -1;
 		for (int n = 0; n < c.nblocks; n++)
 			if (is_hdmi_vsdb(&c.b[n])) vsdb = n;
@@ -136,8 +136,31 @@ int main(int argc, char **argv)
 				printf("block refused: ext %02x len %d\n", good_blocks[t].ext, good_blocks[t].len); fails++; continue;
 			}
 			const struct cea_block *o = find_ext_in(out, good_blocks[t].ext);
+			if (good_blocks[t].ext == 0x06 && good_blocks[t].want > 1)
+				first[1] &= 0x05; /* only SDR and PQ pass */
 			if (!o || o->len != good_blocks[t].want || memcmp(o->data, first, good_blocks[t].want)) {
 				printf("block not copied as the monitor's first bytes: ext %02x len %d\n", good_blocks[t].ext, good_blocks[t].len); fails++;
+			}
+		}
+		/* EOTF byte: only SDR (bit 0) and PQ (bit 2) pass, never HLG; no PQ is a monitor without HDR. */
+		static const struct { uint8_t eotf, want; } eotfs[] = {
+			{ 0x0d, 0x05 }, { 0x0f, 0x05 }, { 0x05, 0x05 }, { 0x04, 0x04 }, { 0x0c, 0x04 }, { 0x06, 0x04 },
+			{ 0x08, 0 }, { 0x09, 0 }, { 0x03, 0 }, { 0x02, 0 }, { 0x01, 0 }, { 0x00, 0 },
+		};
+		for (size_t t = 0; t < sizeof(eotfs) / sizeof(eotfs[0]); t++) {
+			uint8_t m2[256];
+			memcpy(m2, mon, 256);
+			struct cea mc;
+			cea_parse(m2 + 128, &mc);
+			struct cea_block *b = (struct cea_block *)find_ext(&mc, 0x06);
+			if (!b || b->len < 3) { puts("fixture has no HDR block"); fails++; continue; }
+			b->data[1] = eotfs[t].eotf;
+			if (cea_build(&mc, m2 + 128)) { puts("fixture does not fit: EOTF"); fails++; continue; }
+			hdr = false;
+			int r = build_rx_edid(cap, true, m2, out, &hdr);
+			const struct cea_block *o = find_ext_in(out, 0x06);
+			if (r || !block_sum_ok(out + 128) || (eotfs[t].want ? !hdr || !o || o->data[1] != eotfs[t].want : hdr || o)) {
+				printf("EOTF 0x%02x not passed as 0x%02x\n", eotfs[t].eotf, eotfs[t].want); fails++;
 			}
 		}
 		/* HDR with no colorimetry block in the monitor: HDR is passed, and no colorimetry appears. */
