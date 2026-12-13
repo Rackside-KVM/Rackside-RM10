@@ -50,7 +50,7 @@ Rockchip's `develop-6.1` kernel at `77168c8d5` (Linux 6.1.172) with the patches 
 | Patch | Origin | What it does |
 | :--- | :--- | :--- |
 | `0001` | GL.iNet | RM10 board: device trees, `defconfig` and GL.iNet's voltage limits and pins in `rv1126b.dtsi` (in the 3 conflicts with current Rockchip, Rockchip's table stays) |
-| `0002` | GL.iNet | `lt86102sxe` HDMI splitter (power and cable detection; the closed service that controls the splitter depended on it) |
+| `0002` | GL.iNet | `lt86102sxe` HDMI splitter (power and cable detection; the closed service that controls the splitter depended on it). Its hotplug IRQ is freed in `remove()` before the delayed work is cancelled: the devm IRQ would outlive `remove()` and could queue the work again |
 | `0003` | PiKVM, through GL.iNet | USB gadget: HID wakes the computer. It is Maxim Devaev's PiKVM patch (`linux-rpi-pikvm/1002`). GL.iNet's fork carried a trimmed copy without its author, which we used at first; now it is his original, unchanged, with only the line offsets refreshed. The CD-ROM above 700 MB change was dropped: it only changed the size test and still cut the image at 700 MB; PiKVM's `0007` solves it |
 | `0004` | ours | `gpio-regulator`: a regulator with only an enable GPIO failed with `-ENOMEM` (the negative GPIO count became a huge memory request), and this took the HDMI chip down |
 | `0005` | ours | HDMI chip through Rockchip's open driver (`lt6911c.c`), with what the RM10 needs (below) |
@@ -186,7 +186,13 @@ So the driver reads the status, the output size, the clock and the totals (`0xD2
   12 or 16 bits a colour) is taken at once, with its porches; any other only when the next reading
   shows it too (while a source switched to 1080p60 the firmware once said `0x55` with 1080 lines in a
   total of 1687). Otherwise it is read again 0.3 s later, six readings in all, and then no signal until
-  the next pulse. A reading begun before a pulse is dropped.
+  the next pulse. A mode with no standard is also refused when its width or height is odd (it is noise:
+  the NV12 capture and the encoder need both even). A reading begun before a pulse is dropped.
+- `VIDIOC_SUBDEV_S_DV_TIMINGS` is open to every user of the `kvmd` group, and the chip decides the mode,
+  not them: the driver only accepts the timings it detects and answers `ERANGE` to any other. Nothing in
+  the image calls `S_DV_TIMINGS` (`ustreamer` runs with `--subdev` and only queries); a round trip of the
+  queried timings, as `v4l2-ctl --set-dv-bt-timings query` does, is accepted. Rockchip's code accepted anything up to
+  10000x10000, and kept it for `G_DV_TIMINGS` and the format.
 - 0.5 s after a mode is taken, the status alone is read once more: a loss while the pulse that said
   the output runs is still high has no edge of its own.
 

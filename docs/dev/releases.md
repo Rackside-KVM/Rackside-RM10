@@ -45,10 +45,11 @@
   is pinned by digest. Every log of the workflow is public and none prints the key or a token. The jobs run
   the scripts of the release's own commit, so a tag made before this flow (before `scripts/verify-release.py`
   existed) cannot be released by it.
-  Two Actions caches make the next build faster and change nothing in the image: the downloads (each file
-  is checked against its hash) and the compiler cache (`BR2_CCACHE`, in the build volume at `/b/ccache`),
-  which only this workflow saves, on `main`. Both start over when `scripts/build-os.sh` changes (Buildroot
-  version or container). A tag made before the compiler cache was on builds without it.
+  One Actions cache makes the next build faster and changes nothing in the image: the downloads (each file
+  is checked against its hash); it starts over when `scripts/build-os.sh` changes (Buildroot version or
+  container). There is no compiler cache in the workflow: the build job is untrusted, and a cache it saved
+  would be trusted by the next release, so each release compiles from clean (`BR2_CCACHE` still speeds up
+  local builds).
   Run by hand (Actions, Image, Run workflow) with a tag and `upload` off, it only builds: the build is
   reproducible, so its SHA-256 must match the one in that release's manifest.
 - **Sources in the release**: with the image goes `<file>-X.Y.Z-sources.tar`, Buildroot's legal-info of

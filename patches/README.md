@@ -11,7 +11,9 @@ things, which may still become separate patches (for the contribution to PiKVM):
 
 - **H.264 encoder through Rockchip's open MPP** (`rockchip-linux/mpp`), chosen with
   `--h264-m2m-device=mpp` and built with `MK_WITH_MPP=1`. The frame goes from the capture to the encoder
-  by DMA, with no copy.
+  by DMA, with no copy, when the frame holds all of its NV12 size (`stride * (height + (height + 1) / 2)`,
+  which counts the chroma of an odd height up); a shorter one is copied (and logged once) instead of being
+  handed to the encoder, which would read past what the driver filled.
 - **NV12 format**, which the Comet's HDMI capture delivers: in the capture, in the CPU JPEG (screenshots
   and MJPEG mode) and in the alignment calculation.
 - **`--subdev`**: reads the resolution and rate of the HDMI chip from the subdevice format, for chips that
@@ -73,7 +75,10 @@ viewers kept the last picture. The driver still says so through `QUERY_DV_TIMING
 (`ENOLINK`), and `--subdev` now asks that when it opens the capture and once a second while capturing.
 The kernel side is in `0005`: right after a loss the chip can read part of the last mode and noise for the
 rest (seen on the device: 3840x2160 with a total width of 131070 at 9 frames per second), which the driver
-now takes as no signal; it takes a mode, or no signal, only when two readings in a row agree. Reported by
+now takes as no signal; it takes a mode, or no signal, only when two readings in a row agree. A mode with
+no standard and an odd width or height is not taken, and `VIDIOC_SUBDEV_S_DV_TIMINGS` from user space only
+accepts the timings the chip detects (`ERANGE` otherwise), where Rockchip's driver took anything up to
+10000x10000. Reported by
 wstock in #8.
 
 ### Room for a 4K keyframe (2026-12-10)
@@ -139,7 +144,7 @@ On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated w
 | :--- | :--- |
 | `0001` | Uses the library's default name (`libc.so.6`, `libxkbcommon.so.0`) when `find_library()` fails: the Comet has no `ldconfig`, `gcc` or `ld` |
 | `0002` | Accepts `kvmd/info/hw/vcgencmd_cmd: []`, because `vcgencmd` only exists on the Raspberry Pi |
-| `0003` | Lists the extras without systemd; without it, an installed extra is considered on |
+| `0003` | Lists the extras without systemd; without it, an installed extra's daemon is shown as stopped |
 | `0004` | Reconnects the USB when the attached image is of another type (CD or flash drive): the computer only reads the type on connect |
 | `0007` | Loads `share/js/hdr.js` (from `rm10-extras`) on the KVM page: the "HDR input" switch under Video mode, and the picture redrawn on the browser's GPU (HDR, or converted to SDR) |
 

@@ -210,7 +210,7 @@
  
  	i2c_rd(sd, reg, (u8 __force *)&val, 1);
  	return val;
-@@ -406,110 +468,158 @@
+@@ -406,110 +468,166 @@
  			V4L2_DV_BT_FRAME_HEIGHT(t) * V4L2_DV_BT_FRAME_WIDTH(t));
  }
  
@@ -220,14 +220,24 @@
 +static u32 lt6911c_fps(u64 clock, u32 htotal, u32 vtotal)
  {
 -	u32 i;
--
++	return htotal && vtotal ?
++		(u32)div64_u64(clock, (u64)htotal * vtotal) : 0;
++}
+ 
 -	for (i = 0; i < ARRAY_SIZE(supported_modes); i++) {
 -		if ((supported_modes[i].width == width) &&
 -		    (supported_modes[i].height == height)) {
 -			break;
 -		}
 -	}
--
++/*
++ * The clock of the firmware's and the pixel clock of a mode: the same at 8
++ * bits a colour, 1.25, 1.5 or 2 times it with more. 1%.
++ */
++static bool lt6911c_clocks_fit(u64 wire, u64 pix, u8 quarters)
++{
++	u64 got = wire * 4, want = pix * quarters;
+ 
 -	if (i == ARRAY_SIZE(supported_modes)) {
 -		v4l2_err(sd, "%s do not support res wxh: %dx%d\n", __func__,
 -				width, height);
@@ -235,18 +245,12 @@
 -	} else {
 -		return true;
 -	}
-+	return htotal && vtotal ?
-+		(u32)div64_u64(clock, (u64)htotal * vtotal) : 0;
++	return (got > want ? got - want : want - got) <= want / 100;
  }
  
 -static int lt6911c_get_detected_timings(struct v4l2_subdev *sd,
 -				     struct v4l2_dv_timings *timings)
-+/*
-+ * The clock of the firmware's and the pixel clock of a mode: the same at 8
-+ * bits a colour, 1.25, 1.5 or 2 times it with more. 1%.
-+ */
-+static bool lt6911c_clocks_fit(u64 wire, u64 pix, u8 quarters)
- {
+-{
 -	struct lt6911c_state *lt6911c = to_state(sd);
 -	struct v4l2_bt_timings *bt = &timings->bt;
 -	u32 hact, vact, htotal, vtotal;
@@ -254,20 +258,6 @@
 -	u32 pixel_clock, fps, halt_pix_clk;
 -	u8 clk_h, clk_m, clk_l;
 -	u8 value, val_h, val_l;
-+	u64 got = wire * 4, want = pix * quarters;
- 
--	memset(timings, 0, sizeof(struct v4l2_dv_timings));
-+	return (got > want ? got - want : want - got) <= want / 100;
-+}
- 
--	lt6911c_i2c_enable(sd);
--	i2c_wr8(sd, FM_CLK_SEL, AD_HALF_PIX_CLK);
--	mdelay(10);
--	clk_h = i2c_rd8(sd, FREQ_METER_H);
--	clk_m = i2c_rd8(sd, FREQ_METER_M);
--	clk_l = i2c_rd8(sd, FREQ_METER_L);
--	halt_pix_clk = (((clk_h & 0xf) << 16) | (clk_m << 8) | clk_l);
--	pixel_clock = halt_pix_clk * 2 * 1000;
 +/*
 + * A standard mode (CEA-861 or DMT, 60 frames a second at most) of this
 + * size, these totals and this clock, taken with its porches, polarities
@@ -280,6 +270,29 @@
 +	static const u8 quarters[] = { 4, 5, 6, 8 };
 +	const struct v4l2_dv_timings *std;
 +	int i;
+ 
+-	memset(timings, 0, sizeof(struct v4l2_dv_timings));
++	for (i = 0; i < ARRAY_SIZE(quarters); i++)
++		for (std = v4l2_dv_timings_presets; std->bt.width; std++)
++			if (std->bt.width == width && std->bt.height == height &&
++			    !std->bt.interlaced &&
++			    V4L2_DV_BT_FRAME_WIDTH(&std->bt) == htotal &&
++			    V4L2_DV_BT_FRAME_HEIGHT(&std->bt) == vtotal &&
++			    fps_calc(&std->bt) <= 60 &&
++			    lt6911c_clocks_fit(clock, std->bt.pixelclock,
++					       quarters[i]))
++				return std;
+ 
+-	lt6911c_i2c_enable(sd);
+-	i2c_wr8(sd, FM_CLK_SEL, AD_HALF_PIX_CLK);
+-	mdelay(10);
+-	clk_h = i2c_rd8(sd, FREQ_METER_H);
+-	clk_m = i2c_rd8(sd, FREQ_METER_M);
+-	clk_l = i2c_rd8(sd, FREQ_METER_L);
+-	halt_pix_clk = (((clk_h & 0xf) << 16) | (clk_m << 8) | clk_l);
+-	pixel_clock = halt_pix_clk * 2 * 1000;
++	return NULL;
++}
  
 -	i2c_wr8(sd, RG_MK_PRESET_SEL, SOURCE_DP_RX);
 -	mdelay(10);
@@ -310,25 +323,11 @@
 -	hbp = ((val_h << 8) | val_l) * 2;
 -	value = i2c_rd8(sd, VBP);
 -	vbp = value;
-+	for (i = 0; i < ARRAY_SIZE(quarters); i++)
-+		for (std = v4l2_dv_timings_presets; std->bt.width; std++)
-+			if (std->bt.width == width && std->bt.height == height &&
-+			    !std->bt.interlaced &&
-+			    V4L2_DV_BT_FRAME_WIDTH(&std->bt) == htotal &&
-+			    V4L2_DV_BT_FRAME_HEIGHT(&std->bt) == vtotal &&
-+			    fps_calc(&std->bt) <= 60 &&
-+			    lt6911c_clocks_fit(clock, std->bt.pixelclock,
-+					       quarters[i]))
-+				return std;
- 
-+	return NULL;
-+}
-+
 +/* With the chip's registers open: one of them, a failure counted in *err. */
 +static u8 lt6911c_rd_fw(struct v4l2_subdev *sd, u16 reg, int *err)
 +{
 +	u8 val = 0;
-+
+ 
 +	if (i2c_rd(sd, reg, &val, 1))
 +		(*err)++;
 +
@@ -435,7 +434,15 @@
 +	if (std) {
 +		*timings = *std;
 +	} else {
-+		/* Its totals alone: the porches are not read, the blanking is shared out. */
++		/*
++		 * Its totals alone: the porches are not read, the blanking is shared out.
++		 * An odd width or height is noise: the NV12 capture and the encoder
++		 * downstream need both even.
++		 */
++		if ((width | height) & 1) {
++			v4l2_info(sd, "odd size %ux%u: not taken\n", width, height);
++			return -EAGAIN;
++		}
 +		hb = htotal - width;
 +		vb = vtotal - height;
 +		timings->type = V4L2_DV_BT_656_1120;
@@ -460,7 +467,7 @@
  }
  
  static void lt6911c_config_hpd(struct v4l2_subdev *sd)
-@@ -544,8 +654,112 @@
+@@ -544,8 +662,112 @@
  	struct lt6911c_state *lt6911c = container_of(dwork,
  			struct lt6911c_state, delayed_work_res_change);
  	struct v4l2_subdev *sd = &lt6911c->sd;
@@ -574,7 +581,7 @@
  }
  
  static int lt6911c_s_ctrl_detect_tx_5v(struct v4l2_subdev *sd)
-@@ -589,39 +803,37 @@
+@@ -589,39 +811,37 @@
  			__func__, enable ? "en" : "dis");
  }
  
@@ -637,7 +644,7 @@
  	*handled = true;
  
  	return 0;
-@@ -662,9 +874,9 @@
+@@ -662,9 +882,9 @@
  {
  	struct lt6911c_state *lt6911c = container_of(work,
  			struct lt6911c_state, work_i2c_poll);
@@ -649,26 +656,41 @@
  }
  
  static int lt6911c_subscribe_event(struct v4l2_subdev *sd, struct v4l2_fh *fh,
-@@ -720,12 +932,28 @@
- 	return 0;
- }
+@@ -718,6 +938,33 @@
+ 	enable_stream(sd, false);
  
-+/* From user space: under the lock the readings compare the timings kept under. */
+ 	return 0;
++}
++
++/*
++ * From user space: under the lock the readings compare the timings kept under.
++ * The mode is the one the chip detects, so only that mode is accepted: nothing
++ * in the image calls S_DV_TIMINGS, and a round trip of the queried timings (as
++ * v4l2-ctl --set-dv-bt-timings query does) passes. Any other timings would be
++ * kept and shown by g_dv_timings with no check against the hardware, to anyone
++ * who can open the subdevice.
++ */
 +static int lt6911c_user_s_dv_timings(struct v4l2_subdev *sd,
 +				     struct v4l2_dv_timings *timings)
 +{
 +	struct lt6911c_state *lt6911c = to_state(sd);
-+	int ret;
++	int ret = 0;
++
++	if (!timings)
++		return -EINVAL;
 +
 +	mutex_lock(&lt6911c->confctl_mutex);
-+	ret = lt6911c_s_dv_timings(sd, timings);
++	if (!v4l2_match_dv_timings(&lt6911c->timings, timings, 0, false)) {
++		v4l2_dbg(1, debug, sd, "%s: not the detected mode\n", __func__);
++		ret = -ERANGE;
++	}
 +	mutex_unlock(&lt6911c->confctl_mutex);
 +
 +	return ret;
-+}
-+
+ }
+ 
  static int lt6911c_g_dv_timings(struct v4l2_subdev *sd,
- 				struct v4l2_dv_timings *timings)
+@@ -725,7 +972,9 @@
  {
  	struct lt6911c_state *lt6911c = to_state(sd);
  
@@ -678,7 +700,7 @@
  
  	return 0;
  }
-@@ -745,7 +973,13 @@
+@@ -745,7 +994,13 @@
  {
  	struct lt6911c_state *lt6911c = to_state(sd);
  
@@ -692,7 +714,7 @@
  	if (debug)
  		v4l2_print_dv_timings(sd->name,
  				"query_dv_timings: ", timings, false);
-@@ -932,8 +1166,16 @@
+@@ -932,8 +1187,16 @@
  	struct lt6911c_state *lt6911c = to_state(sd);
  	const struct lt6911c_mode *mode = lt6911c->cur_mode;
  
@@ -710,7 +732,7 @@
  	mutex_unlock(&lt6911c->confctl_mutex);
  
  	return 0;
-@@ -1090,7 +1332,7 @@
+@@ -1090,7 +1353,7 @@
  
  static const struct v4l2_subdev_video_ops lt6911c_video_ops = {
  	.g_input_status = lt6911c_g_input_status,
@@ -719,7 +741,7 @@
  	.g_dv_timings = lt6911c_g_dv_timings,
  	.query_dv_timings = lt6911c_query_dv_timings,
  	.s_stream = lt6911c_s_stream,
-@@ -1191,6 +1433,14 @@
+@@ -1191,6 +1454,14 @@
  	}
  
  	return 0;
@@ -734,13 +756,10 @@
  }
  
  #ifdef CONFIG_OF
-@@ -1263,9 +1513,30 @@
- 			endpoint.bus.mipi_csi2.num_data_lanes == 0) {
- 		dev_err(dev, "missing CSI-2 properties in endpoint\n");
- 		ret = -EINVAL;
-+		goto free_endpoint;
-+	}
-+
+@@ -1266,6 +1537,27 @@
+ 		goto free_endpoint;
+ 	}
+ 
 +	lt6911c->supplies[0].supply = "avdd";
 +	lt6911c->supplies[1].supply = "dovdd";
 +	lt6911c->supplies[2].supply = "dvdd";
@@ -755,9 +774,9 @@
 +				    lt6911c->supplies);
 +	if (ret) {
 +		dev_err(dev, "failed to enable supplies\n");
- 		goto free_endpoint;
- 	}
- 
++		goto free_endpoint;
++	}
++
 +	ret = devm_add_action_or_reset(dev, lt6911c_disable_supplies, lt6911c);
 +	if (ret)
 +		goto free_endpoint;
@@ -765,7 +784,7 @@
  	lt6911c->xvclk = devm_clk_get(dev, "xvclk");
  	if (IS_ERR(lt6911c->xvclk)) {
  		dev_err(dev, "failed to get xvclk\n");
-@@ -1342,6 +1613,8 @@
+@@ -1342,6 +1634,8 @@
  	lt6911c = devm_kzalloc(dev, sizeof(struct lt6911c_state), GFP_KERNEL);
  	if (!lt6911c)
  		return -ENOMEM;
@@ -774,7 +793,7 @@
  
  	sd = &lt6911c->sd;
  	lt6911c->i2c_client = client;
-@@ -1438,6 +1711,10 @@
+@@ -1438,6 +1732,10 @@
  	}
  
  	lt6911c_config_hpd(sd);
@@ -785,7 +804,7 @@
  	v4l2_info(sd, "%s found @ 0x%x (%s)\n", client->name,
  			client->addr << 1, client->adapter->name);
  
-@@ -1466,6 +1743,9 @@
+@@ -1466,6 +1764,9 @@
  	if (!lt6911c->i2c_client->irq) {
  		del_timer_sync(&lt6911c->timer);
  		flush_work(&lt6911c->work_i2c_poll);

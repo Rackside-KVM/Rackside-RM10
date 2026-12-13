@@ -41,10 +41,10 @@ index 000000000..04c2f0aef
 +obj-y	+= lt86102sxe.o
 diff --git a/drivers/media/i2c/lt86102sxe/lt86102sxe.c b/drivers/media/i2c/lt86102sxe/lt86102sxe.c
 new file mode 100644
-index 000000000..c680e5a66
+index 000000000..baf20674f
 --- /dev/null
 +++ b/drivers/media/i2c/lt86102sxe/lt86102sxe.c
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,306 @@
 +#include "lt86102sxe.h"
 +
 +#define LT86102SXE_VERSION "v1.0.4"
@@ -279,6 +279,10 @@ index 000000000..c680e5a66
 +                                    plugin_detect_irq_handler,
 +                                    IRQF_ONESHOT | IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
 +                                    DRIVER_NAME, priv);
++    if (ret) {
++        dev_err(dev, "Failed to request the hotplug IRQ: %d\n", ret);
++        priv->irq = 0;
++    }
 +
 +    // 使能设备的电源管理运行时
 +    pm_runtime_set_active(dev);
@@ -298,6 +302,10 @@ index 000000000..c680e5a66
 +    struct lt86102sxe_priv *priv = i2c_get_clientdata(client);
 +    struct device *dev = &client->dev;
 +
++    // The devm IRQ would live until after remove() returns and could queue the work again
++    // once it was cancelled, with the regulators already off: free it first.
++    if (priv->irq > 0)
++        devm_free_irq(dev, priv->irq, priv);
 +    cancel_delayed_work_sync(&priv->dwork);
 +
 +    device_remove_file(dev, &dev_attr_hdmi_state);
