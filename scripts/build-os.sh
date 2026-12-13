@@ -49,8 +49,8 @@ exec podman run --rm --arch arm64 \
         apt-get -qq update && apt-get -qq install -y --no-install-recommends $PACKAGES >/dev/null
         [ -d /b/buildroot ] || git clone -q --depth 1 -b $BUILDROOT_VERSION https://gitlab.com/buildroot.org/buildroot.git /b/buildroot
         cd /b/buildroot
-        [ \"\$(git describe --tags)\" = $BUILDROOT_VERSION ] || { echo 'Buildroot is not at $BUILDROOT_VERSION' >&2; exit 1; }
-        [ \"\$(git rev-parse HEAD)\" = $BUILDROOT_COMMIT ] || { echo 'Buildroot is not at commit $BUILDROOT_COMMIT (remove the rs-br volume copy /b/buildroot and build again)' >&2; exit 1; }
+        [ \"\$(git describe --tags)\" = $BUILDROOT_VERSION ] || { echo 'Buildroot is not at $BUILDROOT_VERSION: remove /b/buildroot from the rs-br volume and build again' >&2; exit 1; }
+        [ \"\$(git rev-parse HEAD)\" = $BUILDROOT_COMMIT ] || { echo 'Buildroot is not at commit $BUILDROOT_COMMIT (remove /b/buildroot from the rs-br volume and build again)' >&2; exit 1; }
         # Our fixes to Buildroot itself (patches/buildroot), applied on the clean version at every build.
         git checkout -q -- .
         for p in /repo/patches/buildroot/*.patch; do git apply \"\$p\"; done
