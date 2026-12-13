@@ -15,6 +15,7 @@ import logging
 import os
 import select
 import threading
+from collections.abc import Callable
 
 from aiohttp import web
 
@@ -25,6 +26,7 @@ PATH = "/sys/bus/i2c/devices/1-002b/colorimetry"
 WORDS = ("bt2020", "bt709", "bt601", "srgb", "unknown")
 MAX_WAITING = 16
 WAIT_SECONDS = 25.0
+STEP_SECONDS = 1.0  # How often a waiting request looks at its connection
 POLL_SECONDS = 10.0  # The thread also looks again this often, in case a notice was missed
 
 
@@ -53,28 +55,45 @@ class Colorimetry:
         self._loop: (asyncio.AbstractEventLoop | None) = None
         self._wakers: list[asyncio.Future] = []
         self._thread: (threading.Thread | None) = None
+        self._stop_r = self._stop_w = -1
 
     def answer_now(self) -> dict:
         return _answer(_read(self.path) or "unknown")
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         """The one watcher thread, if the file is there; later calls do nothing."""
-        if self._thread is not None or not os.path.exists(self.path):
+        if self._thread is not None:
             return
-        self._loop = loop
-        self._thread = threading.Thread(target=self._watch, name="colorimetry", daemon=True)
-        self.threads_started += 1
-        self._thread.start()
-
-    def _watch(self) -> None:
         try:
             fd = os.open(self.path, os.O_RDONLY)
         except OSError as ex:
-            logging.warning("colorimetry: cannot watch %s: %s", self.path, ex)
-            self._thread = None
+            if os.path.exists(self.path):
+                logging.warning("colorimetry: cannot watch %s: %s", self.path, ex)
             return
+        self._loop = loop
+        self._stop_r, self._stop_w = os.pipe()
+        self._thread = threading.Thread(target=self._watch, args=(fd,), name="colorimetry", daemon=True)
+        self.threads_started += 1
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Ends the watcher thread and waits for it."""
+        thread = self._thread
+        if thread is None:
+            return
+        os.write(self._stop_w, b"x")
+        thread.join(5)
+
+    def _notify(self) -> None:
+        try:
+            self._loop.call_soon_threadsafe(self._wake)  # type: ignore[union-attr]
+        except RuntimeError:  # The loop is closed: nobody is left to wake
+            pass
+
+    def _watch(self, fd: int) -> None:
         poller = select.poll()
         poller.register(fd, select.POLLPRI | select.POLLERR)
+        poller.register(self._stop_r, select.POLLIN)
         last = None
         try:
             while True:
@@ -82,15 +101,17 @@ class Colorimetry:
                 word = os.read(fd, 32).decode(errors="replace").strip()
                 if word != last:
                     last = word
-                    self._loop.call_soon_threadsafe(self._wake)  # type: ignore[union-attr]
-                poller.poll(self.poll_seconds * 1000)
+                    self._notify()
+                if any(f == self._stop_r for f, _ in poller.poll(self.poll_seconds * 1000)):
+                    return
         except OSError as ex:
             logging.warning("colorimetry: watch of %s stopped: %s", self.path, ex)
         finally:
             os.close(fd)
+            os.close(self._stop_r)
+            os.close(self._stop_w)
             self._thread = None
-            if self._loop is not None and not self._loop.is_closed():
-                self._loop.call_soon_threadsafe(self._wake)
+            self._notify()  # Waiters see no watcher and answer
 
     def _wake(self) -> None:
         wakers, self._wakers = self._wakers, []
@@ -98,8 +119,11 @@ class Colorimetry:
             if not waker.done():
                 waker.set_result(None)
 
-    async def wait(self, after: str) -> dict:
-        """The answer now if the word is not `after`, else when it changes or after wait_seconds."""
+    async def wait(self, after: str, alive: (Callable[[], bool] | None) = None) -> dict:
+        """The answer now if the word is not `after`, else when it changes or after wait_seconds.
+
+        The wait goes in steps of a second so a client that left (alive() false) frees its place: aiohttp
+        does not cancel a handler when the connection closes."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.wait_seconds
         self.waiting += 1
@@ -111,12 +135,12 @@ class Colorimetry:
                 if word != after or self._thread is None:  # No watcher: nothing would wake us
                     return _answer(word)
                 left = deadline - loop.time()
-                if left <= 0:
+                if left <= 0 or (alive is not None and not alive()):
                     return _answer(word)
                 waker = loop.create_future()
                 self._wakers.append(waker)
                 try:
-                    await asyncio.wait_for(waker, left)
+                    await asyncio.wait_for(waker, min(left, STEP_SECONDS))
                 except asyncio.TimeoutError:
                     pass
                 finally:
@@ -124,6 +148,11 @@ class Colorimetry:
                         self._wakers.remove(waker)
         finally:
             self.waiting -= 1
+
+
+def _gone(request: web.Request) -> bool:
+    transport = request.transport
+    return transport is None or transport.is_closing()
 
 
 def setup(app: web.Application, col: (Colorimetry | None) = None) -> Colorimetry:
@@ -140,7 +169,7 @@ def setup(app: web.Application, col: (Colorimetry | None) = None) -> Colorimetry
         if col.waiting >= MAX_WAITING:
             return web.json_response({"error": "Too many waiting requests"}, status=429)
         col.start(asyncio.get_running_loop())
-        return web.json_response(await col.wait(after))
+        return web.json_response(await col.wait(after, lambda: not _gone(request)))
 
     app.add_routes(routes)
     return col

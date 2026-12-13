@@ -32,7 +32,8 @@ const WORDS = {
 };
 const t = (key) => WORDS[key];
 
-// "auto", "on" or "off". The switch of before stored "1" (on) or "0" (off) here: both still read.
+// "auto", "on" or "off". The switch of before stored "1" (on) here, which still reads as On; its "0" was
+// its default, so it reads as Auto.
 const KEY_MODE = "stream.hdr";
 const KEY_SDR = "stream.hdr.sdr";
 // The code value of SDR white in the HDR picture: PQ of 203 nits (ITU-R BT.2408 reference white).
@@ -53,7 +54,8 @@ function getMode() {
 	if (v === "1") {
 		return "on";
 	}
-	return (v === "on" || v === "off") ? v : (v === "0" ? "off" : "auto");
+	// Anything else, "0" of the old switch and no value included, is Auto: the default.
+	return (v === "on" || v === "off") ? v : "auto";
 }
 
 function setMode(mode) {
@@ -69,8 +71,9 @@ function setMode(mode) {
 const POLL_URL = "../api/extras/hdmi/colorimetry";
 const OFF_AFTER_MS = 2000;
 const RETRY_MS = 5000;
+const FAST_MS = 1000;
 
-const auto = {hdr: null, decision: false, word: null, gen: 0, abort: null, timer: 0, off: 0};
+const auto = {hdr: null, decision: false, word: null, gen: 0, abort: null, timer: 0, off: 0, running: false};
 
 function autoRunning() {
 	return getMode() === "auto" && document.visibilityState === "visible";
@@ -78,6 +81,7 @@ function autoRunning() {
 
 function stopAuto() {
 	auto.gen += 1;
+	auto.running = false;
 	if (auto.abort) {
 		auto.abort.abort();
 		auto.abort = null;
@@ -105,11 +109,15 @@ function takeWord(answer) {
 	}
 }
 
+// A hidden tab does not abort the request in flight (the device frees it when it ends) and does not
+// start another one; the loop ends after the answer, and showing the tab starts it again.
 async function pollLoop(gen) {
 	let after = null;
-	while (auto.gen === gen) {
+	auto.running = true;
+	while (auto.gen === gen && document.visibilityState === "visible") {
 		const abort = new AbortController();
 		auto.abort = abort;
+		const began = performance.now();
 		let retry = false;
 		try {
 			const res = await fetch(after ? POLL_URL + "?after=" + encodeURIComponent(after) : POLL_URL,
@@ -125,8 +133,9 @@ async function pollLoop(gen) {
 			after = (answer && typeof answer.word === "string") ? answer.word : null;
 			takeWord(answer);
 			update();
-			if (after === "unknown" && sent === "unknown") {
-				// An old kernel answers at once and never changes: do not spin.
+			if (after === "unknown" && sent === "unknown" && performance.now() - began < FAST_MS) {
+				// An old kernel answers at once and never changes: do not spin. (A real wait of 25 s does not
+				// come here.)
 				retry = true;
 			}
 		} catch (err) {
@@ -144,11 +153,16 @@ async function pollLoop(gen) {
 			});
 		}
 	}
+	if (auto.gen === gen) {
+		auto.running = false;
+	}
 }
 
+// The mode or the page's visibility changed: start the loop if it should run and none does.
 function syncAuto() {
-	stopAuto();
-	if (autoRunning()) {
+	if (getMode() !== "auto") {
+		stopAuto();
+	} else if (autoRunning() && !auto.running) {
 		pollLoop(auto.gen);
 	}
 }

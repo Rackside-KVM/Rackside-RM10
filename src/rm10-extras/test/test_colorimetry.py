@@ -34,6 +34,14 @@ from rm10extras import colorimetry  # noqa: E402
 from rm10extras.errors import BadRequest  # noqa: E402
 
 
+class _Transport:
+    def __init__(self, closing: bool = False) -> None:
+        self.closing = closing
+
+    def is_closing(self) -> bool:
+        return self.closing
+
+
 class ColorimetryTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -78,6 +86,7 @@ class ColorimetryTest(unittest.TestCase):
         async def run() -> dict:
             col = colorimetry.Colorimetry(self.path, poll_seconds=0.05)
             col.start(asyncio.get_running_loop())
+            self.addCleanup(col.stop)
             task = asyncio.ensure_future(col.wait("bt709"))
             await asyncio.sleep(0.1)
             self.assertFalse(task.done())
@@ -97,6 +106,7 @@ class ColorimetryTest(unittest.TestCase):
         async def run() -> int:
             col = colorimetry.Colorimetry(self.path, poll_seconds=0.05)
             col.start(asyncio.get_running_loop())
+            self.addCleanup(col.stop)
             col.start(asyncio.get_running_loop())
             tasks = [asyncio.ensure_future(col.wait("bt709")) for _ in range(5)]
             await asyncio.sleep(0.1)
@@ -114,12 +124,64 @@ class ColorimetryTest(unittest.TestCase):
             app = _App()
             colorimetry.setup(app, col)
             handler = [f for _, p, f in app.routes if p == colorimetry.BASE][0]
-            req = types.SimpleNamespace(query={"after": "bt709"})
+            req = types.SimpleNamespace(query={"after": "bt709"}, transport=_Transport())
             return await asyncio.gather(*[handler(req) for _ in range(colorimetry.MAX_WAITING + 3)])
 
         got = asyncio.run(run())
         self.assertEqual(sorted(r["status"] for r in got).count(429), 3)
         self.assertEqual(sum(r["status"] == 200 for r in got), colorimetry.MAX_WAITING)
+
+    def test_an_abandoned_waiter_frees_its_slot(self) -> None:
+        self.put("bt709")
+
+        async def run() -> tuple:
+            col = colorimetry.Colorimetry(self.path, wait_seconds=30)
+            col.start(asyncio.get_running_loop())
+            self.addCleanup(col.stop)
+            app = _App()
+            colorimetry.setup(app, col)
+            handler = [f for _, p, f in app.routes if p == colorimetry.BASE][0]
+            transport = _Transport()
+            task = asyncio.ensure_future(handler(types.SimpleNamespace(query={"after": "bt709"}, transport=transport)))
+            await asyncio.sleep(0.1)
+            self.assertEqual(col.waiting, 1)
+            transport.closing = True  # The browser left; aiohttp does not cancel the handler
+            got = await asyncio.wait_for(task, colorimetry.STEP_SECONDS + 2)
+            return got, col.waiting, col._wakers
+
+        got, waiting, wakers = asyncio.run(run())
+        self.assertEqual(got["status"], 200)
+        self.assertEqual((waiting, wakers), (0, []))
+
+    def test_a_cancelled_waiter_frees_its_slot(self) -> None:
+        self.put("bt709")
+
+        async def run() -> tuple:
+            col = colorimetry.Colorimetry(self.path, wait_seconds=30)
+            col.start(asyncio.get_running_loop())
+            self.addCleanup(col.stop)
+            task = asyncio.ensure_future(col.wait("bt709"))
+            await asyncio.sleep(0.1)
+            self.assertEqual(col.waiting, 1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            return col.waiting, col._wakers
+
+        self.assertEqual(asyncio.run(run()), (0, []))
+
+    def test_stop_ends_the_thread_and_a_closed_loop_is_not_an_error(self) -> None:
+        self.put("bt709")
+        col = colorimetry.Colorimetry(self.path, poll_seconds=30)
+
+        async def run() -> None:
+            col.start(asyncio.get_running_loop())
+
+        asyncio.run(run())  # The loop is closed now
+        thread = col._thread
+        self.assertIsNotNone(thread)
+        col.stop()
+        self.assertFalse(thread.is_alive())  # type: ignore[union-attr]
 
     def test_after_must_be_one_of_the_words(self) -> None:
         self.put("bt709")
@@ -129,8 +191,8 @@ class ColorimetryTest(unittest.TestCase):
         handler = [f for _, p, f in app.routes if p == colorimetry.BASE][0]
         for bad in ("", "BT709", "../x", "bt709\n", "a" * 500):
             with self.assertRaises(BadRequest):
-                asyncio.run(handler(types.SimpleNamespace(query={"after": bad})))
-        self.assertEqual(asyncio.run(handler(types.SimpleNamespace(query={})))["data"], {"word": "bt709", "hdr": False})
+                asyncio.run(handler(types.SimpleNamespace(query={"after": bad}, transport=_Transport())))
+        self.assertEqual(asyncio.run(handler(types.SimpleNamespace(query={}, transport=_Transport())))["data"], {"word": "bt709", "hdr": False})
 
 
 if __name__ == "__main__":

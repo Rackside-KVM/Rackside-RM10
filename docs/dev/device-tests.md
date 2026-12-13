@@ -38,6 +38,11 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
   and erases the keys.
 - [ ] **Wi-Fi from the front screen**: join a network with a password using the on-screen keyboard.
 - [ ] **First password code**: shows on the front screen when the web asks for it (only after a reset).
+- [ ] **HDR badge** (HDMI input): with the Mac sending HDR (BT.2020), the amber HDR badge shows next to the
+  resolution; turn HDR off on the Mac and it goes. Change the resolution or HDR while watching: the badge
+  stays through the relock (the word goes unknown for 0.5 to 1.5 s, the screen keeps it up to 3 s) and does
+  not blink. Check that the screen app's user can read `/sys/bus/i2c/devices/1-002b/colorimetry` (no badge and
+  no error with an older kernel that lacks it).
 
 ## Reset button
 
@@ -78,6 +83,17 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
   download the logs and open the .tar.gz, and Restore factory default (same effect as the 10 s button).
   Going back to the previous version, Restart, time servers and logs I have already tested through the
   API.
+- [ ] **HDR input, Auto** (KVM page, System menu): with a Mac switching HDR on and off, in Chrome and in
+  Safari: Auto follows it by itself (HDR in Chrome on an HDR display, converted in Safari), the tip says what
+  the computer sends, the page goes to off about 2 s after a stable non-HDR word, and stays on through a relock
+  (a resolution change while HDR is on). On and Off force it, and an old saved On still reads as On. Hide the
+  tab and show it again several times: no long poll stays held (16 are all the device allows; check with
+  more tabs than that that none gets a 429 after switching), and none runs while the tab is hidden.
+- [ ] **HDMI colorimetry long poll through nginx**: `GET /api/extras/hdmi/colorimetry?after=<word>` waits and
+  wakes on a real `sysfs_notify` when the Mac changes HDR, 25 s with no change answers the same word, the
+  service's CPU stays near zero while idle and with a few tabs waiting, and it needs the login.
+- [ ] **The real word sequence when HDR is turned off** on the Mac: write down the words the file goes
+  through (bt2020, unknown, which word after) and how long, to check that Auto's 2 s and the screen's 3 s fit.
 
 ## Network
 

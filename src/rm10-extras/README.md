@@ -70,7 +70,7 @@ keeps it on and the watcher retries), the service runs the same stop at startup,
 `unknown`). The service runs unprivileged and the file is world-readable, so nothing needs root. With
 `?after=<word>` it is a long poll: it answers at once if the word is not `after`, else when the word changes
 or after 25 s. One thread, shared by all the waiting requests, does `poll(POLLPRI | POLLERR)` on the file
-(sysfs notify) and wakes them; at most 16 requests wait, the next ones get 429. `after` must be one of the
+(sysfs notify) and wakes them; at most 16 requests wait, the next ones get 429. A waiting request looks at its connection every second and leaves when the client has gone (aiohttp does not cancel a handler by itself). `after` must be one of the
 five words (400 otherwise) and no part of the request reaches the filesystem. Without the file (an older
 kernel) the word is `unknown`, `hdr` null, and nothing waits. The KVM page's HDR switch (`web/share/js/hdr.js`)
 follows it in Auto while the page is visible.
