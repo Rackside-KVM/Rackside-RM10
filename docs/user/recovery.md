@@ -23,7 +23,10 @@ copies stay.
 
 - **From the web**: System, **Factory reset**.
 - **With the button**: hold the reset button for 10 seconds. The front screen counts down; letting go
-  before the end cancels it.
+  before the end cancels it. The screen shows "Erasing" until the device restarts, which takes a few
+  seconds. If it still shows "Erasing" after a minute, it changes to "Reset not finished": unplug the power
+  for 5 seconds and plug it back in. The device keeps erasing past anything it cannot erase and restarts
+  anyway, so this only happens when the reset itself could not run.
 
 After the restart the web asks for a new password, with a code shown on the front screen. Without a
 network cable, set up Wi-Fi again on the front screen (or **By phone**).

@@ -48,7 +48,7 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   stays is the system and the logs. Afterwards the web interface asks for a
   new password with the code from the front screen. The development image keeps the authorized SSH keys
   (`/usr/lib/rm10/factory-reset.conf`, host keys included) and reboots into `recovery` (`reboot-self`), because there a normal
-  reboot returns to the GL.iNet system. `factory-reset --dry-run` lists what would go. Flashing the
+  reboot returns to the GL.iNet system. `factory-reset --dry-run` lists what would go. `factory-reset` has no `set -e`: a step that fails is logged to the journal (`factory-reset: could not erase ...`) and the rest goes on, and it always ends in the restart (`reboot -f` if `reboot-self` fails), so the front screen never waits on "Erasing" for good; the screen also gives up after 60 s ([front-screen.md](front-screen.md)). Flashing the
   firmware itself remains with GL.iNet's U-Boot recovery mode.
 - **Own Wi-Fi for configuring from the phone**: `rm10-ap.service` (`wpa_supplicant` in access point mode,
   `BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT`, on an `ap0` interface that `ap-iface` creates next to `wlan0`),
@@ -135,7 +135,7 @@ works as on a stock device.
 - **Not covered**: a kernel that crashes before `/init` runs restarts into itself. The way out is the
   vendor's U-Boot recovery (hold reset while powering on) and a new install. An image installed without a
   signature, after the warning, can also bring a kernel. On the next reboot the trial starts once; when kvmd, nginx and
-  extras are active, answer on their sockets and stay up a minute without a restart (`os-health`),
+  extras are active, answer on their sockets, and the owner's other ways in are up too (`rm10-screen`, `reset-button` and, while `/userdata/system/ssh/enabled` exists, `sshd`), all of them staying up a minute without a restart (`os-health`; no network address is checked, so a device with no network set up still confirms),
   `os-commit.service` confirms it. If the trial mark cannot be saved, `/init` boots the active image. Any reboot before that (by hand, by `os-trial-guard` after 10 minutes without
   confirmation, by a kernel panic with `panic=10` or by the chip's watchdog, 30 s) returns to the previous
   one and writes `failed=` in the state. An image that does not mount is skipped right away.

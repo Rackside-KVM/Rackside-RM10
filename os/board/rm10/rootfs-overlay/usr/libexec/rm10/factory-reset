@@ -6,7 +6,10 @@
 # front screen.
 #   factory-reset           erase and restart
 #   factory-reset --dry-run  print what would go (RESET_ROOT: another tree, for a test)
-set -eu
+# One thing that will not erase must not stop the rest, and above all must not stop the restart: the front
+# screen shows "Erasing" until the device restarts. So there is no set -e: each failure goes to the journal
+# (stderr of reset-button.service) and the script goes on, and it always ends in the restart.
+set -u
 R="${RESET_ROOT:-}/userdata/system"
 DRY=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
@@ -14,18 +17,24 @@ KEEP_SSH_KEYS=0
 # Development image only (overlay-dev): keeps the SSH keys, the way back in.
 [ -r /usr/lib/rm10/factory-reset.conf ] && . /usr/lib/rm10/factory-reset.conf
 
+FAILED=0
+failed() { # <what>: say it in the journal and go on
+	FAILED=$((FAILED + 1))
+	echo "factory-reset: could not $1" >&2
+}
+
 gone() {
 	for f in "$@"; do
 		[ -e "$R/$f" ] || continue
 		echo "erase $f"
-		[ "$DRY" = 1 ] || rm -rf "${R:?}/$f"
+		[ "$DRY" = 1 ] || rm -rf "${R:?}/$f" || failed "erase $f"
 	done
 }
 emptied() {
 	for f in "$@"; do
 		[ -s "$R/$f" ] || continue
 		echo "empty $f"
-		[ "$DRY" = 1 ] || : > "$R/$f"
+		[ "$DRY" = 1 ] || : > "$R/$f" || failed "empty $f"
 	done
 }
 
@@ -57,5 +66,8 @@ done
 gone kvmd/ssl/server.key kvmd/ssl/server.crt
 
 [ "$DRY" = 1 ] && exit 0
-sync
-exec /usr/libexec/rm10/reboot-self
+[ "$FAILED" = 0 ] || echo "factory-reset: $FAILED step(s) failed, restarting anyway" >&2
+sync || :
+# The restart is the one thing that must happen. reboot-self is the development image's way too; if it
+# fails, a forced reboot is the last resort.
+"${RESET_REBOOT:-/usr/libexec/rm10/reboot-self}" || { echo "factory-reset: restart failed, forcing it" >&2; reboot -f; }

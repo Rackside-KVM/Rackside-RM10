@@ -48,6 +48,41 @@ class FactoryResetTest(unittest.TestCase):
         self.assertIn("erase kvmd/totp.wrong\n", out)
         self.assertIn("erase kvmd/totp.wrong.lock", out)
 
+    def test_a_failing_erase_is_logged_and_the_restart_still_happens(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            system = os.path.join(tmp, "userdata", "system")
+            os.makedirs(os.path.join(system, "wifi"))
+            for name in ("root-passwd", "wifi/wpa_supplicant-wlan0.conf"):
+                with open(os.path.join(system, name), "w") as file:
+                    file.write("x\n")
+            bin_dir = os.path.join(tmp, "bin")
+            os.mkdir(bin_dir)
+            marker = os.path.join(tmp, "rebooted")
+            fake(bin_dir, "rm", 'case "$*" in *root-passwd*) exit 1;; esac\nexec /bin/rm "$@"\n')
+            fake(bin_dir, "reboot-self", f'echo yes > {marker}\n')
+            env = {"RESET_ROOT": tmp, "RESET_REBOOT": os.path.join(bin_dir, "reboot-self"),
+                   "PATH": bin_dir + ":" + os.environ["PATH"]}
+            run = subprocess.run(["sh", script("factory-reset")], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(run.returncode, 0)
+            self.assertTrue(os.path.exists(marker))
+            self.assertIn("could not erase root-passwd", run.stderr)
+            # The erase went on past the failure
+            self.assertFalse(os.path.exists(os.path.join(system, "wifi", "wpa_supplicant-wlan0.conf")))
+
+    def test_a_failing_restart_is_forced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "userdata", "system"))
+            bin_dir = os.path.join(tmp, "bin")
+            os.mkdir(bin_dir)
+            marker = os.path.join(tmp, "forced")
+            fake(bin_dir, "reboot-self", "exit 1\n")
+            fake(bin_dir, "reboot", f'echo "$*" > {marker}\n')
+            env = {"RESET_ROOT": tmp, "RESET_REBOOT": os.path.join(bin_dir, "reboot-self"),
+                   "PATH": bin_dir + ":" + os.environ["PATH"]}
+            subprocess.run(["sh", script("factory-reset")], env=env, capture_output=True, text=True, check=False)
+            with open(marker) as file:
+                self.assertEqual(file.read().strip(), "-f")
+
 
 class KvmdStateTest(unittest.TestCase):
     def test_the_state_directory_is_root_s(self) -> None:

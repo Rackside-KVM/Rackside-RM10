@@ -235,6 +235,14 @@ settings and restarts. The front screen shows the countdown over everything, the
 `reset-button.service` (root), which reads the same button; the front screen only reads the button state
 (`EVIOCGKEY`) to draw. What goes and what stays is in [system.md](system.md).
 
+The screen stays on "Erasing" until the device restarts. `factory-reset` keeps erasing past a failure,
+logs each one to the journal and always restarts (a forced `reboot -f` if `reboot-self` fails), so that
+normally takes seconds. If it has not restarted 60 s after "Erasing" appeared (`RESET_GIVE_UP_MS`,
+`reset_gave_up` in `logic.c`, unit tested; for instance `reset-button.service` is dead, so nothing erases),
+the screen stops saying it is erasing and shows "Reset not finished" ("Reset não terminou") with the
+instruction to unplug the power for 5 seconds and plug it back in (`reset_stuck`). The simulator draws it
+as `ResetStuck-en.bmp` and `ResetStuck-pt.bmp`.
+
 ## Access: SSH, serial console and virtual media
 
 Three switches, each a whole 50 px row (no title row; switch 48x28, knob 22, detail in Inter 13). SSH turns the SSH server on or off; it also stays idle until a key

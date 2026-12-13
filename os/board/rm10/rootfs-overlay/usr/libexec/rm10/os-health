@@ -1,11 +1,26 @@
 #!/bin/sh
 # Whether the system that booted is really up, before os-commit confirms it: the KVM, its web server and
-# the extras (which hold the way back on the web and the front screen) are active, answer on their
-# sockets, and are still running, with no restart, HOLD seconds later. A service that starts and then
-# crashes must not be confirmed. Exit 0 when healthy; otherwise 1, and the trial is not confirmed.
+# the extras (which hold the way back on the web) answer on their sockets, and the owner's other ways in
+# are active too: the front screen, the reset button and, when SSH is switched on, sshd. All of them are
+# still running, with no restart, HOLD seconds later. A service that starts and then crashes must not be
+# confirmed, and neither must an image that leaves the owner without a way in. There is no check of a
+# network address: a new device with no network set up must still confirm. Exit 0 when healthy; otherwise
+# 1, and the trial is not confirmed.
+# The paths and waits below can be set from the environment, for the tests.
 set -u
 HOLD=${HOLD:-60}
-UNITS="kvmd.service kvmd-nginx.service rm10-extras.service"
+POLL=${POLL:-5}
+TRIES=${TRIES:-60}
+SSH_ENABLED=${SSH_ENABLED:-/userdata/system/ssh/enabled}
+KVMD_SOCK=${KVMD_SOCK:-/run/kvmd/kvmd.sock}
+EXTRAS_SOCK=${EXTRAS_SOCK:-/run/rm10-extras/extras.sock}
+
+# The units that must be active and stay up. sshd counts only while SSH is on (sshd.service.d keeps it
+# from starting otherwise).
+units() {
+	echo "kvmd.service kvmd-nginx.service rm10-extras.service rm10-screen.service reset-button.service"
+	[ ! -e "$SSH_ENABLED" ] || echo "sshd.service"
+}
 
 answers() { # <unix socket> <path>: any HTTP answer counts (kvmd asks for a login; it is up all the same)
 	python3 -I - "$1" "$2" <<'PY'
@@ -21,7 +36,7 @@ except OSError:
 PY
 }
 
-restarts() { for u in $UNITS; do systemctl show -P NRestarts "$u"; done | tr '\n' ' '; }
+restarts() { for u in $(units); do systemctl show -P NRestarts "$u"; done | tr '\n' ' '; }
 
 # Whether the boot partition holds this image's own boot image (same FIT header). When it does not, an older
 # /init started this image on the kernel that was there, and boot-sync brings this image's kernel next: the
@@ -47,22 +62,21 @@ healthy() {
 		[ -d "/lib/modules/$(uname -r)" ] || [ -d "/usr/lib/modules/$(uname -r)" ] || {
 			echo "os-health: no modules for kernel $(uname -r)" >&2; return 1; }
 	fi
-	for u in $UNITS; do
+	for u in $(units); do
 		systemctl is-active -q "$u" || { echo "os-health: $u is not active" >&2; return 1; }
 	done
-	answers /run/kvmd/kvmd.sock /info || { echo "os-health: kvmd does not answer" >&2; return 1; }
-	answers /run/rm10-extras/extras.sock /api/extras/update/state || { echo "os-health: the extras do not answer" >&2; return 1; }
+	answers "$KVMD_SOCK" /info || { echo "os-health: kvmd does not answer" >&2; return 1; }
+	answers "$EXTRAS_SOCK" /api/extras/update/state || { echo "os-health: the extras do not answer" >&2; return 1; }
 }
 
-CHECK_MODULES=1
-own_kernel || CHECK_MODULES=0
+[ -n "${CHECK_MODULES:-}" ] || { CHECK_MODULES=1; own_kernel || CHECK_MODULES=0; }
 
 # Up to 5 minutes for everything to come up (the guard reboots at 10).
 tries=0
 until healthy 2>/dev/null; do
 	tries=$((tries + 1))
-	[ "$tries" -lt 60 ] || { healthy; exit 1; }
-	sleep 5
+	[ "$tries" -lt "$TRIES" ] || { healthy; exit 1; }
+	sleep "$POLL"
 done
 before=$(restarts)
 sleep "$HOLD"
