@@ -338,6 +338,51 @@ static void test_web_reset_stale(void)
 	CHECK(w.state == WR_WORKING);
 }
 
+/* A failed run is told apart by its step, the first one that failed (web-reset keeps the first). */
+static void test_web_reset_end(void)
+{
+	static const struct {
+		const char *step;
+		enum web_reset_state end;
+	} ends[] = {
+		{ "stop-web", WR_UNCHANGED }, { "totp", WR_UNCHANGED },
+		{ "approval", WR_PARTIAL }, { "passwords", WR_PARTIAL }, { "flag", WR_PARTIAL },
+		{ "restart-kvmd", WR_PARTIAL }, { "restart-others", WR_PARTIAL },
+		{ "start-sockets", WR_FAILED }, { "restart-extras", WR_FAILED }, { "start-web", WR_FAILED },
+		{ "killed", WR_FAILED }, { "start", WR_FAILED }, { "", WR_FAILED }, { "something-new", WR_FAILED },
+		{ "os-commit", WR_DONE },       /* the web is back and every file is cleared: only the last step failed */
+	};
+	size_t i;
+	struct web_reset w;
+	struct web_reset_view v;
+
+	CHECK(web_reset_end_of(NULL) == WR_FAILED);
+	for (i = 0; i < sizeof(ends) / sizeof(ends[0]); i++) {
+		memset(&w, 0, sizeof(w));
+		memset(&v, 0, sizeof(v));
+		web_reset_press(&w);
+		web_reset_launch(&w, 100, true);
+		v.result = WRR_FAILED;
+		v.at = 105;
+		snprintf(v.step, sizeof(v.step), "%s", ends[i].step);
+		web_reset_poll(&w, &v, 106);
+		CHECK(w.state == ends[i].end);
+		/* every end goes back to idle on OK */
+		if (w.state != WR_DONE) {
+			web_reset_ack(&w);
+			CHECK(w.state == WR_IDLE);
+		}
+	}
+	/* A stale failed file never decides the end */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 500, true);
+	v.at = 400;
+	snprintf(v.step, sizeof(v.step), "totp");
+	web_reset_poll(&w, &v, 501);
+	CHECK(w.state == WR_WORKING);
+}
+
 static void test_web_reset_give_up(void)
 {
 	struct web_reset w = { 0 };
@@ -367,15 +412,15 @@ static void test_web_reset_give_up(void)
 	web_reset_poll(&w, &v, 2000 + WEB_RESET_GIVE_UP_S + 5);
 	CHECK(w.state == WR_DONE);
 
-	/* The start command failed (sudo refused): failed without waiting */
+	/* The start command failed (sudo refused): nothing changed, without waiting */
 	web_reset_ack(&w);
 	web_reset_press(&w);
 	web_reset_launch(&w, 3000, false);
-	CHECK(w.state == WR_FAILED);
+	CHECK(w.state == WR_UNCHANGED);
 	/* Poll and launch do nothing outside their state */
 	v = wrv(WRR_OK, 3001);
 	web_reset_poll(&w, &v, 3002);
-	CHECK(w.state == WR_FAILED);
+	CHECK(w.state == WR_UNCHANGED);
 	web_reset_ack(&w);
 	web_reset_launch(&w, 3100, true);
 	CHECK(w.state == WR_IDLE);
@@ -1323,6 +1368,7 @@ int main(void)
 	test_web_reset_hold();
 	test_web_reset_status();
 	test_web_reset_stale();
+	test_web_reset_end();
 	test_web_reset_give_up();
 	test_pv_step();
 	test_pvshm_same_file();

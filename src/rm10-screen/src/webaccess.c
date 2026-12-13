@@ -11,7 +11,7 @@
 struct ui_web_reset_ops ui_web_reset_ops;
 
 static struct {
-	lv_obj_t *address, *led, *head, *note, *button, *fill, *label, *busy, *ok;
+	lv_obj_t *address, *led, *head, *note, *button, *fill, *label, *label_dark, *busy, *ok;
 	lv_timer_t *timer;
 	struct web_reset w;
 	bool no_password;
@@ -49,6 +49,16 @@ static void refresh(void)
 		head = T_WA_DONE;
 		note = T_WA_DONE_NOTE;
 		break;
+	case WR_UNCHANGED:
+		led = LED_RED;
+		head = T_WA_UNCHANGED;
+		note = T_WA_UNCHANGED_NOTE;
+		break;
+	case WR_PARTIAL:
+		led = LED_RED;
+		head = T_WA_PARTIAL;
+		note = T_WA_PARTIAL_NOTE;
+		break;
 	case WR_FAILED:
 		led = LED_RED;
 		head = T_WA_FAILED;
@@ -56,16 +66,20 @@ static void refresh(void)
 		break;
 	}
 	ui_led_set(wa.led, led);
+	/* Off here is a lighter grey than the other screens' off LEDs, as the board draws it. */
+	if (led == LED_OFF)
+		lv_obj_set_style_bg_color(wa.led, lv_color_hex(0x5A554E), 0);
 	lv_label_set_text(wa.head, tx(head));
 	lv_label_set_text(wa.note, tx(note));
-	lv_obj_set_style_text_color(wa.note, lv_color_hex(s == WR_FAILED ? C_RED : C_MUTED), 0);
+	lv_obj_set_style_text_color(wa.note, lv_color_hex(s >= WR_UNCHANGED ? C_RED : C_MUTED), 0);
 	lv_label_set_text(wa.label, tx(s == WR_HOLDING ? T_WA_KEEP_HOLDING : T_WA_HOLD));
-	/* The fill runs from the left; the text turns dark once the fill is under it. */
+	lv_label_set_text(wa.label_dark, tx(s == WR_HOLDING ? T_WA_KEEP_HOLDING : T_WA_HOLD));
+	/* The fill runs from the left and clips its own copy of the label, dark, at the same place as the amber one
+	 * under it: no letter is ever amber on amber. */
 	lv_obj_set_width(wa.fill, LV_PCT(pct));
-	lv_obj_set_style_text_color(wa.label, lv_color_hex(pct > 55 ? C_ON_AMBER : C_AMBER), 0);
 	lv_obj_set_hidden(wa.button, !hold);
 	lv_obj_set_hidden(wa.busy, s != WR_WORKING);
-	lv_obj_set_hidden(wa.ok, s != WR_DONE && s != WR_FAILED);
+	lv_obj_set_hidden(wa.ok, s < WR_DONE);
 }
 
 static void tick(lv_timer_t *t)
@@ -159,6 +173,12 @@ void web_access_build(void)
 	lv_obj_set_style_bg_opa(wa.fill, LV_OPA_COVER, 0);
 	lv_obj_align(wa.fill, LV_ALIGN_LEFT_MID, 0, 0);
 	wa.label = ui_label(wa.button, fonts.label, C_AMBER, 1, "");
+	/* The dark copy lives in the fill (which clips it) and is as wide as the button, centred like the amber one. */
+	lv_obj_update_layout(wa.button);
+	wa.label_dark = ui_label(wa.fill, fonts.label, C_ON_AMBER, 1, "");
+	lv_obj_set_width(wa.label_dark, lv_obj_get_width(wa.button));
+	lv_obj_set_style_text_align(wa.label_dark, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_align(wa.label_dark, LV_ALIGN_LEFT_MID, 0, 0);
 	lv_obj_add_event_cb(wa.button, pressed, LV_EVENT_ALL, NULL);
 
 	wa.busy = ui_box(content);

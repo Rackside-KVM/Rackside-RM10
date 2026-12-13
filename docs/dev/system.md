@@ -631,7 +631,11 @@ app runs `sudo -n /usr/bin/systemctl --no-block start rm10-web-reset.service`. T
 names exactly those arguments, no wildcard. `--no-block` returns at once, and the app is its own service, not in
 `rm10-extras`' cgroup (the reset stops that service, and what runs in its cgroup goes with it); the reset button is the
 next caller. The screen then reads `/run/rm10/web-reset.json` once a second: `running` is the Resetting state,
-`ok` is Done and `failed` is Failed. A file from an earlier run is not this run's result: its `at` is compared to the
+`ok` is Done and `failed` is one of three ends by `step` (the first step that failed): `stop-web` or `totp` (nothing was
+changed), `approval`, `passwords`, `flag`, `restart-kvmd` or `restart-others` (part may remain, hold again),
+`start-sockets`, `restart-extras`, `start-web`, `killed` or an unknown step (the web did not come back). A failed
+`os-commit` alone is shown as Done: the web is back and every file is cleared. The start command failing is
+"nothing was changed". A file from an earlier run is not this run's result: its `at` is compared to the
 boot second of the hold, and one older than that is ignored. After 330 s (the unit's 5 min and a margin) with no result
 of this run, the screen says Failed. While the extras' sockets are gone (tens of seconds) the screen keeps working: its
 calls to them fail and it shows what it last knew. It knows whether the web has a password from the flag

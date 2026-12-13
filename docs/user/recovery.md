@@ -59,8 +59,9 @@ browser does not warn again), the front screen's settings and PIN, both system c
 It starts only at the device, never from the web. On the front screen: tap the clock, then **Device**, then the **WEB** row
 (the address), then hold **HOLD TO RESET** for 2 seconds. The screen shows **RESETTING** for about 20 seconds, then
 **WEB ACCESS RESET**: open the address, and the web asks for a new password with a code shown on the front screen.
-Letting go before 2 seconds cancels. If the web does not come back, the screen says **THE WEB DID NOT RESTART**
-(tap **OK** to try again, or restart the device). The action on the reset button arrives in a later release.
+Letting go before 2 seconds cancels. If it ends without finishing, the screen says why: **NOTHING WAS CHANGED** (it could not start;
+tap **OK** and try again), **DID NOT FINISH** (part of the web access may remain; hold again to finish) or
+**THE WEB DID NOT COME BACK** (restart the device). The action on the reset button arrives in a later release.
 
 If it ends with a failure at the password step, two-factor is already off and the old password still works: run it
 again.

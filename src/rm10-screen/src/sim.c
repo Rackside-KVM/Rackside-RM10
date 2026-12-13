@@ -422,10 +422,12 @@ int main(int argc, char **argv)
 			} was[] = {
 				{ "WebAccessIdle", WR_IDLE, 0, false },
 				{ "WebAccessNoPassword", WR_IDLE, 0, true },
-				{ "WebAccessHolding", WR_HOLDING, 45, false },
+				{ "WebAccessHolding", WR_HOLDING, 50, false },
 				{ "WebAccessWorking", WR_WORKING, 0, false },
 				{ "WebAccessDone", WR_DONE, 0, false },
 				{ "WebAccessFailed", WR_FAILED, 0, false },
+				{ "WebAccessUnchanged", WR_UNCHANGED, 0, false },
+				{ "WebAccessPartial", WR_PARTIAL, 0, false },
 			};
 			size_t k;
 

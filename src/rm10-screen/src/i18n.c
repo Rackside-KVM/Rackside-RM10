@@ -266,9 +266,13 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_WA_DONE] = { "WEB ACCESS RESET", "ACESSO WEB APAGADO" },
 	[T_WA_DONE_NOTE] = { "Open the address above. It asks for a new password and this screen shows the code.",
 			     "Abra o endereço acima. Ele pede uma senha nova e esta tela mostra o código." },
-	[T_WA_FAILED] = { "THE WEB DID NOT RESTART", "A WEB NÃO REINICIOU" },
-	[T_WA_FAILED_NOTE] = { "The password is cleared. Restart the device to bring the web back.",
-			       "A senha foi apagada. Reinicie o aparelho para a web voltar." },
+	[T_WA_FAILED] = { "THE WEB DID NOT COME BACK", "A WEB NÃO VOLTOU" },
+	[T_WA_FAILED_NOTE] = { "Restart the device to bring it back.", "Reinicie o aparelho para ela voltar." },
+	[T_WA_UNCHANGED] = { "NOTHING WAS CHANGED", "NADA FOI ALTERADO" },
+	[T_WA_UNCHANGED_NOTE] = { "The reset could not start. Try again.", "Não deu para começar. Tente de novo." },
+	[T_WA_PARTIAL] = { "DID NOT FINISH", "NÃO TERMINOU" },
+	[T_WA_PARTIAL_NOTE] = { "Part of the web access may remain. Hold again to finish.",
+				"Parte do acesso web pode ter ficado. Segure de novo para terminar." },
 	[T_WA_OK] = { "OK", "OK" },
 };
 

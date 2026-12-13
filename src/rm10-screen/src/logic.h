@@ -370,12 +370,15 @@ bool reset_gave_up(uint32_t erasing_ms);
 /* The unit gives up after 5 minutes (TimeoutStartSec) and a margin more: after that the screen says failed. */
 #define WEB_RESET_GIVE_UP_S 330
 enum web_reset_result { WRR_NONE, WRR_RUNNING, WRR_OK, WRR_FAILED };
-enum web_reset_state { WR_IDLE, WR_HOLDING, WR_WORKING, WR_DONE, WR_FAILED };
+/* The three ends that are not Done, by what the run left behind: UNCHANGED (nothing was touched), PARTIAL (some of
+ * the web access may remain) and FAILED (the web did not come back). */
+enum web_reset_state { WR_IDLE, WR_HOLDING, WR_WORKING, WR_DONE, WR_UNCHANGED, WR_PARTIAL, WR_FAILED };
 /* What the screen reads: root's status file (WRR_NONE: no file, or not valid) and whether the web has no password
  * (the flag /run/rm10/web-setup exists). */
 struct web_reset_view {
 	enum web_reset_result result;
 	double at;
+	char step[24];          /* the last step on ok, the first that failed on failed (web-reset's status file) */
 	bool no_password;
 };
 struct web_reset {
@@ -383,6 +386,11 @@ struct web_reset {
 	double started_at;      /* boot seconds, when the hold ended */
 };
 enum web_reset_result web_reset_result_of(const char *text);
+/* The end a failed run is, from the step web-reset names (the first step that failed): stop-web and totp stop before
+ * any file changes (UNCHANGED); approval, passwords, flag, restart-kvmd and restart-others run after the key is gone and
+ * leave part of it (PARTIAL); os-commit is last and the web is back, so the reset is DONE; start-sockets, restart-extras,
+ * start-web, killed and any step not known are FAILED. */
+enum web_reset_state web_reset_end_of(const char *step);
 /* 0..100: how much of the hold is done. */
 int web_reset_hold_pct(uint32_t held_ms);
 bool web_reset_hold_done(uint32_t held_ms);

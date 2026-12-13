@@ -883,6 +883,25 @@ enum web_reset_result web_reset_result_of(const char *text)
 	return WRR_NONE;
 }
 
+enum web_reset_state web_reset_end_of(const char *step)
+{
+	static const char *const unchanged[] = { "stop-web", "totp" };
+	static const char *const partial[] = { "approval", "passwords", "flag", "restart-kvmd", "restart-others" };
+	size_t i;
+
+	if (!step)
+		return WR_FAILED;
+	for (i = 0; i < sizeof(unchanged) / sizeof(unchanged[0]); i++)
+		if (!strcmp(step, unchanged[i]))
+			return WR_UNCHANGED;
+	for (i = 0; i < sizeof(partial) / sizeof(partial[0]); i++)
+		if (!strcmp(step, partial[i]))
+			return WR_PARTIAL;
+	if (!strcmp(step, "os-commit"))
+		return WR_DONE;
+	return WR_FAILED;
+}
+
 int web_reset_hold_pct(uint32_t held_ms)
 {
 	return held_ms >= WEB_RESET_HOLD_MS ? 100 : (int)(held_ms * 100 / WEB_RESET_HOLD_MS);
@@ -910,7 +929,7 @@ void web_reset_launch(struct web_reset *w, double now, bool launched)
 	if (w->state != WR_HOLDING)
 		return;
 	w->started_at = now;
-	w->state = launched ? WR_WORKING : WR_FAILED;
+	w->state = launched ? WR_WORKING : WR_UNCHANGED;
 }
 
 void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now)
@@ -924,13 +943,13 @@ void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double 
 	if (fresh && v->result == WRR_OK)
 		w->state = WR_DONE;
 	else if (fresh && v->result == WRR_FAILED)
-		w->state = WR_FAILED;
+		w->state = web_reset_end_of(v->step);
 	else if (now - w->started_at > WEB_RESET_GIVE_UP_S)
 		w->state = WR_FAILED;
 }
 
 void web_reset_ack(struct web_reset *w)
 {
-	if (w->state == WR_DONE || w->state == WR_FAILED)
+	if (w->state >= WR_DONE)
 		w->state = WR_IDLE;
 }
