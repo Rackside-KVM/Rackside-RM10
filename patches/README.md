@@ -119,7 +119,7 @@ black around; `--preview-fps`, at most 15 by default; `--preview-sink-mode`, 066
   file or its frames are missing for 5 s (an older ustreamer).
 - Not a memsink: its own small format, so the app does not need ustreamer's headers.
 
-Measured on the device: <to fill>
+TODO measured on the device: <to fill>
 
 ## kvmd
 
