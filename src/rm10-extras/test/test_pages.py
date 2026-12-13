@@ -61,7 +61,7 @@ class HashCacheTest(unittest.TestCase):
             # (the same size and mtime: only the inode tells)
             old = os.stat(ports.SHADOW)
             with open(ports.SHADOW + ".new", "w") as file:
-                file.write("root:$6$:::\n")
+                file.write("root:!:::\n")
             os.utime(ports.SHADOW + ".new", ns=(old.st_atime_ns, old.st_mtime_ns))
             os.replace(ports.SHADOW + ".new", ports.SHADOW)
             self.assertEqual(os.stat(ports.SHADOW).st_size, old.st_size)
