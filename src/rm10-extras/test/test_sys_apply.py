@@ -434,7 +434,7 @@ class UnsignedTest(InstallBase):
         (rc, _, err) = self.run_main("install-update", "--id", req["id"], "--code", "000000")
         self.assertEqual(rc, 2)
 
-    def test_the_code_is_not_taken_from_the_arguments_by_default(self) -> None:
+    def test_install_update_needs_both_the_id_and_the_code(self) -> None:
         self.stage()
         req = self.request()
         (rc, _, _) = self.run_main("install-update", "--id", req["id"])
@@ -442,6 +442,17 @@ class UnsignedTest(InstallBase):
         (rc, _, _) = self.run_main("install-update", "--code", self.code())
         self.assertEqual(rc, 2)
         self.assertIsNone(self.installed())
+
+    def test_the_code_as_an_argument_is_refused_through_sudo(self) -> None:
+        self.stage()
+        req = self.request()
+        with mock.patch.dict(os.environ, {"SUDO_UID": "1000"}):  # As through sudo
+            (rc, _, err) = self.run_main("install-update", "--id", req["id"], "--code", self.code())
+        self.assertEqual(rc, 2)
+        self.assertIn("--code -", err)
+        self.assertIsNone(self.installed())
+        self.assertIn("incoming.squashfs", self.incoming())  # Not even tried: the request keeps its tries
+        self.assertEqual(self.core.status()["tries_left"], 3)
 
     def test_another_id_does_not_install(self) -> None:
         self.stage()
@@ -509,8 +520,7 @@ class SweepTest(InstallBase):
 
     def test_refused_and_replaced_requests(self) -> None:
         self.stage()
-        self.request()
-        self.core.refuse()
+        self.core.refuse(self.request()["id"])
         sys_apply.sweep()
         self.assertEqual(self.incoming(), [])
         self.t += 100

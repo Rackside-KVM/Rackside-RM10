@@ -977,6 +977,59 @@ static void test_web_view(void)
 	CHECK(web_view_of(&r, 0, false, false, NULL) == WEB_VIEW_NONE);
 }
 
+static void test_web_later_and_awake(void)
+{
+	struct web_fields f = ssh_fields();
+	struct web_request r;
+
+	f.expires_at = 1000;
+	CHECK(web_request_parse(&f, &r));
+	/* Later hides the code of that id only; the lock's note and other requests stay */
+	CHECK(web_view_hide(WEB_VIEW_CODE, &r, r.id) == WEB_VIEW_NONE);
+	CHECK(web_view_hide(WEB_VIEW_WAIT, &r, r.id) == WEB_VIEW_NONE);
+	CHECK(web_view_hide(WEB_VIEW_NOTE, &r, r.id) == WEB_VIEW_NOTE);
+	CHECK(web_view_hide(WEB_VIEW_CODE, &r, "ffffffffffffffff") == WEB_VIEW_CODE);
+	CHECK(web_view_hide(WEB_VIEW_CODE, &r, "") == WEB_VIEW_CODE);
+	CHECK(web_view_hide(WEB_VIEW_CODE, &r, NULL) == WEB_VIEW_CODE);
+	/* The panel stays lit for WEB_AWAKE_S from the first look, not longer */
+	CHECK(web_keeps_awake(100, 100));
+	CHECK(web_keeps_awake(100, 100 + WEB_AWAKE_S - 1));
+	CHECK(!web_keeps_awake(100, 100 + WEB_AWAKE_S));
+	/* A key's comment may carry a ? (what replaces a character the screen cannot show) */
+	f.comment = "a?b";
+	CHECK(web_request_parse(&f, &r));
+	f.comment = "a;b";
+	CHECK(!web_request_parse(&f, &r));
+}
+
+static struct web_fields install_fields(void);
+
+static void test_web_own_accept(void)
+{
+	struct web_fields f = install_fields();
+	struct web_request r;
+	const char *sha = "9f2c1b7a3d4e5f609f2c1b7a3d4e5f609f2c1b7a3d4e5f609f2c1b7a3d4e5f60";
+
+	f.expires_at = 1000 + WEB_LIFETIME;       /* made at 1000 */
+	CHECK(web_request_parse(&f, &r));
+	/* Held at 1000: its own request, for the image the job names */
+	CHECK(web_own_accept(&r, 1000, 1001, sha, r.size));
+	CHECK(web_own_accept(&r, 1001, 1005, sha, r.size));            /* a second of slack before the hold */
+	CHECK(!web_own_accept(&r, 1002, 1005, sha, r.size));           /* made before the hold */
+	CHECK(!web_own_accept(&r, 1000, 1000 + WEB_ARM_S + 1, sha, r.size));   /* the hold is too old */
+	CHECK(!web_own_accept(&r, 1000, 999, sha, r.size));            /* time does not run back */
+	CHECK(!web_own_accept(&r, 1000, 1001, "", r.size));            /* the job names no image */
+	CHECK(!web_own_accept(&r, 1000, 1001, NULL, r.size));
+	CHECK(!web_own_accept(&r, 1000, 1001, sha, 0));
+	CHECK(!web_own_accept(&r, 1000, 1001, sha, r.size + 1));       /* another image */
+	CHECK(!web_own_accept(&r, 1000, 1001, "0000000000000000000000000000000000000000000000000000000000000000", r.size));
+	CHECK(!web_own_accept(NULL, 1000, 1001, sha, r.size));
+	f = ssh_fields();
+	f.expires_at = 1000 + WEB_LIFETIME;
+	CHECK(web_request_parse(&f, &r));
+	CHECK(!web_own_accept(&r, 1000, 1001, sha, 1));                /* a key is never the screen's install */
+}
+
 int main(void)
 {
 	test_http_status();
@@ -989,6 +1042,8 @@ int main(void)
 	test_web_format();
 	test_web_left();
 	test_web_view();
+	test_web_later_and_awake();
+	test_web_own_accept();
 	test_media_row();
 	test_settings();
 	test_lockout();

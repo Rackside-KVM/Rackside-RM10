@@ -447,7 +447,17 @@ document.addEventListener("DOMContentLoaded", () => {
 		ev.preventDefault();
 		sendCode();
 	});
-	$("ap-cancel").addEventListener("click", closeApproval);
+	$("ap-cancel").addEventListener("click", async () => {
+		const mine = ap;
+		closeApproval();
+		if (mine && !mine.ended) {
+			try {
+				await call("POST", "ssh/cancel", {id: mine.id});  // The device lets go of the code at once
+			} catch {
+				// It expires by itself
+			}
+		}
+	});
 	$("ap-again").addEventListener("click", () => {
 		const key = ap ? ap.key : "";
 		closeApproval();

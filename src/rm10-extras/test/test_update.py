@@ -195,6 +195,12 @@ class UpdatesTest(unittest.TestCase):
         self.up = update.Updates(self.tmp.name)
         self.up.release = {"NAME": "Test OS", "VERSION_ID": "0.2.0", "BUILD_ID": "x",
                            "HOME_URL": "https://github.com/o/r"}
+        # Root's status file (the real one is not here): the request waits, unless a test says otherwise
+        from unittest import mock
+        from rm10extras import approval
+        patch = mock.patch.object(approval, "status", lambda: {"state": "waiting", "id": ID})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -279,6 +285,8 @@ class UpdatesTest(unittest.TestCase):
         job = self.up.job
         self.assertEqual((job["state"], job["id"], job["kind"], job["expires_in"], job["by"]),
                          ("approving", ID, "install", 300, "web"))
+        import hashlib
+        self.assertEqual((job["sha256"], job["size"]), (hashlib.sha256(b"hsqs").hexdigest(), 4))  # What the screen compares
         self.assertEqual(job["what"], "sha256 9f2c1b7a3d4e5f60, 57400000 bytes")
         self.assertEqual(self.up.state()["job"]["id"], ID)
 
@@ -349,7 +357,8 @@ class UpdatesTest(unittest.TestCase):
     def test_reasons_of_the_helpers_words(self) -> None:
         from rm10extras import approval
         for (text, reason) in (("Wrong code: 1 tries left", "wrong"), ("Wrong code: no tries left, this request is spent", "burnt"),
-                               ("Wrong code, and the count could not be saved: this request is closed", "burnt"),
+                               ("Wrong code, and the state could not be saved: this request is closed", "burnt"),
+                               ("The count could not be saved, so the code was not checked: this request is closed", "burnt"),
                                ("The request expired: ask again", "expired"), ("The request was refused on the screen", "refused"),
                                ("A newer request replaced this one", "replaced"), ("Too many tries or requests: wait 9 seconds", "wait"),
                                ("The request is spent after wrong codes: wait, then ask again", "burnt"),
@@ -362,8 +371,11 @@ class UpdatesTest(unittest.TestCase):
         self._approving()
         with mock.patch.object(approval, "status", lambda: {"state": "waiting", "id": ID}):
             self.assertEqual(self.up.state()["job"]["state"], "approving")
-        with mock.patch.object(approval, "status", lambda: {"state": "none"}):  # Unreadable: no verdict
-            self.assertEqual(self.up.state()["job"]["state"], "approving")
+        with mock.patch.object(approval, "status", lambda: {"state": "none"}):  # No status at all: it is over
+            job = self.up.state()["job"]
+            self.assertEqual(job["state"], "error")
+            self.assertIn("The request is gone", job["error"])
+        self._approving()
         for state in ("expired", "refused", "burnt", "cancelled"):
             self._approving()
             with mock.patch.object(approval, "status", lambda: {"state": state, "id": ID}):
@@ -433,6 +445,32 @@ class UpdatesTest(unittest.TestCase):
             await asyncio.sleep(0.05)
         asyncio.run(run())
         self.assertEqual([c[1][0] for c in calls], ["install-update", "restart"])
+
+    def test_the_web_sees_the_screens_install_as_busy(self) -> None:
+        self._approving(by="screen")
+        job = self.up.state()["job"]
+        self.assertEqual((job["state"], job["by"]), ("installing", "screen"))
+        self.assertNotIn("id", job)
+        self.assertNotIn("what", job)
+        self.assertNotIn(ID, json.dumps(self.up.state()))
+        with self.assertRaises(BadRequest):  # Not the web's to approve
+            asyncio.run(self.up.approve(ID, "123456"))
+        self._approving(by="web")
+        self.assertEqual(self.up.state()["job"]["id"], ID)
+
+    def test_screen_knows_what_it_installs(self) -> None:
+        self._approving(by="screen")
+        self.up.job.update({"sha256": "ab" * 32, "size": 57400000})
+        job = self.up.screen_state()["job"]
+        self.assertEqual((job["sha256"], job["size"]), ("ab" * 32, 57400000))
+
+    def test_part_files_are_new_and_not_followed(self) -> None:
+        part = self.up.path("image.part")
+        os.symlink("/nonexistent/elsewhere", part)  # Something in the way: replaced, not written through
+        with self.up._open_part() as file:
+            file.write(b"x")
+        self.assertFalse(os.path.islink(part))
+        self.assertEqual(os.stat(part).st_mode & 0o777, 0o600)
 
     def test_screen_sees_only_its_own_request(self) -> None:
         self._approving(by="web")

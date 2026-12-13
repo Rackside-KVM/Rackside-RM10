@@ -15,6 +15,7 @@ Times are CLOCK_BOOTTIME seconds, so a changed wall clock (NTP, the web's own ti
 
 import fcntl
 import grp
+import hashlib
 import hmac
 import json
 import math
@@ -43,7 +44,7 @@ LOCK_BURNS = 10  # From this many burns in a row (no right code between) every w
 LOCK_WAIT = 86400
 
 _FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
-_COMMENT = re.compile(r"[A-Za-z0-9@._ -]{0,64}")
+_COMMENT = re.compile(r"[ -~]{0,100}")  # What port-apply takes: printable ASCII
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SIZE = re.compile(r"[1-9][0-9]{0,11}")
 _CODE = re.compile(r"[0-9]{6}")
@@ -218,6 +219,13 @@ def _burn_wait(burns: int) -> int:
     return min(BURN_WAIT_MAX, BURN_WAIT * 2 ** (burns - 1))
 
 
+def clean_comment(comment: str) -> str:
+    """What may be shown of a key's comment: letters, digits and @ . _ - and space, anything else as ?, and at most 64
+    characters (the last three dots when it was cut)."""
+    text = re.sub(r"[^A-Za-z0-9@._ -]", "?", comment)
+    return text if len(text) <= 64 else text[:61] + "..."
+
+
 # Subject: what the person is asked to approve, computed by the caller (and again by root at confirm)
 
 def _subject(kind: str, info: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -226,8 +234,12 @@ def _subject(kind: str, info: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if not (isinstance(fp, str) and _FINGERPRINT.fullmatch(fp)):
             raise Refused("The fingerprint must be SHA256: and 43 base64 characters")
         if not (isinstance(comment, str) and _COMMENT.fullmatch(comment)):
-            raise Refused("The comment: up to 64 of letters, digits, space and @ . _ -")
-        return ({"fingerprint": fp, "comment": comment}, fp + (" " + comment if comment else ""))
+            raise Refused("The comment must be printable ASCII, up to 100 characters")
+        # The whole comment is bound by its hash; the screen and the page show a cleaned one (it may be written by
+        # a stranger), which is also what goes in the subject the screen reads.
+        shown = clean_comment(comment)
+        return ({"fingerprint": fp, "comment": shown, "comment_sha256": hashlib.sha256(comment.encode()).hexdigest()},
+                fp + (" " + shown if shown else ""))
     if kind == "install":
         (digest, size) = (info.get("sha256"), info.get("size"))
         if not (isinstance(digest, str) and _SHA256.fullmatch(digest)):
@@ -333,10 +345,15 @@ def request(kind: str, info: dict[str, Any]) -> dict[str, Any]:
     return {"id": req["id"], "kind": kind, "what": what, "expires_in": LIFETIME}
 
 
-def refuse() -> dict[str, Any]:
-    """The person says no on the front screen. The next request waits a little."""
+def refuse(req_id: str) -> dict[str, Any]:
+    """The person says no on the front screen, to the request the screen shows (its id). The next request waits a
+    little. Another id is not the one shown: refused, and nothing changes."""
+    if not (isinstance(req_id, str) and _ID.fullmatch(req_id)):
+        raise Refused("The request id is not valid", "malformed")
     with _Lock():
         req = _sweep()
+        if req and req["id"] != req_id:
+            raise Refused("That is not the request on the screen", "mismatch")
         if req:
             budget = _budget()
             _block(budget, REFUSE_PAUSE)
@@ -383,19 +400,27 @@ def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:
             }[reason], reason)
         if req["kind"] != kind or req["subject"] != want:
             raise Refused("This is not what the screen is showing", "mismatch")
+        # Count first, compare only when the count is saved: a guess is never free, and a full disk cannot make one so
         budget = _budget()
-        if hmac.compare_digest(code.encode(), req["code"].encode()):
-            budget["wrong"] = 0
-            budget["burns"] = 0
-            _save_budget(budget)
-            _end(req, "done")
-            return True
         budget["wrong"] += 1
         req["tries"] -= 1
         path = os.path.join(run_dir(), "request.json")
         try:
+            _save_budget(budget)
+        except OSError:
+            _remove(path)
+            raise Refused("The count could not be saved, so the code was not checked: this request is closed", "burnt") from None
+        if hmac.compare_digest(code.encode(), req["code"].encode()):
+            budget["wrong"] = 0
+            budget["burns"] = 0
+            try:
+                _save_budget(budget)  # Failing to reset only keeps the count; the code is spent either way
+            except OSError:
+                pass
+            _end(req, "done")
+            return True
+        try:
             if req["tries"] > 0:
-                _save_budget(budget)
                 _write(path, json.dumps(req) + "\n", 0o640, _screen_gid())
                 _publish(_public(req, "waiting", (_read(os.path.join(status_dir(), "status.json")) or {}).get("previous")))
                 raise Refused(f"Wrong code: {req['tries']} tries left", "wrong")
@@ -405,9 +430,8 @@ def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:
             _save_budget(budget)
             _end(req, "burnt")
         except OSError:
-            # A guess must never go uncounted while the request stays open with its tries
             _remove(path)
-            raise Refused("Wrong code, and the count could not be saved: this request is closed", "burnt") from None
+            raise Refused("Wrong code, and the state could not be saved: this request is closed", "burnt") from None
         raise Refused("Wrong code: no tries left, this request is spent", "burnt")
 
 

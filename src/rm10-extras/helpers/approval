@@ -1,13 +1,12 @@
 #!/usr/bin/python3 -I
 """Root helper that holds the one-time code for root actions asked from the web (see approval_core.py).
 
-  approval request ssh-key <fingerprint> <comment>   asks for a code; prints JSON: id, kind, what, expires_in
-  approval request install <sha256> <size>           the same for an unverified image
   approval status                                    prints JSON without the code
-  approval refuse                                    drops the request (the front screen's Refuse button)
+  approval refuse <id>                               drops the request the screen shows (its Refuse button)
   approval reset                                     forgets wrong codes and waits; root over SSH only
 
-There is no confirm command: the helpers that do the action call approval_core.confirm themselves.
+There is no request or confirm command: port-apply and sys-apply check what is asked and what is approved, and
+call approval_core.request and confirm themselves. A request made here would have a subject nobody checked.
 The code is never printed: the front screen reads it from a file only its group can read.
 """
 
@@ -32,19 +31,17 @@ def main() -> None:
     core = _core()
     args = sys.argv[1:]
     try:
-        if len(args) == 4 and args[:2] == ["request", "ssh-key"]:
-            out = core.request("ssh-key", {"fingerprint": args[2], "comment": args[3]})
-        elif len(args) == 4 and args[:2] == ["request", "install"]:
-            out = core.request("install", {"sha256": args[2], "size": args[3]})
-        elif args == ["status"]:
+        if any(ch in arg for arg in sys.argv[1:] for ch in "\n\r\0"):
+            raise core.Refused("An argument has a line break or a NUL")
+        if args == ["status"]:
             out = core.status()
-        elif args == ["refuse"]:
-            out = core.refuse()
+        elif len(args) == 2 and args[0] == "refuse":
+            out = core.refuse(args[1])
         elif args == ["reset"]:
             core.reset()
             out = {"state": "none"}
         else:
-            raise core.Refused("usage: approval request ssh-key <fp> <comment> | request install <sha256> <size> | status | refuse | reset")
+            raise core.Refused("usage: approval status | refuse <id> | reset")
         print(json.dumps(out))
     except core.Refused as ex:
         print(ex, file=sys.stderr)

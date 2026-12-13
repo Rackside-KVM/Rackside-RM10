@@ -189,7 +189,7 @@ void setup_code_address(const char *address);
  * with the view (wifi_view.web, from the file webreq.c reads). Refuse drops it through ops.refuse (device: root's
  * helper, on a thread of its own). Locked, the code is not shown: the PIN pad gets one line (lock_web_note). */
 struct ui_web_ops {
-	void (*refuse)(void);
+	void (*refuse)(const char *id);
 };
 extern struct ui_web_ops ui_web_ops;
 void webcode_build(void);

@@ -71,10 +71,12 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
 
 - **Turning two-factor login off**: `auth-apply totp-off` run through sudo (the web page, user
   `rm10-extras`) reads the current code from stdin and checks it against the key with `totp_matches`
-  before it empties the file, so the page's own toggle no longer works for a session alone. That is not a
-  full lock yet: a web session can still add an SSH key (`ports.py` ssh/keys) and turn SSH on, or install an
-  unsigned image, and either gives root, which can run `totp-off` with no code and enrol its own key. A later change (PR #23, open)
-  makes those two need a code on the front screen; until it lands, the gap is open. Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
+  before it empties the file, so the page's own toggle no longer works for a session alone. A web session cannot
+  reach root to run it without a code either: adding an SSH key and installing an image that is not signed both
+  need the code on the front screen (see "Approval of root actions from the web"), so the second factor holds
+  against a web session alone. A factory reset from the web does erase the key, but also the web password and the
+  sessions: the next login needs a new password, which asks for a code from the front screen. What a session can
+  still do is listed in "Threat model and known limits". Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
   when the phone is lost (SSH, or a factory reset, see the user's Recovery page). Wrong codes are counted by root, in
   `kvmd/totp.wrong` (root's, 0600, in a directory `kvmd-state` makes root's at every boot, across restarts and reboots, erased by the factory reset): 5 free, then
   waits of 30 s doubling to 300 s, measured with CLOCK_BOOTTIME and the boot id, so a reboot restarts a wait
@@ -331,10 +333,8 @@ code, so the extras service never sees it: it asks, shows the answer and relays 
 
 | Command | Who | What |
 | :--- | :--- | :--- |
-| `approval request ssh-key <fingerprint> <comment>` | `rm10-extras` (sudo) | new request; prints id, kind, what, expires_in (no code) |
-| `approval request install <sha256> <size>` | `rm10-extras` (sudo) | the same for an unverified image |
 | `approval status` | `rm10-extras` (sudo) | JSON without the code; the pages may also read `status.json` |
-| `approval refuse` | `rm10-screen` (sudo, this exact line) | drops the request; the next one waits 30 s |
+| `approval refuse <id>` | `rm10-screen` (sudo, `refuse [0-9a-f]*`: a sudoers wildcard also matches spaces, so the helper checks one 16 hex id and that it is the live request's) | drops that request; the next one waits 30 s |
 | `approval reset` | root over SSH or console only | forgets wrong codes and waits; refused when `SUDO_UID` is set |
 
 There is no confirm command. The module's `confirm(kind, subject, id, code)` checks kind, subject and id
@@ -377,8 +377,13 @@ can approve, so this can annoy but never approve.
    again. Root typing `port-apply ssh add <key>` over SSH or the console (`is_root_direct`: euid 0 and no
    `SUDO_UID`) adds without a code. Removing keys and turning SSH on or off need no code.
 
-A key whose comment has characters outside letters, digits, space and `@ . _ -` (up to 64) cannot be shown
-safely on the screen, so the request is refused with that reason; rename the comment and paste again. Keys added
+A key's comment may be any printable ASCII `port-apply` takes (up to 100). The request binds the whole comment
+(by its sha256, which `confirm` compares), and the screen and the page show a cleaned one: only `A-Za-z0-9@._ -`,
+every other character as `?`, cut to 64 characters with `...`. Two comments that clean to the same text are still two
+different subjects. There is no `approval request` command: `port-apply` and `sys-apply` check what is asked and
+call the core themselves (a request made with a bare `approval` would have a subject nobody checked). The code is
+accepted only on stdin (`--code -`) from sudo; root typing at a console may give it as an argument. The page's
+Cancel runs `port-apply ssh cancel <id>`. Keys added
 from the web before this version were not approved by anyone at the device: review the list.
 
 ### Image install in root
@@ -463,13 +468,27 @@ not signed the screen already shows the "not signed" warning, and the second hol
 web must not show a code to the person who just asked at the device, and the extras service cannot read the code,
 so the screen does both halves itself: it reads `/run/rm10-approval/request.json` (group `rm10-screen`, 0640) for
 the code of the id the job gave, and posts `{id, code}` to `screen/approve`, which runs the same
-`install-update --id --code -` and restarts. The person at the device is what the code proves. The screen
+`install-update --id --code -` and restarts. The hold on the "not signed" warning is the person's yes, and the
+screen reads the code only because of it: `approve_own` acts only while a hold armed it (one-shot, 60 s, cleared at
+first use), only for a request made after the hold (`expires_at - 300 >= hold - 1`) and only when the request's
+sha256 and size are those the job names (`web_own_accept`; the extras computes them from the image it staged). Without
+that rule a compromised extras service could serve `job: approving` with a request id of its own and have the code
+posted back to it. The limit that remains: a compromised extras can still swap the staged image at the moment of a
+genuine hold: the request then names the swapped image's hash, the job names the same one, and the person is not
+shown a hash for an install the screen started itself. The screen
 marks that id as its own (`web_own_id_set`), so no "WEB REQUEST" screen shows for it; from the moment of the
 hold until the id arrives (at most 60 s, ended as soon as the id, an error or a restart shows) install requests are
 not shown either, because root copies the image before the id exists. If the code cannot be read (the request was
 replaced or expired) the screen posts `screen/cancel`, which discards the job. A request the web made is not the
 screen's: `screen_state` shows it as an image that is ready, not verified (no id), and the screen's own hold makes a
 new request that replaces it.
+
+Who can read the panel (to check on the device, see device-tests): the screen app is in group `video`, and so is
+`kvmd` (`kvmd.mk`: it needs `video` for `/dev/mpp_service` and `dma_heap`, which `99-kvmd.rules` gives to that
+group). The repo sets no rule for `/dev/fb0`, so it has the kernel's default (group `video`): kvmd, and anything that
+runs as it, could read the code off the framebuffer. A web session is not kvmd; this is the same class as a compromised
+service, and it is listed so that it is checked and, if it is open, closed with a udev rule that gives the
+framebuffer to the screen's own group.
 
 ### Threat model and known limits
 
@@ -511,8 +530,13 @@ What it cannot do from the web: the serial console and the virtual media switch 
 the first password of a factory-fresh device (a code from the screen) and, since this change, add a key or install
 an unsigned image without the code on the front screen.
 
-Owner nuisance: a web session can replace the owner's request every 10 s (the minimum interval), so the code
-changes under them. It can annoy, never approve.
+Owner nuisance, never an approval: a web session can replace the owner's request every 10 s (the minimum
+interval), so the code changes under them and the screen comes to the front once for each new id. The person can
+leave it with **Later** (the code is hidden for that id; the request keeps its time) or **Refuse**. The panel is
+kept awake only for the first 2 minutes of each new id, so asking again and again keeps it lit only for as long as
+new ids come; the lock screen's note stays while a request waits. A web session that burns codes (3 wrong codes
+spend a request) also delays the screen's own unsigned install, because the waits (60 s doubling to 1 h, 24 h from
+10 burns in a row) are shared by every request: the person waits it out or runs `approval reset` over SSH.
 
 ## How to build
 

@@ -11,8 +11,6 @@ struct ui_web_ops ui_web_ops;
 
 /* What the words column leaves next to the 44 px code, in px (the frame: 424 wide, the code 190, a 16 gap). */
 #define TITLE_W 218
-/* The subject line: the row, less the button (96) and the gap (12). */
-#define SUBJECT_W 316
 
 static struct {
 	lv_obj_t *left, *title, *code, *subject, *comment;
@@ -20,6 +18,10 @@ static struct {
 static struct web_request req;      /* kind WEB_NONE: none */
 static bool filled;                 /* the labels hold this request */
 static char refused[17];            /* the request refused here: hidden until another one comes */
+static char later[17];              /* "Later" here: its code is hidden, the request lives on */
+static char shown[17];              /* the request whose code screen has been in front once: it does not come again */
+static char known[17];              /* the request WEB_AWAKE_S counts from */
+static double known_since;
 
 /* Screens where a PIN or a Wi-Fi password is typed (or a join runs): a request waits until they are left. */
 static bool entering(void)
@@ -37,14 +39,16 @@ static bool covered(enum screen_id cur)
 
 enum web_view webcode_view(void)
 {
-	return web_view_of(&req, boot_seconds(), ui_locked(), entering(), refused);
+	return web_view_hide(web_view_of(&req, boot_seconds(), ui_locked(), entering(), refused), &req, later);
 }
 
+/* Lit for the first minutes of a request, not for as long as it lives: a web page could otherwise keep the panel
+ * on by asking again and again. Later, the screen sleeps as usual; the lock still says a request waits. */
 bool webcode_active(void)
 {
 	enum web_view v = webcode_view();
 
-	return v == WEB_VIEW_CODE || v == WEB_VIEW_NOTE;
+	return (v == WEB_VIEW_CODE || v == WEB_VIEW_NOTE) && web_keeps_awake(known_since, boot_seconds());
 }
 
 /* The title is one line in the frame. "Instalar sem verificação?" does not fit at 22 px next to the code, so it
@@ -111,6 +115,10 @@ void webcode_update(const struct wifi_view *v)
 		       strcmp(req.sha256, v->web.sha256) || req.size != v->web.size;
 
 	req = v->web;
+	if (req.kind != WEB_NONE && strcmp(known, req.id)) {
+		snprintf(known, sizeof(known), "%s", req.id);
+		known_since = boot_seconds();
+	}
 	if (changed)
 		filled = false;
 	view = webcode_view();
@@ -122,16 +130,18 @@ void webcode_update(const struct wifi_view *v)
 	tick_left();
 	lock_web_note(view == WEB_VIEW_NOTE);
 	/* In front, but never over a PIN, a password or the screens before the first look. */
-	if (view == WEB_VIEW_CODE && cur != SCR_WEB_CODE && !covered(cur))
-		ui_show(SCR_WEB_CODE);
+	if (view == WEB_VIEW_CODE && cur != SCR_WEB_CODE && !covered(cur) && strcmp(shown, req.id))
+		ui_show(SCR_WEB_CODE);  /* Once per request: the person may leave it, and it does not come back */
 	else if (view != WEB_VIEW_CODE && cur == SCR_WEB_CODE)
 		ui_show(ui_home());
+	if (ui_current() == SCR_WEB_CODE)
+		snprintf(shown, sizeof(shown), "%s", req.id);
 }
 
-/* Setup.c's ui_home: the code while a request waits and the screen is unlocked. */
+/* Setup.c's ui_home: the code while a request waits that has not been in front yet, and the screen is unlocked. */
 bool webcode_home(void)
 {
-	bool show = webcode_view() == WEB_VIEW_CODE;
+	bool show = webcode_view() == WEB_VIEW_CODE && strcmp(shown, req.id);
 
 	/* Just unlocked: the screen loads before the next update, so it has its text already. */
 	if (show)
@@ -144,13 +154,42 @@ static void refuse(lv_event_t *e)
 	/* Hidden at once, even if the helper is slow: the page shows the end when root has dropped it. */
 	snprintf(refused, sizeof(refused), "%s", req.id);
 	if (ui_web_ops.refuse)
-		ui_web_ops.refuse();
+		ui_web_ops.refuse(req.id);
 	ui_show(ui_home());
+}
+
+/* Not Refuse: the request keeps its time and the page can still use it. Only this screen goes back. */
+static void postpone(lv_event_t *e)
+{
+	snprintf(later, sizeof(later), "%s", req.id);
+	wipe();
+	ui_show(ui_home());
+}
+
+/* The frame's button: 44 high, a card with a hairline, the label in Space Grotesk 16. */
+static void button(lv_obj_t *parent, enum text label, lv_event_cb_t cb)
+{
+	lv_obj_t *b = ui_box(parent);
+
+	lv_obj_set_height(b, 44);
+	lv_obj_set_style_min_width(b, 80, 0);
+	lv_obj_set_style_pad_hor(b, 12, 0);
+	lv_obj_set_style_radius(b, 10, 0);
+	lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_color(b, lv_color_hex(C_CARD), 0);
+	lv_obj_set_style_bg_color(b, lv_color_hex(0x22201E), LV_STATE_PRESSED);
+	lv_obj_set_style_border_color(b, lv_color_hex(C_EDGE), 0);
+	lv_obj_set_style_border_width(b, 1, 0);
+	lv_obj_set_layout(b, LV_LAYOUT_FLEX);
+	lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_clickable(b, true);
+	lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+	ui_label(b, fonts.grotesk16, C_INK, 0, tx(label));
 }
 
 void webcode_build(void)
 {
-	lv_obj_t *scr = ui_screen(), *top, *tag, *mid, *words, *text, *bottom, *lines, *button, *label;
+	lv_obj_t *scr = ui_screen(), *top, *tag, *mid, *words, *text, *bottom, *lines, *buttons;
 
 	lv_obj_set_style_pad_ver(scr, 12, 0);
 	lv_obj_set_style_pad_hor(scr, 16, 0);
@@ -189,30 +228,22 @@ void webcode_build(void)
 	/* The frame has one line cut with an ellipsis. The fingerprint (or the image's hash) is never cut, and the
 	 * key's comment, which a stranger could make long, gets a line of its own, cut at the end. */
 	lines = ui_box(bottom);
-	lv_obj_set_width(lines, SUBJECT_W);
+	lv_obj_set_flex_grow(lines, 1);
+	lv_obj_set_style_min_width(lines, 0, 0);
 	ui_column(lines, 2);
 	wc.subject = ui_label(lines, fonts.mono14, C_SOFT, 0, "");
+	lv_obj_set_width(wc.subject, LV_PCT(100));
+	lv_label_set_long_mode(wc.subject, LV_LABEL_LONG_MODE_WRAP);   /* The image's line may take two */
 	wc.comment = ui_label(lines, fonts.mono14, C_MUTED, 0, "");
-	lv_obj_set_width(wc.comment, SUBJECT_W);
+	lv_obj_set_width(wc.comment, LV_PCT(100));
 	lv_obj_set_height(wc.comment, lv_font_get_line_height(fonts.mono14));
 	lv_label_set_long_mode(wc.comment, LV_LABEL_LONG_MODE_DOTS);
 
-	button = ui_box(bottom);
-	lv_obj_set_height(button, 44);
-	lv_obj_set_style_min_width(button, 96, 0);
-	lv_obj_set_style_pad_hor(button, 14, 0);
-	lv_obj_set_style_radius(button, 10, 0);
-	lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-	lv_obj_set_style_bg_color(button, lv_color_hex(C_CARD), 0);
-	lv_obj_set_style_bg_color(button, lv_color_hex(0x22201E), LV_STATE_PRESSED);
-	lv_obj_set_style_border_color(button, lv_color_hex(C_EDGE), 0);
-	lv_obj_set_style_border_width(button, 1, 0);
-	lv_obj_set_layout(button, LV_LAYOUT_FLEX);
-	lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_clickable(button, true);
-	lv_obj_add_event_cb(button, refuse, LV_EVENT_CLICKED, NULL);
-	label = ui_label(button, fonts.grotesk16, C_INK, 0, tx(T_WEB_REFUSE));
-	(void)label;
+	buttons = ui_box(bottom);
+	ui_row(buttons, 8);
+	lv_obj_set_flex_align(buttons, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	button(buttons, T_WEB_LATER, postpone);
+	button(buttons, T_WEB_REFUSE, refuse);
 
 	ui_register(SCR_WEB_CODE, scr);
 	filled = false;
