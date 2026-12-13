@@ -11,7 +11,9 @@ things, which may still become separate patches (for the contribution to PiKVM):
 
 - **H.264 encoder through Rockchip's open MPP** (`rockchip-linux/mpp`), chosen with
   `--h264-m2m-device=mpp` and built with `MK_WITH_MPP=1`. The frame goes from the capture to the encoder
-  by DMA, with no copy.
+  by DMA, with no copy, when the frame holds all of its NV12 size (`stride * (height + (height + 1) / 2)`,
+  which counts the chroma of an odd height up); a shorter one is copied (and logged once) instead of being
+  handed to the encoder, which would read past what the driver filled.
 - **NV12 format**, which the Comet's HDMI capture delivers: in the capture, in the CPU JPEG (screenshots
   and MJPEG mode) and in the alignment calculation.
 - **`--subdev`**: reads the resolution and rate of the HDMI chip from the subdevice format, for chips that

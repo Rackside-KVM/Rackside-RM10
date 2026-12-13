@@ -364,7 +364,7 @@ new file mode 100644
 index 0000000..3b9eb1b
 --- /dev/null
 +++ b/src/ustreamer/mpp.c
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,332 @@
 +/*****************************************************************************
 +#                                                                            #
 +#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
@@ -634,22 +634,32 @@ index 0000000..3b9eb1b
 +}
 +
 +static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBuffer *buf, bool *imported) {
-+	const uz size = (uz)src->stride * src->height * 3 / 2;
++	// NV12: the luma plane, then the chroma plane at half the height, rounded up for an odd one
++	const uz size = (uz)src->stride * (src->height + (src->height + 1) / 2);
 +
 +	if (src->dma_fd >= 0) {
-+		// Zero-copy: hand the capture buffer to the encoder
-+		MppBufferInfo info = {0};
-+		info.type = MPP_BUFFER_TYPE_EXT_DMA;
-+		info.fd = src->dma_fd;
-+		info.size = size;
-+		if (mpp_buffer_import(buf, &info) == MPP_OK) {
-+			*imported = true;
-+			return 0;
-+		}
-+		static bool reported = false;
-+		if (!reported) {
-+			_LOG_INFO("Can't import the capture DMA buffer, falling back to copy");
-+			reported = true;
++		// Zero-copy: hand the capture buffer to the encoder. Only when the frame says it holds all
++		// of it: the encoder reads the size told here, not the size the driver filled.
++		if (src->used < size) {
++			static bool short_reported = false;
++			if (!short_reported) {
++				_LOG_INFO("The capture frame is shorter than its NV12 size (%zu < %zu), copying", (uz)src->used, size);
++				short_reported = true;
++			}
++		} else {
++			MppBufferInfo info = {0};
++			info.type = MPP_BUFFER_TYPE_EXT_DMA;
++			info.fd = src->dma_fd;
++			info.size = size;
++			if (mpp_buffer_import(buf, &info) == MPP_OK) {
++				*imported = true;
++				return 0;
++			}
++			static bool reported = false;
++			if (!reported) {
++				_LOG_INFO("Can't import the capture DMA buffer, falling back to copy");
++				reported = true;
++			}
 +		}
 +	}
 +
