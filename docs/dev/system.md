@@ -662,24 +662,27 @@ The daemon is a class with no I/O (`Gesture`: events and ticks in, actions out) 
 - Durations come from the events' timestamps, with the event clock set to `CLOCK_MONOTONIC` (`EVIOCSCLOCKID`), so a
   change of the wall clock cannot distort a press; timers are monotonic, and the window is `CLOCK_BOOTTIME`.
   If the ioctl fails, the kernel's wall-clock stamps are mapped to monotonic with the offset between the two
-  clocks taken at each read (never later than the read). The button is handled before the files are looked at, and
+  clocks taken at each read, between the previous read and this one (so a step of the wall clock cannot stretch a
+  press into a hold). The button is handled before the files are looked at, and
   the looking is its own step, so a failed look cannot lose a release or stop a hold. On `SYN_DROPPED` the events up
   to the next `SYN_REPORT` are dropped and the key is read with `EVIOCGKEY`: if it is up, the press and the burst
-  are cleared without acting.
+  are cleared without acting. While events are dropped no hold fires: the key state decides.
 - A burst of exactly 3, window or no window: `presence.json` is deleted (the old window ends with the gesture),
   `systemctl --no-block start rm10-web-reset.service` runs, then `claims.json` is deleted (contract c; always under
   the claims lock `auth-apply` takes, waited for at most 5 s, and never unlinked without it). The daemon follows `web-reset.json` without blocking, until a record
   that is this run's (`started` at least the boot second read before the start; `web-reset` writes `started`) says
   `ok` or `failed`, and gives up after 330 s. When the gesture finds a run already going (started by root over SSH or
   by the screen), `systemd` writes no new `running` record, so the daemon joins it as the screen does: after it read a
-  `running` record with an older `started` since the gesture, and 5 s without a record of its own, it takes that
+  `running` record with an older `started` since the gesture, and 5 s without any record of its own (one that began at or after the gesture ends the joining), it takes that
   run's end (an `at` from the gesture's second on). With the result in and `/run/rm10/web-setup` present (contract d)
   it writes `presence.json` (`root:root 0644`, `until` = whole `CLOCK_BOOTTIME` seconds + 600, an integer, a
   temporary file made with `O_EXCL|O_NOFOLLOW` and renamed). Right before the rename it deletes `claims.json`
   again, under the claims lock, which it holds through the rename, so no claim of the time before is there when the
-  window opens (and if the lock cannot be had, no window opens). Without the flag it opens no window and logs why.
-  A `failed` run opens it only when `auth-apply has` (as root) says the web has no password (exit 1; any other
-  answer counts as a password): the flag alone is not enough when a password file could not be emptied.
+  window opens (and if the lock cannot be had, or the write fails, no window opens: the daemon counts a window as
+  open, for the 5 s rule and the view, only once the file is written). Without the flag it opens no window and logs why.
+  A `failed` run, its own or a joined one, opens it only when `auth-apply has` (as root) says the web has no
+  password: exit 1 and `none` on stdout (`has` prints `set` or `none`, since Python also exits 1 on a crash; any
+  other answer counts as a password): the flag alone is not enough when a password file could not be emptied.
   Bursts that end while the web reset runs are ignored.
 - A burst of 1 or more that is not 3, while a window is open and when it started 5 s or more after the window
   opened (contract a), runs `auth-apply claim-confirm <count>` as root (no sudo) and logs the burst and the

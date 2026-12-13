@@ -75,6 +75,7 @@ class GestureTest(unittest.TestCase):
         self.reset: (dict | None) = None
         self.flag = False
         self.has_password = False
+        self.write_ok = True
         self.claims: list[dict] = []
         self.acts: list[tuple] = []
         self.see()
@@ -88,6 +89,8 @@ class GestureTest(unittest.TestCase):
         for action in actions:
             if action[0] == "view":
                 self.g.view_written(action[1])  # the shell's report that the file was written
+            elif action[0] == "write_window":
+                (self.g.window_written if self.write_ok else lambda _u: self.g.window_failed())(action[1])
         self.acts += actions
 
     def advance(self, seconds: float) -> None:
@@ -570,6 +573,69 @@ class GestureTest(unittest.TestCase):
         self.assertEqual([], self.kinds())
 
 
+    def test_a_joined_run_that_failed_is_checked_for_a_password_too(self) -> None:
+        self.burst(3)
+        self.advance(3.0)
+        began = int(self.boot)
+        self.flag = True
+        self.reset = {"result": "running", "step": "restart-kvmd", "started": began - 30, "at": began - 5}
+        self.advance(1.0)
+        self.reset = {"result": "failed", "step": "passwords", "started": began - 30, "at": began + 2}
+        self.advance(1.0)
+        self.assertFalse(self.g.wants_password_check(self.reset))  # not yet: 5 s have not passed
+        self.has_password = True
+        self.acts.clear()
+        self.advance(4.0)
+        self.assertEqual([], self.kinds())
+        self.assertEqual("closed", self.phase())
+
+    def test_a_run_of_our_own_seen_stops_the_joining(self) -> None:
+        self.burst(3)
+        self.advance(3.0)
+        began = int(self.boot)
+        self.acts.clear()
+        self.flag = True
+        self.reset = {"result": "running", "step": "start", "started": began - 30, "at": began - 5}
+        self.advance(1.0)
+        self.reset = {"result": "running", "step": "start", "started": began, "at": began}  # ours began
+        self.advance(1.0)
+        self.reset = {"result": "ok", "step": "os-commit", "started": began - 30, "at": began + 2}
+        self.advance(10.0)
+        self.assertEqual([], self.kinds())  # that end is not ours, and ours is still running
+
+    def test_the_window_exists_only_after_it_was_written(self) -> None:
+        self.burst(3)
+        self.advance(3.0)
+        self.reset = {"result": "ok", "step": "os-commit", "started": int(self.boot), "at": int(self.boot)}
+        self.flag = True
+        self.write_ok = False
+        self.advance(1.0)
+        self.assertIn("write_window", self.kinds())
+        self.assertEqual("closed", self.phase())
+        self.write_ok = True
+        self.reset = None
+        self.advance(1.0)
+        self.assertEqual("closed", self.phase())
+
+    def test_a_written_window_opens_the_phase(self) -> None:
+        self.burst(3)
+        self.advance(3.0)
+        self.reset = {"result": "ok", "step": "os-commit", "started": int(self.boot), "at": int(self.boot)}
+        self.flag = True
+        self.advance(1.0)
+        self.assertEqual("open", self.phase())
+
+    def test_no_hold_fires_while_events_are_dropped(self) -> None:
+        self.down()
+        self.g.event(0, 3, 0, self.now)
+        self.advance(10.0)
+        self.assertEqual([], self.kinds())
+        self.take(self.g.event(0, 0, 0, self.now))
+        self.g.key_state(True, self.now)  # still down
+        self.advance(10.0)
+        self.assertEqual(["sync_key", "factory_reset"], self.kinds())
+
+
 @unittest.skipUnless(os.path.exists(SCRIPT), "the image's overlay is not beside this folder")
 class ShellTest(unittest.TestCase):
     """The I/O around the class, in a scratch tree, with commands that only write down what they were asked."""
@@ -586,7 +652,7 @@ class ShellTest(unittest.TestCase):
         put(f"{self.bin}/systemctl", '#!/bin/sh\necho "systemctl $*" >> "$TRACE"\n', 0o755)
         put(f"{self.bin}/factory-reset", '#!/bin/sh\necho "factory-reset" >> "$TRACE"\n', 0o755)
         put(f"{self.bin}/auth-apply",
-            '#!/bin/sh\necho "auth-apply $*" >> "$TRACE"\n[ "$1" = has ] && exit "${HAS_EXIT:-0}"\ncat "$ANSWER"\n', 0o755)
+            '#!/bin/sh\necho "auth-apply $*" >> "$TRACE"\n[ "$1" = has ] && { echo "${HAS_OUT-}"; exit "${HAS_EXIT:-0}"; }\ncat "$ANSWER"\n', 0o755)
         put(f"{self.tmp}/answer", '{"result": "none"}\n')
         env = mock.patch.dict(os.environ, {"TRACE": self.trace, "ANSWER": f"{self.tmp}/answer"})
         env.start()
@@ -861,10 +927,16 @@ class ShellTest(unittest.TestCase):
         self.assertTrue(os.path.exists(f"{self.run_dir}/presence/claims.json"))  # never unlinked without the lock
         self.assertFalse(os.path.exists(f"{self.run_dir}/presence.json"))  # and no window over old claims
         self.assertIn("locked", err.getvalue())
+        self.cycle(advance=2.0)
+        self.assertEqual("closed", self.view()["phase"])  # the state does not say open
+        self.assertIsNone(self.shell.gesture.until)
+        self.assertIn("no window", self.out.getvalue())
 
     def test_a_failed_run_opens_the_window_only_when_the_web_has_no_password(self) -> None:
-        for (exit_code, window) in ((0, False), (1, True)):
-            with self.subTest(exit_code=exit_code), mock.patch.dict(os.environ, {"HAS_EXIT": str(exit_code)}):
+        # Exit 1 alone is not enough: Python exits 1 on a crash too, and only "none" says there is no password
+        for (exit_code, out, window) in ((0, "set", False), (1, "", False), (1, "none", True)):
+            with self.subTest(exit_code=exit_code, out=out), \
+                    mock.patch.dict(os.environ, {"HAS_EXIT": str(exit_code), "HAS_OUT": out}):
                 self.make_shell()
                 self.now += 10
                 for name in ("presence.json", "web-reset.json"):
@@ -924,6 +996,35 @@ class ShellTest(unittest.TestCase):
         # A wall clock set forward after the stamp cannot put an event in the future of its own read
         self.assertEqual([(EV_KEY, KEY, 1, 150.0)], rb.decode(wall, False, 150.0, 1_000_000.0 - 1000))
         self.assertEqual([], rb.decode(b"\0" * 5, True, 0.0, 0.0))  # a torn record is dropped
+
+    def test_a_forward_step_of_the_wall_clock_does_not_stretch_a_press(self) -> None:
+        rb = self.rb
+        # Pressed before the step, released after it, both read together with the offset of after the step
+        data = rb.EVENT.pack(1_000_100, 0, EV_KEY, KEY, 1) + rb.EVENT.pack(1_001_100, 200000, EV_KEY, KEY, 0)
+        events = rb.decode(data, False, 100.3, 1_001_000.0, 99.0)
+        self.assertEqual(99.0, events[0][3])
+        self.assertAlmostEqual(100.2, events[1][3], places=3)
+        g = rb.Gesture()
+        g.observe(rb.Seen(now=100.3, boot=5000.0))
+        actions = []
+        for e in events:
+            actions += g.event(*e)
+        actions += g.tick(100.3)
+        self.assertNotIn(("factory_reset",), actions)
+
+    def test_the_key_state_is_read_with_the_images_ioctl(self) -> None:
+        rb = self.rb
+        for (byte, down) in ((1, True), (0, False)):
+            buf = bytearray(96)
+            buf[51] = byte  # KEY_RESTART 408 = byte 51, bit 0
+            with mock.patch.object(rb.fcntl, "ioctl", return_value=bytes(buf)) as ioctl:
+                self.assertIs(down, rb.key_is_down(9))
+            (fd, request, arg) = ioctl.call_args.args
+            self.assertEqual((9, 0x80604518, 96), (fd, request, len(arg)))
+        buf = bytearray(96)
+        buf[50] = 0xFF  # other keys down
+        with mock.patch.object(rb.fcntl, "ioctl", return_value=bytes(buf)):
+            self.assertFalse(rb.key_is_down(9))
 
 
 @unittest.skipUnless(os.path.exists(SCRIPT), "the image's overlay is not beside this folder")

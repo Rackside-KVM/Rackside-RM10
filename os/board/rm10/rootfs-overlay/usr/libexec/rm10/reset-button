@@ -69,6 +69,7 @@ class Gesture:
         self.dropping = False  # Between SYN_DROPPED and the next SYN_REPORT
         self.resetting = False
         self.foreign = False  # A run that was going before the gesture was seen since (the gesture joins it)
+        self.own = False  # A record of a run that began at or after the gesture was seen: nothing is joined then
         self.began = 0  # Whole boot seconds when the web reset was started
         self.give_up = 0.0
         self.until: (float | None) = None  # The window, CLOCK_BOOTTIME
@@ -87,10 +88,24 @@ class Gesture:
     def _number(value: object) -> bool:
         return isinstance(value, (int, float)) and not isinstance(value, bool)
 
+    def _run_end(self, rec: dict, boot: float) -> (str | None):
+        """Whether this record is the end of the run the gesture follows: "own" (it began at or after the
+        gesture) or "joined" (it was already going, was seen running since the gesture, ended from the gesture's
+        second on, and no record of our own came in JOIN_WAIT s), else None."""
+        started = rec.get("started", rec.get("at"))
+        if rec.get("result") not in ("ok", "failed") or not self._number(started):
+            return None
+        if started >= self.began:
+            return "own"
+        if (self.foreign and not self.own and self._number(rec.get("at")) and rec["at"] >= self.began
+                and boot - self.began >= JOIN_WAIT):
+            return "joined"
+        return None
+
     def wants_password_check(self, rec: (dict | None)) -> bool:
-        """Whether this run's record says failed, so the shell asks if the web has a password."""
+        """Whether the end of the run says failed, so the shell asks if the web has a password."""
         return (self.resetting and rec is not None and rec.get("result") == "failed"
-                and self._number(rec.get("started")) and rec["started"] >= self.began)
+                and self._run_end(rec, self.seen.boot) is not None)
 
     def observe(self, seen: Seen) -> list[tuple]:
         self.seen = seen
@@ -100,26 +115,24 @@ class Gesture:
             rec = seen.reset or {}
             result = rec.get("result")
             started = rec.get("started", rec.get("at"))
-            final = result in ("ok", "failed") and self._number(started)
-            if result == "running" and self._number(started) and started < self.began:
-                self.foreign = True  # A run already going: the gesture started nothing new, it joins that one
-            done = final and started >= self.began
-            if (not done and final and self.foreign and started < self.began and self._number(rec.get("at"))
-                    and rec["at"] >= self.began and seen.boot - self.began >= JOIN_WAIT):
-                done = True  # The end of the run it joined, from the gesture's second on
-                actions.append(("log", "joined a web reset that was already running"))
-            if done:
+            if self._number(started):
+                if started >= self.began:
+                    self.own = True
+                elif result == "running":
+                    self.foreign = True  # A run already going: the gesture started nothing new, it joins that one
+            end = self._run_end(rec, seen.boot)
+            if end is not None:
                 self.resetting = False
+                if end == "joined":
+                    actions.append(("log", "joined a web reset that was already running"))
                 if not seen.flag:
                     actions.append(("log", f"web reset {result} but /run/rm10/web-setup is missing: no window"))
                 elif result == "failed" and seen.has_password:
                     actions.append(("log", "web reset failed and the web still has a password: no window"))
                 else:
-                    self.until = int(seen.boot) + WINDOW
-                    self.opened = seen.now
-                    opened = True
-                    actions.append(("log", f"web reset {result} (step {rec.get('step')}): window open"))
-                    actions.append(("write_window", self.until))
+                    opened = True  # until and opened are set when the shell says the file is written
+                    actions.append(("log", f"web reset {result} (step {rec.get('step')}): opening the window"))
+                    actions.append(("write_window", int(seen.boot) + WINDOW))
             elif seen.boot >= self.give_up:
                 self.resetting = False
                 actions.append(("log", f"no result of the web reset after {RESET_WAIT} s: no window"))
@@ -132,6 +145,13 @@ class Gesture:
                 self.until = None
                 self.opened = None
         return actions
+
+    def window_written(self, until: int) -> None:
+        self.until = until
+        self.opened = self.seen.now
+
+    def window_failed(self) -> None:
+        (self.until, self.opened) = (None, None)
 
     def start_failed(self) -> None:
         self.resetting = False
@@ -184,7 +204,7 @@ class Gesture:
 
     def tick(self, now: float, view: bool = True) -> list[tuple]:
         actions: list[tuple] = []
-        if self.down is not None:
+        if self.down is not None and not self.dropping:  # While events are dropped, sync_key decides
             held = now - self.down
             if held >= SHORT and not self.long:
                 self.long = True
@@ -212,11 +232,11 @@ class Gesture:
     def next_wait(self, now: float) -> (float | None):
         """Seconds until something needs a tick, or None when only an event can change anything."""
         waits: list[float] = []
-        if self.down is not None:
+        if self.down is not None and not self.dropping:
             if not self.long:
                 waits.append(self.down + SHORT - now)
             waits.append(self.down + HOLD - now)
-        elif self.count:
+        elif self.count and self.down is None:
             waits.append(self.released + GAP - now)
         if self.resetting or self.until is not None:
             waits.append(VIEW_EVERY)  # Follow the reset, the window and the claims
@@ -238,7 +258,7 @@ class Gesture:
             self.began = int(seen.boot)  # Whole seconds, as the unit writes `started`
             self.give_up = seen.boot + RESET_WAIT
             self.last = None
-            self.foreign = False
+            (self.foreign, self.own) = (False, False)
             (self.until, self.opened) = (None, None)  # The old window closes with the gesture
             return [("log", "burst of 3: web reset"), ("close_window",), ("start_reset",), ("delete_claims",)]
         if self.until is None or self.until <= seen.boot:
@@ -334,15 +354,15 @@ def atomic_write(path: str, text: str, mode: int = 0o644) -> None:
         raise
 
 
-def decode(data: bytes, monotonic: bool, read_at: float, wall_offset: float) -> list[tuple]:
+def decode(data: bytes, monotonic: bool, read_at: float, wall_offset: float, previous_read: float = 0.0) -> list[tuple]:
     """struct input_event records to (type, code, value, timestamp on the monotonic clock). When the event clock
     could not be set the kernel stamps wall time: wall_offset (time.time() minus time.monotonic(), taken at the
-    read) maps it over."""
+    read) maps it over, between the previous read and this one: a step of the wall clock cannot stretch a press."""
     events = []
     for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
         (sec, usec, kind, code, value) = EVENT.unpack_from(data, i)
         stamp = sec + usec / 1e6
-        events.append((kind, code, value, stamp if monotonic else min(read_at, stamp - wall_offset)))
+        events.append((kind, code, value, stamp if monotonic else max(previous_read, min(read_at, stamp - wall_offset))))
     return events
 
 
@@ -457,12 +477,13 @@ class Shell:
         return self._claims
 
     def has_password(self) -> bool:
-        """`auth-apply has` as root: 0 a password, 1 none. Anything else counts as a password (no window on a doubt)."""
+        """`auth-apply has` as root: exit 0 and "set", or exit 1 and "none". Anything else counts as a password."""
         try:
-            res = subprocess.run([self.paths.auth_apply, "has"], capture_output=True, check=False, timeout=30)
+            res = subprocess.run([self.paths.auth_apply, "has"], capture_output=True, text=True, check=False, timeout=30)
         except (OSError, subprocess.SubprocessError):
             return True
-        return res.returncode != 1
+        # Python exits 1 on any uncaught exception: only exit 1 with "none" on stdout says there is no password
+        return not (res.returncode == 1 and res.stdout.strip() == "none")
 
     def observe(self, now: float, boot: float) -> Seen:
         resetting = self.gesture.resetting
@@ -574,9 +595,16 @@ class Shell:
         """The claims go once more under the lock, and the window is renamed in before the lock is let go: a
         claim of the time before cannot be there when the window opens."""
         os.makedirs(self.paths.run, mode=0o755, exist_ok=True)
-        with self.claims_locked():
-            self.forget_claims()
-            atomic_write(self.paths.presence, json.dumps({"until": int(until)}, separators=(",", ":")) + "\n")
+        try:
+            with self.claims_locked():
+                self.forget_claims()
+                atomic_write(self.paths.presence, json.dumps({"until": int(until)}, separators=(",", ":")) + "\n")
+        except Exception:
+            self.gesture.window_failed()
+            log("the window could not be written: no window")
+            raise
+        self.gesture.window_written(int(until))
+        log(f"window open until {int(until)}")
 
     def do_sync_key(self) -> None:
         if self.key_down is None:
@@ -637,6 +665,7 @@ def main() -> None:
     if not monotonic_events:
         print("reset-button: the event clock could not be set, timing presses by when they are read", file=sys.stderr)
     shell = Shell(Paths.from_env(), Gesture(), key_down=lambda: key_is_down(fd))
+    previous_read = 0.0
     while True:
         try:
             wait = shell.gesture.next_wait(time.monotonic())
@@ -655,7 +684,8 @@ def main() -> None:
             if not data:
                 sys.exit(1)
             read_at = time.monotonic()
-            events = decode(data, monotonic_events, read_at, time.time() - read_at)
+            events = decode(data, monotonic_events, read_at, time.time() - read_at, previous_read)
+            previous_read = read_at
         shell.cycle_safely(events, time.monotonic())
 
 
