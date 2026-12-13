@@ -243,19 +243,44 @@ is, is unknown, and the driver does not read it.
 
 **What the driver does.** In the same window of host access in which it reads the mode (the firmware's
 status, size, clock and totals), it reads these four bytes with one more transfer, and nothing else. It
-does so when a mode is taken and at the two readings of the status that follow (0.5 s and 2 s later), and
-never otherwise: no polling. A reading is believed only when it fits the mode and the one before it was the
-same (below). The bytes are kept with the mode, under the driver's lock, and everything below comes from that
-copy:
+does so when a mode is taken and at the readings of the status that follow (0.5 s later, then every second
+until two in a row agree, at most 4 more readings than those two), and never otherwise: no polling. It reads
+them only while the firmware says its output runs (reading in the middle of a lock makes the firmware lose
+it). A reading is believed only when it fits the mode and the one before it was the same (below). The bytes
+are kept with the mode, under the driver's lock, and everything below comes from that copy:
 
 - The subdevice format (`VIDIOC_SUBDEV_G_FMT`, so `v4l2-ctl` and `ustreamer --subdev` see it): `colorspace`,
-  `ycbcr_enc`, `quantization` (RGB only, from Q, as for YCbCr it is YQ) and `xfer_func`. BT.2020 gives
-  `V4L2_COLORSPACE_BT2020`, `V4L2_YCBCR_ENC_BT2020` and `V4L2_XFER_FUNC_SMPTE2084`; BT.709 gives
-  `REC709`; BT.601 gives `SMPTE170M`. With no signal, or nothing the chip says, the format stays as it was
-  (`SRGB`, the rest default).
+  `ycbcr_enc` and `xfer_func`. `quantization` stays `DEFAULT`: the chip always outputs UYVY (`UYVY8_2X8`),
+  and the range of an RGB input (Q) does not describe it; the range of a YCbCr input (YQ) is not read.
+  `ycbcr_enc` is set only for a YCbCr source (for RGB it stays `DEFAULT`, as the chip's own conversion is
+  not known). The mapping, by C and EC:
+
+  | AVI | `colorspace` | `ycbcr_enc` | `xfer_func` | word |
+  | :--- | :--- | :--- | :--- | :--- |
+  | EC=6 (BT.2020) | `BT2020` | `BT2020` | `SMPTE2084` | `bt2020` |
+  | EC=5 (BT.2020 constant luminance) | `BT2020` | `BT2020_CONST_LUM` | `SMPTE2084` | `bt2020` |
+  | C=2 (ITU-R BT.709) | `REC709` | `709` | default | `bt709` |
+  | EC=1 (xvYCC709) | `REC709` | `709` | default | `bt709` |
+  | C=1 (ITU-R BT.601) | `SMPTE170M` | `601` | default | `bt601` |
+  | EC=2 (sYCC601) | `SRGB` | `601` | default | `srgb` |
+  | EC=0 (xvYCC601) | `REC709` | `XV601` | default | `unknown` |
+  | EC=3 (opYCC601) | `OPRGB` | `601` | default | `unknown` |
+  | EC=4 (opRGB) | `OPRGB` | default | default | `unknown` |
+  | C=0, no data (CTA-861 default) | RGB `SRGB`; YCbCr `SMPTE170M` up to 576 lines, `REC709` above | `601` or `709` | default | `srgb`, `bt601` or `bt709` |
+
+  With no signal, or while the colours are not known yet (below), the format stays as it was (`SRGB`, the
+  rest default).
 - `/sys/bus/i2c/devices/<bus>-002b/colorimetry` (`1-002b` on the RM10), mode `0444`, one word and a line
-  feed: `bt2020`, `bt709`, `bt601` or `unknown` (no signal, the four bytes not read, or colours none of
-  these). A read does no I2C; there is no writable file.
+  feed: `bt2020`, `bt709`, `bt601`, `srgb` or `unknown`. `unknown` is no signal, colours not known yet (from the
+  mode taken until two readings agree, 0.5 s or more), or colours with no word (the three marked above, and a reserved EC); a
+  signal that sends no colorimetry (C=0) has a word of its CTA-861 default. A read does no I2C; there is no
+  writable file.
+- A change of the word is announced: the driver calls `sysfs_notify` for the file whenever the word changes
+  (also when the signal is lost and when a mode is taken), from the work and from the interrupt thread. A
+  reader that wants to follow it (and not poll by time) opens the file, reads it, and then loops on
+  `lseek(fd, 0, SEEK_SET)` + `poll()` with `POLLPRI | POLLERR` and a re-read each time `poll()` returns.
+  The first value of a mode comes about 0.5 s after the `V4L2_EVENT_SOURCE_CHANGE` (later if the first
+  readings are torn), so a reader does not need to ask at a fixed time.
 - One line in the log when a mode is taken or its colours change, for example
   `colorimetry bt2020 (AVI 32 e8 60 5f)`.
 
@@ -264,12 +289,16 @@ Mac locking again four times in 9 s, two readings came back as `6b 99 39 bd` (Y=
 have) and `32 92 4c c8` (VIC 200 for a 3840x2160 mode at 30, which is VIC 95), and the cache said bt709
 while the Mac sent BT.2020. So a reading is dropped when Y is 3 or when the VIC (byte 4) is neither 0 nor one
 of a small table (640x480, 480p, 576p, 720p, 1080p at 24 to 60, 4K at 24 to 30) whose size and rate (within 1
-frame a second) are those of the mode taken. Colours replace the ones kept only after two such readings in a
-row are the same, and a dropped reading keeps what was there when the mode is the same. A new mode starts
-with `unknown`, so a mode taken off the table, or one that is never read twice alike, shows `unknown`
-and not a wrong word. The log line is written when the colours kept change, which is after the mode is
-taken (about 0.5 s). A change of colours alone is not a source change event, so the capture is not
-restarted.
+frame a second; the table has the 16:9 and the 64:27 VICs of these, 720p to 4K at 24 to 60, and the
+1680x720 and 2560x1080 ones) are those of the mode taken. Colours replace the ones kept only after two such
+readings in a row are the same, and a dropped reading keeps what was there when the mode is the same.
+It keeps reading, one second apart, until two in a row agree twice (a new pair that differs from the colours
+kept replaces them), and gives up after 4 readings that did not agree, so one torn reading in the middle
+(good, torn, good) or two wrong ones alike followed by a right one do not leave `unknown` or a wrong word. A
+new mode starts with `unknown`, so a mode taken off the table, or one that is never read twice alike, shows
+`unknown` and not a wrong word. The log line is written when the colours kept change, which is after the
+mode is taken (about 0.5 s). A change of colours alone is not a source change event, so the capture is not
+restarted; the word is announced through sysfs instead (above).
 
 **PQ is assumed.** The chip does not show the packet that says the transfer function (the Dynamic Range and
 Mastering InfoFrame, type `0x87`; it was not found in bank `0xC0`), so PQ and HLG cannot be told apart. A
@@ -282,8 +311,18 @@ the readings the driver already makes after that, and nothing polls. The other r
 chip when the host reads them (`0xB8B1`-`0xB8B3`, `0xD28B`, `0xD299`) are not read. A colour change
 the link does not lock again for would be seen only at the next mode taken (not seen so far).
 
-Not yet tested on the device with the built kernel: it compiled, and the register values above come from a
-read with `i2ctransfer`.
+Tested on the device with the built kernel (the first version of the patch): a Mac with HDR on gave
+`bt2020` with SMPTE ST 2084, HDR off gave `bt709`, no signal gave `unknown`, and three rewrites of the
+splitter's EDID were never wrong. The reading rules of the second version (reading until two agree,
+no reading while the firmware is not locked, `sysfs_notify`, the words `srgb` and the CTA-861 default) and
+the table above are only compiled so far (the HDMI chip's driver with the patch built against the 6.1
+kernel tree, no warning at `W=1`).
+
+**To check on the device**
+
+- Whether `0xC070` holds data byte 0 of the AVI InfoFrame, the checksum (PB0), so that the four bytes could
+  be checked with it: all the bytes of the InfoFrame sum to 0 modulo 256 with the header (type `0x82`,
+  version, length). TODO: not read yet.
 
 ## Front screen touch (2026-12-07)
 

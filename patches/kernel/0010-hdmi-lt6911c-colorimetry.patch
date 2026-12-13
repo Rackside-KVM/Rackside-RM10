@@ -1,27 +1,42 @@
-HDMI chip: the colours the source says it sends (AVI InfoFrame), so that HDR can be told. At each mode taken, and at two readings of the
-status after it (0.5 s and 2 s), the driver reads bytes 1 to 4 of the AVI InfoFrame the chip's HDMI receiver keeps
-(bank 0xc0, 0xc071 to 0xc074), in the same window of host access as the status and with no other register added.
-A reading is believed when it fits the mode (Y not 3, VIC 0 or one of the mode's size and rate) and the one before
-it was the same; reads in the middle of a lock came back as noise. It keeps the bytes
-under the driver's lock and decodes them from the copy, with no I2C: the subdevice format
-(colorspace, ycbcr_enc, quantization, xfer_func; BT.2020 is taken as PQ, SMPTE ST 2084, as no HDR packet is
-found in the chip), a line in the log when they change, and the read only file
-/sys/bus/i2c/devices/<bus>-002b/colorimetry with one word: bt2020, bt709, bt601 or unknown.
+HDMI chip: the colours the source says it sends (AVI InfoFrame), so
+that HDR can be told. At each mode taken, and at the readings of the
+status after it (the first 0.5 s after, then every second), the driver
+reads bytes 1 to 4 of the AVI InfoFrame the chip's HDMI receiver keeps
+(bank 0xc0, 0xc071 to 0xc074), in the same window of host access as the
+status and only while the firmware says its output runs.
+
+A reading is believed when it fits the mode (Y not 3, VIC 0 or one of
+the mode's size and rate) and the one before it was the same; reads in
+the middle of a lock came back as noise. It reads again, one second
+apart and up to four times more than twice, until two in a row agree,
+and then the value replaces the one kept. It keeps the bytes under the
+driver's lock and decodes them from the copy, with no I2C: the
+subdevice format (colorspace, ycbcr_enc, xfer_func; BT.2020 is taken as
+PQ, SMPTE ST 2084, as no HDR packet is found in the chip; the
+quantization stays the default, as the chip outputs UYVY8_2X8 whatever
+the range of its input), a line in the log when they change, and the
+read only file /sys/bus/i2c/devices/<bus>-002b/colorimetry with one
+word: bt2020, bt709, bt601, srgb or unknown. A reader that does read,
+lseek(0) and poll(POLLPRI | POLLERR) is woken up when the word changes.
 
 diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
-index e235dda..9ff3103 100644
+index e235dda..0483c33 100644
 --- a/drivers/media/i2c/lt6911c.c
 +++ b/drivers/media/i2c/lt6911c.c
-@@ -95,6 +95,8 @@ MODULE_PARM_DESC(debug, "debug level (0-3)");
+@@ -95,6 +95,12 @@ MODULE_PARM_DESC(debug, "debug level (0-3)");
  /* Read FW_CHECK_MS after a loss. */
  #define FW_CHECK_MS		1500
  #define FW_VERIFY_MS		500
-+/* After the first one, the second reading of the AVI InfoFrame (2 s after the mode was taken). */
-+#define AVI_RECHECK_MS		1500
++/* Between the readings of the AVI InfoFrame that follow the first. */
++#define AVI_RECHECK_MS		1000
++/* Readings that agree with the one before, for the colours to be known. */
++#define AVI_CONFIRMS		2
++/* Readings that do not agree, allowed before it gives up. */
++#define AVI_EXTRA		4
  
  #define LT6911C_LINK_FREQ	400000000
  #define LT6911C_PIXEL_RATE	400000000
-@@ -122,6 +124,15 @@ MODULE_PARM_DESC(debug, "debug level (0-3)");
+@@ -122,6 +128,15 @@ MODULE_PARM_DESC(debug, "debug level (0-3)");
  #define OUT_WIDTH_H		0xc20c
  #define OUT_WIDTH_L		0xc20d
  
@@ -37,7 +52,7 @@ index e235dda..9ff3103 100644
  #define LT6911C_NAME			"LT6911C"
  
  static const s64 link_freq_menu_items[] = {
-@@ -161,6 +172,11 @@ struct lt6911c_state {
+@@ -161,6 +176,13 @@ struct lt6911c_state {
  	bool verify;			/* a mode taken: its status to be read once more */
  	bool odd_valid;			/* the last reading was a mode no standard has */
  	struct v4l2_dv_timings odd;	/* it */
@@ -45,83 +60,159 @@ index e235dda..9ff3103 100644
 +	u8 avi[AVI_LEN];		/* AVI InfoFrame bytes 1 to 4 of it */
 +	bool avi_seen_ok;		/* the last reading fitted the mode */
 +	u8 avi_seen[AVI_LEN];		/* it: taken as the mode's when read twice */
-+	u8 avi_left;			/* readings of it still to come */
++	u8 avi_left;			/* readings that agree it still wants */
++	u8 avi_extra;			/* readings that do not, it still allows */
++	const char *colorimetry_sent;	/* the word the sysfs file last showed */
  	bool enable_hdcp;
  	bool is_audio_present;
  	int plugin_irq;
-@@ -269,6 +285,65 @@ static inline struct lt6911c_state *to_state(struct v4l2_subdev *sd)
+@@ -269,6 +291,135 @@ static inline struct lt6911c_state *to_state(struct v4l2_subdev *sd)
  	return container_of(sd, struct lt6911c_state, sd);
  }
  
 +/*
 + * What the AVI InfoFrame says about the colours, from the cached bytes alone
-+ * (no I2C): Y (byte 1 bits 6:5), C (byte 2 bits 7:6), EC (byte 3 bits 6:4) and
-+ * Q (byte 3 bits 3:2, RGB only). Fills the fields of *fmt that it knows and
-+ * leaves the others as they are. Returns the word the sysfs file shows.
-+ * No HDR packet (type 0x87) is found in the chip, so a BT.2020 source is taken
-+ * as HDR10 (PQ, SMPTE ST 2084), what computers send; HLG is not told apart.
++ * (no I2C): Y (byte 1 bits 6:5), C (byte 2 bits 7:6) and EC (byte 3 bits
++ * 6:4). Fills the fields of *fmt that it knows and leaves the others as they
++ * are (quantization is never set: the chip outputs UYVY8_2X8 whatever the
++ * range of the input). Returns the word the sysfs file shows: bt2020, bt709,
++ * bt601, srgb, or unknown (no signal, not read yet, or colours that none of
++ * these name: xvYCC601, opYCC601, opRGB).
++ * C = 0, no colorimetry sent: the CTA-861 defaults, sRGB for RGB, and for
++ * YCbCr BT.601 up to 576 lines and BT.709 above.
++ * No HDR packet (type 0x87) is found in the chip, so a BT.2020 source is
++ * taken as HDR10 (PQ, SMPTE ST 2084), what computers send; HLG is not told
++ * apart.
 + */
 +static const char *lt6911c_colorimetry(const u8 *avi, bool valid,
++				       unsigned int height,
 +				       struct v4l2_mbus_framefmt *fmt)
 +{
-+	u8 y, c, ec, q;
++	u32 colorspace = V4L2_COLORSPACE_SRGB;
++	u32 enc = V4L2_YCBCR_ENC_DEFAULT;
++	u32 xfer = V4L2_XFER_FUNC_DEFAULT;
++	const char *word = "unknown";
++	u8 y, c, ec;
 +	bool rgb;
 +
 +	if (!valid)
-+		return "unknown";
++		return word;
 +
 +	y = (avi[0] >> 5) & 3;
 +	c = (avi[1] >> 6) & 3;
 +	ec = (avi[2] >> 4) & 7;
-+	q = (avi[2] >> 2) & 3;
 +	rgb = y == 0;
 +
-+	if (rgb && fmt) {
-+		if (q == 1)
-+			fmt->quantization = V4L2_QUANTIZATION_LIM_RANGE;
-+		else if (q == 2)
-+			fmt->quantization = V4L2_QUANTIZATION_FULL_RANGE;
++	switch (c) {
++	case 0:
++		if (rgb) {
++			word = "srgb";
++		} else if (height <= 576) {
++			colorspace = V4L2_COLORSPACE_SMPTE170M;
++			enc = V4L2_YCBCR_ENC_601;
++			word = "bt601";
++		} else {
++			colorspace = V4L2_COLORSPACE_REC709;
++			enc = V4L2_YCBCR_ENC_709;
++			word = "bt709";
++		}
++		break;
++	case 1:
++		colorspace = V4L2_COLORSPACE_SMPTE170M;
++		enc = V4L2_YCBCR_ENC_601;
++		word = "bt601";
++		break;
++	case 2:
++		colorspace = V4L2_COLORSPACE_REC709;
++		enc = V4L2_YCBCR_ENC_709;
++		word = "bt709";
++		break;
++	default:
++		switch (ec) {
++		case 0:		/* xvYCC601: BT.709 primaries, BT.601 matrix */
++			colorspace = V4L2_COLORSPACE_REC709;
++			enc = V4L2_YCBCR_ENC_XV601;
++			break;
++		case 1:		/* xvYCC709 */
++			colorspace = V4L2_COLORSPACE_REC709;
++			enc = V4L2_YCBCR_ENC_709;
++			word = "bt709";
++			break;
++		case 2:		/* sYCC601 */
++			enc = V4L2_YCBCR_ENC_601;
++			word = "srgb";
++			break;
++		case 3:		/* opYCC601 */
++			colorspace = V4L2_COLORSPACE_OPRGB;
++			enc = V4L2_YCBCR_ENC_601;
++			break;
++		case 4:		/* opRGB */
++			colorspace = V4L2_COLORSPACE_OPRGB;
++			break;
++		case 5:		/* BT.2020 YCbCr, constant luminance */
++			colorspace = V4L2_COLORSPACE_BT2020;
++			enc = V4L2_YCBCR_ENC_BT2020_CONST_LUM;
++			xfer = V4L2_XFER_FUNC_SMPTE2084;
++			word = "bt2020";
++			break;
++		case 6:		/* BT.2020 RGB or YCbCr */
++			colorspace = V4L2_COLORSPACE_BT2020;
++			enc = V4L2_YCBCR_ENC_BT2020;
++			xfer = V4L2_XFER_FUNC_SMPTE2084;
++			word = "bt2020";
++			break;
++		}
 +	}
 +
-+	if (c == 3 && (ec == 5 || ec == 6)) {
-+		if (fmt) {
-+			fmt->colorspace = V4L2_COLORSPACE_BT2020;
-+			fmt->ycbcr_enc = rgb ? V4L2_YCBCR_ENC_DEFAULT :
-+					       V4L2_YCBCR_ENC_BT2020;
-+			fmt->xfer_func = V4L2_XFER_FUNC_SMPTE2084;
-+		}
-+		return "bt2020";
-+	}
-+	if (c == 2 || (c == 3 && ec == 1)) {
-+		if (fmt) {
-+			fmt->colorspace = V4L2_COLORSPACE_REC709;
-+			fmt->ycbcr_enc = rgb ? V4L2_YCBCR_ENC_DEFAULT :
-+					       V4L2_YCBCR_ENC_709;
-+		}
-+		return "bt709";
-+	}
-+	if (c == 1 || (c == 3 && (ec == 0 || ec == 2 || ec == 3))) {
-+		if (fmt) {
-+			fmt->colorspace = V4L2_COLORSPACE_SMPTE170M;
-+			fmt->ycbcr_enc = rgb ? V4L2_YCBCR_ENC_DEFAULT :
-+					       V4L2_YCBCR_ENC_601;
-+		}
-+		return "bt601";
++	if (fmt) {
++		fmt->colorspace = colorspace;
++		/* A YCbCr matrix only means something to a YCbCr source. */
++		fmt->ycbcr_enc = rgb ? V4L2_YCBCR_ENC_DEFAULT : enc;
++		fmt->xfer_func = xfer;
 +	}
 +
-+	return "unknown";
++	return word;
++}
++
++/* The colours of the mode kept, as get_fmt and the sysfs file give them. */
++static const char *lt6911c_cur_colorimetry(const struct lt6911c_state *lt6911c,
++					   struct v4l2_mbus_framefmt *fmt)
++{
++	return lt6911c_colorimetry(lt6911c->avi,
++				   lt6911c->avi_valid && !lt6911c->nosignal,
++				   lt6911c->timings.bt.height, fmt);
++}
++
++/*
++ * Under confctl_mutex, after the state it reads changed: when the word of the
++ * sysfs file is not the one last shown, wakes up who polls it. Safe in the
++ * work and in the threaded interrupt; before the file exists, it does nothing.
++ */
++static void lt6911c_colorimetry_notify(struct lt6911c_state *lt6911c)
++{
++	const char *word = lt6911c_cur_colorimetry(lt6911c, NULL);
++
++	if (lt6911c->colorimetry_sent &&
++	    !strcmp(lt6911c->colorimetry_sent, word))
++		return;
++	lt6911c->colorimetry_sent = word;
++	sysfs_notify(&lt6911c->i2c_client->dev.kobj, NULL, "colorimetry");
 +}
 +
  static int i2c_rd(struct v4l2_subdev *sd, u16 reg, u8 *values, u32 n)
  {
  	struct lt6911c_state *lt6911c = to_state(sd);
-@@ -524,14 +599,83 @@ static u8 lt6911c_rd_fw(struct v4l2_subdev *sd, u16 reg, int *err)
+@@ -524,14 +675,110 @@ static u8 lt6911c_rd_fw(struct v4l2_subdev *sd, u16 reg, int *err)
  	return val;
  }
  
 -/* 1: the firmware still says its output runs. 0: it no longer does. -EAGAIN: not read. */
 -static int lt6911c_fw_on(struct v4l2_subdev *sd)
-+/* The VICs (CTA-861) of the modes a source is likely to send, with their size and rate. */
++/*
++ * The VICs (CTA-861) of the modes a source is likely to send, with their size
++ * and rate. The 64:27 variants (65 to 69, 72 to 76, 79 to 83, 86 to 90, 103
++ * to 105) have the timings of the 16:9 mode of the same size and rate.
++ */
 +static const struct {
 +	u8 vic;
 +	u16 width, height;
@@ -131,7 +222,18 @@ index e235dda..9ff3103 100644
 +	{ 4, 1280, 720, 60 }, { 16, 1920, 1080, 60 }, { 17, 720, 576, 50 },
 +	{ 18, 720, 576, 50 }, { 19, 1280, 720, 50 }, { 31, 1920, 1080, 50 },
 +	{ 32, 1920, 1080, 24 }, { 33, 1920, 1080, 25 }, { 34, 1920, 1080, 30 },
++	{ 60, 1280, 720, 24 }, { 61, 1280, 720, 25 }, { 62, 1280, 720, 30 },
++	{ 65, 1280, 720, 24 }, { 66, 1280, 720, 25 }, { 67, 1280, 720, 30 },
++	{ 68, 1280, 720, 50 }, { 69, 1280, 720, 60 },
++	{ 72, 1920, 1080, 24 }, { 73, 1920, 1080, 25 }, { 74, 1920, 1080, 30 },
++	{ 75, 1920, 1080, 50 }, { 76, 1920, 1080, 60 },
++	{ 79, 1680, 720, 24 }, { 80, 1680, 720, 25 }, { 81, 1680, 720, 30 },
++	{ 82, 1680, 720, 50 }, { 83, 1680, 720, 60 },
++	{ 86, 2560, 1080, 24 }, { 87, 2560, 1080, 25 }, { 88, 2560, 1080, 30 },
++	{ 89, 2560, 1080, 50 }, { 90, 2560, 1080, 60 },
 +	{ 93, 3840, 2160, 24 }, { 94, 3840, 2160, 25 }, { 95, 3840, 2160, 30 },
++	{ 103, 3840, 2160, 24 }, { 104, 3840, 2160, 25 },
++	{ 105, 3840, 2160, 30 },
 +};
 +
 +/*
@@ -162,46 +264,58 @@ index e235dda..9ff3103 100644
 +/*
 + * A reading of the AVI InfoFrame (under the lock). It counts when it fits the
 + * mode (lt6911c_avi_fits) and the one before it was the same: only then it
-+ * replaces the colours kept, and the change is logged.
++ * replaces the colours kept (the first pair that agrees, and a later one that
++ * differs from them), and the change is logged. Returns whether it counted.
 + */
-+static void lt6911c_avi_seen(struct v4l2_subdev *sd, const u8 *avi, bool ok)
++static bool lt6911c_avi_seen(struct v4l2_subdev *sd, const u8 *avi, bool ok)
 +{
 +	struct lt6911c_state *lt6911c = to_state(sd);
++	bool agrees;
 +
 +	ok = ok && lt6911c_avi_fits(avi, &lt6911c->timings.bt);
 +	if (!ok) {
 +		lt6911c->avi_seen_ok = false;
-+		return;
++		return false;
 +	}
-+	if (lt6911c->avi_seen_ok &&
-+	    !memcmp(lt6911c->avi_seen, avi, AVI_LEN) &&
++	agrees = lt6911c->avi_seen_ok &&
++		 !memcmp(lt6911c->avi_seen, avi, AVI_LEN);
++	if (agrees &&
 +	    (!lt6911c->avi_valid || memcmp(lt6911c->avi, avi, AVI_LEN))) {
 +		memcpy(lt6911c->avi, avi, AVI_LEN);
 +		lt6911c->avi_valid = true;
 +		v4l2_info(sd, "colorimetry %s (AVI %*ph)\n",
-+			  lt6911c_colorimetry(avi, true, NULL), AVI_LEN, avi);
++			  lt6911c_colorimetry(avi, true,
++					      lt6911c->timings.bt.height,
++					      NULL),
++			  AVI_LEN, avi);
 +	}
 +	memcpy(lt6911c->avi_seen, avi, AVI_LEN);
 +	lt6911c->avi_seen_ok = true;
++
++	return agrees;
 +}
 +
 +/*
 + * 1: the firmware still says its output runs. 0: it no longer does. -EAGAIN:
-+ * not read. With avi, the AVI InfoFrame is read in the same window.
++ * not read. With avi, the AVI InfoFrame is read in the same window, while
++ * the firmware says its output runs.
 + */
 +static int lt6911c_fw_on(struct v4l2_subdev *sd, u8 *avi, bool *avi_ok)
  {
  	int err = 0;
  	u8 status;
  
++	*avi_ok = false;
++
  	lt6911c_i2c_enable(sd);
  	status = lt6911c_rd_fw(sd, FW_STATUS, &err);
-+	if (avi)
++	/* Not while the firmware is not locked: it would lose the lock. */
++	if (avi && !err && status == FW_STATUS_ON)
 +		*avi_ok = !i2c_rd(sd, AVI_PB1, avi, AVI_LEN);
  	lt6911c_i2c_disable(sd);
  	if (err)
  		return -EAGAIN;
-@@ -545,7 +689,8 @@ static int lt6911c_fw_on(struct v4l2_subdev *sd)
+@@ -545,7 +792,8 @@ static int lt6911c_fw_on(struct v4l2_subdev *sd)
   * the input lost). -EAGAIN: nothing to believe yet, to be read again.
   */
  static int lt6911c_read_fw_mode(struct v4l2_subdev *sd,
@@ -211,7 +325,7 @@ index e235dda..9ff3103 100644
  {
  	struct v4l2_bt_timings *bt = &timings->bt;
  	const struct v4l2_dv_timings *std;
-@@ -555,6 +700,7 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd,
+@@ -555,6 +803,7 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd,
  	u64 clock;
  
  	memset(timings, 0, sizeof(*timings));
@@ -219,16 +333,20 @@ index e235dda..9ff3103 100644
  
  	lt6911c_i2c_enable(sd);
  	status = lt6911c_rd_fw(sd, FW_STATUS, &err);
-@@ -577,6 +723,8 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd,
+@@ -577,6 +826,12 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd,
  	vtotal = lt6911c_rd_fw(sd, VTOTAL_H, &err) << 8 |
  		 lt6911c_rd_fw(sd, VTOTAL_L, &err);
  	after = lt6911c_rd_fw(sd, FW_STATUS, &err);
-+	/* The only other registers read: the source's AVI InfoFrame, once. Its loss is not the mode's. */
-+	*avi_ok = !i2c_rd(sd, AVI_PB1, avi, AVI_LEN);
++	/*
++	 * The only other registers read: the source's AVI InfoFrame, once and
++	 * only while the firmware is locked. Its loss is not the mode's.
++	 */
++	if (!err && after == FW_STATUS_ON)
++		*avi_ok = !i2c_rd(sd, AVI_PB1, avi, AVI_LEN);
  	lt6911c_i2c_disable(sd);
  	if (err)
  		return -EAGAIN;
-@@ -659,7 +807,9 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -659,7 +914,9 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
  	};
  	struct v4l2_dv_timings timings;
@@ -239,7 +357,7 @@ index e235dda..9ff3103 100644
  	unsigned long delay = FW_RETRY_MS;
  	unsigned int seq;
  	int ret;
-@@ -667,12 +817,13 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -667,12 +924,13 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  	mutex_lock(&lt6911c->confctl_mutex);
  	seq = lt6911c->seq;
  	verify = lt6911c->verify && !lt6911c->nosignal;
@@ -255,13 +373,19 @@ index e235dda..9ff3103 100644
  		mutex_lock(&lt6911c->confctl_mutex);
  		if (seq == lt6911c->seq && !lt6911c->nosignal) {
  			if (ret < 0 && ++lt6911c->tries < FW_RETRIES) {
-@@ -686,6 +837,14 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -686,15 +944,30 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  				delay = FW_CHECK_MS;
  			} else {
  				lt6911c->tries = 0;
 +				if (ret == 1 && want_avi) {
-+					lt6911c_avi_seen(sd, avi, avi_ok);
-+					if (--lt6911c->avi_left) {
++					/* Until it agrees twice, within a bound. */
++					if (lt6911c_avi_seen(sd, avi, avi_ok))
++						lt6911c->avi_left--;
++					else if (lt6911c->avi_extra)
++						lt6911c->avi_extra--;
++					else
++						lt6911c->avi_left = 0;
++					if (lt6911c->avi_left) {
 +						lt6911c->verify = true;
 +						again = true;
 +						delay = AVI_RECHECK_MS;
@@ -269,8 +393,10 @@ index e235dda..9ff3103 100644
 +				}
  			}
  		}
++		lt6911c_colorimetry_notify(lt6911c);
  		mutex_unlock(&lt6911c->confctl_mutex);
-@@ -694,7 +853,7 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+ 		if (changed)
+ 			v4l2_info(sd, "the output stopped after the mode was taken: no signal\n");
  		goto out;
  	}
  
@@ -279,7 +405,7 @@ index e235dda..9ff3103 100644
  
  	mutex_lock(&lt6911c->confctl_mutex);
  	if (seq != lt6911c->seq) {
-@@ -725,15 +884,21 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -725,15 +998,21 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  		changed = !lt6911c->nosignal;
  		lt6911c->nosignal = true;
  	} else {
@@ -304,17 +430,27 @@ index e235dda..9ff3103 100644
  			/* Only now: a query in between would get the old mode as the source's. */
  			changed = kept || !lt6911c->nosignal;
  			lt6911c->nosignal = !kept;
-@@ -746,6 +911,9 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
+@@ -746,11 +1025,19 @@ static void lt6911c_delayed_work_res_change(struct work_struct *work)
  					 __func__);
  		}
  		if (kept) {
-+			/* Kept for get_fmt and sysfs, which do no I2C; checked again at the next two readings. */
++			/*
++			 * Kept for get_fmt and sysfs, which do no I2C: read
++			 * again until it agrees (see AVI_CONFIRMS).
++			 */
 +			lt6911c_avi_seen(sd, avi, avi_ok);
-+			lt6911c->avi_left = 2;
++			lt6911c->avi_left = AVI_CONFIRMS;
++			lt6911c->avi_extra = AVI_EXTRA;
  			lt6911c->verify = true;
  			again = true;
  			delay = FW_VERIFY_MS;
-@@ -823,6 +991,7 @@ static int lt6911c_isr(struct v4l2_subdev *sd, u32 status, bool *handled)
+ 		}
+ 	}
++	lt6911c_colorimetry_notify(lt6911c);
+ 	mutex_unlock(&lt6911c->confctl_mutex);
+ 
+ out:
+@@ -823,9 +1110,11 @@ static int lt6911c_isr(struct v4l2_subdev *sd, u32 status, bool *handled)
  	lt6911c->seq++;
  	lt6911c->tries = 0;
  	lt6911c->verify = false;
@@ -322,28 +458,30 @@ index e235dda..9ff3103 100644
  	lt6911c->odd_valid = false;
  	lost = !lt6911c->nosignal;
  	lt6911c->nosignal = true;
-@@ -1072,6 +1241,12 @@ static int lt6911c_get_fmt(struct v4l2_subdev *sd,
++	lt6911c_colorimetry_notify(lt6911c);
+ 	mutex_unlock(&lt6911c->confctl_mutex);
+ 	if (lost) {
+ 		v4l2_info(sd, "interrupt with a mode kept: the input lost\n");
+@@ -1072,6 +1361,10 @@ static int lt6911c_get_fmt(struct v4l2_subdev *sd,
  		lt6911c->timings.bt.interlaced ?
  		V4L2_FIELD_INTERLACED : V4L2_FIELD_NONE;
  	format->format.colorspace = V4L2_COLORSPACE_SRGB;
 +	format->format.ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
 +	format->format.quantization = V4L2_QUANTIZATION_DEFAULT;
 +	format->format.xfer_func = V4L2_XFER_FUNC_DEFAULT;
-+	lt6911c_colorimetry(lt6911c->avi,
-+			    lt6911c->avi_valid && !lt6911c->nosignal,
-+			    &format->format);
++	lt6911c_cur_colorimetry(lt6911c, &format->format);
  	mutex_unlock(&lt6911c->confctl_mutex);
  
  	v4l2_dbg(1, debug, sd, "%s: fmt code:%d, w:%d, h:%d, field code:%d\n",
-@@ -1596,6 +1771,29 @@ static int lt6911c_check_chip_id(struct lt6911c_state *lt6911c)
+@@ -1596,6 +1889,33 @@ static int lt6911c_check_chip_id(struct lt6911c_state *lt6911c)
  	return ret;
  }
  
 +/*
 + * /sys/bus/i2c/devices/<bus>-002b/colorimetry, read only (0444): one word,
-+ * bt2020, bt709, bt601 or unknown (no signal, no AVI InfoFrame read, or
-+ * colours none of these). Formats the copy kept when the mode was taken: no
-+ * I2C and no write.
++ * bt2020, bt709, bt601, srgb or unknown (see lt6911c_colorimetry). From the
++ * copy kept: no I2C and no write. A change is announced with sysfs_notify
++ * (lt6911c_colorimetry_notify): read, lseek(0) and poll(POLLPRI | POLLERR).
 + */
 +static ssize_t colorimetry_show(struct device *dev,
 +				struct device_attribute *attr, char *buf)
@@ -353,34 +491,27 @@ index e235dda..9ff3103 100644
 +	const char *name;
 +
 +	mutex_lock(&lt6911c->confctl_mutex);
-+	name = lt6911c_colorimetry(lt6911c->avi,
-+				   lt6911c->avi_valid && !lt6911c->nosignal,
-+				   NULL);
++	name = lt6911c_cur_colorimetry(lt6911c, NULL);
 +	mutex_unlock(&lt6911c->confctl_mutex);
 +
 +	return sysfs_emit(buf, "%s\n", name);
 +}
 +static DEVICE_ATTR_RO(colorimetry);
 +
++static struct attribute *lt6911c_attrs[] = {
++	&dev_attr_colorimetry.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(lt6911c);
++
  static int lt6911c_probe(struct i2c_client *client,
  			  const struct i2c_device_id *id)
  {
-@@ -1710,6 +1908,9 @@ static int lt6911c_probe(struct i2c_client *client,
- 		goto err_work_queues;
- 	}
- 
-+	if (device_create_file(dev, &dev_attr_colorimetry))
-+		v4l2_warn(sd, "colorimetry file not created\n");
-+
- 	lt6911c_config_hpd(sd);
- 	/* A source may already be locked: its pulse may have come before the interrupt was taken. */
- 	lt6911c->nosignal = true;
-@@ -1740,6 +1941,8 @@ static void lt6911c_remove(struct i2c_client *client)
- 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
- 	struct lt6911c_state *lt6911c = to_state(sd);
- 
-+	/* Waits for a read in progress: nothing reads the state after this. */
-+	device_remove_file(&client->dev, &dev_attr_colorimetry);
- 	if (!lt6911c->i2c_client->irq) {
- 		del_timer_sync(&lt6911c->timer);
- 		flush_work(&lt6911c->work_i2c_poll);
+@@ -1770,6 +2090,7 @@ MODULE_DEVICE_TABLE(of, lt6911c_of_match);
+ static struct i2c_driver lt6911c_driver = {
+ 	.driver = {
+ 		.name = LT6911C_NAME,
++		.dev_groups = lt6911c_groups,
+ 		.of_match_table = of_match_ptr(lt6911c_of_match),
+ 	},
+ 	.probe = lt6911c_probe,
