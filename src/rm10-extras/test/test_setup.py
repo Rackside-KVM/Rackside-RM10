@@ -64,6 +64,7 @@ class SetupCodeTest(unittest.TestCase):
         self.assertEqual(self.s.shown()["code"], self.code)
         self.assertEqual(self.guess(self.code), "")
 
+    @mock.patch.object(setup, "SOURCE_BUDGET_MAX", 100)
     def test_free_tries_then_growing_wait(self) -> None:
         for left in range(setup.FREE_TRIES - 1, -1, -1):
             self.assertIn(f"{left} tries", self.guess(self.wrong))
@@ -153,10 +154,15 @@ class SetupCodeTest(unittest.TestCase):
     def test_cap_burns_the_code(self) -> None:
         for i in range(setup.CODE_WRONG_MAX - 1):
             self.assertNotIn("new one", self.guess(self.wrong, f"10.1.0.{i}"))
-        self.assertIn("new one", self.guess(self.wrong, "10.1.1.1"))
+        burning = self.guess(self.wrong, "10.1.1.1")
+        self.assertIn("new one", burning)
+        self.assertNotIn("expired", burning)
         self.assertEqual(self.s.shown()["code"], "")
-        self.assertIn("new one", self.guess(self.code, "10.1.1.2"))
-        self.assertIn("new one", self.guess(self.code, "10.1.0.0"))
+        for source in ("10.1.1.2", "10.1.0.0"):  # Later guesses get the same text, not "expired"
+            self.assertEqual(self.guess(self.code, source), burning)
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+        self.assertEqual(self.guess(self.code, "10.1.1.2"), "")
 
     def test_new_codes_after_burns_come_slower_and_success_resets(self) -> None:
         for expected in (60, 120, 240, 480, 960, 1920, 3600, 3600):
@@ -212,6 +218,42 @@ class SetupCodeTest(unittest.TestCase):
         self.new_code()
         self.assertIn("Too many", self.guess(self.code, "10.0.0.9"))
         self.assertEqual(self.guess(self.code, "10.0.0.2"), "")
+
+    def spend(self, source: str, n: int) -> str:
+        msg = ""
+        for _ in range(n):
+            msg = self.guess(self.wrong, source)
+            self.now += setup.MAX_WAIT_SECONDS + 1  # Sit out the source's own wait
+        return msg
+
+    def test_one_source_cannot_burn_a_code(self) -> None:
+        self.spend("10.5.0.1", setup.SOURCE_BUDGET_MAX)
+        for _ in range(setup.CODE_WRONG_MAX * 2):
+            self.assertIn("from this address", self.guess(self.wrong, "10.5.0.1"))
+            self.now += setup.MAX_WAIT_SECONDS + 1
+        self.assertIn("from this address", self.guess(self.code, "10.5.0.1"))  # Refused before comparing
+        self.assertEqual(self.s.shown()["code"], self.code)
+        self.assertEqual(self.guess(self.code, "10.5.0.2"), "")
+
+    def test_three_sources_can_burn_a_code(self) -> None:
+        for i in range(3):
+            msg = self.spend(f"10.5.1.{i}", setup.SOURCE_BUDGET_MAX)
+        self.assertIn("new one", msg)
+        self.assertEqual(self.s.shown()["code"], "")
+
+    def test_source_shares_are_refilled_by_a_burn_and_by_success(self) -> None:
+        for i in range(3):
+            self.spend(f"10.5.2.{i}", setup.SOURCE_BUDGET_MAX)
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+        self.assertIn("tries", self.guess(self.wrong, "10.5.2.0"))
+        self.spend("10.5.2.0", setup.SOURCE_BUDGET_MAX - 1)
+        self.assertIn("from this address", self.guess(self.wrong, "10.5.2.0"))
+        self.assertEqual(self.guess(self.code, "10.5.2.1"), "")
+        self.s._Setup__needed = True  # type: ignore[attr-defined]
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+        self.assertIn("tries", self.guess(self.wrong, "10.5.2.0"))
 
     def test_source_comes_from_x_real_ip(self) -> None:
         self.assertEqual(setup.source_of_request({"X-Real-IP": "::ffff:10.0.0.7"}), "10.0.0.7")

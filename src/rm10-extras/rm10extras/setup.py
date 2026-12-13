@@ -31,19 +31,23 @@ NEW_CODE_SECONDS = 60  # A new code at most this often, and never while the one 
 # during the wait is not even compared, so the wait leaks nothing. Other sources are never delayed by it.
 # Many addresses could still add up, so wrong guesses also have a budget of CODE_WRONG_MAX in total, shared by
 # all sources and NOT refilled by a new code or by a code that expires: the 30th wrong guess burns the code
-# showing and empties the budget. After a burn the next code can be made only after NEW_CODE_SECONDS,
-# doubling with each burn (60, 120, 240 ... up to MAX_NEW_CODE_SECONDS) until a password is created. That
-# bounds compared guesses to about CODE_WRONG_MAX per backoff interval, so about 30 an hour at steady state
-# against 1e6 codes. What stays: an attacker with many LAN addresses can burn codes and keep the owner
-# waiting up to an hour per burn; a single address cannot.
+# showing and empties the budget. One source can spend only SOURCE_BUDGET_MAX of it between burns (then its
+# guesses are refused before comparing), so it takes at least 3 addresses to burn a code. After a burn the
+# next code can be made only after NEW_CODE_SECONDS, doubling with each burn (60, 120, 240 ... up to
+# MAX_NEW_CODE_SECONDS) until a password is created. That bounds compared guesses to about CODE_WRONG_MAX per
+# backoff interval, so about 30 an hour at steady state against 1e6 codes. What stays: an attacker with 3 or
+# more LAN addresses can burn codes and keep the owner waiting up to an hour per burn; a single address can
+# neither burn a code nor delay the owner.
 FREE_TRIES = 5
 FIRST_WAIT_SECONDS = 30
 MAX_WAIT_SECONDS = 300
 FORGET_SECONDS = 3600
 CODE_WRONG_MAX = 30
+SOURCE_BUDGET_MAX = 10  # One source spends at most this much of CODE_WRONG_MAX between burns
 MAX_NEW_CODE_SECONDS = 3600
 MAX_SOURCES = 256
 UNKNOWN_SOURCE = "unknown"
+BURNED = "Too many wrong codes were tried on this one: ask for a new one"
 
 
 def source_of_request(headers: Mapping[str, str]) -> str:
@@ -75,6 +79,8 @@ class Setup:
         self.__made = -NEW_CODE_SECONDS * 2.0
         self.__sources: dict[str, list[float]] = {}  # Per source: [wrong guesses in a row, last wrong at, wait until]
         self.__code_wrong = 0  # Wrong guesses since the last burn, all sources and codes together
+        self.__spent: dict[str, int] = {}  # Per source: wrong guesses counted in the budget since the last burn
+        self.__burned = False  # The code was burned (not expired): until a new one is made
         self.__burns = 0
         self.__next_code = 0.0
 
@@ -109,16 +115,19 @@ class Setup:
         entry[0] += 1
         entry[1] = now
         self.__code_wrong += 1
+        self.__spent[source] = self.__spent.get(source, 0) + 1
         over = int(entry[0]) - FREE_TRIES
         wait = min(FIRST_WAIT_SECONDS * 2 ** (over - 1), MAX_WAIT_SECONDS) if over > 0 else 0
         if wait:
             entry[2] = now + wait
         if self.__code_wrong >= CODE_WRONG_MAX:
             self.__code_wrong = 0
+            self.__spent.clear()
+            self.__burned = True
             self.__drop()
             self.__burns += 1
             self.__next_code = now + min(NEW_CODE_SECONDS * 2 ** (self.__burns - 1), MAX_NEW_CODE_SECONDS)
-            return "Too many wrong codes for this one: ask for a new one"
+            return BURNED
         if not wait:
             return f"Wrong code ({FREE_TRIES - int(entry[0])} tries before a wait)"
         return f"Wrong code: wait {wait} s before the next try"
@@ -136,6 +145,7 @@ class Setup:
                 self.__code = f"{secrets.randbelow(1000000):06d}"
                 self.__expires = now + CODE_SECONDS
                 self.__made = now
+                self.__burned = False
             return {"expires_in": int(self.__expires - now)}
 
     async def create(self, code: str, password: str, zone: str, source: str = UNKNOWN_SOURCE) -> None:
@@ -146,7 +156,9 @@ class Setup:
             now = time.monotonic()
             if not self.__code or self.__expires <= now:
                 self.__drop()
-                raise BadRequest("The code expired: ask for a new one")
+                raise BadRequest(BURNED if self.__burned else "The code expired: ask for a new one")
+            if self.__spent.get(source, 0) >= SOURCE_BUDGET_MAX:
+                raise BadRequest("Too many wrong codes from this address: wait for the owner's code")
             entry = self.__sources.get(source)
             if entry is not None and now < entry[2]:
                 raise BadRequest(f"Too many wrong codes: wait {int(entry[2] - now) + 1} s and try again")
@@ -164,6 +176,7 @@ class Setup:
                 raise HelperError(text[-1] if text else "Could not set the password")
             self.__needed = False
             self.__sources.clear()
+            self.__spent.clear()
             self.__burns = 0
             self.__code_wrong = 0
             self.__next_code = 0.0
