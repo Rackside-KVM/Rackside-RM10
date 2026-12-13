@@ -162,8 +162,14 @@ static void read_media(struct wifi_view *v)
 	root = json_loads(body, 0, NULL);
 	if (!root)
 		return;
-	v->media.known = true;
-	v->media.on = json_is_true(json_object_get(root, "on"));
+	/* An answer without a yes or no is not a state: the row stays unknown rather than showing OFF. */
+	if (json_is_boolean(json_object_get(root, "on"))) {
+		json_t *g = json_object_get(root, "gadget");
+
+		v->media.known = true;
+		v->media.on = media_is_on(json_is_true(json_object_get(root, "on")),
+					  json_is_boolean(g) ? json_is_true(g) : -1);
+	}
 	json_decref(root);
 }
 

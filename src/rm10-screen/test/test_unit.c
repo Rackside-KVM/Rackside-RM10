@@ -234,16 +234,32 @@ static void test_texts(void)
 			CHECK(!strcmp(en, other));
 		}
 	}
-	/* The Access screen's third row, in both languages (canvas board Access). */
 	i18n_set(LANG_EN);
-	CHECK(!strcmp(tx(T_MEDIA_ON), "MEDIA · ON") && !strcmp(tx(T_MEDIA_OFF), "MEDIA · OFF"));
-	CHECK(!strcmp(tx(T_MEDIA_ON_HINT), "Drives from the web page"));
-	CHECK(!strcmp(tx(T_MEDIA_OFF_HINT), "No drive on the USB cable"));
-	i18n_set(LANG_PT);
-	CHECK(!strcmp(tx(T_MEDIA_ON), "MÍDIA · LIGADA") && !strcmp(tx(T_MEDIA_OFF), "MÍDIA · DESLIGADA"));
-	CHECK(!strcmp(tx(T_MEDIA_ON_HINT), "Drives da página web"));
-	CHECK(!strcmp(tx(T_MEDIA_OFF_HINT), "Sem drive no cabo USB"));
-	i18n_set(LANG_EN);
+}
+
+/* The Access screen's virtual media row: which line it shows, when it can change, and what counts as on. */
+static void test_media_row(void)
+{
+	/* known, busy, failed, on, pin */
+	CHECK(media_line(false, false, false, true, true) == MEDIA_LINE_UNKNOWN);
+	CHECK(media_line(false, true, true, true, true) == MEDIA_LINE_UNKNOWN);
+	CHECK(media_line(true, true, false, true, true) == MEDIA_LINE_CHANGING);
+	CHECK(media_line(true, true, true, false, false) == MEDIA_LINE_CHANGING);
+	CHECK(media_line(true, false, true, true, true) == MEDIA_LINE_FAILED);
+	CHECK(media_line(true, false, true, false, false) == MEDIA_LINE_FAILED);
+	CHECK(media_line(true, false, false, true, false) == MEDIA_LINE_NO_PIN);
+	CHECK(media_line(true, false, false, false, false) == MEDIA_LINE_NO_PIN);
+	CHECK(media_line(true, false, false, true, true) == MEDIA_LINE_ON);
+	CHECK(media_line(true, false, false, false, true) == MEDIA_LINE_OFF);
+
+	CHECK(media_can_change(true, false, true));
+	CHECK(!media_can_change(false, false, true));
+	CHECK(!media_can_change(true, true, true));
+	CHECK(!media_can_change(true, false, false));
+
+	CHECK(media_is_on(true, -1) && !media_is_on(false, -1));  /* no gadget to ask: the saved switch */
+	CHECK(media_is_on(false, 1));   /* the gadget still has the drive: on, whatever the switch says */
+	CHECK(!media_is_on(true, 0));   /* the gadget has none: off */
 }
 
 static void test_settings(void)
@@ -610,6 +626,7 @@ int main(void)
 	test_zones();
 	test_blank();
 	test_texts();
+	test_media_row();
 	test_settings();
 	test_touch();
 	test_fb();

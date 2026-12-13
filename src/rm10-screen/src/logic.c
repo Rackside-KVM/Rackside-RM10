@@ -515,3 +515,26 @@ bool update_busy(const struct update_view *u)
 	return u->known && (u->checking || !strcmp(u->job, "downloading") || !strcmp(u->job, "uploading") ||
 			    !strcmp(u->job, "verifying") || !strcmp(u->job, "installing"));
 }
+
+enum media_line media_line(bool known, bool busy, bool failed, bool on, bool pin)
+{
+	if (!known)
+		return MEDIA_LINE_UNKNOWN;
+	if (busy)
+		return MEDIA_LINE_CHANGING;
+	if (failed)
+		return MEDIA_LINE_FAILED;
+	if (!pin)
+		return MEDIA_LINE_NO_PIN;
+	return on ? MEDIA_LINE_ON : MEDIA_LINE_OFF;
+}
+
+bool media_can_change(bool known, bool busy, bool pin)
+{
+	return known && !busy && pin;
+}
+
+bool media_is_on(bool saved_on, int gadget)
+{
+	return gadget < 0 ? saved_on : gadget > 0;
+}

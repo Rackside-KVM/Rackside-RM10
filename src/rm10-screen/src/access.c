@@ -1,5 +1,5 @@
 /* Access: the SSH, serial console and virtual media switches of the canvas board Access: three rows of 50 px
- * and no title (the screen is named Access, T_ACCESS_TITLE, for whoever reads it by name). Each changes only
+ * and no title. Each changes only
  * when the screen has a PIN (then nobody gets here without it); without one, the row shows the state and
  * says where to set one. SSH also needs a key, which only the web page can add. */
 #include "icons.h"
@@ -23,9 +23,9 @@ static bool serial_can_change(void)
 	       ac.v.serial.root_password && settings_has_pin(ui_settings());
 }
 
-static bool media_can_change(void)
+static bool media_row_can_change(void)
 {
-	return ac.have && ac.v.media.known && !ac.v.media.busy && settings_has_pin(ui_settings());
+	return ac.have && media_can_change(ac.v.media.known, ac.v.media.busy, settings_has_pin(ui_settings()));
 }
 
 static bool ssh_can_change(void)
@@ -54,15 +54,24 @@ static void show_row(struct sw_row *r, bool known, bool busy, bool on, bool can,
 }
 
 /* The line under the media row. */
-static enum text access_media_detail(bool known, bool busy, bool on, bool pin)
+static enum text media_detail(void)
 {
-	if (!known)
+	switch (media_line(ac.v.media.known, ac.v.media.busy, ac.v.media.failed, ac.v.media.on,
+			   settings_has_pin(ui_settings()))) {
+	case MEDIA_LINE_UNKNOWN:
 		return T_SERIAL_UNKNOWN;
-	if (busy)
+	case MEDIA_LINE_CHANGING:
 		return T_SERIAL_CHANGING;
-	if (!pin)
+	case MEDIA_LINE_FAILED:
+		return T_MEDIA_FAILED;
+	case MEDIA_LINE_NO_PIN:
 		return T_SERIAL_NO_PIN;
-	return on ? T_MEDIA_ON_HINT : T_MEDIA_OFF_HINT;
+	case MEDIA_LINE_ON:
+		return T_MEDIA_ON_HINT;
+	case MEDIA_LINE_OFF:
+		break;
+	}
+	return T_MEDIA_OFF_HINT;
 }
 
 static void refresh(void)
@@ -105,8 +114,8 @@ static void refresh(void)
 		d = ser_on ? T_SERIAL_ON_HINT : T_SERIAL_OFF_HINT;
 	show_row(&ac.serial, ser_known, v->serial.busy, ser_on, serial_can_change(), T_SERIAL_ON, T_SERIAL_OFF, d);
 
-	d = access_media_detail(med_known, v->media.busy, med_on, pin);
-	show_row(&ac.media, med_known, v->media.busy, med_on, media_can_change(), T_MEDIA_ON, T_MEDIA_OFF, d);
+	show_row(&ac.media, med_known, v->media.busy, med_on, media_row_can_change(), T_MEDIA_ON, T_MEDIA_OFF,
+		 media_detail());
 	panel_access_led(ssh_on || ser_on);
 }
 
@@ -133,7 +142,7 @@ static void serial_toggled(lv_event_t *e)
 static void media_toggled(lv_event_t *e)
 {
 	(void)e;
-	if (!media_can_change() || !ui_access_ops.set_media)
+	if (!media_row_can_change() || !ui_access_ops.set_media)
 		return;
 	ui_access_ops.set_media(!ac.v.media.on);
 	ac.v.media.busy = true;

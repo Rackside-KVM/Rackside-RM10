@@ -389,6 +389,13 @@ int main(int argc, char **argv)
 			settle();
 			snprintf(path, sizeof(path), "%s/SerialChanging-%s.bmp", argv[2], lang_code((enum lang)lang));
 			write_bmp(path);
+			/* A media change that failed: the row says so and shows the real state. */
+			w = wv;
+			w.media.failed = true;
+			ui_wifi_update(&w);
+			settle();
+			snprintf(path, sizeof(path), "%s/MediaFailed-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
 			ui_wifi_update(&wv);
 			sim_none = true;
 			st.hdmi_signal = true;
