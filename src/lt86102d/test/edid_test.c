@@ -46,7 +46,7 @@ int main(int argc, char **argv)
 		if (dtd_khz(out + 0x36) > 165000) { puts("preferred timing above 165 MHz"); fails++; }
 		if (sink_takes_4k30(out, 2)) { puts("1080p EDID still offers 4K30"); fails++; }
 	}
-	/* HDR: the monitor's HDR and colorimetry blocks and deep colour pass to the computer. */
+	/* HDR: the monitor's HDR and colorimetry blocks pass to the computer, its deep colour does not. */
 	bool hdr = false;
 	if (build_rx_edid(cap, true, mon, out, &hdr) || !hdr) { puts("HDR not passed with the HDR monitor"); fails++; }
 	else {
@@ -60,7 +60,7 @@ int main(int argc, char **argv)
 			if (is_hdmi_vsdb(&c.b[n])) vsdb = n;
 		if (!h || h->len != 6 || memcmp(h->data, want_h, 6)) { puts("HDR block wrong"); fails++; }
 		if (!k || k->len != 3 || memcmp(k->data, want_k, 3)) { puts("colorimetry block wrong"); fails++; }
-		if (vsdb < 0 || (c.b[vsdb].data[5] & 0x18) != 0x18) { puts("deep colour not declared"); fails++; }
+		if (vsdb < 0 || (c.b[vsdb].len >= 6 && (c.b[vsdb].data[5] & 0x78))) { puts("deep colour declared"); fails++; }
 		if (c.ndtd != r.ndtd) { puts("HDR pushed out a timing"); fails++; }
 		if (!block_sum_ok(out + 128) || memcmp(out, ref, 128)) { puts("HDR broke a block"); fails++; }
 		if (sink_takes_4k30(out, 2) != sink_takes_4k30(ref, 2)) { puts("HDR changed 4K30"); fails++; }
