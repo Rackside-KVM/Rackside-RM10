@@ -94,12 +94,9 @@ void btnrec_update(const struct button_recovery_view *v)
 
 	double now = boot_seconds();
 
-	view = *v;
 	/* How long resetting has been in front: a daemon that died in it is given up on (logic.c). */
-	if (view.phase != BRP_RESETTING)
-		resetting_since = 0;
-	else if (resetting_since == 0)
-		resetting_since = now;
+	resetting_since = button_recovery_resetting_since(resetting_since, &view, v, now);
+	view = *v;
 	view.resetting_since = resetting_since;
 	/* What fell to 0 while hidden may come up again, and then brings the screen back. */
 	if (dismissed && view.asking == 0)

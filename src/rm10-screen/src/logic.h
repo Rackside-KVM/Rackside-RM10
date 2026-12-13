@@ -458,6 +458,13 @@ bool button_recovery_parse(const char *text, struct button_recovery_view *out);
 /* The reset button held this long (ms) or more is the factory reset's countdown; a press shorter than that is
  * one the recovery counts, and leaves the counters in front while the window is open. */
 #define BR_PRESS_MAX_MS 1000
+/* Whether the factory reset's countdown shows for a button held held_ms (0: not held). While the recovery window is
+ * open a press under BR_PRESS_MAX_MS is one the recovery counts, and the counters stay in front. */
+bool reset_held_shown(uint32_t held_ms, bool recovery_open);
+/* The boot second resetting is counted from, given the one before (0: none): 0 outside resetting, now when it
+ * starts or when a new gesture cleared last (prev is the view before cur), else unchanged. */
+double button_recovery_resetting_since(double since, const struct button_recovery_view *prev,
+				       const struct button_recovery_view *cur, double now);
 /* A refusal is said for this long, then the screen says what is there now. */
 #define BR_REFUSAL_S 20
 /* What the screen says at boot second now. BR_HIDDEN: no window (closed, no file, or an open one whose end has passed). */

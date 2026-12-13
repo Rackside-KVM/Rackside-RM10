@@ -1533,7 +1533,7 @@ static void test_button_recovery_parse(void)
 		"{\"phase\":\"open\",\"until\":-1,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
 		"{\"phase\":\"open\",\"until\":.5,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",     /* leading point */
 		"{\"phase\":\"open\",\"until\":1600.,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",    /* no fraction digits */
-		"{\"phase\":\"open\",\"until\":1600.1234567891,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n", /* 10 */
+		"{\"phase\":\"open\",\"until\":1600.123456789012345678,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n", /* 18 */
 		"{\"phase\":\"open\",\"until\":12345678901.5,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
 		"{\"phase\":\"open\",\"until\":1.5e3,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
 		"{\"phase\":\"open\",\"until\":1600.5.5,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
@@ -1625,7 +1625,13 @@ static void test_button_recovery_parse(void)
 	CHECK(v.last_at > 1700.25 && v.last_at < 1700.2501);
 	CHECK(button_recovery_parse("{\"phase\":\"closed\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":{\"result\":\"second\",\"reason\":\"\",\"at\":533165}}", &v));
 	CHECK(v.phase == BRP_CLOSED && v.last == BRL_SECOND && v.reason == BRR_NONE);
-	/* Ten digits and nine fraction digits are the limit */
+	/* Python's shortest repr has up to 17 fraction digits: the first 9 count */
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1514.9935834359999,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));
+	CHECK(v.until > 1514.9935834 && v.until < 1514.9935835);
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":4541.128318925999,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":{\"result\":\"second\",\"at\":4541.12831892599999}}", &v));
+	CHECK(v.until > 4541.12831892 && v.until < 4541.12831893 && v.last_at > 4541.1283189 && v.last_at < 4541.1283190);
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1.12345678901234567,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));   /* 17 */
+	/* Ten digits before the point, and the fraction up to 17 digits, are the limit */
 	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":9999999999.999999999,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));
 	/* Keys in any order, and white space between the tokens */
 	CHECK(button_recovery_parse("{\"last\":null,\"confirmed\":true,\"asking\":2,\"presses\":4,\"until\":1600,\"phase\":\"open\"}", &v));
@@ -1760,6 +1766,42 @@ static void test_button_recovery_dismiss(void)
 	CHECK(button_recovery_same_event(&a, &b));
 }
 
+/* The factory reset's countdown while the recovery window is open: a short press is the recovery's. */
+static void test_reset_held_shown(void)
+{
+	CHECK(!reset_held_shown(0, false));
+	CHECK(!reset_held_shown(0, true));
+	CHECK(reset_held_shown(1, false));
+	CHECK(reset_held_shown(999, false));
+	CHECK(!reset_held_shown(999, true));
+	CHECK(reset_held_shown(1000, true));
+	CHECK(reset_held_shown(9999, true));
+	CHECK(reset_held_shown(9999, false));
+}
+
+/* The give-up counts from the start of a resetting, and again from a new gesture's. */
+static void test_button_recovery_resetting_since(void)
+{
+	struct button_recovery_view prev = brv(BRP_RESETTING, 0, 0, false), cur = prev;
+
+	CHECK(button_recovery_resetting_since(0, &prev, &cur, 500) == 500);       /* first seen */
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 600) == 500);     /* unchanged */
+	cur = brv(BRP_OPEN, 0, 0, false);
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 600) == 0);       /* not resetting */
+	cur = brv(BRP_CLOSED, 0, 0, false);
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 600) == 0);
+	/* A new gesture clears last (non-null to null): counted again, though resetting went on */
+	prev = brv(BRP_RESETTING, 0, 0, false);
+	prev.last = BRL_REFUSED; prev.reason = BRR_TWO; prev.last_at = 400;
+	cur = brv(BRP_RESETTING, 0, 0, false);
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 900) == 900);
+	/* A last that stays null, or goes from null to something, does not */
+	prev = cur;
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 900) == 500);
+	cur.last = BRL_SECOND;
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 900) == 500);
+}
+
 /* A resetting that lasts is a daemon that died: given up on, counted from when the screen first saw it. */
 static void test_button_recovery_resetting_give_up(void)
 {
@@ -1846,9 +1888,9 @@ static void test_button_recovery_file_size(void)
 
 		CHECK(f != NULL);
 		if (f) {
-			fwrite(ok, 1, 10, f);
+			fwrite(ok, 1, strlen(ok) - 1, f);       /* the whole object, then a NUL, then more */
 			fputc('\0', f);
-			fwrite(ok + 10, 1, strlen(ok) - 10, f);
+			fputc('x', f);
 			fclose(f);
 		}
 		btnread_read_file(file, &v);
@@ -1942,6 +1984,8 @@ int main(void)
 	test_button_recovery_dismiss();
 	test_button_recovery_file();
 	test_button_recovery_resetting_give_up();
+	test_reset_held_shown();
+	test_button_recovery_resetting_since();
 	test_button_recovery_fuzz();
 	test_button_recovery_file_size();
 	test_pv_step();

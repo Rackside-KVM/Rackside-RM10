@@ -1046,8 +1046,10 @@ struct jv {
 	bool b;
 };
 
-/* digits[.digits]: at most 10 digits before the point and 9 after it. No sign, no exponent, no leading point.
- * The daemon writes the boot seconds as Python prints a float ("533765.008019", "1834.0") or as a whole number. */
+/* digits[.digits]: at most 10 digits before the point and 17 after it (the first 9 count, the rest only have to be
+ * digits). No sign, no exponent, no leading point. The daemon writes the boot seconds as Python prints a float
+ * ("533765.008019", "1834.0", "1514.9935834359999": the shortest text that reads back as the same number, up to 17
+ * fraction digits) or as a whole number. */
 static bool read_decimal(const char **p, double *out, bool *whole)
 {
 	const char *q = *p;
@@ -1063,11 +1065,13 @@ static bool read_decimal(const char **p, double *out, bool *whole)
 		int frac = 0;
 
 		q++;
-		for (; *q >= '0' && *q <= '9' && frac <= 9; frac++) {
-			scale /= 10;
-			n += (*q++ - '0') * scale;
+		for (; *q >= '0' && *q <= '9' && frac <= 17; frac++, q++) {
+			if (frac < 9) {
+				scale /= 10;
+				n += (*q - '0') * scale;
+			}
 		}
-		if (frac < 1 || frac > 9)
+		if (frac < 1 || frac > 17)
 			return false;
 		*whole = false;
 	}
@@ -1300,6 +1304,22 @@ int button_recovery_left(const struct button_recovery_view *v, double now)
 	if (!v->has_until || !(left > 0))
 		return 0;
 	return left > BR_WINDOW_S ? BR_WINDOW_S : (int)(left + 0.999999);
+}
+
+bool reset_held_shown(uint32_t held_ms, bool recovery_open)
+{
+	return held_ms > 0 && (!recovery_open || held_ms >= BR_PRESS_MAX_MS);
+}
+
+double button_recovery_resetting_since(double since, const struct button_recovery_view *prev,
+				       const struct button_recovery_view *cur, double now)
+{
+	if (cur->phase != BRP_RESETTING)
+		return 0;
+	/* A new gesture clears last: a new reset, counted from the start. */
+	if (since == 0 || (prev->last != BRL_NULL && cur->last == BRL_NULL))
+		return now;
+	return since;
 }
 
 bool button_recovery_same_event(const struct button_recovery_view *a, const struct button_recovery_view *b)
