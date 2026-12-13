@@ -33,6 +33,16 @@ class SysApplyTest(unittest.TestCase):
         self.assertEqual(sys_apply.slot_state("booted=a active=a trial= tried=0 failed=b\n"),
                          {"booted": "a", "active": "a", "trial": "", "tried": "0", "failed": "b"})
 
+    def test_health_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "health-failed")
+            self.assertEqual(sys_apply.health_failed(path), "")
+            for (text, want) in (("sshd.service 41\n", "sshd.service"), ("", ""), ("a b;rm 1\n", "a"),
+                                 ("x;y 1\n", ""), ("modules 7\n", "modules")):
+                with open(path, "w") as file:
+                    file.write(text)
+                self.assertEqual(sys_apply.health_failed(path), want)
+
     def test_policy_level(self) -> None:
         self.assertEqual(sys_apply.policy_level({"ACCESS_POLICY": "1"}), 1)
         for bad in ({}, {"ACCESS_POLICY": ""}, {"ACCESS_POLICY": "x"}, {"ACCESS_POLICY": "-3"}):

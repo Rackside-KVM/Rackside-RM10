@@ -67,9 +67,11 @@ def failed_notice(firmware: dict) -> (dict | None):
     good = slots.get(booted, {})
     bad_v = bad.get("version") or bad.get("build") or failed.upper()
     good_v = good.get("version") or good.get("build") or booted.upper()
+    unit = firmware.get("health_failed", "")
+    why = f" ({unit} did not come up)" if unit else ""
     return {"id": f"failed-{failed}-{bad.get('build', '')}", "level": "warn",
             "title": "The last new version did not start",
-            "text": f"{bad_v} did not finish starting, so the device went back to {good_v}. "
+            "text": f"{bad_v} did not finish starting{why}, so the device went back to {good_v}. "
                     "The log is in System, Logs.",
             "link": "/system/", "link_text": "Open System"}
 

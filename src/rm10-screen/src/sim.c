@@ -392,6 +392,22 @@ int main(int argc, char **argv)
 					 lang_code((enum lang)lang));
 				write_bmp(path);
 			}
+			/* The last new version did not start: the service, under the quiet states. */
+			wv.update = keep;
+			snprintf(wv.update.trial_failed, sizeof(wv.update.trial_failed), "rm10-extras.service");
+			snprintf(wv.update.job, sizeof(wv.update.job), "idle");
+			wv.update.available[0] = '\0';
+			ui_wifi_update(&wv);
+			ui_show(SCR_UPDATE);
+			settle();
+			snprintf(path, sizeof(path), "%s/UpdateTrialFailed-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
+			snprintf(wv.update.available, sizeof(wv.update.available), "0.3.0");
+			wv.update.avail_image = true;
+			ui_wifi_update(&wv);
+			settle();
+			snprintf(path, sizeof(path), "%s/UpdateTrialFailedAvail-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
 			wv.update = keep;
 			ui_wifi_update(&wv);
 		}
@@ -459,6 +475,14 @@ int main(int argc, char **argv)
 		reset_update(RESET_HOLD_MS);
 		settle();
 		snprintf(path, sizeof(path), "%s/ResetErasing-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		reset_stuck();
+		settle();
+		snprintf(path, sizeof(path), "%s/ResetStuck-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		reset_incomplete();
+		settle();
+		snprintf(path, sizeof(path), "%s/ResetIncomplete-%s.bmp", argv[2], lang_code((enum lang)lang));
 		write_bmp(path);
 		/* Waiting states: the Wi-Fi list searching, the serial switch reading and changing, the preview
 		 * before its first frame. */

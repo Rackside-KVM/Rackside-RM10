@@ -101,7 +101,7 @@ printf '%s\n' "$build" | grep -qxE '[0-9a-f]{7,40}' \
 # Every file of overlay-dev, taken from the commit the image was built from (BUILD_ID, checked above to be a
 # commit; a new file is covered with no edit here). Buildroot never removes an overlay file from the target, so
 # a build without DEV=1 made after one with it, in the same output folder, would carry them all (scripts/build-os.sh
-# cleans the target when the variant changes). A dev file that overrides one of the main overlay (reboot-self)
+# cleans the target when the variant changes). A dev file that overrides one of the main overlay
 # is looked for by content: the image's copy must be the main one (post-build does not touch it), so a dev copy
 # or any other content is refused. Everything fails closed.
 guard=$(mktemp -d)

@@ -351,8 +351,9 @@ a way into the KVM, and turning it on needs a root password. See
 **Factory.** The update page checks a GL.iNet signature before it installs a file (`verify_firmware_signature` in its kvmd upgrade API), and writes the system in place.
 
 **Rackside OS.** The new image goes to the copy that is not running and boots once as a trial
-(`os-slot install`). `os-health` checks that kvmd, nginx and the extras are active, answer on their
-sockets and stay up for a minute without a restart. When they pass, `os-commit` confirms the new copy.
+(`os-slot install`). `os-health` checks that kvmd, nginx and the extras are active and answer on their
+sockets, that the front screen, the reset button and (when SSH is on) sshd are active, and that all of
+them stay up for a minute without a restart. When they pass, `os-commit` confirms the new copy.
 Any reboot before that confirmation returns to the previous copy and records the failure: by hand, by the
 10-minute guard, by a kernel panic or by the watchdog. Each of those paths was tested on the device,
 along with an image that does not mount.

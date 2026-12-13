@@ -264,6 +264,7 @@ static void read_update(struct wifi_view *v)
 	v->update.needs_token = json_is_true(json_object_get(root, "needs_token"));
 	v->update.checked_at = (time_t)json_number_value(json_object_get(root, "checked_at"));
 	snprintf(v->update.current, sizeof(v->update.current), "%s", str(root, "current"));
+	snprintf(v->update.trial_failed, sizeof(v->update.trial_failed), "%s", str(root, "trial_failed"));
 	avail = json_object_get(root, "available");
 	if (json_is_object(avail)) {
 		snprintf(v->update.available, sizeof(v->update.available), "%s", str(avail, "version"));

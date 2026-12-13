@@ -235,6 +235,24 @@ settings and restarts. The front screen shows the countdown over everything, the
 `reset-button.service` (root), which reads the same button; the front screen only reads the button state
 (`EVIOCGKEY`) to draw. What goes and what stays is in [system.md](system.md).
 
+The screen stays on "Erasing" until the device restarts. `factory-reset` keeps erasing past a failure,
+logs each one to the journal and always restarts (a forced `reboot -f` if `reboot-self` fails), so that
+normally takes seconds. If it has not restarted 60 s after "Erasing" appeared (`RESET_GIVE_UP_MS`,
+`reset_gave_up` in `logic.c`, unit tested; for instance `reset-button.service` is dead, so nothing erases),
+the screen stops saying it is erasing and shows "Did not restart" ("Não reiniciou") with the
+instruction to unplug the power for 5 seconds and plug it back in (`reset_stuck`). The simulator draws it
+as `ResetStuck-en.bmp` and `ResetStuck-pt.bmp`.
+
+When `factory-reset` could not erase a password, key, token or the PIN (it restarts all the same), it leaves
+`/userdata/system/reset-incomplete`. At each start the screen shows "Reset not finished" ("Reset incompleto",
+`reset_incomplete`) for 30 s (`RESET_INCOMPLETE_MS`, `reset_incomplete_due`, unit tested), saying to hold the
+reset button again, until a reset completes and removes the file. `ResetIncomplete-<lang>.bmp`.
+
+The Update screen's note under "Up to date" (not under an available version, which keeps its hold note) names the service that kept the
+last new version from starting (`trial_failed` of the extras' screen state, from `os/health-failed`): "The last
+update did not start: rm10-extras failed. Nothing changed." / "A última atualização não iniciou: ...".
+`UpdateTrialFailed-<lang>.bmp` and `UpdateTrialFailedAvail-<lang>.bmp`.
+
 ## Access: SSH, serial console and virtual media
 
 Three switches, each a whole 50 px row (no title row; switch 48x28, knob 22, detail in Inter 13). SSH turns the SSH server on or off; it also stays idle until a key
