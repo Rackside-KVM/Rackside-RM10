@@ -6,6 +6,7 @@ then there is nothing to check, so it skips."""
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -47,6 +48,7 @@ else:
 '''
 
 FAKE_SYSTEMCTL = '''#!/bin/sh
+if [ "$1" = is-active ]; then [ -n "${FAKE_ACTIVE:-}" ] && exit 0; exit 1; fi
 echo "systemctl $* | status=$(cat "$SHIM_STATUS" 2>/dev/null | tr -d ' ') htpasswd=$(wc -c < "$SHIM_KVMD/htpasswd" | tr -d ' ') ipmipasswd=$(wc -c < "$SHIM_KVMD/ipmipasswd" | tr -d ' ') totp=$(wc -c < "$SHIM_KVMD/totp.secret" | tr -d ' ') flag=$([ -e "$SHIM_FLAG" ] && echo 1 || echo 0)" >> "$SHIM_TRACE"
 for a; do [ "$a" = "${FAKE_FAIL:-}" ] && exit 1; done
 exit 0
@@ -143,7 +145,8 @@ class WebResetTest(unittest.TestCase):
             "SHIM_TRACE": self.trace, "SHIM_STATUS": self.status_file, "SHIM_PY": f"{self.bin}/shim.py", "SHIM_HELPERS": HELPERS,
             "PYTHONDONTWRITEBYTECODE": "1", **self.env_approval, **extra,
         }
-        return subprocess.run([shell, SCRIPT], env=env, capture_output=True, text=True, check=False)
+        args = [env.pop("WEB_RESET_ARGS")] if "WEB_RESET_ARGS" in env else []
+        return subprocess.run([shell, SCRIPT, *args], env=env, capture_output=True, text=True, check=False)
 
     def tree(self, *under: str) -> dict[str, bytes]:
         out: dict[str, bytes] = {}
@@ -279,11 +282,47 @@ class WebResetTest(unittest.TestCase):
                 names = [ln.split(" |")[0] for ln in self.lines()]
                 self.assertEqual(self.ORDER, names)
 
-    def test_the_web_starts_again_when_the_stop_fails(self) -> None:
-        res = self.run_script(FAKE_FAIL="stop")
+    def check_the_web_is_cut_and_nothing_changes(self, **env: str) -> None:
+        res = self.run_script(**env)
         self.assertEqual(1, res.returncode)
         self.assertEqual(("failed", "stop-web"), (self.status()["result"], self.status()["step"]))
-        self.assertEqual(self.ORDER, [ln.split(" |")[0] for ln in self.lines()])
+        # No file and no approval changed; the web is started again
+        self.assertEqual([self.ORDER[i] for i in (0, 5, 6, 7, 8)], [ln.split(" |")[0] for ln in self.lines()])
+        for name in ("htpasswd", "ipmipasswd", "vncpasswd", "totp.secret", "totp.wrong"):
+            self.assertGreater(os.stat(f"{self.kvmd}/{name}").st_size, 0, name)
+        self.assertFalse(os.path.exists(self.flag))
+        self.assertTrue(os.path.exists(f"{self.approval_run}/request.json"))
+        self.assertTrue(os.path.exists(f"{self.approval_state}/budget.json"))
+
+    def test_when_the_stop_fails_no_file_changes_and_the_web_starts_again(self) -> None:
+        self.check_the_web_is_cut_and_nothing_changes(FAKE_FAIL="stop")
+
+    def test_when_the_web_is_still_active_no_file_changes(self) -> None:
+        self.check_the_web_is_cut_and_nothing_changes(FAKE_ACTIVE="1")
+
+    def after(self, text: str | None, result: str = "exit-code") -> str | None:
+        if text is None:
+            if os.path.exists(self.status_file):
+                os.unlink(self.status_file)
+        else:
+            put(self.status_file, text, 0o644)
+        res = self.run_script("sh", WEB_RESET_ARGS="--after", SERVICE_RESULT=result)
+        self.assertEqual((0, ""), (res.returncode, res.stderr))
+        if not os.path.exists(self.status_file):
+            return None
+        with open(self.status_file) as file:
+            return file.read()
+
+    def test_after_turns_a_dead_run_into_killed_and_leaves_the_rest(self) -> None:
+        running = '{"result":"running","step":"start","at":5}\n'
+        doc = json.loads(self.after(running, "timeout"))
+        self.assertEqual(("failed", "killed"), (doc["result"], doc["step"]))
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.status_file).st_mode))
+        for other in ('{"result":"ok","step":"os-commit","at":5}\n', '{"result":"failed","step":"totp","at":5}\n'):
+            self.assertEqual(other, self.after(other, "timeout"))
+        self.assertEqual(running, self.after(running, "success"))
+        self.assertIsNone(self.after(None))  # Nothing was run: nothing to say
+        self.assertEqual([], [ln for ln in self.lines() if ln.startswith("systemctl")] if os.path.exists(self.trace) else [])
 
     def test_a_key_that_stays_leaves_the_password_alone(self) -> None:
         res = self.run_script(FAKE_FAIL="auth-apply")
@@ -355,6 +394,13 @@ class NotFromTheWebTest(unittest.TestCase):
         self.assertIn("Type=oneshot", text)
         self.assertIn("RequiresMountsFor=/userdata", text)
         self.assertIn("ExecStart=/usr/libexec/rm10/web-reset", text)
+        self.assertIn("TimeoutStartSec=5min", text)
+        # If the script dies after it stopped the web, the web comes back and the status stops saying running
+        self.assertIn("ExecStopPost=-/usr/libexec/rm10/web-reset --after", text)
+        match = re.search(r"^ExecStopPost=-/usr/bin/systemctl --no-block start (.*)$", text, re.M)
+        assert match is not None
+        self.assertEqual({"rm10-extras.socket", "rm10-extras-screen.socket", "rm10-extras.service", "kvmd-nginx.service"},
+                         set(match.group(1).split()))
 
 
 if __name__ == "__main__":

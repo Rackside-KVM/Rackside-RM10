@@ -9,3 +9,7 @@ After=kvmd-state.service
 Type=oneshot
 TimeoutStartSec=5min
 ExecStart=/usr/libexec/rm10/web-reset
+# If the script dies after it stopped the web (the timeout, a hung systemctl, a stop from outside), nothing else would
+# bring it back and the status would say running for ever: the status becomes failed (step killed) and the units start.
+ExecStopPost=-/usr/libexec/rm10/web-reset --after
+ExecStopPost=-/usr/bin/systemctl --no-block start rm10-extras.socket rm10-extras-screen.socket rm10-extras.service kvmd-nginx.service

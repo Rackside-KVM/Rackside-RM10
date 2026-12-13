@@ -60,7 +60,7 @@ It starts only at the device, never from the web. The action on the front screen
 button arrive in later releases.
 
 If it ends with a failure at the password step, two-factor is already off and the old password still works: run it
-again (the front screen will say so).
+again.
 
 ## Back to the vendor firmware
 

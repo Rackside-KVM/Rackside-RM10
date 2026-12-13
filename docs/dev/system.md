@@ -590,9 +590,10 @@ Order, and why:
 
 1. Stop `kvmd-nginx`, `rm10-extras.socket`, `rm10-extras-screen.socket` and `rm10-extras.service` before any file changes. Every web session ends, and the extras service (which
    may run `auth-apply` through sudo) is down, so an old session cannot set a key of its own between the steps and
-   lock the owner behind it. The sockets go too: the front screen polls extras all the time, and a socket still
+   lock the owner behind it. If the stop fails, or one of the four units is still active, no file is touched (as when
+   `totp-off` fails), the web comes back at the end and the result is `failed` at `stop-web`. The sockets go too: the front screen polls extras all the time, and a socket still
    listening would start the service again before `htpasswd` is empty, and `setup.py` would cache `needed()` as
-   false. A failed stop is logged and the run goes on.
+   false.
 2. Approval, so no wait or request outlives the reset.
 3. TOTP before the password: a run that stops half way never leaves a device with no password and a key an old
    phone must answer. If `totp-off` fails, nothing after it is touched (run it again). As direct root, `totp-off`
@@ -611,12 +612,21 @@ Order, and why:
    password exists; then `start kvmd-nginx`. The web never stays down.
 7. `restart --no-block os-commit.service` last (as `port-apply` does), so os-health does not watch the restarts above
    and fail a good update trial. Its `ExecCondition` makes it do nothing outside a trial.
+   A reset in the last minute or two of an update trial can still roll the update back: `os-slot guard` reboots at a fixed
+   600 s, and os-health needs its 60 s hold after the restart. The data and the first setup survive. The script does not
+   refuse during a trial: that would block the owner's recovery for up to 10 minutes.
 
 `/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","at":<seconds since boot>}`.
 It says `running` (step `start`) before the first step, so the screen reads progress and not the last run's result.
 `step` is the last step on success (`os-commit`) and the first one that failed otherwise: `stop-web`, `approval`, `totp`,
-`passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-sockets`, `restart-extras`, `start-web` or `os-commit`. The script exits 1 when it is `failed`.
-The unit has `TimeoutStartSec=5min`.
+`passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-sockets`, `restart-extras`, `start-web` or `os-commit`; `killed` is written by `--after`. The script exits 1 when it is `failed`.
+The unit has `TimeoutStartSec=5min`, and two `ExecStopPost` lines: `web-reset --after` rewrites a status that still says
+`running` (the run died: the timeout, a hung `systemctl`, a stop from outside) as `failed`, step `killed`, and leaves an
+`ok` or `failed` one alone; then `systemctl --no-block start` of the sockets, extras and nginx, so the web never stays
+down with the script.
+
+**For the callers (the screen and the button, next):** start the unit with `systemctl start --no-block rm10-web-reset.service`,
+and never from inside `rm10-extras`' cgroup (the reset stops that service, and what runs in its cgroup goes with it).
 
 **Not reachable from the web.** No line of `os/package/rm10-extras/sudoers` names the script or the unit (a test
 checks it). Starting a system unit as `rm10-extras` would go through systemd's D-Bus interface, where a non-root

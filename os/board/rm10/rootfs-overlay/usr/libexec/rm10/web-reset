@@ -11,6 +11,7 @@
 # never leaves a device with no password and a key an old phone must answer; kvmd and the others restart after every
 # file has changed; the web starts again at the end, whatever failed (it never stays down); extras starts after htpasswd
 # is empty, because it remembers that a password exists; os-commit goes last, so os-health does not watch a restart.
+#   web-reset --after   (the unit's ExecStopPost) a run that died while the status says running becomes failed, step killed
 #   web-reset      (RESET_ROOT: another tree, for a test; WEB_RESET_SYSTEMCTL, WEB_RESET_AUTH_APPLY and
 #                  WEB_RESET_APPROVAL: other commands, for a test)
 set -u
@@ -61,25 +62,40 @@ status() {
 		chmod 0644 "$RUN/web-reset.json.new" && mv -f "$RUN/web-reset.json.new" "$RUN/web-reset.json"
 }
 
+# ExecStopPost: the run died (timeout, a hung systemctl, a stop from outside) and the status still says running. A run that
+# finished wrote ok or failed itself and is left alone, and so is a stop with nothing running.
+if [ "${1:-}" = --after ]; then
+	[ "${SERVICE_RESULT:-}" != success ] || exit 0
+	grep -q '"result":"running"' "$RUN/web-reset.json" 2> /dev/null || exit 0
+	FAILED=killed
+	status || echo "web-reset: the status file could not be written" >&2
+	exit 0
+fi
+
 # The screen reads progress, not the last run's result.
 status running || echo "web-reset: the status file could not be written" >&2
 
 # Cut the web first: nginx ends every session and the extras service (which holds sudo to auth-apply) is down, so
-# nothing old can set a key or a password while the files change. A failed stop is not a reason to go on without
-# trying the other: both are asked, and the web is started again at the end whatever happened.
-# The sockets go with the service: the front screen polls extras all the time, and a socket still listening would start
-# the service again before htpasswd is empty (it would remember that a password exists, and refuse the setup).
-step stop-web "$SYSTEMCTL" stop kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service || true
+# nothing old can set a key or a password while the files change. One command stops the four units, the sockets with
+# the service: the front screen polls extras all the time, and a socket still listening would start the service again
+# before htpasswd is empty (it would remember that a password exists, and refuse the setup). If the stop fails, or any
+# of them is still active, no file is touched (as when the key cannot go), the web comes back below and the run says so.
+cut_web() {
+	"$SYSTEMCTL" stop kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service || return 1
+	! "$SYSTEMCTL" is-active -q kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service
+}
 
-step approval "$APPROVAL" reset-web > /dev/null || true
-# The key must go before the password; if it cannot, no file changes after it and the run says so (run it again).
-if step totp "$AUTH_APPLY" totp-off; then
-	step passwords emptied htpasswd ipmipasswd vncpasswd
-	step flag flag
-	# kvmd ends its own sessions. The others are restarted only when they run (try-restart), so a Janus, VNC or IPMI
-	# the owner stopped stays stopped; their open clients end. Setup works without kvmd.
-	step restart-kvmd "$SYSTEMCTL" restart kvmd.service || true
-	step restart-others "$SYSTEMCTL" try-restart kvmd-janus.service kvmd-vnc.service kvmd-ipmi.service || true
+if step stop-web cut_web; then
+	step approval "$APPROVAL" reset-web > /dev/null || true
+	# The key must go before the password; if it cannot, no file changes after it and the run says so (run it again).
+	if step totp "$AUTH_APPLY" totp-off; then
+		step passwords emptied htpasswd ipmipasswd vncpasswd
+		step flag flag
+		# kvmd ends its own sessions. The others are restarted only when they run (try-restart), so a Janus, VNC or IPMI
+		# the owner stopped stays stopped; their open clients end. Setup works without kvmd.
+		step restart-kvmd "$SYSTEMCTL" restart kvmd.service || true
+		step restart-others "$SYSTEMCTL" try-restart kvmd-janus.service kvmd-vnc.service kvmd-ipmi.service || true
+	fi
 fi
 # The web is back, with the files as they are. The sockets, then a restart (not a start) of extras, so it always comes
 # up after htpasswd is empty even if something woke it: it keeps "a password exists" once it has seen one. Then nginx.
