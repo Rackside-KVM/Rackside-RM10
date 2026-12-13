@@ -28,12 +28,13 @@ jobs:
       - name: Front screen (unit tests)
         working-directory: src/rm10-screen
         run: make test BUILD=/tmp/screen-build
-      - name: ustreamer patches (apply, and the preview scaler under sanitizers)
+      - name: ustreamer patches (apply, build, and the preview scaler under sanitizers)
         run: |
           set -eu
           U="$RUNNER_TEMP/ustreamer"
-          # The commit patches/ustreamer is made against (os/package/pikvm-ustreamer): checked by hash
-          COMMIT=922590b3bd40f5db9e60389f257a78c6ebaddfe8
+          # The commit patches/ustreamer is made against, from the package that builds it (checked by hash)
+          COMMIT="$(sed -n 's/^PIKVM_USTREAMER_VERSION = //p' os/package/pikvm-ustreamer/pikvm-ustreamer.mk)"
+          [ -n "$COMMIT" ]
           git clone --quiet --filter=blob:none https://github.com/pikvm/ustreamer.git "$U"
           git -C "$U" checkout --quiet "$COMMIT"
           [ "$(git -C "$U" rev-parse HEAD)" = "$COMMIT" ]
@@ -41,6 +42,10 @@ jobs:
             echo "applying $p"
             git -C "$U" apply "$GITHUB_WORKSPACE/$p"
           done
+          # The whole of it builds with the patches (what the image builds, minus MPP, Janus and systemd)
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libevent-dev libjpeg-dev libbsd-dev
+          make -C "$U" -j"$(nproc)"
           cc -std=c17 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all \
             -I"$U/src/ustreamer" -o "$RUNNER_TEMP/test_scale" \
             patches/ustreamer/test/test_scale.c "$U/src/ustreamer/preview_scale.c"

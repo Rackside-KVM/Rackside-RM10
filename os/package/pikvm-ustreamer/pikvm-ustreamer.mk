@@ -68,6 +68,8 @@ endef
 define PIKVM_USTREAMER_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/src/ustreamer.bin $(TARGET_DIR)/usr/bin/ustreamer
 	$(INSTALL) -D -m 0755 $(@D)/src/ustreamer-dump.bin $(TARGET_DIR)/usr/bin/ustreamer-dump
+	$(INSTALL) -D -m 0644 $(PIKVM_USTREAMER_PKGDIR)/rm10-preview.tmpfiles \
+		$(TARGET_DIR)/usr/lib/tmpfiles.d/rm10-preview.conf
 	$(PIKVM_USTREAMER_INSTALL_PYTHON)
 	$(PIKVM_USTREAMER_INSTALL_JANUS)
 endef

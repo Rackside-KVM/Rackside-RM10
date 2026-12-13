@@ -15,16 +15,16 @@ It is made only while a client has written its time in the last 2 s in a
 file of its own (--preview-client-file, a regular file of
 --preview-client-user, read with pread), and then it counts as a client for
 the stream, so the capture runs at full rate. Without a client the thread
-only lets the frames go. The picture file is mode 0640 and made only if the
-file there is a regular file of ustreamer's user with one link. Each output
+only lets the frames go. The picture file is mode 0640 and made always as a new file
+(the path is removed and created with O_EXCL, with its room allocated). Each output
 pixel is the mean of 4x4 luma and 2x2 chroma samples of its block of the
 source, read as 16 byte windows, with the colours of the CPU encoder's NV12
 (JFIF). The no-signal frame is written too, with online = 0.
 ---
  src/ustreamer/options.c       |  56 +++++++++
  src/ustreamer/options.h       |   2 +
- src/ustreamer/preview.c       | 213 ++++++++++++++++++++++++++++++++++
- src/ustreamer/preview.h       |  88 ++++++++++++++
+ src/ustreamer/preview.c       | 210 ++++++++++++++++++++++++++++++++++
+ src/ustreamer/preview.h       |  91 +++++++++++++++
  src/ustreamer/preview_scale.c | 183 +++++++++++++++++++++++++++++
  src/ustreamer/preview_scale.h |  56 +++++++++
  src/ustreamer/stream.c        |  30 ++++-
@@ -173,10 +173,10 @@ index 60f69c9..9379141 100644
  #	endif
 diff --git a/src/ustreamer/preview.c b/src/ustreamer/preview.c
 new file mode 100644
-index 0000000..7294fb2
+index 0000000..8289638
 --- /dev/null
 +++ b/src/ustreamer/preview.c
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,210 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
 +#include "preview.h"
@@ -255,34 +255,31 @@ index 0000000..7294fb2
 +
 +	US_LOG_INFO("Using preview sink: %s (%ux%u, up to %u fps)", path, width, height, fps);
 +
-+	// As the memsinks do: the mode as asked, whatever the umask. The owner is the user ustreamer runs as.
++	// Nobody but the owner writes the picture: a mode with group or other write is a mistake
++	if (mode & (S_IWGRP | S_IWOTH)) {
++		US_LOG_ERROR("Preview sink: The mode %04o of %s lets others write the picture, refusing it", (uint)mode, path);
++		goto error;
++	}
++
++	// A file of this run only, never one that was there: a link or a file moved into place (the folder
++	// should not let anyone do that, but the file is not trusted for it) would be taken as ours, and its
++	// mode changed. The mode as asked, whatever the umask, as the memsinks do.
++	if (unlink(path) < 0 && errno != ENOENT) {
++		US_LOG_PERROR("Preview sink: Can't remove the old %s", path);
++		goto error;
++	}
 +	const mode_t mask = umask(0);
-+	preview->fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, mode);
++	preview->fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, mode);
 +	umask(mask);
 +	if (preview->fd < 0) {
-+		US_LOG_PERROR("Preview sink: Can't open %s", path);
++		US_LOG_PERROR("Preview sink: Can't create %s", path);
 +		goto error;
 +	}
 +
-+	// Only a file this process made, or one of its user's from an earlier run: /run/kvmd is not for
-+	// everyone, but the file is not trusted for that
-+	struct stat st;
-+	if (fstat(preview->fd, &st) < 0) {
-+		US_LOG_PERROR("Preview sink: Can't stat %s", path);
-+		goto error;
-+	}
-+	if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1) {
-+		US_LOG_ERROR("Preview sink: %s is not a regular file of mine with one link, refusing it", path);
-+		goto error;
-+	}
-+	if (fchmod(preview->fd, mode) < 0) {
-+		US_LOG_PERROR("Preview sink: Can't set the mode of %s", path);
-+		goto error;
-+	}
-+
-+	// Never shrink: a client that has the file mapped would fault on the part that went away.
-+	if ((uz)st.st_size < preview->size && ftruncate(preview->fd, (off_t)preview->size) < 0) {
-+		US_LOG_PERROR("Preview sink: Can't truncate %s", path);
++	// The room for the whole picture now: a sparse file on a full tmpfs would fault the streamer (SIGBUS)
++	// at the first write to a page
++	if ((errno = posix_fallocate(preview->fd, 0, (off_t)preview->size)) != 0) {
++		US_LOG_PERROR("Preview sink: Can't make room for %s (%zu bytes)", path, (size_t)preview->size);
 +		goto error;
 +	}
 +	preview->mem = mmap(NULL, preview->size, PROT_READ | PROT_WRITE, MAP_SHARED, preview->fd, 0);
@@ -292,7 +289,7 @@ index 0000000..7294fb2
 +		goto error;
 +	}
 +
-+	// A new start: no frame yet (a reader keeps the old seq and sees it change)
++	// No frame yet: seq 0
 +	us_preview_header_s *const hdr = _header(preview);
 +	memset(hdr, 0, US_PREVIEW_HEADER_SIZE);
 +	memcpy(hdr->magic, US_PREVIEW_MAGIC, sizeof(hdr->magic));
@@ -392,19 +389,20 @@ index 0000000..7294fb2
 +}
 diff --git a/src/ustreamer/preview.h b/src/ustreamer/preview.h
 new file mode 100644
-index 0000000..c27e39d
+index 0000000..df1ae72
 --- /dev/null
 +++ b/src/ustreamer/preview.h
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,91 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +//
 +// The preview sink: a small live picture of the capture in a file, for the front screen of the device. Not a
 +// memsink: its own format, below, and no more than the screen needs.
 +//
-+// The picture file (--preview-sink), made by ustreamer, mode 0640, in a directory only the group of
-+// ustreamer can write (/run/kvmd). The client only reads it (a mapping with PROT_READ), so no one who can
-+// reach the group can make it write something else into it: the group's other members can read it, not
-+// change it.
++// The picture file (--preview-sink), made by ustreamer (mode 0640, never a file that was there: it
++// removes the path and creates it new, O_EXCL) in a directory that only ustreamer's user can write
++// (/run/rm10-preview, 0750 for that user and the client's group). The client only reads it (a mapping with
++// PROT_READ). Not /run/kvmd: its group, which many services of the system are in, creates and moves files
++// there.
 +//
 +//   offset  size  field
 +//   0       8     magic        "RM10PRV1"
@@ -422,17 +420,19 @@ index 0000000..c27e39d
 +//   64      w*h*4 pixels       XRGB8888, little endian 0xFFRRGGBB, row after row without padding; the
 +//                              source's aspect ratio is kept, black around it
 +//
-+// All numbers little endian, naturally aligned. The file's size is at least 64 + width * height * 4 and
-+// never shrinks while the file exists; a client maps no more than that. A reader takes a frame like this:
++// All numbers little endian, naturally aligned. The file has 64 + width * height * 4 bytes, all of them
++// allocated; a client maps no more than that. A run of ustreamer makes a new file (a new inode), so a
++// client that sees no new frame for a while opens the path again. A reader takes a frame like this:
 +// read seq (acquire); zero or odd, try again; copy the pixels; fence; read seq again; if it changed, try
-+// again. A reader checks that the file is a regular file of the user ustreamer runs as.
++// again. A reader checks that the file is a regular file with one link, of the user ustreamer runs as, that
++// no one else can write.
 +//
 +// The client file (--preview-client-file), made by the client in a directory of its own: 8 bytes, the
 +// CLOCK_MONOTONIC milliseconds of the client (little endian, nonzero), written at least every 2 s while it
 +// wants the picture. ustreamer reads it with pread, never maps it, and only takes it from a regular file,
 +// not a link, of the user --preview-client-user. It is the client's, not a field of the picture file, so
-+// the picture file can be read only for the group, and no one who can write to the group's files can make
-+// ustreamer make pictures for nobody (the CPU) or stop them.
++// the picture file is not the client's to write: only the client (and root) can make ustreamer make pictures
++// or stop them.
 +
 +
 +#pragma once

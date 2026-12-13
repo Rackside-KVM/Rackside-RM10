@@ -1,0 +1,3 @@
+# The folder of the front screen's picture (patch 0007): ustreamer (user kvmd) writes there, the group of the
+# screen reads. Not /run/kvmd, where the whole group kvmd creates and moves files.
+d /run/rm10-preview 0750 kvmd rm10-screen -
