@@ -238,6 +238,149 @@ static void test_texts(void)
 }
 
 /* The reset that never restarts: "Erasing" for a minute at most. */
+/* The Web access reset: hold 2 s, follow root's status, never show an earlier run's result. */
+static struct web_reset_view wrv(enum web_reset_result r, double at)
+{
+	struct web_reset_view v = { .result = r, .at = at };
+
+	return v;
+}
+
+static void test_web_reset_hold(void)
+{
+	struct web_reset w = { 0 };
+
+	CHECK(web_reset_hold_pct(0) == 0);
+	CHECK(web_reset_hold_pct(1000) == 50);
+	CHECK(web_reset_hold_pct(1999) == 99);
+	CHECK(web_reset_hold_pct(2000) == 100);
+	CHECK(web_reset_hold_pct(60000) == 100);
+	CHECK(!web_reset_hold_done(1999));
+	CHECK(web_reset_hold_done(2000));
+	/* A finger that leaves before 2 s cancels; nothing starts */
+	web_reset_press(&w);
+	CHECK(w.state == WR_HOLDING);
+	web_reset_release(&w);
+	CHECK(w.state == WR_IDLE);
+	/* A release outside the hold changes nothing */
+	web_reset_release(&w);
+	CHECK(w.state == WR_IDLE);
+}
+
+static void test_web_reset_status(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	CHECK(web_reset_result_of("running") == WRR_RUNNING);
+	CHECK(web_reset_result_of("ok") == WRR_OK);
+	CHECK(web_reset_result_of("failed") == WRR_FAILED);
+	CHECK(web_reset_result_of("OK") == WRR_NONE);
+	CHECK(web_reset_result_of("") == WRR_NONE);
+	CHECK(web_reset_result_of(NULL) == WRR_NONE);
+
+	/* Pressed at boot second 1000.4, held to 1002.4: running, then ok */
+	web_reset_press(&w);
+	web_reset_launch(&w, 1002.4, true);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_NONE, 0);
+	web_reset_poll(&w, &v, 1003);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_RUNNING, 1002);
+	web_reset_poll(&w, &v, 1004);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_OK, 1020);
+	web_reset_poll(&w, &v, 1021);
+	CHECK(w.state == WR_DONE);
+	/* Done stays until OK, whatever the file says later */
+	v = wrv(WRR_FAILED, 1030);
+	web_reset_poll(&w, &v, 1031);
+	CHECK(w.state == WR_DONE);
+	web_reset_ack(&w);
+	CHECK(w.state == WR_IDLE);
+
+	/* The failure of this run */
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000.9, true);
+	v = wrv(WRR_FAILED, 2010);
+	web_reset_poll(&w, &v, 2011);
+	CHECK(w.state == WR_FAILED);
+	web_reset_ack(&w);
+	CHECK(w.state == WR_IDLE);
+	web_reset_ack(&w);
+	CHECK(w.state == WR_IDLE);
+}
+
+static void test_web_reset_stale(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	/* The file of an earlier run (ok, failed or even running) is not this run's result */
+	web_reset_press(&w);
+	web_reset_launch(&w, 5000.5, true);
+	v = wrv(WRR_OK, 4000);
+	web_reset_poll(&w, &v, 5001);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_FAILED, 4999);
+	web_reset_poll(&w, &v, 5002);
+	CHECK(w.state == WR_WORKING);
+	/* The file counts whole seconds: the second of the press is not older than the press */
+	v = wrv(WRR_OK, 5000);
+	web_reset_poll(&w, &v, 5003);
+	CHECK(w.state == WR_DONE);
+	/* A device that restarted since: seconds since boot start over, so an old "at" is always below */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 30, true);
+	v = wrv(WRR_OK, 12);
+	web_reset_poll(&w, &v, 31);
+	CHECK(w.state == WR_WORKING);
+}
+
+static void test_web_reset_give_up(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v = wrv(WRR_RUNNING, 100);
+
+	web_reset_press(&w);
+	web_reset_launch(&w, 100, true);
+	web_reset_poll(&w, &v, 100 + WEB_RESET_GIVE_UP_S);
+	CHECK(w.state == WR_WORKING);
+	web_reset_poll(&w, &v, 100 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+	CHECK(WEB_RESET_GIVE_UP_S > 300);       /* the unit's own timeout (5 min) comes first */
+
+	/* No status file at all for as long: failed too */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 1000, true);
+	v = wrv(WRR_NONE, 0);
+	web_reset_poll(&w, &v, 1000 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+
+	/* A result that comes in the same second as the limit wins over the clock */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000, true);
+	v = wrv(WRR_OK, 2300);
+	web_reset_poll(&w, &v, 2000 + WEB_RESET_GIVE_UP_S + 5);
+	CHECK(w.state == WR_DONE);
+
+	/* The start command failed (sudo refused): failed without waiting */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 3000, false);
+	CHECK(w.state == WR_FAILED);
+	/* Poll and launch do nothing outside their state */
+	v = wrv(WRR_OK, 3001);
+	web_reset_poll(&w, &v, 3002);
+	CHECK(w.state == WR_FAILED);
+	web_reset_ack(&w);
+	web_reset_launch(&w, 3100, true);
+	CHECK(w.state == WR_IDLE);
+}
+
 static void test_reset_gave_up(void)
 {
 	CHECK(!reset_gave_up(0));
@@ -1177,6 +1320,10 @@ int main(void)
 	test_formats();
 	test_update_status();
 	test_reset_gave_up();
+	test_web_reset_hold();
+	test_web_reset_status();
+	test_web_reset_stale();
+	test_web_reset_give_up();
 	test_pv_step();
 	test_pvshm_same_file();
 	test_pvshm_file();

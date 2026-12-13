@@ -158,7 +158,7 @@ int main(int argc, char **argv)
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
 		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network", [SCR_LOCK] = "Lock", [SCR_ACCESS] = "Serial",
-		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold", [SCR_PHONE] = "PhoneStep1", [SCR_UPDATE] = "Update", [SCR_WEB_CODE] = "WebCode",
+		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold", [SCR_PHONE] = "PhoneStep1", [SCR_UPDATE] = "Update", [SCR_WEB_CODE] = "WebCode", [SCR_WEB_ACCESS] = "WebAccess",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
@@ -410,6 +410,33 @@ int main(int argc, char **argv)
 			write_bmp(path);
 			wv.update = keep;
 			ui_wifi_update(&wv);
+		}
+		/* Web access, every state of the canvas board WebAccess (WebAccess<State>-<lang>); the first, the plain
+		 * screen above, is idle. */
+		{
+			static const struct {
+				const char *name;
+				enum web_reset_state state;
+				int pct;
+				bool no_password;
+			} was[] = {
+				{ "WebAccessIdle", WR_IDLE, 0, false },
+				{ "WebAccessNoPassword", WR_IDLE, 0, true },
+				{ "WebAccessHolding", WR_HOLDING, 45, false },
+				{ "WebAccessWorking", WR_WORKING, 0, false },
+				{ "WebAccessDone", WR_DONE, 0, false },
+				{ "WebAccessFailed", WR_FAILED, 0, false },
+			};
+			size_t k;
+
+			for (k = 0; k < sizeof(was) / sizeof(was[0]); k++) {
+				web_access_sim(was[k].state, was[k].pct, was[k].no_password);
+				ui_show(SCR_WEB_ACCESS);
+				settle();
+				snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], was[k].name, lang_code((enum lang)lang));
+				write_bmp(path);
+			}
+			web_access_sim(WR_IDLE, 0, false);
 		}
 		/* By phone, step 2: a phone joined. */
 		wv.phone.phones = 1;

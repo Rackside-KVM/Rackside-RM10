@@ -364,6 +364,36 @@ bool web_keeps_awake(double first_seen, double now);
  * screen stops saying it is erasing and tells the person to power-cycle the device. */
 #define RESET_GIVE_UP_MS 60000
 bool reset_gave_up(uint32_t erasing_ms);
+/* The Web access screen: hold to reset web access, then follow root's status file (rm10-web-reset.service writes
+ * /run/rm10/web-reset.json: result running, ok or failed, and "at", whole seconds since boot). */
+#define WEB_RESET_HOLD_MS 2000
+/* The unit gives up after 5 minutes (TimeoutStartSec) and a margin more: after that the screen says failed. */
+#define WEB_RESET_GIVE_UP_S 330
+enum web_reset_result { WRR_NONE, WRR_RUNNING, WRR_OK, WRR_FAILED };
+enum web_reset_state { WR_IDLE, WR_HOLDING, WR_WORKING, WR_DONE, WR_FAILED };
+/* What the screen reads: root's status file (WRR_NONE: no file, or not valid) and whether the web has no password
+ * (the flag /run/rm10/web-setup exists). */
+struct web_reset_view {
+	enum web_reset_result result;
+	double at;
+	bool no_password;
+};
+struct web_reset {
+	enum web_reset_state state;
+	double started_at;      /* boot seconds, when the hold ended */
+};
+enum web_reset_result web_reset_result_of(const char *text);
+/* 0..100: how much of the hold is done. */
+int web_reset_hold_pct(uint32_t held_ms);
+bool web_reset_hold_done(uint32_t held_ms);
+void web_reset_press(struct web_reset *w);
+void web_reset_release(struct web_reset *w);
+/* The hold ended at boot second now and the start was asked: launched false (the command failed) is failed at once. */
+void web_reset_launch(struct web_reset *w, double now, bool launched);
+/* Once a second while working. A status older than the start (a run before this one) says nothing. */
+void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now);
+/* OK on Done or Failed: back to idle. */
+void web_reset_ack(struct web_reset *w);
 /* factory-reset could not erase a credential and says so in a file: each start shows it for this long. */
 #define RESET_INCOMPLETE_MS 30000
 bool reset_incomplete_due(bool marker, uint32_t since_start_ms);

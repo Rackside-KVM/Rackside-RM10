@@ -3,3 +3,7 @@ rm10-screen ALL=(root) NOPASSWD: /usr/bin/systemctl reboot
 # Refuse on the screen that shows a web request's code: drops the request it shows (its id), nothing else. A
 # sudoers wildcard also matches spaces, so the helper checks that it is one id of 16 hex digits and the live request's.
 rm10-screen ALL=(root) NOPASSWD: /usr/libexec/rm10-extras/approval refuse [0-9a-f]*
+# Hold to reset web access, on the Web access screen: starts the root oneshot that clears the web password, the 2FA key
+# and the sessions. Exactly these arguments, no wildcard; --no-block, so the call returns at once (the screen is its own
+# service, outside rm10-extras' cgroup, which the reset stops).
+rm10-screen ALL=(root) NOPASSWD: /usr/bin/systemctl --no-block start rm10-web-reset.service

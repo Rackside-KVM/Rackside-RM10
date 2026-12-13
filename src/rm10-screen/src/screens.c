@@ -448,6 +448,10 @@ static void build_device(void)
 	dv.web = ui_label(web, fonts.mono20, C_INK, 0, "");
 	lv_obj_set_flex_grow(dv.web, 1);
 	lv_label_set_long_mode(dv.web, LV_LABEL_LONG_MODE_DOTS);
+	/* The row is a link to Web access (the canvas board Device): a › at its end, the whole row the target. */
+	ui_label(web, fonts.body18, C_MUTED, 0, "›");
+	ui_pressable(web);
+	ui_go_on_click(web, SCR_WEB_ACCESS);
 
 	ui_register(SCR_DEVICE, scr);
 }
@@ -736,6 +740,7 @@ void ui_init(enum screen_id first)
 	reset_build();
 	phone_build();
 	update_build();
+	web_access_build();
 	build_error();
 	setup_build();
 	hdmi_build();
@@ -763,4 +768,5 @@ void ui_update(const struct state *st)
 	setup_update(st);
 	hdmi_update(st);
 	setup_code_address(st->address);
+	web_access_address(st->address);
 }

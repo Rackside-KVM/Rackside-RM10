@@ -52,6 +52,7 @@ enum screen_id {
 	SCR_PHONE,
 	SCR_UPDATE,
 	SCR_WEB_CODE,
+	SCR_WEB_ACCESS,
 	SCR_COUNT
 };
 
@@ -248,6 +249,24 @@ void panel_update_led(bool on);
 void device_update_mark(bool on);
 /* A hold on Install or Cancel is in progress: nothing may come in front of it. */
 bool update_holding(void);
+
+/* Web access (webaccess.c), the canvas board WebAccess: Device's WEB row opens it. Holding the button 2 s starts
+ * the web reset (device: sudo systemctl --no-block start rm10-web-reset.service; the reset runs as root and
+ * writes its progress to a file, which main reads every second and gives to web_access_status). start returns
+ * false when the command did not start. */
+struct ui_web_reset_ops {
+	bool (*start)(void);
+};
+extern struct ui_web_reset_ops ui_web_reset_ops;
+void web_access_build(void);
+void web_access_address(const char *address);
+void web_access_status(const struct web_reset_view *v);
+/* A hold is in progress: a web request must not come in front of it. */
+bool web_access_holding(void);
+/* Holding or resetting: the screen does not go home or to sleep. */
+bool web_access_busy(void);
+/* Simulator: draws a state (pct of the hold when holding). */
+void web_access_sim(enum web_reset_state state, int pct, bool no_password);
 
 /* The setup screens (setup.c), built and updated with the others. */
 void setup_build(void);

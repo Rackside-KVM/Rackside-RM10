@@ -12,8 +12,8 @@ LVGL_CFLAGS = $(CFLAGS) $(COMMON_CFLAGS) -w
 # Sorted: find lists files in the filesystem's order, and the link order would change the binary.
 LVGL_SRCS = $(sort $(shell find $(LVGL_DIR)/src -name '*.c'))
 LVGL_OBJS = $(patsubst $(LVGL_DIR)/%.c,$(BUILD)/lvgl/%.o,$(LVGL_SRCS))
-UI_OBJS := $(addprefix $(BUILD)/app/,ui.o screens.o setup.o hdmi.o credits.o display.o network.o lock.o access.o timezone.o setupcode.o webcode.o reset.o phone.o update.o icons.o logic.o i18n.o settings.o)
-DEVICE_OBJS := $(addprefix $(BUILD)/app/,main.o panel.o sources.o http.o netsetup.o webreq.o wake.o preview.o pvshm.o)
+UI_OBJS := $(addprefix $(BUILD)/app/,ui.o screens.o setup.o hdmi.o credits.o display.o network.o lock.o access.o timezone.o setupcode.o webcode.o reset.o phone.o update.o webaccess.o icons.o logic.o i18n.o settings.o)
+DEVICE_OBJS := $(addprefix $(BUILD)/app/,main.o panel.o sources.o http.o netsetup.o webreq.o wake.o preview.o pvshm.o webreset.o)
 
 .PHONY: all sim test clean
 all: $(BUILD)/rm10-screen

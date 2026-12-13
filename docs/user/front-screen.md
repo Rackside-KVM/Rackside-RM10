@@ -35,7 +35,7 @@ Tap the clock to open the menu. Every screen has a **Back** strip on its left ed
 | **HDMI input** | The signal, the resolution (with an **HDR** badge while the computer sends HDR), who is watching, and **Preview**: the computer's screen, live, on the device. With no signal, **Wake** moves the mouse and presses Shift to wake the computer. |
 | **Access** | SSH, the serial console and virtual media (the drives on the USB cable) on or off, for people who manage the device itself. Needs a PIN; SSH also needs a key added on the web page. Turning virtual media or the serial console on or off reconnects the USB: the keyboard and mouse drop for a few seconds, and a connected drive is disconnected. |
 | **Display** | Light, when it turns off, language, time zone, and **Lock with PIN**. |
-| **Device** | The version, the serial number and the web address. Tap **System** (the version) for **Software update**, and **Credits** for the open-source parts. |
+| **Device** | The version, the serial number and the web address. Tap **System** (the version) for **Software update**, and **Credits** for the open-source parts. Tap the **WEB** row for **Web access**, where holding **HOLD TO RESET** for 2 seconds clears the web password and two-factor key ([Recovery](recovery.md)). |
 | **Lock** | Locks the screen now (or creates a PIN). |
 
 ## Lock with PIN

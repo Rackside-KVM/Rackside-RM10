@@ -869,3 +869,68 @@ bool reset_incomplete_due(bool marker, uint32_t since_start_ms)
 {
 	return marker && since_start_ms < RESET_INCOMPLETE_MS;
 }
+
+enum web_reset_result web_reset_result_of(const char *text)
+{
+	if (!text)
+		return WRR_NONE;
+	if (!strcmp(text, "running"))
+		return WRR_RUNNING;
+	if (!strcmp(text, "ok"))
+		return WRR_OK;
+	if (!strcmp(text, "failed"))
+		return WRR_FAILED;
+	return WRR_NONE;
+}
+
+int web_reset_hold_pct(uint32_t held_ms)
+{
+	return held_ms >= WEB_RESET_HOLD_MS ? 100 : (int)(held_ms * 100 / WEB_RESET_HOLD_MS);
+}
+
+bool web_reset_hold_done(uint32_t held_ms)
+{
+	return held_ms >= WEB_RESET_HOLD_MS;
+}
+
+void web_reset_press(struct web_reset *w)
+{
+	if (w->state == WR_IDLE)
+		w->state = WR_HOLDING;
+}
+
+void web_reset_release(struct web_reset *w)
+{
+	if (w->state == WR_HOLDING)
+		w->state = WR_IDLE;
+}
+
+void web_reset_launch(struct web_reset *w, double now, bool launched)
+{
+	if (w->state != WR_HOLDING)
+		return;
+	w->started_at = now;
+	w->state = launched ? WR_WORKING : WR_FAILED;
+}
+
+void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now)
+{
+	/* The file counts whole seconds, rounded down: the second of the start is not older than the start. */
+	bool fresh;
+
+	if (w->state != WR_WORKING)
+		return;
+	fresh = v->result != WRR_NONE && v->at >= (double)(long long)w->started_at;
+	if (fresh && v->result == WRR_OK)
+		w->state = WR_DONE;
+	else if (fresh && v->result == WRR_FAILED)
+		w->state = WR_FAILED;
+	else if (now - w->started_at > WEB_RESET_GIVE_UP_S)
+		w->state = WR_FAILED;
+}
+
+void web_reset_ack(struct web_reset *w)
+{
+	if (w->state == WR_DONE || w->state == WR_FAILED)
+		w->state = WR_IDLE;
+}

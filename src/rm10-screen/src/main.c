@@ -10,6 +10,7 @@
 #include "settings.h"
 #include "wake.h"
 #include "webreq.h"
+#include "webreset.h"
 #include "sources.h"
 #include "ui.h"
 
@@ -41,9 +42,22 @@ static void restart(void)
 		fprintf(stderr, "restart failed\n");
 }
 
+/* From Web access, after the hold. The unit runs as root and outside this service; --no-block returns at once
+ * (the reset takes tens of seconds and stops the extras' sockets, which this app copes with). Only this command
+ * is allowed to the app's user (sudoers). */
+static bool web_reset_start(void)
+{
+	if (system("sudo -n /usr/bin/systemctl --no-block start rm10-web-reset.service") != 0) {
+		fprintf(stderr, "web reset: could not start\n");
+		return false;
+	}
+	return true;
+}
+
 static void fast(lv_timer_t *timer)
 {
 	struct wifi_view v;
+	struct web_reset_view wr;
 
 	sources_poll_fast(&st);
 	ui_update(&st);
@@ -51,6 +65,8 @@ static void fast(lv_timer_t *timer)
 	/* The web request is read here, once a second, from root's file (a stat; the file is read when it changes). */
 	webreq_poll(&v.web);
 	ui_wifi_update(&v);
+	webreset_read(&wr);
+	web_access_status(&wr);
 	code_shown = v.setup_code[0] || webcode_active();
 	/* A setup code or a web request lights the screen: someone at the web page needs to read it (or to unlock). */
 	if (code_shown && asleep) {
@@ -209,10 +225,10 @@ static void idle(lv_timer_t *timer)
 	home = ui_home();
 	cur = ui_current();
 	/* Setup screens stay while a join runs or its result shows. */
-	if (idle_ms > HOME_AFTER_MS && cur != home && cur != SCR_ERROR && cur != SCR_JOINING)
+	if (idle_ms > HOME_AFTER_MS && cur != home && cur != SCR_ERROR && cur != SCR_JOINING && !web_access_busy())
 		ui_show(home);
 	if (!asleep && set.sleep_s && idle_ms > (uint32_t)set.sleep_s * 1000 && cur != SCR_SETUP_CODE &&
-	    cur != SCR_PHONE && !code_shown) {
+	    cur != SCR_PHONE && !code_shown && !web_access_busy()) {
 		asleep = true;
 		/* With a PIN, the screen asks for it when it wakes. */
 		lock_engage();
@@ -231,6 +247,7 @@ int main(void)
 	if (!ui_load_fonts(FONT_DIR))
 		return 1;
 	ui_restart_cb = restart;
+	ui_web_reset_ops.start = web_reset_start;
 	ui_wifi_ops.scan = netsetup_scan;
 	ui_wifi_ops.connect = netsetup_connect;
 	ui_wifi_ops.join_saved = netsetup_join_saved;

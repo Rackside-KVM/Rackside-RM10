@@ -626,15 +626,23 @@ The unit has `TimeoutStartSec=5min`, and two `ExecStopPost` lines: `web-reset --
 `ok` or `failed` one alone; then `systemctl --no-block start` of the sockets, extras and nginx, so the web never stays
 down with the script.
 
-**For the callers (the screen and the button, next):** start the unit with `systemctl start --no-block rm10-web-reset.service`,
-and never from inside `rm10-extras`' cgroup (the reset stops that service, and what runs in its cgroup goes with it).
+**Callers.** The front screen is one: on Web access (Device, the WEB row) the owner holds a button for 2 seconds, and the
+app runs `sudo -n /usr/bin/systemctl --no-block start rm10-web-reset.service`. The line in `os/package/rm10-screen/sudoers`
+names exactly those arguments, no wildcard. `--no-block` returns at once, and the app is its own service, not in
+`rm10-extras`' cgroup (the reset stops that service, and what runs in its cgroup goes with it); the reset button is the
+next caller. The screen then reads `/run/rm10/web-reset.json` once a second: `running` is the Resetting state,
+`ok` is Done and `failed` is Failed. A file from an earlier run is not this run's result: its `at` is compared to the
+boot second of the hold, and one older than that is ignored. After 330 s (the unit's 5 min and a margin) with no result
+of this run, the screen says Failed. While the extras' sockets are gone (tens of seconds) the screen keeps working: its
+calls to them fail and it shows what it last knew. It knows whether the web has a password from the flag
+`/run/rm10/web-setup` (a stat); it cannot know whether two-factor is on (`totp.secret` is kvmd's and is a secret), so
+the idle line says only `PASSWORD SET` or `NO PASSWORD YET`.
 
 **Not reachable from the web.** No line of `os/package/rm10-extras/sudoers` names the script or the unit (a test
 checks it). Starting a system unit as `rm10-extras` would go through systemd's D-Bus interface, where a non-root
 caller needs polkit to be let in. `rm10_defconfig` and the packages do not enable polkit and no D-Bus rule or sudoers
 line gives that user the right (read from the build files, not yet checked on a built image: try
-`systemctl start rm10-web-reset.service` as `rm10-extras` on a device). The
-screen's sudoers line comes with the screen action.
+`systemctl start rm10-web-reset.service` as `rm10-extras` on a device).
 
 ## How to build
 

@@ -33,6 +33,23 @@ O aparelho cria chaves novas nessa inicialização. O navegador avisa de um cert
 cliente SSH avisa que a chave do host mudou (`REMOTE HOST IDENTIFICATION HAS CHANGED`) até você remover a
 linha antiga com `ssh-keygen -R <endereço>`. Os dois avisos são esperados depois de uma restauração.
 
+## Apagar o acesso web
+
+Para quem perdeu a senha da web ou o celular com a chave de dois fatores e quer entrar de novo sem apagar o
+aparelho. Apaga só o acesso web: as senhas da web, do IPMI e do VNC, a chave de dois fatores e todas as sessões
+web abertas (a transmissão de vídeo inclusive), e qualquer aprovação esperando um código, com os códigos errados e
+as esperas das anteriores. Depois a web pede uma senha nova, com um código mostrado na tela frontal, como depois
+de uma restauração de fábrica.
+
+Fica tudo o mais: a rede e o Wi-Fi, o SSH e as chaves dele, o certificado HTTPS do aparelho (o navegador não avisa
+de novo), os ajustes e o PIN da tela frontal, as duas cópias do sistema e a identidade do aparelho.
+
+Só começa no aparelho, nunca pela web. Na tela frontal: toque no relógio, depois em **Aparelho** e na linha **WEB** (o
+endereço), e segure **SEGURE PARA APAGAR** por 2 segundos. A tela mostra **APAGANDO** por cerca de 20 segundos e
+depois **ACESSO WEB APAGADO**: abra o endereço, e a web pede uma senha nova com um código mostrado na tela
+frontal. Soltar antes de 2 segundos cancela. Se a web não voltar, a tela diz **A WEB NÃO REINICIOU** (toque em
+**OK** para tentar de novo, ou reinicie o aparelho). A ação pelo botão de reset chega em uma versão futura.
+
 ## De volta ao firmware do fabricante
 
 O Rackside OS nunca muda o U-Boot do fabricante nem o modo de recuperação dele (só as imagens que o
