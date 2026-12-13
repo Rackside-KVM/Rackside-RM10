@@ -185,15 +185,24 @@ screen reads it itself, so the extras service never has the code.
 - **Time**: `expires_at` is `CLOCK_BOOTTIME` seconds, as in the helper; the screen counts `web_left` against
   `boot_seconds()` each second, so an expired file nobody swept yet is ignored.
 - **When it shows** (`web_view_of`): unlocked, a valid unexpired request is `SCR_WEB_CODE` (the panel wakes and
-  does not sleep meanwhile, like the setup code; `ui_home` returns it, so the 30 s back-to-home does not take it
-  away; setup code first, if both exist). Locked, the code is not shown and not even kept on a label (it is wiped
+  does not sleep for the first `WEB_AWAKE_S` (120 s) after it is first seen, like the setup code, then sleeps as
+  usual; the code screen comes to the front **once per request id** (`shown`), and `ui_home` returns it only for an id
+  that has not been in front yet, so the person may leave it and it does not come back; setup code first, if both
+  exist). Locked, the code is not shown and not even kept on a label (it is wiped
   and filled again when the screen is unlocked): the PIN pad gets one amber line (`lock_web_note`), and unlocking goes to `ui_home`. While the PIN is
   typed (new PIN, with the screen unlocked), a Wi-Fi password is typed or a join runs, it waits and shows when
   that screen is left (within a second). A request that ends, expires or is refused here returns to home.
-- **Refuse**: runs `sudo -n /usr/libexec/rm10-extras/approval refuse >/dev/null 2>&1` on a detached thread
-  (the sudoers line is exact, no arguments) and hides that id at once; a failure only logs "refuse failed".
-- **The screen's own requests**: `web_own_id_set(id)` marks a request the screen itself made (the later unsigned
-  install from the Update screen); it is not shown as a web request. Nothing sets it yet.
+- **Refuse** runs `sudo -n /usr/libexec/rm10-extras/approval refuse <id> >/dev/null 2>&1` on a detached thread, with the
+  id the screen shows (16 hex digits, checked first) and hides that id at once; the helper refuses another id than the
+  live request's. A failure only logs "refuse failed". **Later** ("Depois") hides the code of that id on this screen
+  only (`later`): the request keeps its time, the page can still use it, the lock screen keeps its note, and the
+  panel is no longer kept awake for it. A web session can still make a new request every 10 s, which brings the
+  screen forward once for each new id: a nuisance (the person can leave it with Later, or Refuse, which also
+  pauses the next request for 30 s), never an approval.
+- **The screen's own requests**: `web_own_id_set(id)` marks a request the screen itself made (the unsigned install
+  from the Update screen); it is not shown as a web request. The screen reads that request's code only when a hold on
+  Install armed it (`own` in `netsetup.c`), once, within 60 s, for a request made after the hold (`expires_at - 300`),
+  and for the image (sha256 and size) the job names (`web_own_accept`); see "Install flow" in system.md.
 - **Subject lines**: the fingerprint is cut as `SHA256:` + first 8 + `…` + last 6 of the digest (an image:
   `sha256` + first 16 hex + size in MB), then the key's comment in quotes on a second line (cut with an ellipsis
   if long: a stranger writes it). The web dialog must show the same fingerprint start and end, and the same
@@ -283,7 +292,7 @@ and with no network), to check that the Portuguese fits.
 
 Own user, `rm10-screen`, in the groups `video` (framebuffer and backlight, through a udev rule), `input`
 (touch), `kvmd` (HDMI chip) and `kvmd-selfauth` (kvmd accepts members of this group on the unix socket
-without a password). `sudo` allows only `systemctl reboot`, for the error screen, and `approval refuse`, for the
+without a password). `sudo` allows only `systemctl reboot`, for the error screen, and `approval refuse <id>`, for the
 Web request screen. The group also reads `/run/rm10-approval/request.json`.
 
 To configure Wi-Fi, the front screen talks to the extras through a socket of its own,

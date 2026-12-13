@@ -56,9 +56,10 @@ Nothing changes until a code matches, so a mistake cannot lock you out.
   access, set a local time server on the System page before turning this on. A wrong clock on the phone
   makes codes fail too.
 - To turn it off, press **Turn off** on the same page, then type the code the app shows now. Being logged in
-  is not enough to turn it off on that page. It is not a full lock yet: whoever is logged in can still add an SSH
-  key and turn SSH on, or install an unsigned update, and either gives root, which can take the second factor away.
-  Log out on shared computers.
+  is not enough to turn it off on that page. Nor can a web login get around it by way of root: adding an SSH
+  key and installing an update that is not signed by the project both need a code shown on the device's front
+  screen, so someone has to be at the device. A factory reset from the web erases the key too, but also the web
+  password, and the next login needs a code from the front screen. Log out on shared computers.
 - Lost the phone and logged out? Hold the reset button for 10 seconds: a factory reset erases the key
   ([Recovery](recovery.md)). Over SSH as root, `/usr/libexec/rm10-extras/auth-apply totp-off` (or
   `kvmd-totp del`) turns it off without a code and without erasing anything else.
@@ -76,7 +77,9 @@ control of the device, so adding one needs someone at the device:
    the screen cancels it.
 
 Type the code only on the page where you asked for the key, and never read it to anyone. The comment is a label
-the key's owner wrote, not proof of who it is. Removing a key, or turning SSH on or off with keys already there,
+the key's owner wrote, not proof of who it is: the device shows it with any character it cannot draw safely as a `?`,
+cut to 64 characters, and the key is added with its whole comment. **Later** on the screen hides the code on the
+screen without refusing the request; it stays valid for its 5 minutes. Removing a key, or turning SSH on or off with keys already there,
 needs no code. An administrator logged in over SSH as root can add a key without one.
 
 **Keys added from the web before this version were not approved at the device.** Open **Privacy and ports** and

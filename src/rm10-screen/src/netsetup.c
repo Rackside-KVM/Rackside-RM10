@@ -25,6 +25,11 @@
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static struct wifi_view view;
+/* The hold on Install of an image that is not signed (boot seconds), until its one request is read or WEB_ARM_S pass. */
+static struct {
+	bool armed;
+	double at;
+} own;
 static struct {
 	bool scan, connect, join, serial, serial_on, media, media_on, ssh, ssh_on, zones, tz, phone, phone_on;
 	bool up_check, up_apply, up_unsigned, up_cancel;
@@ -274,6 +279,8 @@ static void read_update(struct wifi_view *v)
 	v->update.job_signed = json_is_true(json_object_get(job, "signed"));
 	v->update.job_release = !strcmp(str(job, "source"), "release");
 	snprintf(v->update.job_id, sizeof(v->update.job_id), "%s", str(job, "id"));
+	snprintf(v->update.job_sha, sizeof(v->update.job_sha), "%s", str(job, "sha256"));
+	v->update.job_size = (long long)json_integer_value(json_object_get(job, "size"));
 	snprintf(v->update.job_version, sizeof(v->update.job_version), "%s", str(job, "version"));
 	json_decref(root);
 }
@@ -286,10 +293,21 @@ static void read_update(struct wifi_view *v)
 static void approve_own(struct wifi_view *v)
 {
 	char code[7], req[64];
+	bool armed;
+	double at;
 
 	if (strcmp(v->update.job, "approving") || !v->update.job_id[0])
 		return;
-	if (webreq_code_of(v->update.job_id, code)) {
+	/* A job that says "approving" is not enough (the extras service could say it): the person must have held
+	 * Install a moment ago, once, and the request must be the one that hold made, for the image the job names. */
+	pthread_mutex_lock(&lock);
+	armed = own.armed;
+	at = own.at;
+	own.armed = false;
+	pthread_mutex_unlock(&lock);
+	if (!armed)
+		return;
+	if (webreq_code_of(v->update.job_id, at, v->update.job_sha, v->update.job_size, code)) {
 		snprintf(req, sizeof(req), "{\"id\":\"%s\",\"code\":\"%s\"}", v->update.job_id, code);
 		http_unix(SOCK, "POST", UPDATE_PATH "/approve", req, body, sizeof(body));
 	} else {
@@ -675,6 +693,8 @@ void netsetup_serial(bool on)
 static void want_update(bool check, bool apply, bool unsigned_ok, bool cancel)
 {
 	pthread_mutex_lock(&lock);
+	own.armed = apply && unsigned_ok;
+	own.at = boot_seconds();
 	want.up_check = check;
 	want.up_apply = apply;
 	want.up_unsigned = unsigned_ok;

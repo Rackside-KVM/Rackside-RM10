@@ -61,7 +61,8 @@ def status() -> dict:
 # The helpers exit 2 with one line; the line says why. In the order they are tried.
 _REASONS = (
     ("Wrong code: no tries left", "burnt"),
-    ("Wrong code, and the count could not be saved", "burnt"),
+    ("Wrong code, and the state could not be saved", "burnt"),
+    ("The count could not be saved", "burnt"),
     ("Wrong code", "wrong"),
     ("The request is spent after wrong codes", "burnt"),
     ("The request expired", "expired"),

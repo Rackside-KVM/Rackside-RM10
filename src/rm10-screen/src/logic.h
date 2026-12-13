@@ -86,6 +86,8 @@ struct update_view {
 	bool job_signed, job_release;  /* job_release: the image is the release's, not a file sent on the web */
 	char job_version[32];
 	char job_id[17];        /* approving: the id of the request this screen made itself, else "" */
+	char job_sha[65];       /* that request's image: its sha256 (hex) and size, as the extras staged it */
+	long long job_size;
 	bool asked;             /* an action was sent and its answer has not come yet */
 };
 
@@ -315,6 +317,17 @@ bool web_is_own(const char *id);
  * exists and its id is not known: install requests are not shown until `until` (boot seconds), or until this
  * is called with 0 (the id arrived, or the install failed). */
 void web_own_expect(double until);
+/* The screen reads the code of its own install, and only then: a hold on Install (armed_at, boot seconds) asks for
+ * one request, made after the hold (its life began at expires_at - WEB_LIFETIME), for the image the job says (sha256
+ * and size, both known), within WEB_ARM_S of the hold. Anything else is not the screen's own. */
+#define WEB_LIFETIME 300
+#define WEB_ARM_S 60
+bool web_own_accept(const struct web_request *r, double armed_at, double now, const char *sha256, long long size);
+/* The first WEB_AWAKE_S seconds a request is known keep the panel lit; after that it sleeps as usual. */
+#define WEB_AWAKE_S 120
+bool web_keeps_awake(double first_seen, double now);
+/* "Later" hides the code of that id, not the note on the lock screen, and does not end the request. */
+enum web_view web_view_hide(enum web_view v, const struct web_request *r, const char *later_id);
 /* What a request asks of the screen:
  * WEB_VIEW_CODE shows the code; WEB_VIEW_NOTE: one line on the PIN pad (locked, the code stays hidden);
  * WEB_VIEW_WAIT: it would show, but a PIN or a Wi-Fi password is being typed; NONE: nothing (no request,

@@ -626,7 +626,7 @@ static bool is_b64(char c)
 
 static bool is_comment(char c)
 {
-	return is_b64(c) ? c != '+' && c != '/' : c == '@' || c == '.' || c == '_' || c == ' ' || c == '-';
+	return is_b64(c) ? c != '+' && c != '/' : c == '@' || c == '.' || c == '_' || c == ' ' || c == '-' || c == '?';
 }
 
 bool web_request_parse(const struct web_fields *f, struct web_request *out)
@@ -738,6 +738,29 @@ void web_own_id_set(const char *id)
 bool web_is_own(const char *id)
 {
 	return own_id[0] && !strcmp(id, own_id);
+}
+
+bool web_own_accept(const struct web_request *r, double armed_at, double now, const char *sha256, long long size)
+{
+	if (!r || r->kind != WEB_INSTALL || !sha256 || !sha256[0] || size < 1)
+		return false;
+	if (!(now >= armed_at && now - armed_at <= WEB_ARM_S))
+		return false;
+	if (!(r->expires_at - WEB_LIFETIME >= armed_at - 1))   /* made after the hold (a second of slack) */
+		return false;
+	return !strcmp(r->sha256, sha256) && r->size == size;
+}
+
+bool web_keeps_awake(double first_seen, double now)
+{
+	return now - first_seen < WEB_AWAKE_S;
+}
+
+enum web_view web_view_hide(enum web_view v, const struct web_request *r, const char *later_id)
+{
+	if ((v == WEB_VIEW_CODE || v == WEB_VIEW_WAIT) && r && later_id && later_id[0] && !strcmp(r->id, later_id))
+		return WEB_VIEW_NONE;
+	return v;
 }
 
 static double own_until;

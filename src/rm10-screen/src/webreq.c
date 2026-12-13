@@ -107,12 +107,12 @@ bool webreq_poll(struct web_request *out)
 	return cached.kind != WEB_NONE;
 }
 
-bool webreq_code_of(const char *id, char code[7])
+bool webreq_code_of(const char *id, double armed_at, const char *sha256, long long size, char code[7])
 {
 	struct web_request r;
 
-	if (!read_request(&r) || r.kind != WEB_INSTALL || strcmp(r.id, id) || !web_left(&r, boot_seconds()))
-	{
+	if (!read_request(&r) || strcmp(r.id, id) || !web_left(&r, boot_seconds()) ||
+	    !web_own_accept(&r, armed_at, boot_seconds(), sha256, size)) {
 		memset(&r, 0, sizeof(r));
 		return false;
 	}
@@ -124,15 +124,30 @@ bool webreq_code_of(const char *id, char code[7])
 /* Off the UI thread: sudo can take a moment. Only this one command is allowed to the app's user (sudoers). */
 static void *refuse_thread(void *arg)
 {
-	if (system("sudo -n /usr/libexec/rm10-extras/approval refuse >/dev/null 2>&1") != 0)
+	char cmd[128];
+
+	/* The id was checked as 16 hex digits before this thread started. */
+	snprintf(cmd, sizeof(cmd), "sudo -n /usr/libexec/rm10-extras/approval refuse %s >/dev/null 2>&1", (const char *)arg);
+	if (system(cmd) != 0)
 		fprintf(stderr, "refuse failed\n");
+	free(arg);
 	return NULL;
 }
 
-void webreq_refuse(void)
+void webreq_refuse(const char *id)
 {
 	pthread_t t;
+	char *copy;
+	size_t i;
 
-	if (pthread_create(&t, NULL, refuse_thread, NULL) == 0)
+	if (!id || strlen(id) != 16)
+		return;
+	for (i = 0; i < 16; i++)
+		if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f')))
+			return;
+	copy = strdup(id);
+	if (copy && pthread_create(&t, NULL, refuse_thread, copy) == 0)
 		pthread_detach(t);
+	else
+		free(copy);
 }

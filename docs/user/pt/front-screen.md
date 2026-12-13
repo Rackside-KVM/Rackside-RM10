@@ -62,6 +62,8 @@ e o tempo que resta (5 minutos).
 
 - Se foi você que pediu: digite o código na página web, e só nela. Compare a impressão digital ou a soma de
   verificação com a que a página mostra.
+- **Depois** esconde o código na tela sem recusar: o pedido mantém o prazo. A tela vem para a frente uma vez
+  para cada pedido, e fica acesa só nos 2 primeiros minutos.
 - Se não foi você: toque em **Recusar**. Ninguém precisa ver o código, e você nunca deve dizê-lo a ninguém,
   não importa como peçam. Um pedido sem resposta termina sozinho em 5 minutos.
 - Com PIN, o código não aparece com a tela bloqueada: o teclado avisa que há um pedido da web. Digite o PIN

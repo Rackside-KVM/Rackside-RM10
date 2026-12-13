@@ -241,6 +241,7 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_WEB_CODE_TEXT] = { "Type it only on the page that asked. Never read it out.",
 			      "Digite só na página que pediu. Nunca diga a ninguém." },
 	[T_WEB_REFUSE] = { "Refuse", "Recusar" },
+	[T_WEB_LATER] = { "Later", "Depois" },
 	[T_WEB_LOCKED_NOTE] = { "Web request: unlock to see the code", "Pedido da web: desbloqueie para ver o código" },
 };
 

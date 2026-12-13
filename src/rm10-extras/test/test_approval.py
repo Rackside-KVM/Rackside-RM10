@@ -171,9 +171,8 @@ class RequestConfirmTest(Base):
         for kind, info in (
             ("other", {}),
             ("ssh-key", {"fingerprint": "SHA256:short", "comment": ""}),
-            ("ssh-key", {"fingerprint": FP, "comment": "x" * 65}),
+            ("ssh-key", {"fingerprint": FP, "comment": "x" * 101}),
             ("ssh-key", {"fingerprint": FP, "comment": "café"}),
-            ("ssh-key", {"fingerprint": FP, "comment": "a<b>\"c\""}),
             ("install", {"sha256": "AB" * 32, "size": 1}),
             ("install", {"sha256": SUM, "size": 0}),
             ("install", {"sha256": SUM, "size": "12a"}),
@@ -181,6 +180,31 @@ class RequestConfirmTest(Base):
         ):
             with self.assertRaises(self.core.Refused, msg=str((kind, info))):
                 self.core.request(kind, info)
+        self.assertFalse(os.path.exists(self.run_path("request.json")))
+
+    def test_a_comment_is_cleaned_for_the_screen_and_bound_whole(self) -> None:
+        self.assertEqual("a?b??c?", self.core.clean_comment('a<b>"c"'))
+        self.assertEqual("x" * 64, self.core.clean_comment("x" * 64))
+        self.assertEqual("x" * 61 + "...", self.core.clean_comment("x" * 65))
+        long = "a<b>" + "y" * 90
+        with mock.patch("secrets.randbelow", return_value=int(CODE)):
+            req = self.core.request("ssh-key", {"fingerprint": FP, "comment": long})
+        self.assertTrue(req["what"].endswith("a?b?" + "y" * 57 + "..."))
+        with open(self.run_path("request.json")) as file:
+            subject = json.load(file)["subject"]
+        self.assertEqual(64, len(subject["comment"]))
+        self.assertNotIn(long, json.dumps(subject))
+        # Another comment that cleans to the same text is another subject
+        with self.assertRaises(self.core.Refused) as cm:
+            self.core.confirm("ssh-key", {"fingerprint": FP, "comment": "a:b?" + "y" * 90}, req["id"], CODE)
+        self.assertEqual("mismatch", cm.exception.reason)
+        self.assertTrue(self.core.confirm("ssh-key", {"fingerprint": FP, "comment": long}, req["id"], CODE))
+
+    def test_the_guess_is_counted_before_it_is_compared(self) -> None:
+        req = self.ask()
+        with mock.patch.object(self.core, "_save_budget", side_effect=OSError("disk full")):
+            # Even the right code is not accepted when the count cannot be kept
+            self.assertEqual("burnt", self.reason(req, CODE))
         self.assertFalse(os.path.exists(self.run_path("request.json")))
 
     def test_replaced_id_still_answers_replaced_after_the_new_one_ends(self) -> None:
@@ -307,7 +331,13 @@ class BudgetTest(Base):
     def test_refuse_pauses(self) -> None:
         req = self.ask()
         self.t += 20
-        self.assertEqual("refused", self.core.refuse()["state"])
+        with self.assertRaises(self.core.Refused) as cm:  # Not the request on the screen
+            self.core.refuse("0" * 16)
+        self.assertEqual("mismatch", cm.exception.reason)
+        with self.assertRaises(self.core.Refused):
+            self.core.refuse("../x")
+        self.assertEqual("waiting", self.core.status()["state"])
+        self.assertEqual("refused", self.core.refuse(req["id"])["state"])
         self.assertEqual("refused", self.reason(req))
         self.assertEqual("refused", self.core.status()["state"])
         self.t += 29
@@ -330,7 +360,7 @@ class BudgetTest(Base):
         self.ask()
 
     def test_refuse_without_request_changes_nothing(self) -> None:
-        self.assertEqual("none", self.core.refuse()["state"])
+        self.assertEqual("none", self.core.refuse("0" * 16)["state"])
         self.ask()
 
 
@@ -414,36 +444,41 @@ class CliTest(Base):
         return subprocess.run([sys.executable, "-I", os.path.join(_HELPERS, "approval"), *args],
                               capture_output=True, text=True, env=env, check=False)
 
+    def real_clock(self) -> None:
+        """The helper in the other process counts in the real boot clock."""
+        self.t = load()._now()
+
     def test_cli_under_dash_i(self) -> None:
+        self.real_clock()
         res = self.cli("status")
         self.assertEqual((0, "none"), (res.returncode, json.loads(res.stdout)["state"]))
-        res = self.cli("request", "ssh-key", FP, "me@host")
-        self.assertEqual(0, res.returncode, res.stderr)
-        out = json.loads(res.stdout)
-        self.assertEqual({"id", "kind", "what", "expires_in"}, set(out))
-        with open(self.run_path("request.json")) as file:
-            code = json.load(file)["code"]
-        self.assertNotIn(code, res.stdout + res.stderr)
+        with mock.patch("secrets.randbelow", return_value=int(CODE)):
+            req = self.ask()
         res = self.cli("status")
         self.assertEqual("waiting", json.loads(res.stdout)["state"])
-        self.assertNotIn(code, res.stdout + res.stderr)
-        res = self.cli("refuse")
+        self.assertNotIn(CODE, res.stdout + res.stderr)
+        res = self.cli("refuse", req["id"])
         self.assertEqual(("refused", 0), (json.loads(res.stdout)["state"], res.returncode))
-        self.assertNotIn(code, res.stdout + res.stderr)
+        self.assertNotIn(CODE, res.stdout + res.stderr)
 
     def test_cli_refusals(self) -> None:
-        for args in (("request", "ssh-key", "bad", "c"), ("request", "install", SUM), ("confirm", "x"), ("refuse", "x"), ()):
+        # request and confirm are not commands: their subjects are for port-apply and sys-apply to check
+        for args in (("request", "ssh-key", FP, "c"), ("request", "install", SUM, "1234"), ("confirm", "x"),
+                     ("refuse",), ("refuse", "x"), ("refuse", "0" * 16, "x"), ("status\n",), ("refuse", "0" * 15 + "\n"), ()):
             res = self.cli(*args)
             self.assertEqual((2, ""), (res.returncode, res.stdout), args)
             self.assertNotEqual("", res.stderr)
         res = self.cli("reset", SUDO_UID="1000")  # Through sudo, or not root: never
         self.assertEqual(2, res.returncode)
 
-    def test_cli_second_request_waits(self) -> None:
-        self.cli("request", "install", SUM, "1234")
-        res = self.cli("request", "install", SUM, "1234")
+    def test_cli_refuse_of_another_id_changes_nothing(self) -> None:
+        self.real_clock()
+        req = self.ask()
+        res = self.cli("refuse", "f" * 16)
         self.assertEqual(2, res.returncode)
-        self.assertIn("wait", res.stderr)
+        self.assertIn("not the request on the screen", res.stderr)
+        self.assertEqual("waiting", self.core.status()["state"])
+        self.assertEqual(0, self.cli("refuse", req["id"]).returncode)
 
 
 if __name__ == "__main__":

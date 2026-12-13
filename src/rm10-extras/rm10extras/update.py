@@ -61,6 +61,7 @@ NEEDS_CODE = ": it needs the code from the screen"  # What root says about a sig
 ENDED = {  # How a request that is not waiting any more ended, for the job's error
     "expired": "The code expired", "refused": "It was refused on the device", "cancelled": "It was cancelled",
     "burnt": "Too many wrong codes", "replaced": "A newer request replaced it", "done": "The request was used",
+    "none": "The request is gone",
 }
 IMAGE_MAX = 512 * 1024 * 1024
 ROOM_SPARE = 64 * 1024 * 1024  # Left free on /userdata after a download, for the state and the logs
@@ -235,7 +236,7 @@ class Updates:
             "check_error": check.get("error", ""),
             "latest": check.get("latest"),
             "available": self.available(),
-            "job": self.job,
+            "job": self._web_job(),
             "auto": self.settings()["auto"],
             "token": bool(self.token()),
         }
@@ -310,6 +311,16 @@ class Updates:
             except OSError:
                 pass
 
+    def _open_part(self):  # type: ignore[no-untyped-def]
+        """The file a download or upload is written to: a new one of ours (never an old file or a link in its place),
+        so two writers cannot share it."""
+        path = self.path("image.part")
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb")
+
     def _room_for(self, size: int) -> None:
         """Refuses an image that would leave /userdata, which also holds both system copies, almost full. Root
         copies the image before it installs it (sys-apply), so the file and its copy exist at the same time."""
@@ -342,7 +353,7 @@ class Updates:
                                     headers=self._headers("application/octet-stream")) as resp:
                     if resp.status != 200:
                         raise RuntimeError(f"GitHub answered {resp.status}")
-                    with open(part, "wb") as file:
+                    with self._open_part() as file:
                         async for chunk in resp.content.iter_chunked(1 << 20):
                             got += len(chunk)
                             if got > IMAGE_MAX:
@@ -367,7 +378,7 @@ class Updates:
         size = request.content_length or 0
         got = 0
         try:
-            with open(part, "wb") as file:
+            with self._open_part() as file:
                 async for chunk in request.content.iter_chunked(1 << 20):
                     got += len(chunk)
                     if got > IMAGE_MAX:
@@ -437,9 +448,10 @@ class Updates:
             self.job = {"state": "error", "error": result["why"] + ". Nothing was installed.",
                         "version": latest.get("version", "")}
         else:
-            (_, size) = await asyncio.to_thread(sha256_of, image)
+            (digest, size) = await asyncio.to_thread(sha256_of, image)
             # A file sent by hand is compared with the latest release only; why it differs says nothing.
             self.job = {"state": "ready", "signed": False, "why": result["why"] if required else "", "size": size,
+                        "sha256": digest,
                         "version": latest.get("version", "") if required else "",
                         "source": self.job.get("source", "")}
 
@@ -477,17 +489,21 @@ class Updates:
 
     async def _request(self, by: str) -> None:
         """Root copies the staged image and shows the code on the front screen; the staged files are gone after."""
-        before = self.job
+        before = dict(self.job)
         self.job = {"state": "copying", "version": before.get("version", ""), "signed": False,
                     "source": before.get("source", "")}
         try:
+            if not (before.get("sha256") and before.get("size")):
+                # A signed image that root will not take alone has no hash yet. The screen compares it with the
+                # request root makes, when the install is the screen's own.
+                (before["sha256"], before["size"]) = await asyncio.to_thread(sha256_of, self.path("image.squashfs"))
             asked = approval.asked(await run_helper_out(SYS, "install-request"))
         except BaseException:
             self.job = before
             raise
         self.job = {"state": "approving", **asked, "version": before.get("version", ""), "signed": False,
-                    "why": before.get("why", ""), "size": before.get("size", 0), "source": before.get("source", ""),
-                    "by": by}
+                    "why": before.get("why", ""), "size": before.get("size", 0), "sha256": before.get("sha256", ""),
+                    "source": before.get("source", ""), "by": by}
 
     async def approve(self, req_id: str, code: str, by: str = "web") -> None:
         """The code the person typed (the front screen showed it): root checks it against its own request and
@@ -522,16 +538,26 @@ class Updates:
         return {"state": "error", "version": job.get("version", ""),
                 "error": f"{why}. Nothing was installed. Download or send the image again."}
 
+    def _web_job(self) -> dict:
+        """What the web page sees of the job. An install the front screen started is the screen's to finish (it
+        alone reads the code): the page shows it as busy, with no id and no dialog."""
+        job = self.job
+        if job.get("state") == "approving" and job.get("by") == "screen":
+            return {"state": "installing", "by": "screen", "version": job.get("version", ""), "signed": False}
+        return job
+
     def _reconcile(self) -> None:
         """A job that waits for a code whose request ended (expired, refused on the screen, replaced) is over:
-        root's status file says so. An unreadable file says nothing."""
+        root's status file says so, and so does no status at all: root writes it before it answers the request."""
         job = self.job
         if job.get("state") != "approving":
             return
         doc = approval.status()
         if doc.get("state") in ENDED and doc.get("id") == job.get("id"):
             self.job = self._ended_job(job, ENDED[doc["state"]])
-        elif doc.get("id") and doc.get("id") != job.get("id") and doc.get("state") != "none":
+        elif doc.get("state") == "none":
+            self.job = self._ended_job(job, ENDED["none"])
+        elif doc.get("id") and doc.get("id") != job.get("id"):
             self.job = self._ended_job(job, ENDED["replaced"])
 
     async def _restart(self) -> None:
@@ -595,7 +621,8 @@ class Updates:
             job = {"state": "ready", "signed": False, "version": job.get("version", ""), "source": job.get("source", "")}
         elif job.get("state") == "copying":
             job["state"] = "verifying"
-        keys = ("state", "pct", "version", "signed", "error", "source") + (("id",) if job.get("by") == "screen" else ())
+        keys = ("state", "pct", "version", "signed", "error", "source") + (
+            ("id", "sha256", "size") if job.get("by") == "screen" else ())
         return {k: job[k] for k in keys if k in job}
 
     async def _drop_root_copy(self) -> None:
@@ -662,9 +689,10 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
     def _busy() -> bool:
         return up.job.get("state") in BUSY
 
-    async def _replacing() -> None:
-        """A new image replaces one that waits for a code: root's copy and its request go first."""
-        if up.job.get("state") == "approving":
+    async def _replacing(was: str) -> None:
+        """A new image replaces one that waits for a code: root's copy and its request go. The busy state is set
+        first, so a second request does not start while root is asked."""
+        if was == "approving":
             await up._drop_root_copy()
 
     @routes.get(f"{BASE}/state")
@@ -691,9 +719,10 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
         latest = up.available()
         if not latest or not latest.get("image"):
             raise BadRequest("There is no newer release with an image")
-        await _replacing()
-        # Busy from now, before the task starts: a second request in between must not start another.
+        was = up.job.get("state", "")
+        # Busy from now, before anything is awaited: a second request in between must not start another.
         up.job = {"state": "downloading", "pct": 0, "version": latest["version"], "source": "release"}
+        await _replacing(was)
         _background(up.download())
         return web.json_response(up.state())
 
@@ -701,8 +730,15 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
     async def post_upload(request: web.Request) -> web.Response:
         if _busy():
             raise BadRequest("Wait for the current step to end")
-        await _replacing()
-        await up.upload(request)
+        was = up.job.get("state", "")
+        up.job = {"state": "uploading", "pct": 0, "source": "file"}
+        try:
+            await _replacing(was)
+            await up.upload(request)
+        except BaseException:
+            if up.job.get("state") == "uploading":
+                up.job = {"state": "idle"}
+            raise
         return web.json_response(up.state())
 
     @routes.post(f"{BASE}/install")

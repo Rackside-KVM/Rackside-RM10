@@ -105,6 +105,7 @@ class PagesTest(unittest.TestCase):
             ("GET", "/api/extras/privacy/state"), ("POST", "/api/extras/privacy/hdmi"),
             ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh"),
             ("POST", "/api/extras/privacy/ssh/keys"), ("GET", "/api/extras/privacy/ssh/approval"),
+            ("POST", "/api/extras/privacy/ssh/cancel"),
             ("GET", "/api/extras/privacy/screen-pin"), ("POST", "/api/extras/privacy/screen-pin"),
         })
         get = [f for (m, p, f) in app.routes if p == "/api/extras/privacy/state"][0]
@@ -160,6 +161,29 @@ class PagesTest(unittest.TestCase):
         finally:
             (ports.body_of, ports.run_helper, ports.run_helper_out, ports._ssh) = saved
         return calls
+
+    def test_key_cancel_ends_the_request_by_its_id(self) -> None:
+        app = _App()
+        ports.setup(app)
+        post = [f for (m, p, f) in app.routes if p.endswith("/ssh/cancel")][0]
+        calls: list = []
+        bodies = iter([{"id": "0123456789abcdef"}, {"id": "../x"}, {}])
+
+        async def body_of(_):  # type: ignore[no-untyped-def]
+            return next(bodies)
+
+        async def helper(path, *args):  # type: ignore[no-untyped-def]
+            calls.append(args)
+        saved = (ports.body_of, ports.run_helper)
+        (ports.body_of, ports.run_helper) = (body_of, helper)  # type: ignore[assignment]
+        try:
+            asyncio.run(post(None))
+            for _ in range(2):
+                with self.assertRaises(BadRequest):
+                    asyncio.run(post(None))
+        finally:
+            (ports.body_of, ports.run_helper) = saved
+        self.assertEqual(calls, [("ssh", "cancel", "0123456789abcdef")])
 
     def test_key_request_returns_the_ask_and_never_a_code(self) -> None:
         calls = self._call_keys({"request": "ssh-ed25519 AAAA me"})

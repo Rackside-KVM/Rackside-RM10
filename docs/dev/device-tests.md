@@ -139,6 +139,47 @@ code in a log: after the tests, `journalctl -b | grep -c <the code you saw>` mus
   System page shows "cannot go back here" on an image of access policy 1 (or one with no policy), and
   `sudo sys-apply rollback` run as root over SSH on that device is refused too (`os-slot try` directly still
   works for root). The same image sent from a file is a "lower policy" install, which needs the code (above).
+- [ ] **The journal and the process list**: after the tests above, `journalctl -b | grep -E "port-apply|sys-apply"`
+  shows `--code -` and never six digits; `ps` while a confirm runs shows no digits either.
+- [ ] **A code as an argument through sudo is refused**: `sudo -u rm10-extras sudo /usr/libexec/rm10-extras/sys-apply
+  install-update --id <id> --code 123456` and the same for `port-apply ssh add <key> --id <id> --code 123456` answer
+  "The code goes on stdin" and spend no try.
+- [ ] **`approval reset` through sudo is refused**: `sudo -u rm10-extras sudo /usr/libexec/rm10-extras/approval reset`
+  fails; as root typed at the console or over SSH it works. `approval request ...` is not a command.
+- [ ] **Refuse needs the id**: as `rm10-screen`, `sudo -n approval refuse` (no id) and `refuse 0000000000000000`
+  are refused, and `refuse <the id on the screen>` works. Another user cannot run it at all.
+- [ ] **Modes and owners**: `stat -c '%a %U:%G %n'` gives `750 root:rm10-screen /run/rm10-approval`,
+  `640 root:rm10-screen /run/rm10-approval/request.json` (while a request waits), `755`-readable and `644 root:root
+  /run/rm10-approval-status/status.json`, `700 root:root /userdata/system/os` with `600 root:root
+  incoming.squashfs` (one link: `stat -c %h`) and `700 root:root /userdata/system/approval` with its files `600`.
+- [ ] **Group membership**: `id rm10-screen` has `rm10-screen`; `id rm10-extras` and `id kvmd` do not, so only the
+  screen reads `request.json`.
+- [ ] **`fs.protected_hardlinks`**: `sysctl fs.protected_hardlinks fs.protected_symlinks` are 1 (a link to the staged
+  image from another account must not work).
+- [ ] **Who can read the panel**: `ls -l /dev/fb0 /dev/dri/*` and `getfacl`. The screen's own group is `video`,
+  and **kvmd is also in `video`** (`os/package/kvmd/kvmd.mk`, for `/dev/mpp_service` and `dma_heap`, which
+  `99-kvmd.rules` gives to group `video`). If `/dev/fb0` or a DRM node is `root:video 0660`, kvmd (and anything that runs as it)
+  can read the code off the panel. Report what you find; if it is readable, give the framebuffer its own group
+  (the screen's) by a udev rule and see whether kvmd needs it (it should not: it reads the capture chip, not the panel).
+- [ ] **nginx covers the new routes**: logged out, `curl -k https://<device>/api/extras/update/approval` and
+  `.../privacy/ssh/approval` and `POST .../privacy/ssh/cancel` answer 401, not the status.
+- [ ] **The copy fits the own window**: send a 512 MB image, hold Install on the screen's unsigned install and time
+  from the hold to the screen going on by itself: it must be well under 60 s (the screen's own wait, `WEB_ARM_S`),
+  or the install is cancelled. Note the time.
+- [ ] **Pinning and the backlight**: from a PC, ask for a key every 10 s for 5 minutes. The screen comes to the front
+  once per request (leave it with **Later**: it does not come back for that request), the panel is lit for the first
+  2 minutes of each new one, and with no touch it sleeps after the usual time once new requests stop; **Later** keeps
+  the request valid (typing the code on the page still works until it expires). The lock screen's note stays.
+- [ ] **A guess that cannot be counted**: fill `/userdata` (or make `/userdata/system/approval` read-only) and try a
+  code: the request is closed and nothing is accepted, even the right code.
+- [ ] **The orphan after a restart**: ask for the install, then `systemctl restart rm10-extras` before typing. The
+  screen drops the code at start (`install-cancel`), `/userdata/system/os` has no `incoming.*`, and the page that was open says
+  the request is gone.
+- [ ] **os-slot `same_kernel` on `incoming.squashfs`**: install an approved image that has the same kernel as the
+  running one and one that has another; check that `os-slot install` takes the copy by its path (`incoming.squashfs`)
+  and decides the kernel restart as it does for a staged file (the second boot after a kernel change).
+- [ ] **Key comments**: add a key whose comment has `;`, `:` and 90 characters. The screen and the page show the same
+  cleaned text (`?` for the others, 64 characters with `...`), and `authorized_keys` has the whole comment.
 - [ ] **Root over SSH**: `port-apply ssh add <key>` and `sys-apply install-update` typed by root over SSH need no
   code; through `sudo -u rm10-extras sudo ...` they do.
 

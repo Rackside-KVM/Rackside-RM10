@@ -129,9 +129,12 @@ static struct web_request sim_web(bool install, const char *comment, int left)
 		.has_size = true, .size = 54700000, .has_expires = true, .expires_at = boot_seconds() + left - 0.5,
 	};
 	struct web_request r = { 0 };
+	static unsigned n;
 
 	if (!web_request_parse(&f, &r))
 		fprintf(stderr, "sim: bad web request\n");
+	/* Each request is a new one: the screen comes forward for an id once */
+	snprintf(r.id, sizeof(r.id), "%016x", ++n);
 	return r;
 }
 

@@ -251,6 +251,15 @@ def setup(app: web.Application) -> None:
                              'or {"remove": "<fingerprint>"}')
         return web.json_response(await _ssh())
 
+    # The page's Cancel: the request ends at once (and the screen lets go of its code) instead of at its expiry
+    @routes.post(f"{base}/ssh/cancel")
+    async def post_ssh_cancel(request: web.Request) -> web.Response:
+        req_id = (await body_of(request)).get("id")
+        if not (isinstance(req_id, str) and approval.ID.fullmatch(req_id)):
+            raise BadRequest("The request id is missing or not valid")
+        await run_helper(HELPER, "ssh", "cancel", req_id)
+        return web.json_response({})
+
     # What the page shows while it waits for the person: no code in it, and no sudo to read it
     @routes.get(f"{base}/ssh/approval")
     async def get_ssh_approval(_: web.Request) -> web.Response:

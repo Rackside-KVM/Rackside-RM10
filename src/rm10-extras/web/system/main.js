@@ -189,7 +189,8 @@ function renderUpdate(s) {
 		upShow("up-busy");
 		const what = {
 			downloading: `Downloading ${job.version || ""}`.trim(), uploading: "Sending the file to the device",
-			verifying: "Checking the signature", installing: "Installing in the other copy",
+			verifying: "Checking the signature",
+			installing: job.by === "screen" ? "Installing from the device" : "Installing in the other copy",
 			copying: "Copying the image for the device to check",
 		}[job.state];
 		const pct = ["installing", "verifying", "copying"].includes(job.state) ? 100 : (job.pct || 0);

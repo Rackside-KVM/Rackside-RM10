@@ -54,9 +54,11 @@ code com o aplicativo (ou digite a chave à mão), digite o código que o aplica
   uma rede sem acesso à internet, defina um servidor de hora local na página **System** antes de ligar. Um
   relógio errado no celular também faz os códigos falharem.
 - Para desligar, aperte **Turn off** na mesma página e digite o código que o aplicativo mostra agora. Estar
-  logado não basta para desligar nessa página. Ainda não é uma trava completa: quem está logado ainda pode
-  adicionar uma chave SSH e ligar o SSH, ou instalar uma atualização sem assinatura, e qualquer um dos dois dá
-  root, que pode tirar o segundo fator. Saia da conta em computadores compartilhados.
+  logado não basta para desligar nessa página. Nem dá para contornar passando pelo root: adicionar uma chave
+  SSH e instalar uma atualização que não é assinada pelo projeto exigem um código mostrado na tela frontal do
+  aparelho, então alguém precisa estar junto dele. Um reset de fábrica pela web também apaga a chave, mas apaga
+  a senha da web junto, e o próximo login pede um código da tela frontal. Saia da conta em computadores
+  compartilhados.
 - Perdeu o celular e saiu da conta? Segure o botão reset por 10 segundos: o reset de fábrica apaga a
   chave ([Recuperação](recovery.md)). Pelo SSH como root, `/usr/libexec/rm10-extras/auth-apply totp-off` (ou
   `kvmd-totp del`) desliga sem código e sem apagar mais nada.
@@ -74,7 +76,9 @@ aparelho por inteiro, então adicionar uma exige alguém junto ao aparelho:
    cancela.
 
 Digite o código só na página onde você pediu a chave, e nunca o leia para ninguém. O comentário é um rótulo que o
-dono da chave escreveu, não prova de quem ela é. Remover uma chave, ou ligar e desligar o SSH com chaves já
+dono da chave escreveu, não prova de quem ela é: o aparelho mostra um `?` no lugar de qualquer caractere que não
+possa desenhar com segurança, cortado em 64 caracteres, e a chave é adicionada com o comentário inteiro. **Depois**
+na tela esconde o código sem recusar o pedido; ele continua valendo pelos 5 minutos. Remover uma chave, ou ligar e desligar o SSH com chaves já
 cadastradas, não pede código. Um administrador logado por SSH como root adiciona chave sem código.
 
 **As chaves adicionadas pela web antes desta versão não foram aprovadas no aparelho.** Abra **Privacy and ports**

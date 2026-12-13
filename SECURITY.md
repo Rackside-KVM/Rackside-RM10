@@ -41,7 +41,9 @@ so a web login cannot install anything but a signed update: an image that is not
 access policy) installs only with a one-time code that root shows on the device's front screen and the
 person at the device types on the web page. Whoever controls the `rm10-extras` process itself is out of that
 protection (it can ask root for anything its helpers allow and relay what is typed): treat that process as
-close to root. The limits are in [docs/dev/system.md](docs/dev/system.md#threat-model-and-known-limits).
+close to root. A compromised `rm10-extras` can also swap the staged image at the moment the person at the screen holds Install on
+an image that is not signed (the screen then reads the code of the request root made for the swapped image). The
+limits are in [docs/dev/system.md](docs/dev/system.md#threat-model-and-known-limits).
 
 **Signatures are for trust, not lock-in.** An image that is not signed by the project key still installs,
 after a warning and the owner's confirmation at the device (the code on its front screen). A download from a signed release that does not verify is

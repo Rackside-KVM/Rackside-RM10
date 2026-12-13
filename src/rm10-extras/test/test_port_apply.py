@@ -388,6 +388,13 @@ class SshApprovalTest(unittest.TestCase):
             port_apply.ssh(["request", key or self.KEY])
         return json.loads(out.getvalue())
 
+    def add(self, key: str, req_id: str, code: str) -> None:
+        """What the page does: the code on stdin."""
+        import io
+        from unittest import mock
+        with mock.patch.object(port_apply.sys, "stdin", io.StringIO(code + "\n")):
+            port_apply.ssh(["add", key, "--id", req_id, "--code", "-"])
+
     def code(self) -> str:
         import json
         with open(os.path.join(self.env["RM10_APPROVAL_RUN"], "request.json")) as file:
@@ -414,14 +421,11 @@ class SshApprovalTest(unittest.TestCase):
     def test_request_refuses_before_bothering_anyone(self) -> None:
         from unittest import mock
         run = self.env["RM10_APPROVAL_RUN"]
-        for bad in ("", "hello", f'command="sh" {self.KEY}', self.KEY + " café", self.KEY.split()[0] + " " + self.KEY.split()[1] + " a;b"):
+        for bad in ("", "hello", f'command="sh" {self.KEY}', self.KEY + " café"):
             with self.assertRaises(port_apply.Refused, msg=repr(bad)):
                 port_apply.ssh(["request", bad])
-        # a comment root could not show on the screen
-        with self.assertRaises(port_apply.Refused):
-            port_apply.ssh(["request", self.KEY.split()[0] + " " + self.KEY.split()[1] + " a;b"])
         self.assertFalse(os.path.exists(os.path.join(run, "request.json")))
-        port_apply.ssh(["add", self.KEY, "--id", self.request()["id"], "--code", self.code()])
+        self.add(self.KEY, self.request()["id"], self.code())
         with self.assertRaises(port_apply.Refused) as cm:  # Already there
             port_apply.ssh(["request", self.KEY])
         self.assertIn("already", str(cm.exception))
@@ -441,7 +445,7 @@ class SshApprovalTest(unittest.TestCase):
         req = self.request()
         wrong = "000000" if self.code() != "000000" else "111111"
         with self.assertRaises(port_apply.Refused) as cm:
-            port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", wrong])
+            self.add(self.KEY, req["id"], wrong)
         self.assertIn("Wrong code", str(cm.exception))
         self.assertEqual(self.keys(), [])
         self.assertFalse(os.path.exists(port_apply.SSH_KEYS))
@@ -449,18 +453,18 @@ class SshApprovalTest(unittest.TestCase):
     def test_the_right_code_writes_once(self) -> None:
         req = self.request()
         code = self.code()
-        port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", code])
+        self.add(self.KEY, req["id"], code)
         self.assertEqual([k["comment"] for k in self.keys()], ["me@laptop"])
         self.assertEqual(os.stat(port_apply.SSH_KEYS).st_mode & 0o777, 0o600)
         # The same code again, for another key: spent
         with self.assertRaises(port_apply.Refused):
-            port_apply.ssh(["add", self.OTHER, "--id", req["id"], "--code", code])
+            self.add(self.OTHER, req["id"], code)
         self.assertEqual(len(self.keys()), 1)
 
     def test_the_code_is_for_that_key_only(self) -> None:
         req = self.request()
         with self.assertRaises(port_apply.Refused) as cm:
-            port_apply.ssh(["add", self.OTHER, "--id", req["id"], "--code", self.code()])
+            self.add(self.OTHER, req["id"], self.code())
         self.assertIn("not what the screen is showing", str(cm.exception))
         self.assertEqual(self.keys(), [])
 
@@ -470,10 +474,50 @@ class SshApprovalTest(unittest.TestCase):
         code = self.code()
         with mock.patch.object(port_apply, "_write_keys", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
-                port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", code])
+                self.add(self.KEY, req["id"], code)
         with self.assertRaises(port_apply.Refused):  # Ask again
-            port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", code])
+            self.add(self.KEY, req["id"], code)
         self.assertEqual(self.keys(), [])
+
+    def test_the_code_as_an_argument_is_refused_through_sudo(self) -> None:
+        req = self.request()
+        with self.assertRaises(port_apply.Refused) as cm:
+            port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", self.code()])
+        self.assertIn("--code -", str(cm.exception))
+        self.assertEqual(self.keys(), [])
+        self.assertTrue(os.path.exists(os.path.join(self.env["RM10_APPROVAL_RUN"], "request.json")))  # Not even tried
+        self.core.is_root_direct = lambda: True  # Root at a console may
+        port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", self.code()])
+        self.assertEqual(len(self.keys()), 1)
+
+    def test_a_comment_is_shown_cleaned_and_bound_whole(self) -> None:
+        import contextlib
+        import io
+        import json
+        head = " ".join(self.KEY.split()[:2])
+        key = head + " a;b" + "x" * 80  # Not on the screen's alphabet, and long
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            port_apply.ssh(["request", key])
+        asked = json.loads(out.getvalue())
+        shown = asked["what"].split(" ", 1)[1]
+        self.assertEqual(shown, "a?b" + "x" * 58 + "...")
+        self.assertEqual(len(shown), 64)
+        with open(os.path.join(self.env["RM10_APPROVAL_RUN"], "request.json")) as file:
+            self.assertEqual(json.load(file)["subject"]["comment"], shown)
+        # The same key with another comment that cleans to the same text is not what was asked
+        other = head + " a:b" + "x" * 80
+        with self.assertRaises(port_apply.Refused) as cm:
+            self.add(other, asked["id"], self.code())
+        self.assertIn("not what the screen is showing", str(cm.exception))
+        self.add(key, asked["id"], self.code())
+        self.assertEqual(self.keys()[0]["comment"], "a;b" + "x" * 80)
+
+    def test_cancel_ends_the_request(self) -> None:
+        req = self.request()
+        port_apply.ssh(["cancel", req["id"]])
+        self.assertFalse(os.path.exists(os.path.join(self.env["RM10_APPROVAL_RUN"], "request.json")))
+        self.assertEqual(self.core.status()["state"], "cancelled")
 
     def test_root_direct_adds_without_a_code(self) -> None:
         self.core.is_root_direct = lambda: True
