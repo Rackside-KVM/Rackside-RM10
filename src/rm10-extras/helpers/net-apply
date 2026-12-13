@@ -51,11 +51,25 @@ class Refused(Exception):
     pass
 
 
+def plain_ip(text: str) -> (ipaddress.IPv4Address | ipaddress.IPv6Address):
+    """An address written the way str() writes it. ip_address() takes an IPv6 scope id ("fe80::1%x") with
+    anything in it, a line break included, and str() gives it back: it would write more lines into the file."""
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError as ex:
+        raise Refused(f"Not an IP address: {text[:40]!r}") from ex
+    if getattr(addr, "scope_id", None) is not None or str(addr) != text:
+        raise Refused(f"Not an IP address, written plainly: {text[:40]!r}")
+    return addr
+
+
 def static_text(address: str, gateway: str, dns: str) -> str:
     try:
         iface = ipaddress.IPv4Interface(address)
     except ValueError as ex:
         raise Refused("The address must look like 192.168.1.50/24") from ex
+    if iface.with_prefixlen != address:
+        raise Refused("The address must look like 192.168.1.50/24")
     if not 8 <= iface.network.prefixlen <= 30 or iface.ip in (iface.network.network_address,
                                                              iface.network.broadcast_address):
         raise Refused("The address does not fit its network")
@@ -68,6 +82,8 @@ def static_text(address: str, gateway: str, dns: str) -> str:
             gw = ipaddress.IPv4Address(gateway)
         except ValueError as ex:
             raise Refused("The gateway must be an IPv4 address") from ex
+        if str(gw) != gateway:
+            raise Refused("The gateway must be an IPv4 address")
         if gw not in iface.network or gw == iface.ip:
             raise Refused("The gateway must be another address in the same network")
         lines.append(f"Gateway={gw}")
@@ -76,10 +92,7 @@ def static_text(address: str, gateway: str, dns: str) -> str:
         if not 1 <= len(servers) <= 3:
             raise Refused("Give one to three DNS servers")
         for server in servers:
-            try:
-                lines.append(f"DNS={ipaddress.ip_address(server)}")
-            except ValueError as ex:
-                raise Refused(f"Not an IP address: {server[:40]}") from ex
+            lines.append(f"DNS={plain_ip(server)}")
     lines += ["", "[Route]", "Metric=100", ""]
     return "\n".join(lines)
 
@@ -315,6 +328,8 @@ def ap(args: list[str]) -> None:
 def main() -> None:
     (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
     try:
+        if any(ch in arg for arg in sys.argv[1:] for ch in "\n\r\0"):
+            raise Refused("An argument has a line break or a NUL")  # Nothing here may reach a line-based file
         if cmd == "cable":
             cable(args)
         elif cmd == "confirm" and not args:

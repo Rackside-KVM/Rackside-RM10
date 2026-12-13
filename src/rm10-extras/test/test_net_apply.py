@@ -41,6 +41,25 @@ class NetApplyTest(unittest.TestCase):
             with self.assertRaises(net_apply.Refused, msg=repr(args)):
                 net_apply.static_text(*args)
 
+    def test_dns_scope_id_and_injection(self) -> None:
+        payload = "fe80::1%x\n[Match]\nName=*\n[Network]\nDHCPServer=yes"
+        for dns in (payload, "fe80::1%eth0", "fe80::1%1", "1.1.1.1,fe80::1%x\nDNS=6.6.6.6", "::FFFF:1.2.3.4"):
+            with self.assertRaises(net_apply.Refused, msg=repr(dns)):
+                net_apply.static_text("192.168.1.50/24", "-", dns)
+        text = net_apply.static_text("192.168.1.50/24", "-", "2620:fe::fe,9.9.9.9")
+        self.assertIn("DNS=2620:fe::fe\n", text)
+        self.assertEqual(text.count("[Match]"), 1)
+
+    def test_gateway_and_address_must_be_plain(self) -> None:
+        for args in (
+            ("192.168.1.50/255.255.255.0", "-", "-"),
+            ("192.168.1.50/24", "192.168.1.1%x", "-"),
+            ("192.168.1.50/24", "192.168.1.01", "-"),
+            ("192.168.1.50/24", " 192.168.1.1", "-"),
+        ):
+            with self.assertRaises(net_apply.Refused, msg=repr(args)):
+                net_apply.static_text(*args)
+
     def test_ap(self) -> None:
         self.assertEqual(net_apply.ap_name("rackside", "02:00:00:00:3c:5a"), "RACKSIDE-3C5A")
         for _ in range(50):

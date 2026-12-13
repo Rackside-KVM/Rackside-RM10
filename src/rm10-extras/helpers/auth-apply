@@ -159,6 +159,8 @@ def totp_off(args: list[str]) -> None:
 def main() -> None:
     (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
     try:
+        if any(ch in arg for arg in sys.argv[1:] for ch in "\n\r\0"):
+            raise Refused("An argument has a line break or a NUL")  # Nothing here may reach a line-based file
         if cmd == "has" and not args:
             sys.exit(0 if has_password() else 1)
         elif cmd == "first":
