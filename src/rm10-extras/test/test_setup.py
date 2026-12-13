@@ -1,5 +1,5 @@
-"""First password: the setup code's guess limit. Wrong guesses never burn the code the owner reads off the
-screen; they make everybody wait, longer each time, until the right code comes."""
+"""First password: the setup code's guess limits. Wrong guesses wait per source (address), never for everybody;
+a shared budget of wrong guesses burns the code, and each burn makes the next code come later."""
 
 import asyncio
 import os
@@ -182,6 +182,41 @@ class SetupCodeTest(unittest.TestCase):
                 self.now += 1
                 self.guess(self.wrong, f"10.0.2.{i}")
             self.assertEqual(self.guess(self.code, "10.0.0.9"), "")  # The stalest one was dropped
+
+    def test_budget_is_not_refilled_by_an_expired_code(self) -> None:
+        with mock.patch.object(setup, "CODE_SECONDS", 600):
+            self.now += 10 ** 6 + 1  # Past the long-lived code of setUp
+            self.new_code()  # Not the long-lived one from setUp: this one really expires
+            for i in range(setup.CODE_WRONG_MAX - 1):
+                self.assertNotIn("new one", self.guess(self.wrong, f"10.3.0.{i}"))
+            self.now += 601
+            self.assertIn("new one", self.guess(self.code, "10.3.1.1"))  # Expired
+            self.new_code()
+            self.assertIn("new one", self.guess(self.wrong, "10.3.1.2"))  # The 30th wrong guess burns this one
+            self.assertEqual(self.s.shown()["code"], "")
+            self.now += setup.NEW_CODE_SECONDS - 1
+            with self.assertRaises(BadRequest):
+                asyncio.run(self.s.make_code())
+            self.now += 1
+            self.new_code()
+            self.assertEqual(self.guess(self.code, "10.3.1.3"), "")
+
+    def test_burning_source_keeps_its_wait(self) -> None:
+        for _ in range(7):
+            self.guess(self.wrong, "10.0.0.9")
+            self.now += setup.MAX_WAIT_SECONDS + 1
+        for i in range(setup.CODE_WRONG_MAX - 8):
+            self.guess(self.wrong, f"10.4.0.{i}")
+        self.assertIn("new one", self.guess(self.wrong, "10.0.0.9"))  # The burning guess
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+        self.assertIn("Too many", self.guess(self.code, "10.0.0.9"))
+        self.assertEqual(self.guess(self.code, "10.0.0.2"), "")
+
+    def test_source_comes_from_x_real_ip(self) -> None:
+        self.assertEqual(setup.source_of_request({"X-Real-IP": "::ffff:10.0.0.7"}), "10.0.0.7")
+        self.assertEqual(setup.source_of_request({}), setup.UNKNOWN_SOURCE)
+        self.assertEqual(setup.source_of_request({"X-Forwarded-For": "10.0.0.7"}), setup.UNKNOWN_SOURCE)
 
     def test_source_of(self) -> None:
         unknown = setup.UNKNOWN_SOURCE

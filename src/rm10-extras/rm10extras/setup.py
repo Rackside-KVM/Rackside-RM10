@@ -14,6 +14,7 @@ import hmac
 import ipaddress
 import secrets
 import time
+from collections.abc import Mapping
 
 from aiohttp import web
 
@@ -28,12 +29,13 @@ NEW_CODE_SECONDS = 60  # A new code at most this often, and never while the one 
 # puts in X-Real-IP) has its own count: its first FREE_TRIES wrong codes are free, then each wrong one makes
 # that source wait, 30 s doubling up to MAX_WAIT_SECONDS, until it is quiet for FORGET_SECONDS. A guess made
 # during the wait is not even compared, so the wait leaks nothing. Other sources are never delayed by it.
-# Many addresses could still add up, so one code also takes at most CODE_WRONG_MAX wrong guesses in total:
-# the next one burns it. After a burn the next code can be made only after NEW_CODE_SECONDS, doubling with
-# each burn (60, 120, 240 ... up to MAX_NEW_CODE_SECONDS) until a password is created. That bounds guessing
-# to about CODE_WRONG_MAX per interval, so about 30 an hour at steady state against 1e6 codes. What stays: an
-# attacker with many LAN addresses can burn codes and keep the owner waiting up to an hour per burn; a
-# single address cannot.
+# Many addresses could still add up, so wrong guesses also have a budget of CODE_WRONG_MAX in total, shared by
+# all sources and NOT refilled by a new code or by a code that expires: the 30th wrong guess burns the code
+# showing and empties the budget. After a burn the next code can be made only after NEW_CODE_SECONDS,
+# doubling with each burn (60, 120, 240 ... up to MAX_NEW_CODE_SECONDS) until a password is created. That
+# bounds compared guesses to about CODE_WRONG_MAX per backoff interval, so about 30 an hour at steady state
+# against 1e6 codes. What stays: an attacker with many LAN addresses can burn codes and keep the owner
+# waiting up to an hour per burn; a single address cannot.
 FREE_TRIES = 5
 FIRST_WAIT_SECONDS = 30
 MAX_WAIT_SECONDS = 300
@@ -42,6 +44,10 @@ CODE_WRONG_MAX = 30
 MAX_NEW_CODE_SECONDS = 3600
 MAX_SOURCES = 256
 UNKNOWN_SOURCE = "unknown"
+
+
+def source_of_request(headers: Mapping[str, str]) -> str:
+    return source_of(headers.get("X-Real-IP"))
 
 
 def source_of(header: (str | None)) -> str:
@@ -68,7 +74,7 @@ class Setup:
         self.__expires = 0.0
         self.__made = -NEW_CODE_SECONDS * 2.0
         self.__sources: dict[str, list[float]] = {}  # Per source: [wrong guesses in a row, last wrong at, wait until]
-        self.__code_wrong = 0  # Wrong guesses against the code showing, all sources together
+        self.__code_wrong = 0  # Wrong guesses since the last burn, all sources and codes together
         self.__burns = 0
         self.__next_code = 0.0
 
@@ -103,16 +109,18 @@ class Setup:
         entry[0] += 1
         entry[1] = now
         self.__code_wrong += 1
+        over = int(entry[0]) - FREE_TRIES
+        wait = min(FIRST_WAIT_SECONDS * 2 ** (over - 1), MAX_WAIT_SECONDS) if over > 0 else 0
+        if wait:
+            entry[2] = now + wait
         if self.__code_wrong >= CODE_WRONG_MAX:
+            self.__code_wrong = 0
             self.__drop()
             self.__burns += 1
             self.__next_code = now + min(NEW_CODE_SECONDS * 2 ** (self.__burns - 1), MAX_NEW_CODE_SECONDS)
             return "Too many wrong codes for this one: ask for a new one"
-        over = int(entry[0]) - FREE_TRIES
-        if over <= 0:
+        if not wait:
             return f"Wrong code ({FREE_TRIES - int(entry[0])} tries before a wait)"
-        wait = min(FIRST_WAIT_SECONDS * 2 ** (over - 1), MAX_WAIT_SECONDS)
-        entry[2] = now + wait
         return f"Wrong code: wait {wait} s before the next try"
 
     async def make_code(self) -> dict:
@@ -128,7 +136,6 @@ class Setup:
                 self.__code = f"{secrets.randbelow(1000000):06d}"
                 self.__expires = now + CODE_SECONDS
                 self.__made = now
-                self.__code_wrong = 0
             return {"expires_in": int(self.__expires - now)}
 
     async def create(self, code: str, password: str, zone: str, source: str = UNKNOWN_SOURCE) -> None:
@@ -158,6 +165,7 @@ class Setup:
             self.__needed = False
             self.__sources.clear()
             self.__burns = 0
+            self.__code_wrong = 0
             self.__next_code = 0.0
             self.__drop()
         # The password is in; a zone that does not take is not worth failing the page for.
@@ -192,7 +200,7 @@ def setup_web(app: web.Application, net: Network) -> Setup:
         body = await body_of(request)
         try:
             await s.create(str_of(body, "code"), str_of(body, "password"), str_of(body, "zone", ""),
-                           source_of(request.headers.get("X-Real-IP")))
+                           source_of_request(request.headers))
         except Refused as ex:
             return _refused(ex)
         return web.json_response({})
