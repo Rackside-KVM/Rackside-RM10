@@ -3,7 +3,8 @@
 
   sys-apply firmware       JSON: the two system images (os-slot) with each one's build. No install date:
                            an image installed right after a start gets the clock from before NTP
-  sys-apply rollback       the other image boots once at the next start (os-slot try), then restarts
+  sys-apply rollback       the other image boots once at the next start (os-slot try), then restarts; refused
+                           when that image has a lower access policy (ACCESS_POLICY in its os-release)
   sys-apply restart        restarts the device
   sys-apply factory-reset  erases the settings and restarts (the reset button's 10 seconds)
   sys-apply install-update installs /userdata/system/update/image.squashfs (put there by the extras service,
@@ -79,6 +80,39 @@ def _release_of(image: str) -> dict:
     return os_release(text)
 
 
+def policy_level(release: dict) -> int:
+    """The access policy of an image (ACCESS_POLICY in its os-release); none or unreadable is 0."""
+    try:
+        return max(int(release.get("ACCESS_POLICY", "0")), 0)
+    except ValueError:
+        return 0
+
+
+def _running_level() -> int:
+    try:
+        with open("/usr/lib/os-release") as file:
+            return policy_level(os_release(file.read()))
+    except OSError:
+        return 0
+
+
+def _other_release(booted: str) -> dict:
+    """os-release of the other image. Raises Refused when it cannot be read: the web does not guess."""
+    other = "b" if booted == "a" else "a"
+    image = os.path.join(OS_DIR, other + ".squashfs")
+    try:
+        return _release_of(image)
+    except (OSError, subprocess.CalledProcessError):
+        raise Refused("Could not read the other image, so going back is not allowed here") from None
+
+
+def rollback_refusal(booted: str, other_release: dict) -> str:
+    """Why the web may not go back to the other image, "" when it may."""
+    if booted in ("a", "b") and policy_level(other_release) < _running_level():
+        return "This version is older than the running one's access rules"
+    return ""
+
+
 def firmware() -> dict:
     state = slot_state(subprocess.run([OS_SLOT, "status"], check=True, capture_output=True, text=True).stdout)
     slots = []
@@ -101,6 +135,9 @@ def firmware() -> dict:
             "name": release.get("NAME", ""),
             "build": release.get("BUILD_ID", ""),
             "version": release.get("VERSION_ID", ""),
+            "policy": policy_level(release),
+            "rollback_refused": ("" if slot == state.get("booted")
+                                 else rollback_refusal(state.get("booted", ""), release)),
         })
     return {
         "booted": state.get("booted", ""),
@@ -185,6 +222,12 @@ def main() -> None:
         if args == ["firmware"]:
             print(json.dumps(firmware()))
         elif args == ["rollback"]:
+            state = slot_state(subprocess.run([OS_SLOT, "status"], check=True, capture_output=True,
+                                              text=True).stdout)
+            if state.get("booted") in ("a", "b"):
+                why = rollback_refusal(state["booted"], _other_release(state["booted"]))
+                if why:
+                    raise Refused(why)
             proc = subprocess.run([OS_SLOT, "try"], capture_output=True, text=True)
             if proc.returncode != 0:
                 raise Refused(proc.stderr.strip() or "Could not mark the other image")

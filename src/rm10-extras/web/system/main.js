@@ -70,7 +70,9 @@ function renderFirmware(fw) {
 		text.append(title, detail);
 		row.append(text);
 		// Going back needs a start from a slot (not the development path), to the other, working image.
-		if (!running && (fw.booted === "a" || fw.booted === "b") && im.slot !== fw.failed && im.slot !== fw.trial) {
+		if (im.rollback_refused) {
+			detail.textContent += ` · cannot go back here: ${im.rollback_refused}`;
+		} else if (!running && (fw.booted === "a" || fw.booted === "b") && im.slot !== fw.failed && im.slot !== fw.trial) {
 			const button = document.createElement("button");
 			button.type = "button";
 			button.textContent = "Go back to this version";
