@@ -28,14 +28,19 @@ Checks every value itself.
   writes /run/rm10/presence.json ({"until": CLOCK_BOOTTIME seconds}, root's) and this helper only reads it.
   The setup page is open to the LAN, so the presses must confirm one browser: it asks for a claim (a token
   and a number N of presses), the daemon counts the presses and confirms or refuses.
-  auth-apply claim           while the window is open and the web has no password: makes a claim and prints
-                             {"token", "n", "expires_in"}; exit 2 without a window, or at 8 live claims
-  auth-apply claim-state     stdin has the token: prints {"state": pending|confirmed|refused|expired|unknown,
-                             "window": seconds left}, and for refused a "reason": "two" (two or more
-                             pending claims were refused together) or "count" (a wrong count)
-  auth-apply claim-confirm N the presses counted by the button's daemon. Root without sudo only. One pending
-                             claim and N equal to its number: confirmed. A wrong count, or two or more
-                             pending claims (whatever the count): refused. Prints {"result"}
+  auth-apply claim           stdin has an opaque tag of the asker (its address; may be empty). While the window is
+                             open and the web has no password: makes a claim and prints {"token", "n",
+                             "expires_in"}. Exit 2 without a window, while a claim is confirmed, at 8 active
+                             claims (refused and expired ones do not count) or 2 for one tag
+  auth-apply claim-state     stdin has the token: prints {"state": pending|second|confirmed|refused|expired|
+                             unknown, "window": seconds left}. In "second" it also has "n2" (only the token's
+                             holder learns it); for refused a "reason": "two", "count" or "expired"
+  auth-apply claim-confirm N the presses counted by the button's daemon. Root without sudo only. Two stages:
+                             one burst equal to the claim's N makes it "second" (the browser then shows n2),
+                             a burst equal to n2 confirms it. Every claim still asking, expired ones in their
+                             grace too, is a contender: two or more are all refused (reason two), one that
+                             expired is refused (expired), a wrong count refuses (count). A confirmed claim
+                             is good for 120 s. Prints {"result": second|confirmed|refused|none}
 
 kvmd reads the secret file at every login, so none of these restarts anything.
 """
@@ -77,8 +82,10 @@ CLAIMS_LOCK = PRESENCE_DIR + "/lock"
 CLAIM_SECONDS = 120  # A claim waits this long for its presses
 CLAIM_GRACE = 60  # An expired claim is kept this much longer, so the browser that holds it is told so
 CLAIM_MAX = 8  # Live claims
-CLAIM_MIN_N = 2
-CLAIM_MAX_N = 5
+CLAIM_PER_SOURCE = 2  # Live claims one source may hold
+CLAIM_MIN_N = 4  # Never 3: that is the gesture's own count
+CLAIM_MAX_N = 9
+SOURCE_RE = re.compile(r"[0-9a-fA-F:.]{1,45}|unknown")
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")  # 32 bytes, urlsafe base64 without padding
 USER = "admin"
 MIN_LENGTH = 8
@@ -290,7 +297,7 @@ def _load_claims() -> list[dict]:
         claims = data["claims"]
         for claim in claims:
             if not (isinstance(claim["hash"], str) and isinstance(claim["n"], int)
-                    and isinstance(claim["created"], (int, float)) and claim["state"] in ("pending", "confirmed", "refused")):
+                    and isinstance(claim["created"], (int, float)) and claim["state"] in ("pending", "second", "confirmed", "refused")):
                 raise ValueError("claim")
         return claims
     except (OSError, ValueError, KeyError, TypeError):
@@ -312,13 +319,24 @@ def _save_claims(claims: list[dict]) -> None:
             pass
 
 
+def _age(claim: dict, now: float) -> float:
+    """Seconds since the claim was made, or since it was confirmed (a confirmed claim has its own CLAIM_SECONDS)."""
+    return now - (claim.get("confirmed_at", claim["created"]) if claim["state"] == "confirmed" else claim["created"])
+
+
 def _is_live(claim: dict, now: float) -> bool:
-    return claim["state"] == "confirmed" or 0 <= now - claim["created"] < CLAIM_SECONDS
+    return 0 <= _age(claim, now) < CLAIM_SECONDS
+
+
+def _is_active(claim: dict, now: float) -> bool:
+    """Still asking for presses: counts against the cap, and is a contender when the button is pressed."""
+    return claim["state"] in ("pending", "second") and _is_live(claim, now)
 
 
 def _pruned(claims: list[dict], now: float, window: bool) -> list[dict]:
-    """Confirmed claims last as long as the window; the others for CLAIM_SECONDS, and a little more."""
-    return [c for c in claims if (window if c["state"] == "confirmed" else 0 <= now - c["created"] < CLAIM_SECONDS + CLAIM_GRACE)]
+    """A claim is kept for CLAIM_SECONDS and a little more (the browser is told it expired); a confirmed one
+    only while the window is open."""
+    return [c for c in claims if 0 <= _age(c, now) < CLAIM_SECONDS + CLAIM_GRACE and (window or c["state"] != "confirmed")]
 
 
 def _hash(token: str) -> str:
@@ -339,7 +357,7 @@ def _require_confirmed(token: str) -> None:
     if not _window_left():
         raise Refused("The reset button was not pressed: there is no window to set the password")
     claim = _find(_load_claims(), token)
-    if claim is None or claim["state"] != "confirmed":
+    if claim is None or claim["state"] != "confirmed" or not _is_live(claim, _now()):
         raise Refused("This browser was not confirmed at the device")
 
 
@@ -358,6 +376,9 @@ def _close_window() -> None:
 def claim(args: list[str]) -> None:
     if args:
         raise Refused("usage: auth-apply claim")
+    source = sys.stdin.readline().rstrip("\n")  # An opaque tag of who asks (the address), for a limit per source
+    if source and not SOURCE_RE.fullmatch(source):
+        raise Refused("The source tag is not an address")
     if not _window_left():
         raise Refused("The reset button was not pressed in the last minutes")
     if not os.path.exists(FLAG):
@@ -365,14 +386,17 @@ def claim(args: list[str]) -> None:
     with _claims_locked():
         now = _now()
         claims = _pruned(_load_claims(), now, bool(_window_left()))
-        live = [c for c in claims if _is_live(c, now)]
-        if any(c["state"] == "confirmed" for c in live):
+        if any(c["state"] == "confirmed" and _is_live(c, now) for c in claims):
             raise Refused("A browser was already confirmed at the device")
-        if len(live) >= CLAIM_MAX:
+        active = [c for c in claims if _is_active(c, now)]  # Refused and expired ones are out of the cap
+        if len(active) >= CLAIM_MAX:
             raise Refused("Too many browsers are asking: wait a little")
+        if source and sum(c.get("source") == source for c in active) >= CLAIM_PER_SOURCE:
+            raise Refused("This address already has numbers to press: wait a little")
         token = secrets.token_urlsafe(32)
         n = CLAIM_MIN_N + secrets.randbelow(CLAIM_MAX_N - CLAIM_MIN_N + 1)
-        claims.append({"hash": _hash(token), "n": n, "created": now, "state": "pending"})
+        n2 = CLAIM_MIN_N + secrets.randbelow(CLAIM_MAX_N - CLAIM_MIN_N + 1)
+        claims.append({"hash": _hash(token), "n": n, "n2": n2, "created": now, "state": "pending", "source": source})
         _save_claims(claims)
     print(json.dumps({"token": token, "n": n, "expires_in": CLAIM_SECONDS}, separators=(",", ":")))
 
@@ -395,8 +419,10 @@ def claim_state(args: list[str]) -> None:
             if found is not None:
                 state = found["state"] if _is_live(found, now) else "expired"
     answer = {"state": state, "window": math.ceil(left)}
+    if state == "second" and found is not None:
+        answer["n2"] = found["n2"]  # Only the holder of the token learns it
     if state == "refused" and found is not None:
-        answer["reason"] = found.get("reason") if found.get("reason") in ("two", "count") else "count"
+        answer["reason"] = found.get("reason") if found.get("reason") in ("two", "count", "expired") else "count"
     print(json.dumps(answer, separators=(",", ":")))
 
 
@@ -412,16 +438,28 @@ def claim_confirm(args: list[str]) -> None:
         with _claims_locked():
             now = _now()
             claims = _pruned(_load_claims(), now, bool(left))
-            pending = [c for c in claims if c["state"] == "pending" and _is_live(c, now)]
-            if left and pending and not any(c["state"] == "confirmed" for c in claims):
-                if len(pending) == 1 and pending[0]["n"] == count:
-                    pending[0]["state"] = "confirmed"
-                    result = "confirmed"
+            # Every claim still stored and asking is a contender, expired ones in their grace too: a burst
+            # that ends just after the owner's claim expired must not confirm a stranger's.
+            contenders = [c for c in claims if c["state"] in ("pending", "second")]
+            if left and contenders and not any(c["state"] == "confirmed" and _is_live(c, now) for c in claims):
+                one = contenders[0]
+                if len(contenders) > 1:
+                    (reason, result) = ("two", "refused")
+                elif not _is_live(one, now):
+                    (reason, result) = ("expired", "refused")
+                elif count != (one["n"] if one["state"] == "pending" else one["n2"]):
+                    (reason, result) = ("count", "refused")
+                elif one["state"] == "pending":
+                    (reason, result) = ("", "second")
                 else:
-                    for c in pending:
-                        c["state"] = "refused"
-                        c["reason"] = "two" if len(pending) > 1 else "count"
-                    result = "refused"
+                    (reason, result) = ("", "confirmed")
+                for c in contenders:
+                    if result == "refused":
+                        (c["state"], c["reason"]) = ("refused", reason)
+                    elif result == "second":
+                        c["state"] = "second"
+                    else:
+                        (c["state"], c["confirmed_at"]) = ("confirmed", now)
             _save_claims(claims)
     print(json.dumps({"result": result}, separators=(",", ":")))
 

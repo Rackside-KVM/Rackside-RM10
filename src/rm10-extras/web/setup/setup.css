@@ -45,3 +45,4 @@ body { margin: 0; background: #36393f; }
 .setup-alert { background: #4a2a2c; border: thin solid #a64b4f; border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
 .setup-alert p { margin: 0; color: #ffc9c9; }
 .setup-ok { margin: 0; color: #8fd6a8; font-size: 14px; font-weight: bold; }
+.setup-step { font-size: 12px; color: #bfc4cb; text-transform: uppercase; letter-spacing: .06em; }

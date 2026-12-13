@@ -475,8 +475,8 @@ class ClaimTest(unittest.TestCase):
                 return (int(ex.code or 0), out.getvalue(), err.getvalue())
         return (0, out.getvalue(), err.getvalue())
 
-    def claim(self) -> dict:
-        (code, out, _) = self.run_cmd("claim")
+    def claim(self, source: str = "") -> dict:
+        (code, out, _) = self.run_cmd("claim", stdin=source + "\n")
         self.assertEqual(code, 0)
         return json.loads(out)
 
@@ -488,6 +488,15 @@ class ClaimTest(unittest.TestCase):
     def reason(self, token: str) -> (str | None):
         (_, out, _) = self.run_cmd("claim-state", stdin=token + "\n")
         return json.loads(out).get("reason")
+
+    def full(self, token: str) -> dict:
+        (_, out, _) = self.run_cmd("claim-state", stdin=token + "\n")
+        return json.loads(out)
+
+    def confirmed(self, got: dict) -> None:
+        """Both stages, as the owner at the device does it."""
+        self.assertEqual(self.confirm(got["n"]), "second")
+        self.assertEqual(self.confirm(self.full(got["token"])["n2"]), "confirmed")
 
     def confirm(self, count: int) -> str:
         (code, out, _) = self.run_cmd("claim-confirm", str(count))
@@ -523,21 +532,21 @@ class ClaimTest(unittest.TestCase):
         self.window()
         got = self.claim()
         self.assertEqual(len(got["token"]), 43)
-        self.assertIn(got["n"], (2, 3, 4, 5))
+        self.assertIn(got["n"], range(4, 10))
         self.assertEqual(got["expires_in"], 120)
         self.assertEqual(oct(os.stat(self.dir).st_mode & 0o777), "0o700")
         self.assertEqual(oct(os.stat(os.path.join(self.dir, "claims.json")).st_mode & 0o777), "0o600")
         with open(os.path.join(self.dir, "claims.json")) as file:
             self.assertNotIn(got["token"], file.read())  # Only its hash is kept
 
-    def test_n_takes_every_value_from_2_to_5(self) -> None:
+    def test_n_takes_every_value_from_4_to_9(self) -> None:
         self.window()
         seen = set()
-        for _ in range(60):
+        for _ in range(200):
             seen.add(self.claim()["n"])
             self.mono += auth_apply.CLAIM_SECONDS + 1  # Let each expire
             self.window()
-        self.assertEqual(seen, {2, 3, 4, 5})
+        self.assertEqual(seen, set(range(4, 10)))  # Never 3, the gesture's own count
 
     def test_claim_state_by_token(self) -> None:
         self.window()
@@ -554,19 +563,41 @@ class ClaimTest(unittest.TestCase):
         self.assertEqual((code, json.loads(out)), (0, {"state": "unknown", "window": 0}))
         self.assertFalse(os.path.exists(self.dir))
 
-    def test_the_right_count_confirms_one_claim(self) -> None:
+    def test_two_stages_confirm_one_claim(self) -> None:
         self.window()
         got = self.claim()
-        self.assertEqual(self.confirm(got["n"]), "confirmed")
+        self.assertEqual(self.confirm(got["n"]), "second")
+        second = self.full(got["token"])
+        self.assertEqual(second["state"], "second")
+        self.assertIn(second["n2"], range(4, 10))
+        self.assertEqual(self.confirm(second["n2"]), "confirmed")
         self.assertEqual(self.state(got["token"]), "confirmed")
 
-    def test_a_wrong_count_refuses_the_claim(self) -> None:
+    def test_n2_goes_only_to_the_holder_in_the_second_stage(self) -> None:
         self.window()
         got = self.claim()
-        self.assertEqual(self.confirm(got["n"] % 5 + 1 if got["n"] != 5 else 2), "refused")
-        self.assertEqual(self.state(got["token"]), "refused")
-        self.assertEqual(self.reason(got["token"]), "count")
-        self.assertEqual(self.confirm(got["n"]), "none")  # Refused is final: it must ask again
+        self.assertNotIn("n2", self.full(got["token"]))
+        self.confirm(got["n"])
+        self.assertNotIn("n2", self.full("A" * 43))
+
+    def test_a_wrong_count_at_either_stage_refuses(self) -> None:
+        self.window()
+        first = self.claim()
+        self.assertEqual(self.confirm(first["n"] % 6 + 4), "refused")  # Not its n
+        self.assertEqual((self.state(first["token"]), self.reason(first["token"])), ("refused", "count"))
+        self.assertEqual(self.confirm(first["n"]), "none")  # Refused is final: it must ask again
+        second = self.claim()
+        self.confirm(second["n"])
+        n2 = self.full(second["token"])["n2"]
+        self.assertEqual(self.confirm(n2 % 6 + 4), "refused")
+        self.assertEqual((self.state(second["token"]), self.reason(second["token"])), ("refused", "count"))
+
+    def test_the_gestures_own_three_never_matches(self) -> None:
+        self.window()
+        for _ in range(30):
+            got = self.claim()
+            self.assertEqual(self.confirm(3), "refused")
+            self.assertEqual(self.state(got["token"]), "refused")
 
     def test_two_claims_are_both_refused_whatever_the_count(self) -> None:
         self.window()
@@ -574,6 +605,44 @@ class ClaimTest(unittest.TestCase):
         self.assertEqual(self.confirm(one["n"]), "refused")
         self.assertEqual((self.state(one["token"]), self.state(two["token"])), ("refused", "refused"))
         self.assertEqual((self.reason(one["token"]), self.reason(two["token"])), ("two", "two"))
+
+    def test_two_contenders_at_the_second_stage_are_both_refused(self) -> None:
+        self.window()
+        one = self.claim()
+        self.confirm(one["n"])
+        two = self.claim()  # Another browser arrives after the first stage
+        n2 = self.full(one["token"])["n2"]
+        self.assertEqual(self.confirm(n2), "refused")
+        self.assertEqual((self.state(one["token"]), self.state(two["token"])), ("refused", "refused"))
+        self.assertEqual(self.reason(one["token"]), "two")
+
+    def test_an_owner_burst_just_after_the_owners_claim_expired_does_not_confirm_a_stranger(self) -> None:
+        self.window()
+        owner = self.claim()
+        self.mono += 30
+        stranger = self.claim()
+        self.mono += 91  # The owner's claim is 121 s old (in its grace); the stranger's is live
+        self.assertEqual(self.confirm(stranger["n"]), "refused")
+        self.assertEqual((self.state(stranger["token"]), self.reason(stranger["token"])), ("refused", "two"))
+        self.assertNotEqual(self.state(owner["token"]), "confirmed")
+
+    def test_a_lone_claim_that_expired_is_refused_not_advanced(self) -> None:
+        self.window()
+        got = self.claim()
+        self.mono += 130
+        self.assertEqual(self.confirm(got["n"]), "refused")
+        self.assertEqual(self.full(got["token"])["state"], "expired")
+
+    def test_a_burst_from_someone_without_a_claim_confirms_nobody(self) -> None:
+        # The owner re-presses 3 to be sure the gesture took, while a stranger's claim is the only one
+        self.window()
+        stranger = self.claim()
+        self.assertEqual(self.confirm(3), "refused")
+        self.assertEqual(self.state(stranger["token"]), "refused")
+        # And one stray burst that happens to match is not enough: it takes two
+        other = self.claim()
+        self.assertEqual(self.confirm(other["n"]), "second")
+        self.assertNotEqual(self.state(other["token"]), "confirmed")
 
     def test_confirm_with_no_claim_or_no_window_does_nothing(self) -> None:
         self.window()
@@ -597,14 +666,35 @@ class ClaimTest(unittest.TestCase):
     def test_no_new_claim_once_one_is_confirmed(self) -> None:
         self.window()
         got = self.claim()
-        self.confirm(got["n"])
+        self.confirmed(got)
         self.assertEqual(self.run_cmd("claim")[0], 2)
         self.assertEqual(self.state(got["token"]), "confirmed")
+
+    def test_a_confirmed_claim_that_was_not_used_frees_the_way_after_120_seconds(self) -> None:
+        self.window()
+        got = self.claim()
+        self.confirmed(got)
+        self.mono += 121  # The owner reloaded and lost the token: asking again must work
+        self.assertEqual(self.state(got["token"]), "expired")
+        self.claim()
+        self.assertEqual(self.run_cmd("first", "admin", stdin=f"correct horse\n{got['token']}\n")[0], 2)
+
+    def test_refused_and_expired_claims_are_out_of_the_cap_and_a_source_holds_two(self) -> None:
+        self.window()
+        for _ in range(auth_apply.CLAIM_MAX):
+            self.claim()
+        self.assertEqual(self.run_cmd("claim")[0], 2)
+        self.confirm(3)  # All refused: the cap is free
+        self.claim("10.0.0.1")
+        self.claim("10.0.0.1")
+        self.assertEqual(self.run_cmd("claim", stdin="10.0.0.1\n")[0], 2)
+        self.claim("10.0.0.2")
+        self.assertEqual(self.run_cmd("claim", stdin="not an address\n")[0], 2)
 
     def test_first_with_a_confirmed_token_sets_the_password_and_closes_everything(self) -> None:
         self.window()
         got = self.claim()
-        self.confirm(got["n"])
+        self.confirmed(got)
         (code, _, _) = self.run_cmd("first", "admin", stdin=f"correct horse\n{got['token']}\n")
         self.assertEqual(code, 0)
         self.assertEqual(self.password_set, ["correct horse"])
@@ -617,6 +707,7 @@ class ClaimTest(unittest.TestCase):
         self.mono += 1
         refused = self.claim()
         self.confirm(pending["n"])  # Two pending: both refused
+        self.mono += auth_apply.CLAIM_SECONDS  # Only the third is left asking
         third = self.claim()
         for token in (third["token"], refused["token"], "A" * 43, "", "short"):
             (code, _, _) = self.run_cmd("first", "admin", stdin=f"correct horse\n{token}\n")
@@ -627,7 +718,7 @@ class ClaimTest(unittest.TestCase):
     def test_first_with_a_confirmed_token_needs_the_window(self) -> None:
         self.window()
         got = self.claim()
-        self.confirm(got["n"])
+        self.confirmed(got)
         os.unlink(self.presence)
         self.assertEqual(self.run_cmd("first", "admin", stdin=f"correct horse\n{got['token']}\n")[0], 2)
         self.window(-1)
@@ -662,17 +753,15 @@ class ClaimTest(unittest.TestCase):
         self.assertEqual(self.state(got["token"]), "pending")
         self.mono += 2
         self.assertEqual(self.state(got["token"]), "expired")
-        self.assertEqual(self.confirm(got["n"]), "none")  # It cannot be confirmed late
+        self.assertEqual(self.state(got["token"]), "expired")
         self.mono += auth_apply.CLAIM_GRACE
         self.assertEqual(self.state(got["token"]), "unknown")  # Pruned
 
-    def test_a_confirmed_claim_lives_until_the_window_ends(self) -> None:
-        self.window()
+    def test_a_confirmed_claim_is_gone_when_the_window_ends(self) -> None:
+        self.window(100)
         got = self.claim()
-        self.confirm(got["n"])
-        self.mono += 400  # Past the claim's 120 s, inside the window
-        self.assertEqual(self.state(got["token"]), "confirmed")
-        self.mono += 300
+        self.confirmed(got)
+        self.mono += 101
         self.assertEqual(self.state(got["token"]), "unknown")
 
 

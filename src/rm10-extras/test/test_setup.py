@@ -456,13 +456,24 @@ class ButtonClaimTest(unittest.TestCase):
         self.assertEqual(helper.calls[1:], [("claim-state", b"\n")])  # Only the window was read: no token to look up
 
     def test_a_refusal_carries_its_reason(self) -> None:
-        for (given, expected) in (("two", "two"), ("count", "count"), (None, "count")):
+        for (given, expected) in (("two", "two"), ("count", "count"), ("expired", "expired"), (None, "count")):
             body = {"state": "refused", "window": 9, **({"reason": given} if given else {})}
             helper = _Helper(**{"claim-state": (0, json.dumps(body), "")})
             self.assertEqual(self.run_with(helper, self.s.claim_state("tok")),
                              {"state": "refused", "window": 9, "reason": expected})
         helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":9,"reason":"two"}', "")})
         self.assertNotIn("reason", self.run_with(helper, self.s.claim_state("tok")))
+
+    def test_the_second_number_comes_only_in_the_second_stage(self) -> None:
+        helper = _Helper(**{"claim-state": (0, '{"state":"second","window":9,"n2":7}', "")})
+        self.assertEqual(self.run_with(helper, self.s.claim_state("tok")), {"state": "second", "window": 9, "n2": 7})
+        helper = _Helper(**{"claim-state": (0, '{"state":"pending","window":9,"n2":7}', "")})
+        self.assertNotIn("n2", self.run_with(helper, self.s.claim_state("tok")))
+
+    def test_the_source_goes_to_the_helper_as_a_tag_on_stdin(self) -> None:
+        helper = _Helper(**{"claim-state": self.WINDOW, "claim": self.CLAIM})
+        self.run_with(helper, self.s.claim("10.0.0.1"))
+        self.assertIn(("claim", b"10.0.0.1\n"), helper.calls)
 
     def test_the_password_with_a_token_goes_to_the_helper_without_the_screens_code(self) -> None:
         helper = _Helper()

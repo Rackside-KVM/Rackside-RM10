@@ -12,6 +12,7 @@ const POLL_MS = 1500;
 const REFUSED = {
 	two: "Another browser asked at the same time, so both were refused. Do not press the button. Close other tabs, or connect the device to a network only you use, then ask again.",
 	count: "The count did not match. Ask again.",
+	expired: "The number expired. Ask again.",
 };
 
 let busy = false;
@@ -23,6 +24,7 @@ let windowEnd = 0; // Date.now() when the button's window ends
 let claimEnd = 0; // Date.now() when the number expires
 let poll = null;
 let tick = null;
+let chosenCode = false; // The owner picked the code form: the page does not move them to the button flow
 
 async function call(method, path, body) {
 	const opts = {method: method, headers: {}};
@@ -160,8 +162,7 @@ async function askNumber() {
 		const claim = await call("POST", "claim", {});
 		token = claim.token;
 		claimEnd = Date.now() + claim.expires_in * 1000;
-		$("n").textContent = String(claim.n);
-		$("n-times").textContent = String(claim.n);
+		showNumber(1, claim.n);
 		claimView("press");
 		onTick();
 		clearInterval(poll);
@@ -176,6 +177,14 @@ async function askNumber() {
 			again.disabled = false;
 		}
 	}
+}
+
+function showNumber(step, n) {
+	$("step").textContent = `Step ${step} of 2`;
+	$("n").textContent = String(n);
+	$("press-text").textContent = step === 1
+		? `Press the reset button ${n} times, about once a second. This number is for this browser only.`
+		: `Now press it ${n} times.`;
 }
 
 async function askState() {
@@ -197,6 +206,11 @@ async function askState() {
 		claimView("confirmed");
 		note("", false);
 		$("pass").focus();
+	} else if (state.state === "second") {
+		showNumber(2, state.n2);
+	} else if (state.state === "refused" && state.reason === "expired") {
+		stopPolling();
+		claimView("expired");
 	} else if (state.state === "refused") {
 		stopPolling();
 		$("two-text").textContent = state.reason === "two" ? REFUSED.two : REFUSED.count;
@@ -253,6 +267,24 @@ async function start() {
 
 let started = false;
 
+// In the code form the page looks at the state now and then: the owner may have opened /setup/ before
+// pressing the reset button, and then the button flow is the one to show.
+async function watch() {
+	if (button || chosenCode || done || busy || !started) {
+		return;
+	}
+	try {
+		const state = await call("GET", "state");
+		const seconds = (state.button && state.button.window) || 0;
+		if (state.needed && seconds > 0 && !button && !chosenCode && !done) {
+			windowEnd = Date.now() + seconds * 1000;
+			showButton();
+		}
+	} catch {
+		// The next look will do
+	}
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
 	const zone = browserZone();
 	if (zone.includes("/") || zone === "UTC") {
@@ -273,6 +305,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 	$("use-code").addEventListener("click", async (ev) => {
 		ev.preventDefault();
 		started = true;
+		chosenCode = true;
 		showCode();
 		await askCode();
 		$("code").focus();
@@ -322,4 +355,5 @@ document.addEventListener("DOMContentLoaded", async () => {
 		}
 	});
 	await start();
+	setInterval(watch, 3000);
 });

@@ -7,7 +7,7 @@ Web socket (nginx lets these through without a login):
   POST /api/extras/setup/password   {"code" or "token", "password", "zone"?}
   POST /api/extras/setup/claim      while the button's window is open: {"token", "n", "expires_in"}; 409 without
                                     a window, 429 at the limit. The browser then asks for n presses of the button
-  POST /api/extras/setup/claim-state {"token"}: {"state": pending|confirmed|refused|expired|unknown, "window", "reason"? ("two" or "count", when refused)}
+  POST /api/extras/setup/claim-state {"token"}: {"state": pending|second|confirmed|refused|expired|unknown, "window", "n2"? (in the second stage), "reason"? ("two", "count" or "expired", when refused)}
 The token stands in for the screen's code: the root helper (auth-apply) holds the claims and takes the
 confirmation only from the button's daemon, so this service cannot confirm a claim by itself.
 Screen socket only:
@@ -147,7 +147,7 @@ class Setup:
         if not await self.window():
             raise Refused(NO_WINDOW)
         try:
-            claim = json.loads(await run_helper_out(HELPER, "claim"))
+            claim = json.loads(await run_helper_out(HELPER, "claim", stdin=source + "\n"))
             return {"token": str(claim["token"]), "n": int(claim["n"]), "expires_in": int(claim["expires_in"])}
         except BadRequest as ex:  # The helper refused: the window ended meanwhile, or too many are asking
             self.__window = (0, -NO_PASSWORD_CACHE_SECONDS * 2.0)
@@ -163,8 +163,10 @@ class Setup:
         try:
             state = json.loads(await run_helper_out(HELPER, "claim-state", stdin=token + "\n"))
             answer = {"state": str(state["state"]), "window": int(state["window"])}
+            if answer["state"] == "second":
+                answer["n2"] = int(state["n2"])
             if answer["state"] == "refused":
-                answer["reason"] = "two" if state.get("reason") == "two" else "count"
+                answer["reason"] = state.get("reason") if state.get("reason") in ("two", "expired") else "count"
             return answer
         except (ValueError, KeyError, TypeError) as ex:
             raise HelperError("The claim could not be read") from ex
