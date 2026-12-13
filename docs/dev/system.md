@@ -591,7 +591,11 @@ Order, and why:
 1. Approval, so no wait or request outlives the reset.
 2. TOTP before the password: a run that stops half way never leaves a device with no password and a key an old
    phone must answer. If `totp-off` fails, nothing after it is touched (run it again).
-3. The three password files, then the flag.
+3. The three password files, then the flag. Each is emptied with `true >`, not `: >`: a failed redirection on a
+   special builtin ends a POSIX shell (dash), and the steps after it and the status file would be lost. A file that
+   cannot be emptied is logged (step `passwords`) and the others still are. The flag is made anyway: while `htpasswd`
+   still has the old password, the setup page asks for it (`needed()` reads `htpasswd`), finds one and sends the
+   person to the login, so the flag does no harm. The result is `failed` and the reset can be run again.
 4. Restart `kvmd`, `kvmd-janus` and `kvmd-nginx`, after every file has changed, so no session (WebRTC included)
    survives with the old state. A unit that fails to restart is logged and the others still run: setup works
    without kvmd.

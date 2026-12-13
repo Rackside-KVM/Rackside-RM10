@@ -32,14 +32,18 @@ step() {
 		return 1
 	}
 }
+# "true >", never ": >": a failed redirection on a special builtin (":") ends a POSIX shell (dash), and the steps
+# after it, with the status file, would never run.
 emptied() {
+	bad=0
 	for f in "$@"; do
 		[ -e "$D/$f" ] || continue
-		: > "$D/$f" || return 1  # In place: the owner and the mode stay
+		true > "$D/$f" || bad=1  # In place: the owner and the mode stay; the others are still emptied
 	done
+	return "$bad"
 }
 flag() {
-	mkdir -p "$RUN" && : > "$RUN/web-setup"  # As kvmd-state makes it: nginx sends /login to /setup/ while it exists
+	mkdir -p "$RUN" && true > "$RUN/web-setup"  # As kvmd-state makes it: nginx sends /login to /setup/ while it exists
 }
 status() {
 	# Seconds since boot (CLOCK_BOOTTIME), as the other helpers keep time; no secret in it.

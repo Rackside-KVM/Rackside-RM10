@@ -6,6 +6,7 @@ then there is nothing to check, so it skips."""
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -135,7 +136,7 @@ class WebResetTest(unittest.TestCase):
         self.assertTrue(os.path.exists(f"{self.approval_run}/request.json"))
         self.assertTrue(os.path.exists(f"{self.approval_state}/budget.json"))
 
-    def run_script(self, **extra: str) -> subprocess.CompletedProcess:
+    def run_script(self, shell: str = "sh", **extra: str) -> subprocess.CompletedProcess:
         env = {
             "PATH": os.environ["PATH"], "RESET_ROOT": self.tmp,
             "WEB_RESET_SYSTEMCTL": f"{self.bin}/systemctl", "WEB_RESET_AUTH_APPLY": f"{self.bin}/auth-apply",
@@ -143,7 +144,7 @@ class WebResetTest(unittest.TestCase):
             "SHIM_TRACE": self.trace, "SHIM_PY": f"{self.bin}/shim.py", "SHIM_HELPERS": HELPERS,
             "PYTHONDONTWRITEBYTECODE": "1", **self.env_approval, **extra,
         }
-        return subprocess.run(["sh", SCRIPT], env=env, capture_output=True, text=True, check=False)
+        return subprocess.run([shell, SCRIPT], env=env, capture_output=True, text=True, check=False)
 
     def tree(self, *under: str) -> dict[str, bytes]:
         out: dict[str, bytes] = {}
@@ -245,6 +246,35 @@ class WebResetTest(unittest.TestCase):
                           "systemctl restart rm10-extras.service"], names[2:])
         self.assertTrue(os.path.exists(self.flag))
         self.assertEqual(0, os.stat(f"{self.kvmd}/htpasswd").st_size)
+
+    def test_a_file_that_cannot_be_emptied_is_named_and_the_rest_runs(self) -> None:
+        # A directory where htpasswd should be: the redirection fails for root too. A POSIX shell (dash) would end the
+        # script at a failed ": >", so every shell that is here runs it.
+        for shell in dict.fromkeys(("sh", "dash", "bash")):
+            if shutil.which(shell) is None:
+                continue
+            with self.subTest(shell=shell):
+                for name in ("htpasswd", "ipmipasswd", "vncpasswd"):
+                    path = f"{self.kvmd}/{name}"
+                    if os.path.isdir(path):
+                        os.rmdir(path)
+                    put(path, "x\n")
+                os.unlink(f"{self.kvmd}/htpasswd")
+                os.mkdir(f"{self.kvmd}/htpasswd")
+                for stale in (self.trace, self.flag):
+                    if os.path.exists(stale):
+                        os.unlink(stale)
+                res = self.run_script(shell)
+                self.assertEqual(1, res.returncode, res.stderr)
+                self.assertIn("step passwords failed", res.stderr)
+                doc = self.status()
+                self.assertEqual(("failed", "passwords"), (doc["result"], doc["step"]))
+                self.assertEqual(0, os.stat(f"{self.kvmd}/ipmipasswd").st_size)  # The others are still emptied
+                self.assertEqual(0, os.stat(f"{self.kvmd}/vncpasswd").st_size)
+                self.assertTrue(os.path.exists(self.flag))  # Harmless: setup asks htpasswd, which says there is a password
+                names = [ln.split(" |")[0] for ln in self.lines()]
+                self.assertEqual("systemctl restart rm10-extras.service", names[-1])
+                self.assertEqual(7, len(names))
 
     def test_a_key_that_stays_leaves_the_password_alone(self) -> None:
         res = self.run_script(FAKE_FAIL="auth-apply")
