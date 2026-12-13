@@ -114,8 +114,14 @@ class PortApplyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (flag, yaml, passwd) = (os.path.join(tmp, "serial"), os.path.join(tmp, "50.yaml"), os.path.join(tmp, "pw"))
             open(passwd, "w").close()
+            shadow = os.path.join(tmp, "shadow")
+            with open(shadow, "w") as file:
+                file.write("root:$6$saltsalt$" + "a" * 86 + ":::::::\n")
+            notice = os.path.join(tmp, "lockout")
             runs: list[list[str]] = []
-            patches = [mock.patch.object(port_apply, "SERIAL_FLAG", flag), mock.patch.object(port_apply, "SERIAL_YAML", yaml),
+            patches = [mock.patch.object(port_apply, "SHADOW", shadow), mock.patch.object(port_apply, "SERIAL_LOCKOUT", notice),
+                       mock.patch.object(port_apply, "SERIAL_LOGIN_COUNT", os.path.join(tmp, "count")),
+                       mock.patch.object(port_apply, "SERIAL_FLAG", flag), mock.patch.object(port_apply, "SERIAL_YAML", yaml),
                        mock.patch.object(port_apply, "ROOT_PASSWD", passwd),
                        mock.patch.object(port_apply, "DEV_YAML", os.path.join(tmp, "none")),
                        mock.patch.object(port_apply.subprocess, "run", lambda cmd, **_: runs.append(cmd) or mock.Mock(returncode=0))]
@@ -132,6 +138,27 @@ class PortApplyTest(unittest.TestCase):
                 with mock.patch.object(port_apply, "_restart_usb", lambda: True):
                     port_apply.serial(["on"])  # No traceback from the getty start either
                 self.assertTrue(os.path.exists(yaml))
+                # Too many failed logins: off, with the notice (only once the gadget is rebuilt).
+                with mock.patch.object(port_apply, "_restart_usb", lambda: True):
+                    port_apply.serial(["lockout"])
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "0\n")
+                self.assertTrue(os.path.exists(notice))
+                self.assertFalse(os.path.exists(yaml))
+                with mock.patch.object(port_apply, "_restart_usb", lambda: True):
+                    port_apply.serial(["on"])  # Turning it on again takes the notice away
+                self.assertFalse(os.path.exists(notice))
+                # A weak hash is refused before any file is touched.
+                with open(shadow, "w") as file:
+                    file.write("root:$1$saltsalt$" + "a" * 22 + ":::::::\n")
+                os.unlink(yaml)
+                with open(flag, "w") as file:
+                    file.write("0\n")
+                with self.assertRaises(port_apply.Refused):
+                    port_apply.serial(["on"])
+                self.assertFalse(os.path.exists(yaml))
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "0\n")
             finally:
                 for p in patches:
                     p.stop()

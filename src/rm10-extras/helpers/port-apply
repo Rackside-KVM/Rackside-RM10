@@ -71,11 +71,11 @@ def _strong(h: str) -> bool:
     return m is not None and len(h.rsplit("$", 1)[1]) == (86 if m.group(1) == "6" else 43)
 
 
-def root_hash_ok(shadow: str = SHADOW) -> bool:
+def root_hash_ok(shadow: (str | None) = None) -> bool:
     """Root's password is a SHA-256 or SHA-512 crypt hash: the right length for its method, and not MD5, DES
     or a lock."""
     try:
-        with open(shadow) as file:
+        with open(shadow or SHADOW) as file:
             for line in file:
                 fields = line.rstrip("\n").split(":")
                 if fields[0] == "root":
