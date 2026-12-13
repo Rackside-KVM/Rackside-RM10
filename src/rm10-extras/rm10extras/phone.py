@@ -16,6 +16,7 @@ logged-in server does not route them). Each answers 409 while the own Wi-Fi is o
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
 import time
@@ -37,6 +38,59 @@ RETRY_STOP_EVERY = 8.0
 
 class Refused(Exception):
     pass
+
+
+AP_CLASH_MARK = "ap-clash:"  # net-apply ap start refuses with this at the start of its line
+AP_NET = ipaddress.IPv4Network("10.42.0.0/24")  # ap0's own network
+
+
+class ApClash(HelperError):
+    """The network around the device uses the own Wi-Fi's addresses: it cannot start."""
+
+
+def clash(addresses: dict[str, list[dict]]) -> bool:
+    """An interface other than ap0 and lo has an address in the own Wi-Fi's network (see net-apply)."""
+    for (name, found) in addresses.items():
+        if name in ("ap0", "lo"):
+            continue
+        for item in found:
+            try:
+                if ipaddress.IPv4Interface(f"{item['address']}/{item['prefix']}").network.overlaps(AP_NET):
+                    return True
+            except (ValueError, KeyError):
+                continue
+    return False
+
+
+_ROUTE_KINDS = {"local", "broadcast", "unicast", "blackhole", "unreachable", "prohibit", "throw", "multicast",
+                "anycast"}
+
+
+def route_clash(routes: str) -> bool:
+    """`ip -4 route show table all`: a route that overlaps the own Wi-Fi's network and does not go out of ap0
+    (net-apply checks the same before it starts). Its own routes, local and broadcast ones too, are expected."""
+    for line in routes.splitlines():
+        tokens = line.split()
+        if tokens and tokens[0] in _ROUTE_KINDS:
+            tokens = tokens[1:]
+        if not tokens or tokens[0] in ("default", "nexthop"):
+            continue
+        if "dev" in tokens[:-1] and tokens[tokens.index("dev") + 1] == "ap0":
+            continue
+        try:
+            if ipaddress.IPv4Network(tokens[0], strict=False).overlaps(AP_NET):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+async def _routes() -> str:
+    proc = await asyncio.create_subprocess_exec(
+        "ip", "-4", "route", "show", "table", "all", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    (out, _) = await proc.communicate()
+    return out.decode("utf-8", "replace")
 
 
 class Phone:
@@ -116,7 +170,13 @@ class Phone:
                 self.__phones = await self.__count_phones()
             except WpaError:
                 pass
-            if time.monotonic() >= self.__until:
+            try:
+                gone = clash(await _addresses()) or route_clash(await _routes())  # A network joined while it is on can be the one it needs
+            except OSError:
+                gone = False
+            if gone:
+                logging.error("The network around uses the own Wi-Fi's addresses (10.42.0.x): closing it")
+            if gone or time.monotonic() >= self.__until:
                 try:
                     async with self.__lock:
                         await self.__stop()
@@ -161,6 +221,8 @@ async def _helper_out(*args: str, json_out: bool = True) -> dict:
     (out, err) = await proc.communicate()
     if proc.returncode != 0:
         text = err.decode("utf-8", "replace").strip().splitlines()
+        if proc.returncode == 2 and text and text[-1].startswith(AP_CLASH_MARK):
+            raise ApClash(text[-1])
         raise HelperError(text[-1] if text else "Could not change the device's own Wi-Fi")
     if not json_out:
         return {}
@@ -183,7 +245,10 @@ def setup_screen(app: web.Application, phone: Phone) -> None:
 
     @routes.post(f"{BASE}/start")
     async def post_start(_: web.Request) -> web.Response:
-        return web.json_response(await phone.start())
+        try:
+            return web.json_response(await phone.start())
+        except ApClash as ex:  # The screen shows its own text for this one, not the failure's
+            return web.json_response({"error": str(ex), "clash": True}, status=409)
 
     @routes.post(f"{BASE}/stop")
     async def post_stop(_: web.Request) -> web.Response:

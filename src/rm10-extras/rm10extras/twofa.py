@@ -11,7 +11,12 @@ Web socket only (behind the web login):
   POST /api/extras/privacy/twofa/confirm  {"code", "id"}: {"on": true} when the code matches the key and the
                                           key is saved, {"on": false, "wrong": true} when not; 400 "Start
                                           again" when nothing is pending, it expired or the id is not its
-  POST /api/extras/privacy/twofa/off      {}
+  POST /api/extras/privacy/twofa/off      {"code"}: {"on": false} when the code matches the key and it is
+                                          off, {"on": true, "wrong": true} when not. A web session alone
+                                          cannot turn it off: it needs the code from the app too. Root
+                                          counts the wrong ones (auth-apply, kept across restarts) and
+                                          makes the next tries wait; 400 "Wait N s" then. Lost phone:
+                                          root over SSH, `auth-apply totp-off`
 The key and the codes are never logged.
 """
 
@@ -36,6 +41,8 @@ from .update import OS_RELEASE, os_release
 BASE = "/api/extras/privacy/twofa"
 PENDING_SECONDS = 600
 STEP = 30
+TOTP_WRONG = 4  # auth-apply totp-off: the code did not match
+TOTP_WAIT = 5  # auth-apply totp-off: a wait from earlier wrong codes is not over; nothing was compared
 TOTP_OFF = 3  # auth-apply totp-has: 0 is on, 3 is off, anything else is an error
 
 
@@ -88,7 +95,10 @@ async def _helper(*args: str, stdin: (str | None) = None) -> int:
     text = err.decode("utf-8", "replace").strip().splitlines()
     if proc.returncode == 2:
         raise BadRequest(text[-1] if text else "Refused")
-    if proc.returncode not in ((0, TOTP_OFF) if args[0] == "totp-has" else (0,)):
+    if args[0] == "totp-off" and proc.returncode == TOTP_WAIT:
+        raise BadRequest(f"Too many wrong codes. {text[-1] if text else 'Wait a while'}")
+    allowed = {"totp-has": (0, TOTP_OFF), "totp-off": (0, TOTP_WRONG)}.get(args[0], (0,))
+    if proc.returncode not in allowed:
         raise HelperError(text[-1] if text else f"The helper failed ({proc.returncode})")
     return proc.returncode
 
@@ -149,9 +159,14 @@ class TwoFactor:
             self.__id = ""
             return {"on": True}
 
-    async def off(self) -> dict:
+    async def off(self, code: str) -> dict:
+        code = "".join(code.split())
+        if not (len(code) == 6 and code.isascii() and code.isdigit()):
+            raise BadRequest("Type the 6-digit code the app shows now")
         async with self.__lock:
-            await _helper("totp-off")
+            # The count and the waits are root's (auth-apply): they survive a restart of this service
+            if await _helper("totp-off", stdin=f"{code}\n") == TOTP_WRONG:
+                return {"on": True, "wrong": True}
             return {"on": False}
 
 
@@ -175,8 +190,8 @@ def setup(app: web.Application) -> TwoFactor:
 
     @routes.post(f"{BASE}/off")
     async def post_off(request: web.Request) -> web.Response:
-        await body_of(request)
-        return web.json_response(await two.off())
+        body = await body_of(request)
+        return web.json_response(await two.off(str_of(body, "code")))
 
     app.add_routes(routes)
     return two

@@ -53,9 +53,13 @@ code com o aplicativo (ou digite a chave à mão), digite o código que o aplica
   bateria, então depois de reiniciar o login só aceita códigos quando um servidor de hora responde. Em
   uma rede sem acesso à internet, defina um servidor de hora local na página **System** antes de ligar. Um
   relógio errado no celular também faz os códigos falharem.
-- Para desligar, aperte **Turn off** na mesma página, com a sessão aberta.
+- Para desligar, aperte **Turn off** na mesma página e digite o código que o aplicativo mostra agora. Estar
+  logado não basta para desligar nessa página. Ainda não é uma trava completa: quem está logado ainda pode
+  adicionar uma chave SSH e ligar o SSH, ou instalar uma atualização sem assinatura, e qualquer um dos dois dá
+  root, que pode tirar o segundo fator. Saia da conta em computadores compartilhados.
 - Perdeu o celular e saiu da conta? Segure o botão reset por 10 segundos: o reset de fábrica apaga a
-  chave ([Recuperação](recovery.md)). Pelo SSH, `kvmd-totp del` desliga sem apagar mais nada.
+  chave ([Recuperação](recovery.md)). Pelo SSH como root, `/usr/libexec/rm10-extras/auth-apply totp-off` (ou
+  `kvmd-totp del`) desliga sem código e sem apagar mais nada.
 
 ## Mantenha seguro
 

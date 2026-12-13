@@ -275,6 +275,8 @@ def logs() -> bytes:
 def main() -> None:
     args = sys.argv[1:]
     try:
+        if any(ch in arg for arg in sys.argv[1:] for ch in "\n\r\0"):
+            raise Refused("An argument has a line break or a NUL")  # Nothing here may reach a line-based file
         if args == ["firmware"]:
             print(json.dumps(firmware()))
         elif args == ["rollback"]:

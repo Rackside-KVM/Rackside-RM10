@@ -6,6 +6,7 @@ import os
 import sys
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -270,7 +271,7 @@ class PagesTest(unittest.TestCase):
 
     def test_setup_code(self) -> None:
         s = setup.Setup(None)
-        s._Setup__needed = True  # type: ignore[attr-defined]  # pylint: disable=protected-access
+        s.needed = mock.AsyncMock(return_value=True)  # type: ignore[method-assign]  # No sudo here
         self.assertEqual(s.shown(), {"code": ""})
         asyncio.run(s.make_code())
         code = s.shown()["code"]
@@ -281,7 +282,7 @@ class PagesTest(unittest.TestCase):
         with self.assertRaisesRegex(BadRequest, "Wrong code"):
             asyncio.run(s.create(wrong, "password1", ""))
         self.assertEqual(s.shown()["code"], code)  # A wrong guess does not burn the code
-        s._Setup__needed = False  # type: ignore[attr-defined]  # pylint: disable=protected-access
+        s.needed.return_value = False
         with self.assertRaises(setup.Refused):
             asyncio.run(s.make_code())
 

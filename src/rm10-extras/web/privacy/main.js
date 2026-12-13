@@ -357,17 +357,33 @@ document.addEventListener("DOMContentLoaded", () => {
 		showTwofaError(null);
 		tfMode = "confirm-off";
 		showTwofa();
+		$("tf-off-code").focus();
 	});
 	$("tf-keep").addEventListener("click", () => {
 		showTwofaError(null);
+		$("tf-off-code").value = "";
 		tfMode = "on";
 		showTwofa();
 	});
-	$("tf-off").addEventListener("click", (ev) => twofaAction(ev.currentTarget, async () => {
-		await call("POST", "twofa/off", {});
-		tfMode = "off";
-		await readTwofa();
-	}));
+	$("tf-confirm-off").addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		const code = $("tf-off-code").value.replace(/\s+/g, "");
+		if (!code) {
+			$("tf-off-code").focus();
+			return;
+		}
+		twofaAction($("tf-off"), async () => {
+			const answer = await call("POST", "twofa/off", {code: code});
+			if (answer.wrong) {
+				showTwofaError("That code does not match. Type the newest code the app shows; if it still fails, check that the phone's clock is right.");
+				$("tf-off-code").select();
+				return;
+			}
+			$("tf-off-code").value = "";
+			tfMode = "off";
+			await readTwofa();
+		});
+	});
 	showTwofa();
 	readTwofa().catch((ex) => showTwofaError(ex.message));
 	call("GET", "screen-pin").then(renderPin).catch((ex) => showError(ex.message));

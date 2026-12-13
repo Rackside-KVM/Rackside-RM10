@@ -543,3 +543,17 @@ bool media_failed_after_poll(bool failed, bool known, bool on, bool asked_on)
 {
 	return failed && !(known && on == asked_on);
 }
+
+int http_status_line(const unsigned char *buf, size_t len)
+{
+	/* "HTTP/" digit "." digit " " and three digits, then a space, a CR or the end */
+	if (len < 12 || memcmp(buf, "HTTP/", 5) || buf[5] < '0' || buf[5] > '9' || buf[6] != '.' || buf[7] < '0' ||
+	    buf[7] > '9' || buf[8] != ' ')
+		return -1;
+	for (size_t i = 9; i < 12; i++)
+		if (buf[i] < '0' || buf[i] > '9')
+			return -1;
+	if (len > 12 && buf[12] != ' ' && buf[12] != '\r')
+		return -1;
+	return (buf[9] - '0') * 100 + (buf[10] - '0') * 10 + (buf[11] - '0');
+}

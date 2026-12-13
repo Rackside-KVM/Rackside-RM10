@@ -34,6 +34,30 @@ def fake(directory: str, name: str, body: str) -> None:
     os.chmod(path, 0o755)
 
 
+class FactoryResetTest(unittest.TestCase):
+    def test_the_totp_off_count_goes_with_the_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            kvmd = os.path.join(tmp, "userdata", "system", "kvmd")
+            os.makedirs(kvmd)
+            for name in ("totp.secret", "totp.wrong", "totp.wrong.lock"):
+                with open(os.path.join(kvmd, name), "w") as file:
+                    file.write("x\n")
+            out = subprocess.run(["sh", script("factory-reset"), "--dry-run"], env={"RESET_ROOT": tmp, "PATH": os.environ["PATH"]},
+                                 capture_output=True, text=True, check=True).stdout
+        self.assertIn("empty kvmd/totp.secret", out)
+        self.assertIn("erase kvmd/totp.wrong\n", out)
+        self.assertIn("erase kvmd/totp.wrong.lock", out)
+
+
+class KvmdStateTest(unittest.TestCase):
+    def test_the_state_directory_is_root_s(self) -> None:
+        with open(script("kvmd-state")) as file:
+            lines = [line.strip() for line in file]
+        # Every boot, after the directory exists: a directory an older image left with another owner is fixed
+        self.assertIn('chown root:root "$D"', lines)
+        self.assertLess(lines.index('mkdir -p "$D/ssl"'), lines.index('chown root:root "$D"'))
+
+
 class SerialLoginTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()

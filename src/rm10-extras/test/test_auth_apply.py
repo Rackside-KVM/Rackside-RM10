@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import stat
 import tempfile
@@ -26,6 +27,19 @@ class AuthApplyTest(unittest.TestCase):
                 with open(path, "w") as file:
                     file.write(text)
                 self.assertEqual(auth_apply.has_password(path), has, repr(text))
+
+    def test_has_removes_the_setup_flag_once_there_is_a_password(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            flag = os.path.join(tmp, "web-setup")
+            with mock.patch.object(auth_apply, "FLAG", flag):
+                open(flag, "w").close()
+                with mock.patch.object(auth_apply, "has_password", lambda: False):
+                    self.assertEqual(auth_apply.has(), 1)
+                self.assertTrue(os.path.exists(flag))  # Still no password: the setup page stays
+                with mock.patch.object(auth_apply, "has_password", lambda: True):
+                    self.assertEqual(auth_apply.has(), 0)
+                    self.assertFalse(os.path.exists(flag))
+                    self.assertEqual(auth_apply.has(), 0)  # No flag left is fine
 
     def test_password(self) -> None:
         auth_apply.check_password("correct horse")
@@ -56,6 +70,15 @@ class TotpTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.now = 1111111109.0
+        (self.mono, self.boot) = (1000.0, "boot-1")
+        for (name, value) in (("WRONG", os.path.join(tmp.name, "totp.wrong")),):
+            patch = mock.patch.object(auth_apply, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        for (name, fake) in (("_now", lambda: self.mono), ("_boot_id", lambda: self.boot)):
+            patch = mock.patch.object(auth_apply, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
         clock = mock.patch.object(auth_apply.time, "time", lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
@@ -126,13 +149,178 @@ class TotpTest(unittest.TestCase):
         self.write(RFC_SECRET + "\n")
         os.chmod(self.path, 0o600)
         inode = os.stat(self.path).st_ino
-        auth_apply.totp_off([])
+        with mock.patch.object(auth_apply, "direct_root", lambda: True):
+            auth_apply.totp_off([])
         self.assertEqual(os.stat(self.path).st_size, 0)
         self.assertEqual(os.stat(self.path).st_ino, inode)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
         self.assertFalse(auth_apply.has_totp())
         os.unlink(self.path)
-        auth_apply.totp_off([])  # Nothing to empty is fine
+        auth_apply.totp_off([])  # Nothing to empty is fine, and nothing to ask for
+
+    def off_through_sudo(self, stdin: str) -> None:
+        with mock.patch.object(auth_apply, "direct_root", lambda: False), \
+                mock.patch.object(auth_apply.sys, "stdin", io.StringIO(stdin)):
+            auth_apply.totp_off([])
+
+    def test_off_through_sudo_needs_the_current_code(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for stdin in ("", "\n", "000000\n", "08180\n"):  # The first FREE_TRIES wrong ones
+            with self.assertRaisesRegex(auth_apply.WrongCode, "Wrong code, \\d tries before a wait", msg=repr(stdin)):
+                self.off_through_sudo(stdin)
+            self.assertTrue(auth_apply.has_totp(), repr(stdin))
+        self.now = 1111111109.0 + 120  # An old code
+        with self.assertRaises(auth_apply.WrongCode):
+            self.off_through_sudo("081804\n")
+        self.assertTrue(auth_apply.has_totp())
+        self.now = 1111111109.0
+        self.off_through_sudo("081804\n")
+        self.assertFalse(auth_apply.has_totp())
+
+    def test_the_count_is_kept_between_calls_and_a_wait_compares_nothing(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for tries_left in (4, 3, 2, 1, 0):
+            with self.assertRaisesRegex(auth_apply.WrongCode, f"Wrong code, {tries_left} tries"):
+                self.off_through_sudo("000000\n")
+        with self.assertRaises(auth_apply.WrongCode):  # The sixth is wrong too, and starts the wait
+            self.off_through_sudo("000000\n")
+        for stdin in ("000000\n", "081804\n"):  # The right one waits as well: it is not compared
+            with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 30 s"):
+                self.off_through_sudo(stdin)
+        self.assertTrue(auth_apply.has_totp())
+        self.assertEqual(stat.S_IMODE(os.stat(auth_apply.WRONG).st_mode), 0o600)
+        self.mono += 29
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 1 s"):
+            self.off_through_sudo("081804\n")
+        self.mono += 2
+        with self.assertRaises(auth_apply.WrongCode):  # Wrong again: the wait doubles
+            self.off_through_sudo("000000\n")
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 60 s"):
+            self.off_through_sudo("081804\n")
+        self.mono += 61
+        self.off_through_sudo("081804\n")  # Right: off, and the count is gone
+        self.assertFalse(auth_apply.has_totp())
+        self.assertFalse(os.path.exists(auth_apply.WRONG))
+
+    def test_the_wait_stops_growing(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for _ in range(auth_apply.FREE_TRIES + 8):
+            self.mono += 1000
+            with self.assertRaises(auth_apply.WrongCode):
+                self.off_through_sudo("000000\n")
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 300 s"):
+            self.off_through_sudo("081804\n")
+
+    def test_a_reboot_keeps_the_count_and_restarts_the_wait_whole(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for _ in range(auth_apply.FREE_TRIES + 2):  # The second wait: 60 s
+            self.mono += 1000
+            with self.assertRaises(auth_apply.WrongCode):
+                self.off_through_sudo("000000\n")
+        self.mono += 50
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 10 s"):
+            self.off_through_sudo("081804\n")
+        (self.boot, self.mono) = ("boot-2", 3.0)  # Rebooted: the clock started again
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 60 s"):
+            self.off_through_sudo("081804\n")
+        self.mono += 10
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 50 s"):  # Kept from the first look
+            self.off_through_sudo("081804\n")
+        self.mono += 52
+        with self.assertRaises(auth_apply.WrongCode):  # The count came through: this one is 8th, wait 120 s
+            self.off_through_sudo("000000\n")
+        with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 120 s"):
+            self.off_through_sudo("081804\n")
+
+    def test_a_damaged_counter_is_the_longest_wait(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for text in ("", "not json", "[1]", '{"wrong": -1, "until": 0, "span": 0, "boot_id": ""}',
+                     '{"wrong": true}'):
+            with open(auth_apply.WRONG, "w") as file:
+                file.write(text)
+            with self.assertRaisesRegex(auth_apply.MustWait, r"Wait 300 s", msg=text):
+                self.off_through_sudo("081804\n")
+            os.unlink(auth_apply.WRONG)
+
+    def test_direct_root_needs_no_code_and_is_not_counted(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        with open(auth_apply.WRONG, "w") as file:
+            file.write('{"wrong": 9, "until": 99999, "span": 300, "boot_id": "boot-1"}')
+        with mock.patch.object(auth_apply, "direct_root", lambda: True):
+            auth_apply.totp_off([])
+        self.assertFalse(auth_apply.has_totp())
+        self.assertFalse(os.path.exists(auth_apply.WRONG))  # The recovery leaves no old count behind
+
+    def test_a_new_key_starts_with_a_clean_count(self) -> None:
+        self.write("")
+        with open(auth_apply.WRONG, "w") as file:
+            file.write('{"wrong": 9, "until": 99999, "span": 300, "boot_id": "boot-1"}')
+        self.run_set(RFC_SECRET, "081804")
+        self.assertTrue(auth_apply.has_totp())
+        self.assertFalse(os.path.exists(auth_apply.WRONG))
+
+    def test_a_wait_that_ran_out_is_cleared_when_the_next_try_is_written(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        with open(auth_apply.WRONG, "w") as file:
+            json.dump({"wrong": 2, "until": self.mono - 1, "span": 30.0, "boot_id": "boot-1"}, file)
+        with self.assertRaisesRegex(auth_apply.WrongCode, "Wrong code, 2 tries before a wait"):
+            self.off_through_sudo("000000\n")
+        with open(auth_apply.WRONG) as file:
+            saved = json.load(file)
+        self.assertEqual((saved["wrong"], saved["span"], saved["until"]), (3, 0.0, 0.0))
+        (self.boot, self.mono) = ("boot-2", 1.0)  # A reboot finds no wait to start again
+        with self.assertRaisesRegex(auth_apply.WrongCode, "Wrong code, 1 tries"):
+            self.off_through_sudo("000000\n")
+
+    def test_the_sixth_wrong_code_says_the_wait(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        for _ in range(auth_apply.FREE_TRIES):
+            with self.assertRaisesRegex(auth_apply.WrongCode, "tries before a wait"):
+                self.off_through_sudo("000000\n")
+        with self.assertRaisesRegex(auth_apply.WrongCode, r"^Wrong code\. Wait 30 s$"):
+            self.off_through_sudo("000000\n")
+
+    def test_a_try_that_cannot_be_written_down_compares_nothing(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        with mock.patch.object(auth_apply, "_save_wrong", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(auth_apply.CannotCount, "Could not keep the count.*No space"):
+                self.off_through_sudo("081804\n")  # The right code, and still not off
+            self.assertTrue(auth_apply.has_totp())
+            with mock.patch.object(auth_apply.sys, "stdin", io.StringIO("081804\n")), \
+                    mock.patch.object(auth_apply, "direct_root", lambda: False):
+                self.assertEqual(self.run_main("totp-off"), 1)
+        self.assertTrue(auth_apply.has_totp())
+
+    def test_the_count_is_written_before_the_code_is_compared(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        seen = []
+        real = auth_apply.totp_matches
+        with mock.patch.object(auth_apply, "totp_matches",
+                               lambda *a: seen.append(os.path.exists(auth_apply.WRONG)) or real(*a)):
+            with self.assertRaises(auth_apply.WrongCode):
+                self.off_through_sudo("000000\n")
+        self.assertEqual(seen, [True])
+
+    def test_exit_codes(self) -> None:
+        self.write(RFC_SECRET + "\n")
+        with mock.patch.object(auth_apply, "direct_root", lambda: False), \
+                mock.patch.object(auth_apply.sys, "stdin", io.StringIO("000000\n" * 8)):
+            self.assertEqual(self.run_main("totp-off"), 4)
+            for _ in range(auth_apply.FREE_TRIES):
+                self.run_main("totp-off")
+            self.assertEqual(self.run_main("totp-off"), 5)
+
+    def test_off_with_a_broken_secret_file_refuses_cleanly(self) -> None:
+        self.write("not base32\n")
+        with self.assertRaises(auth_apply.WrongCode):
+            self.off_through_sudo("081804\n")
+        self.assertTrue(auth_apply.has_totp())
+
+    def test_direct_root_is_root_without_sudo(self) -> None:
+        for (uid, env, expected) in ((0, {}, True), (0, {"SUDO_UID": "1000"}, False), (1000, {}, False)):
+            with mock.patch.object(auth_apply.os, "geteuid", lambda uid=uid: uid), \
+                    mock.patch.dict(auth_apply.os.environ, env, clear=True):
+                self.assertEqual(auth_apply.direct_root(), expected, (uid, env))
 
     def run_main(self, *argv: str) -> int:
         with mock.patch.object(auth_apply.sys, "argv", ["auth-apply", *argv]):

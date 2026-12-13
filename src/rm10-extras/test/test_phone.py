@@ -15,6 +15,8 @@ if "aiohttp" not in sys.modules:
     ))
 
 from rm10extras import network, phone  # noqa: E402
+
+_REAL_HELPER_OUT = phone._helper_out
 from rm10extras.errors import HelperError  # noqa: E402
 
 
@@ -29,9 +31,21 @@ class PhoneFlagTest(unittest.TestCase):
                 raise HelperError("systemctl failed")
             return {"ssid": "RACK-1", "password": "pw"} if json_out else {}
 
-        patch = mock.patch.object(phone, "_helper_out", helper)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.addrs: dict[str, list[dict]] = {"eth0": [{"address": "192.168.1.5", "prefix": 24, "dhcp": True}]}
+
+        async def addresses() -> dict[str, list[dict]]:
+            return self.addrs
+
+        self.routes = "192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.5\n"
+
+        async def routes() -> str:
+            return self.routes
+
+        for patch in (mock.patch.object(phone, "_helper_out", helper), mock.patch.object(phone, "_addresses", addresses),
+                      mock.patch.object(phone, "_routes", routes)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self._real = _REAL_HELPER_OUT
         self.phone = phone.Phone(network.Network(None))  # type: ignore[arg-type]
 
     def test_failed_stop_keeps_it_on(self) -> None:
@@ -65,6 +79,79 @@ class PhoneFlagTest(unittest.TestCase):
 
         asyncio.run(run())
         self.assertGreaterEqual(self.calls.count(("ap", "stop")), 3)
+
+    def test_watcher_closes_it_when_the_network_uses_its_addresses(self) -> None:
+        async def run() -> None:
+            with mock.patch.object(phone, "WATCH_EVERY", 0.01), \
+                    mock.patch.object(phone.Phone, "_Phone__count_phones", mock.AsyncMock(return_value=0)):
+                await self.phone.start()
+                await asyncio.sleep(0.05)
+                self.assertTrue(self.phone.state()["on"])  # Nothing in the way: stays up
+                self.addrs["wlan0"] = [{"address": "10.42.0.77", "prefix": 24, "dhcp": True}]  # A network joined
+                await asyncio.sleep(0.1)
+            self.assertEqual(self.phone.state(), {"on": False})
+
+        asyncio.run(run())
+        self.assertEqual(self.calls, [("ap", "start"), ("ap", "stop")])
+
+    def test_watcher_closes_it_when_a_route_overlaps_its_network(self) -> None:
+        async def run() -> None:
+            with mock.patch.object(phone, "WATCH_EVERY", 0.01), \
+                    mock.patch.object(phone.Phone, "_Phone__count_phones", mock.AsyncMock(return_value=0)):
+                await self.phone.start()
+                await asyncio.sleep(0.05)
+                self.routes += "10.42.0.0/24 dev ap0 proto kernel scope link src 10.42.0.1\n"  # Its own
+                await asyncio.sleep(0.05)
+                self.assertTrue(self.phone.state()["on"])
+                self.routes += "10.42.0.0/25 via 192.168.1.1 dev eth0\n"
+                await asyncio.sleep(0.1)
+            self.assertEqual(self.phone.state(), {"on": False})
+
+        asyncio.run(run())
+        self.assertEqual(self.calls, [("ap", "start"), ("ap", "stop")])
+
+    def test_route_clash(self) -> None:
+        for text in ("10.42.0.0/25 via 192.168.1.1 dev eth0 proto dhcp\n", "local 10.42.0.5 dev eth0 table local\n",
+                     "broadcast 10.42.0.255 dev usb0 table local\n", "10.0.0.0/8 dev br0 scope link\n",
+                     "unreachable 10.42.0.0/24\n"):
+            self.assertTrue(phone.route_clash(text), text)
+        for text in ("", "default via 10.42.0.1 dev eth0\n", "10.42.1.0/24 dev eth0\n",
+                     "10.42.0.0/24 dev ap0 proto kernel scope link src 10.42.0.1\n",
+                     "local 10.42.0.1 dev ap0 table local\n", "broadcast 10.42.0.255 dev ap0 table local\n"):
+            self.assertFalse(phone.route_clash(text), text)
+
+    def test_clash(self) -> None:
+        def one(name: str, address: str, prefix: int = 24) -> dict:
+            return {name: [{"address": address, "prefix": prefix, "dhcp": False}]}
+
+        for found in (one("eth0", "10.42.0.9"), one("wlan0", "10.42.0.9", 16), one("usb0", "10.42.0.200", 25),
+                      one("br0", "10.0.0.5", 8)):
+            self.assertTrue(phone.clash(found), found)
+        for found in ({}, one("eth0", "192.168.1.5"), one("eth0", "10.42.1.5"), one("ap0", "10.42.0.1"),
+                      one("lo", "127.0.0.1", 8), {"eth0": [{"address": "bad", "prefix": 24}]}):
+            self.assertFalse(phone.clash(found), found)
+
+    def test_start_refused_by_the_clash_is_told_apart(self) -> None:
+        class Proc:
+            def __init__(self, code: int, err: bytes) -> None:
+                (self.returncode, self.err) = (code, err)
+
+            async def communicate(self) -> tuple[bytes, bytes]:
+                return (b"", self.err)
+
+        async def spawn_clash(*_a: object, **_k: object) -> Proc:
+            return Proc(2, b"ap-clash: The own Wi-Fi needs 10.42.0.x\n")
+
+        async def spawn_other(*_a: object, **_k: object) -> Proc:
+            return Proc(2, b"Something else\n")
+
+        with mock.patch("asyncio.create_subprocess_exec", spawn_clash):
+            with self.assertRaises(phone.ApClash):
+                asyncio.run(self._real("ap", "start"))
+        with mock.patch("asyncio.create_subprocess_exec", spawn_other):
+            with self.assertRaises(HelperError) as ctx:
+                asyncio.run(self._real("ap", "start"))
+            self.assertNotIsInstance(ctx.exception, phone.ApClash)
 
     def test_startup_closes_a_leftover_own_wifi(self) -> None:
         asyncio.run(self.phone.close_stale())

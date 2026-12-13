@@ -69,6 +69,17 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   `50-mdns.conf` in `/usr/lib/systemd/network/<interface>.network.d`), so the device answers at
   `<name>.local`, with the name from the Network page. LLMNR stays off.
 
+- **Turning two-factor login off**: `auth-apply totp-off` run through sudo (the web page, user
+  `rm10-extras`) reads the current code from stdin and checks it against the key with `totp_matches`
+  before it empties the file, so the page's own toggle no longer works for a session alone. That is not a
+  full lock yet: a web session can still add an SSH key (`ports.py` ssh/keys) and turn SSH on, or install an
+  unsigned image, and either gives root, which can run `totp-off` with no code and enrol its own key. A later change (PR #23, open)
+  makes those two need a code on the front screen; until it lands, the gap is open. Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
+  when the phone is lost (SSH, or a factory reset, see the user's Recovery page). Wrong codes are counted by root, in
+  `kvmd/totp.wrong` (root's, 0600, in a directory `kvmd-state` makes root's at every boot, across restarts and reboots, erased by the factory reset): 5 free, then
+  waits of 30 s doubling to 300 s, measured with CLOCK_BOOTTIME and the boot id, so a reboot restarts a wait
+  whole. A wait compares nothing. Exit 4 is a wrong code and exit 5 a wait; `twofa.py` maps the exit codes.
+
 ## Boot
 
 Since 2026-12-08, on the development Comet, the `boot` partition is ours and the GL.iNet system no longer

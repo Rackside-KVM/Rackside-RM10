@@ -89,12 +89,22 @@ class HelperExitTest(unittest.TestCase):
         with self.assertRaisesRegex(BadRequest, "already on"):
             self.call(2, "totp-set", err=b"Two-factor login is already on\n")
 
-    def test_set_and_off_take_only_0(self) -> None:
-        for command in ("totp-set", "totp-off"):
-            self.assertEqual(self.call(0, command), 0)
-            for code in (1, 3):
-                with self.assertRaises(HelperError):
-                    self.call(code, command)
+    def test_set_takes_only_0(self) -> None:
+        self.assertEqual(self.call(0, "totp-set"), 0)
+        for code in (1, 3, 4, 5):
+            with self.assertRaises(HelperError):
+                self.call(code, "totp-set")
+
+    def test_off_exit_codes(self) -> None:
+        self.assertEqual(self.call(0, "totp-off"), 0)
+        self.assertEqual(self.call(4, "totp-off", err=b"Wrong code, 3 tries before a wait\n"), 4)  # Wrong code
+        with self.assertRaisesRegex(BadRequest, "Too many wrong codes. Wait 45 s"):
+            self.call(5, "totp-off", err=b"Wait 45 s\n")
+        with self.assertRaisesRegex(BadRequest, "Wait a while"):
+            self.call(5, "totp-off")
+        for code in (1, 3, 127):
+            with self.assertRaises(HelperError):
+                self.call(code, "totp-off")
 
 
 class TwoFactorTest(unittest.TestCase):
@@ -102,6 +112,8 @@ class TwoFactorTest(unittest.TestCase):
         self.on = False
         self.calls: list = []
         self.secret = ""
+        self.wrong = False
+        self.wait = False
         self.now = 5000.0
         self.wall = 1111111109.0
         _QRCode.made = []
@@ -113,6 +125,10 @@ class TwoFactorTest(unittest.TestCase):
             if args == ("totp-set",):
                 self.on = True
             if args == ("totp-off",):
+                if self.wait:
+                    raise BadRequest("Too many wrong codes. Wait 30 s")
+                if self.wrong:
+                    return twofa.TOTP_WRONG
                 self.on = False
             return 0
 
@@ -218,9 +234,30 @@ class TwoFactorTest(unittest.TestCase):
 
     def test_off(self) -> None:
         self.on = True
-        self.assertEqual(self.run_(self.two.off()), {"on": False})
-        self.assertIn((("totp-off",), None), self.calls)
+        self.secret = "KEY"
+        self.assertEqual(self.run_(self.two.off(" 123 456 ")), {"on": False})
+        self.assertIn((("totp-off",), "123456\n"), self.calls)
         self.assertFalse(self.on)
+
+    def test_off_with_a_wrong_code(self) -> None:
+        self.on = True
+        self.wrong = True
+        self.assertEqual(self.run_(self.two.off("000000")), {"on": True, "wrong": True})
+        self.assertTrue(self.on)
+
+    def test_off_without_a_code_shape_never_reaches_the_helper(self) -> None:
+        self.on = True
+        for code in ("", "12345", "1234567", "abcdef", "١٢٣٤٥٦"):
+            with self.assertRaises(BadRequest, msg=code):
+                self.run_(self.two.off(code))
+        self.assertNotIn(("totp-off",), [c[0] for c in self.calls])
+
+    def test_a_wait_is_a_bad_request_with_its_line(self) -> None:
+        self.on = True
+        self.wait = True
+        with self.assertRaisesRegex(BadRequest, "Too many wrong codes. Wait 30 s"):
+            self.run_(self.two.off("123456"))
+        self.assertTrue(self.on)
 
     def test_routes(self) -> None:
         app = types.SimpleNamespace(add_routes=lambda routes: setattr(app, "routes", routes))

@@ -5,6 +5,8 @@ set -eu
 D=/userdata/system/kvmd
 mkdir -p "$D/ssl"
 chmod 0755 "$D" "$D/ssl"
+# Root's: the helpers keep files in it that kvmd must not replace (a directory left by an older image too).
+chown root:root "$D"
 # kvmd runs as its own users: they may cross /userdata/system (not list it) to reach their files.
 chmod 0711 /userdata/system
 

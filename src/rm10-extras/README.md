@@ -57,7 +57,7 @@ button.
 password and starts `rm10-ap.service`) and shows it as a QR code. On that Wi-Fi nginx serves only the page
 (`web/phone`) and `/api/extras/phone/` on 10.42.0.1:80, without the web login, and only to clients in 10.42.0.0/24 (`allow`/`deny` in the nginx
 server block; Linux accepts 10.42.0.1 on eth0 too); the logged-in server does not route those paths. The page scans, joins (the network page's own join job) and follows the job. Every page
-route answers 409 while the own Wi-Fi is off. It closes after 10 minutes, on the screen's X, or 30 s after
+route answers 409 while the own Wi-Fi is off. `net-apply ap start` refuses (exit 2, "ap-clash:", the screen shows its own text for the 409) while any interface but ap0 and lo has an address in 10.42.0.0/24 or `ip -4 route show table all` has a route there that does not go out of ap0, and the watcher closes it if one appears. `totp-off` and `totp-set` clear the count of wrong codes where root (direct) or a new key makes it moot; the count is written before a code is compared, and a failed write exits 1 with nothing compared. It closes after 10 minutes, on the screen's X, or 30 s after
 a join from the page succeeds. The on flag is cleared only after `net-apply ap stop` succeeds (a failed stop
 keeps it on and the watcher retries), the service runs the same stop at startup, and `rm10-ap.service` has
 `StopPropagatedFrom=rm10-extras.service` and `RuntimeMaxSec=660`, so the own Wi-Fi never outlives its timer.
@@ -75,7 +75,7 @@ sends the login page to `/setup/`, which works without a login, as does `/api/ex
 the service for a code (6 digits, 10 minutes, 5 tries, a new one at most once a minute) that only the front
 screen's socket serves; the code and the password typed twice create the `admin` user through
 `helpers/auth-apply` (sudo), which reads the password on stdin and refuses once the web has one. Then the
-flag goes and the page sends to the login.
+flag goes and the page sends to the login. Both unauthenticated route sets (`/api/extras/setup/` and `/api/extras/phone/`) answer 403 unless X-Extras-Host, which nginx sets from the browser's Host, is an IP address, the device's name or its name.local (`errors.own_host`); the setup `state` route still asks `auth-apply has` first, so a stale flag clears. A "no password" answer is cached for 2 s, a "has a password" one for good.
 
 Tested on the device (2026-12-07): state, scan, a hidden network that does not exist and a wrong password
 (both went back to the saved network with the saved file unchanged). Not yet tested: joining a second real
@@ -93,7 +93,7 @@ network.
   id that `confirm` sends back (another tab that started again makes it "Start again"); `confirm` checks
   the code itself and answers `wrong` without touching the helper; a right one runs `helpers/auth-apply
   totp-set` (key and code on stdin, which checks both again, refuses when it is already on and writes the
-  file atomically for `kvmd` only). `totp-off` empties the file in place. Nothing restarts. Neither the key
+  file atomically for `kvmd` only). `totp-off` empties the file in place, but through sudo it first needs the current code on stdin (root on a shell of its own, with no `SUDO_UID`, is the one exception: the way back when the phone is lost). Root keeps the count of wrong codes in `kvmd/totp.wrong` (5 free, then waits of 30 s doubling to 300 s, across restarts and reboots; exit 4 is a wrong code, 5 a wait that compares nothing). Nothing restarts. Neither the key
   nor a code is logged. The TOTP is the standard library's in both places, so the tests run without
   `pyotp`.
 - **SSH**: the keys that can log in (`/userdata/system/ssh/authorized_keys`, root's) and the switch, through

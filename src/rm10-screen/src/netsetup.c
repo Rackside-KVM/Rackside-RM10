@@ -230,14 +230,16 @@ static void read_phone(struct wifi_view *v)
 static void set_phone(bool on)
 {
 	struct wifi_view v;
-	bool ok = http_unix_wait(SOCK, "POST", on ? PHONE_PATH "/start" : PHONE_PATH "/stop", "{}", body,
-				 sizeof(body), 30) == 200;
+	int status = http_unix_wait(SOCK, "POST", on ? PHONE_PATH "/start" : PHONE_PATH "/stop", "{}", body,
+				    sizeof(body), 30);
+	bool ok = status == 200;
 
 	memset(&v, 0, sizeof(v));
 	read_phone(&v);
 	pthread_mutex_lock(&lock);
 	view.phone = v.phone;
 	view.phone.failed = !ok;
+	view.phone.clash = on && status == 409;  /* extras: the network around uses 10.42.0.x */
 	pthread_mutex_unlock(&lock);
 }
 
@@ -745,6 +747,7 @@ void netsetup_phone(bool on)
 	want.phone_on = on;
 	view.phone.busy = true;
 	view.phone.failed = false;
+	view.phone.clash = false;
 	pthread_cond_signal(&wake);
 	pthread_mutex_unlock(&lock);
 }

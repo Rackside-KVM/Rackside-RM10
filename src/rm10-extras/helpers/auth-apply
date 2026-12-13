@@ -3,20 +3,30 @@
 default password; until one is set, the setup page (with a code from the front screen) can create it once.
 Checks every value itself.
 
-  auth-apply has             exit 0 when the web has a password, 1 when not
+  auth-apply has             exit 0 when the web has a password, 1 when not; with one, it also removes the
+                             setup flag (a password set over SSH leaves it behind)
   auth-apply first admin     sets the first password, read from stdin; refused once there is one
   auth-apply totp-has        exit 0 when two-factor login is on (the secret file is not empty), 3 when off;
                              any other exit is an error
   auth-apply totp-set        turns two-factor login on: stdin has the secret, then a code from an app that
                              holds it; refused unless the code matches now, and once it is on
-  auth-apply totp-off        turns it off: empties the secret file, as `kvmd-totp del` does
+  auth-apply totp-off        turns it off: empties the secret file, as `kvmd-totp del` does. Through sudo
+                             (the web page) stdin must hold the current code, checked here; root on a shell
+                             (SSH, no sudo) needs none: that is the way back when the phone is lost.
+                             Exit 4: wrong code ("Wrong code, N tries before a wait", or "Wrong code. Wait
+                             N s" when it starts a wait); exit 5: a wait from earlier wrong codes is not
+                             over ("Wait N s"), and nothing was compared; exit 1 when the try cannot be
+                             written down (then nothing is compared either)
 
 kvmd reads the secret file at every login, so none of these restarts anything.
 """
 
 import base64
+import fcntl
 import hashlib
 import hmac
+import json
+import math
 import os
 import pwd
 import re
@@ -30,6 +40,12 @@ HTPASSWD = "/userdata/system/kvmd/htpasswd"
 FLAG = "/run/rm10/web-setup"  # kvmd-state makes it while there is no password; nginx sends /login to /setup/
 TOTP_OFF = 3  # totp-has: 0 is on, 3 is off, anything else is an error
 SECRET = "/userdata/system/kvmd/totp.secret"  # kvmd reads it at every login; empty is off
+WRONG = "/userdata/system/kvmd/totp.wrong"  # Root's own: wrong codes to turn it off (kvmd cannot read it)
+FREE_TRIES = 5  # Wrong codes before the first wait
+FIRST_WAIT = 30  # Seconds, doubling with each wrong code up to MAX_WAIT
+MAX_WAIT = 300
+EXIT_WRONG = 4
+EXIT_WAIT = 5
 OWNER: (str | None) = "kvmd"  # User and group of the secret file; None in the tests
 USER = "admin"
 MIN_LENGTH = 8
@@ -40,12 +56,38 @@ class Refused(Exception):
     pass
 
 
+class WrongCode(Exception):  # Exit 4
+    pass
+
+
+class MustWait(Exception):  # Exit 5
+    pass
+
+
+class CannotCount(Exception):  # Exit 1: the try could not be written down, so nothing is compared
+    pass
+
+
 def has_password(path: str = HTPASSWD) -> bool:
     try:
         with open(path) as file:
             return any(":" in line and not line.lstrip().startswith("#") for line in file)
     except FileNotFoundError:
         return False
+
+
+def remove_flag() -> None:
+    try:
+        os.unlink(FLAG)
+    except FileNotFoundError:
+        pass
+
+
+def has() -> int:
+    if has_password():
+        remove_flag()  # Set another way (kvmd-htpasswd over SSH): /login/ must stop sending to /setup/
+        return 0
+    return 1
 
 
 def check_password(password: str) -> None:
@@ -73,10 +115,7 @@ def first(args: list[str]) -> None:
         lines = proc.stderr.strip().splitlines()
         print(lines[-1] if lines else "kvmd-htpasswd failed", file=sys.stderr)
         sys.exit(1)
-    try:
-        os.unlink(FLAG)
-    except FileNotFoundError:
-        pass
+    remove_flag()
 
 
 # RFC 6238: HMAC-SHA1, 30 s steps, 6 digits, as pyotp (what kvmd checks with); the previous and the next
@@ -132,6 +171,7 @@ def totp_set(args: list[str]) -> None:
             file.flush()
             os.fsync(file.fileno())
         os.rename(temp, SECRET)
+        _forget_wrong()  # A new key starts with a clean count
     finally:
         try:
             os.unlink(temp)  # Still there only when something failed before the rename
@@ -144,9 +184,96 @@ def totp_set(args: list[str]) -> None:
         os.close(dir_fd)
 
 
+def direct_root() -> bool:
+    """Root on a shell of its own (SSH), not the extras service going through sudo, which sets SUDO_UID."""
+    return os.geteuid() == 0 and "SUDO_UID" not in os.environ
+
+
+def _now() -> float:
+    # Only Linux has CLOCK_BOOTTIME; elsewhere (a developer's machine) the tests use a fake clock anyway
+    return time.clock_gettime(time.CLOCK_BOOTTIME if sys.platform == "linux" else time.CLOCK_MONOTONIC)
+
+
+def _boot_id() -> str:
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as file:
+            return file.read().strip()
+    except OSError:
+        return ""
+
+
+def _load_wrong() -> dict:
+    """The wrong-code counter: {"wrong", "until", "span", "boot_id"}. Times are CLOCK_BOOTTIME seconds, so
+    the wall clock moves nothing. After a reboot the clock restarted: the wait starts again, whole, from the
+    first look, so a reboot never shortens it. A damaged file is not a way to forget: it is the longest wait."""
+    state = {"wrong": 0, "until": 0.0, "span": 0.0, "boot_id": ""}
+    try:
+        with open(WRONG) as file:
+            data = json.load(file)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        for key in ("wrong", "until", "span"):
+            value = data[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 10 ** 9:
+                raise ValueError(key)
+            state[key] = float(value) if key != "wrong" else int(value)
+        if not isinstance(data["boot_id"], str):
+            raise ValueError("boot_id")
+        state["boot_id"] = data["boot_id"]
+    except FileNotFoundError:
+        return state
+    except (OSError, ValueError, KeyError):
+        state = {"wrong": FREE_TRIES + 10, "until": _now() + MAX_WAIT, "span": float(MAX_WAIT), "boot_id": _boot_id()}
+        _save_wrong(state)
+        return state
+    if state["boot_id"] != _boot_id() and state["span"] > 0:
+        state["until"] = _now() + state["span"]
+        state["boot_id"] = _boot_id()
+        _save_wrong(state)
+    return state
+
+
+def _save_wrong(state: dict) -> None:
+    directory = os.path.dirname(WRONG)
+    fd, temp = tempfile.mkstemp(dir=directory, prefix=".wrong.")  # Root's, mode 0600
+    try:
+        with os.fdopen(fd, "w") as file:
+            json.dump(state, file)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.rename(temp, WRONG)
+    finally:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+
+
+def _forget_wrong() -> None:
+    try:
+        os.unlink(WRONG)
+    except FileNotFoundError:
+        pass
+
+
 def totp_off(args: list[str]) -> None:
     if args:
         raise Refused("usage: auth-apply totp-off")
+    if not has_totp():
+        return  # Nothing to turn off
+    if direct_root():
+        _forget_wrong()  # Recovery over SSH: an old count must not follow the next key
+    else:
+        lock = os.open(WRONG + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # Two at once cannot both count the same free try
+            try:
+                _check_code()
+            except OSError as ex:  # The count or the key cannot be read or written: nothing is compared
+                raise CannotCount(f"Could not keep the count of wrong codes: {ex.strerror or ex}") from ex
+        finally:
+            os.close(lock)  # Closing drops the lock
     try:
         with open(SECRET, "r+") as file:  # In place: the owner and mode stay
             file.truncate(0)
@@ -156,11 +283,41 @@ def totp_off(args: list[str]) -> None:
         pass
 
 
+def _check_code() -> None:
+    code = sys.stdin.readline().rstrip("\n")
+    state = _load_wrong()
+    left = state["until"] - _now() if state["boot_id"] == _boot_id() else state["span"]
+    if left > 0:
+        raise MustWait(f"Wait {math.ceil(left)} s")  # Not even compared: the wait leaks nothing
+    if state["span"] > 0:  # The wait has run out: a reboot must not start it again
+        (state["span"], state["until"]) = (0.0, 0.0)
+    # The try is written down before the code is compared, so that a failure to write cannot be a free guess
+    state["wrong"] += 1
+    over = state["wrong"] - FREE_TRIES
+    if over > 0:
+        state["span"] = float(min(FIRST_WAIT * 2 ** (over - 1), MAX_WAIT))
+        state["until"] = _now() + state["span"]
+        state["boot_id"] = _boot_id()
+    _save_wrong(state)
+    with open(SECRET) as file:
+        secret = file.read().strip()
+    # A key that is not valid base32 never matches (and does not fail with a trace)
+    valid = bool(SECRET_RE.fullmatch(secret)) and re.fullmatch(r"[0-9]{6}", code) is not None
+    if valid and totp_matches(secret, code, time.time()):
+        _forget_wrong()
+        return
+    if state["span"] > 0:
+        raise WrongCode(f"Wrong code. Wait {math.ceil(state['span'])} s")
+    raise WrongCode(f"Wrong code, {FREE_TRIES - state['wrong']} tries before a wait")
+
+
 def main() -> None:
     (cmd, args) = (sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:])
     try:
+        if any(ch in arg for arg in sys.argv[1:] for ch in "\n\r\0"):
+            raise Refused("An argument has a line break or a NUL")  # Nothing here may reach a line-based file
         if cmd == "has" and not args:
-            sys.exit(0 if has_password() else 1)
+            sys.exit(has())
         elif cmd == "first":
             first(args)
         elif cmd == "totp-has" and not args:
@@ -174,6 +331,15 @@ def main() -> None:
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)
+    except WrongCode as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(EXIT_WRONG)
+    except MustWait as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(EXIT_WAIT)
+    except CannotCount as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

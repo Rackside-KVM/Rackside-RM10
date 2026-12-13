@@ -131,6 +131,7 @@ struct wifi_view {
 	/* The setup by phone: the device's own Wi-Fi. busy while it starts or stops; failed when it could not. */
 	struct {
 		bool on, busy, failed;
+		bool clash;  /* failed because the network around uses 10.42.0.x, which the own Wi-Fi needs */
 		char ssid[33], password[64], page[32];
 		int phones, left;
 	} phone;
@@ -182,6 +183,9 @@ void format_utc_offset(char *buf, size_t len, int minutes);
 /* A zone name to show: "America/Sao_Paulo" as "America/Sao Paulo"; skip leaves out that many leading
  * parts ("Sao Paulo", "Argentina/Buenos Aires"). */
 void format_zone(char *buf, size_t len, const char *zone, int skip);
+/* The status of an HTTP answer's first line ("HTTP/1.0 200 OK" is 200), read within len bytes: the buffer
+ * is binary and has no NUL after the bytes read. -1 when it is not a status line. */
+int http_status_line(const unsigned char *buf, size_t len);
 /* SHA-256 of data, as 64 lowercase hex digits and a NUL. */
 void sha256_hex(const void *data, size_t len, char out[65]);
 /* The screen PIN: exactly PIN_LEN digits. */
