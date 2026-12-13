@@ -1,32 +1,41 @@
 #!/bin/sh
 # Login program of the USB serial console: agetty runs it (--login-program, in
 # kvmd-otg-getty@.service.d) after the user name is typed, in place of busybox login, and this one
-# counts the sessions that did not end in a right password. The count lives in /run, so it survives
-# the getty restarts that were the way around busybox's 3 tries (the count is taken before login
-# runs, so a session cut short by unplugging the cable still counts). A right password runs
+# counts the sessions that did not end in a right password. The count is on the userdata partition, so it
+# survives the getty restarts and the restarts of the device, which were the way around busybox's 3 tries
+# (it is taken before login runs, so a session cut short by unplugging the cable still counts). A right password runs
 # serial-login-ok (busybox login's LOGIN_PRE_SUID_SCRIPT), which zeroes it. From the 3rd session each
-# one waits 5 s longer than the one before; after LIMIT sessions the console turns itself off
+# one waits 5 s longer than the one before. It does not hand over to login at all unless root's password has a
+# SHA-256 or SHA-512 hash (port-apply serial check, the same check as kvmd-state and the web): busybox login lets
+# root in with no password when the field is empty; after LIMIT sessions the console turns itself off
 # (rm10-serial-lockout.service, which also leaves a notice in the web's bell). Turning it on again
 # from the web or the front screen starts the count over.
 set -u
-S="${SERIAL_LOGIN_STATE:-/run/rm10/serial-login}"
+S="${SERIAL_LOGIN_STATE:-/userdata/system/serial-login}"
 LOGIN="${SERIAL_LOGIN_PROGRAM:-/bin/login}"
 HOOK="${SERIAL_LOGIN_HOOK:-/usr/libexec/rm10/serial-login-ok}"
+CHECK="${SERIAL_LOGIN_CHECK:-/usr/libexec/rm10-extras/port-apply serial check}"
 LIMIT=10
 
+# Fails closed: without the check or without a place for the count, nobody logs in.
+# shellcheck disable=SC2086
+$CHECK || { echo "Serial console: root has no password with a strong hash. Set one with passwd." >&2; exit 1; }
 umask 077
-mkdir -p "$S"
+mkdir -p -m 0700 "$S" || exit 1
 n=$(cat "$S/count" 2>/dev/null) || n=0
 case "$n" in '' | *[!0-9]*) n=0 ;; esac
 n=$((n + 1))
-echo "$n" > "$S/count.new" && mv "$S/count.new" "$S/count"
+{ echo "$n" > "$S/count.new" && mv "$S/count.new" "$S/count"; } || exit 1
 
 if [ "$n" -gt "$LIMIT" ]; then
 	echo "Serial console turned off after too many failed logins." >&2
 	systemctl --no-block start rm10-serial-lockout.service
 	exit 1
 fi
-[ "$n" -gt 2 ] && sleep $(((n - 2) * 5))
+if [ "$n" -gt 2 ]; then
+	echo "Wait $(((n - 2) * 5)) s" >&2
+	sleep $(((n - 2) * 5))
+fi
 
 LOGIN_PRE_SUID_SCRIPT="$HOOK"
 export LOGIN_PRE_SUID_SCRIPT

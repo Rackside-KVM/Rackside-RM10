@@ -52,6 +52,8 @@ function render(state) {
 		$("serial-detail").textContent = "Always on in the development image";
 	} else if (serial.on) {
 		$("serial-detail").textContent = "Shows on the controlled computer as /dev/ttyACM0 (Linux) or /dev/cu.usbmodem… (macOS)";
+	} else if (serial.weak_password) {
+		$("serial-detail").textContent = "Root's password was set with a weak method: log in over SSH and run passwd again";
 	} else if (!serial.root_password) {
 		$("serial-detail").textContent = "No serial port on the USB cable. Needs a root password, set over SSH";
 	} else {

@@ -61,7 +61,8 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(answer["status"], 200)
         data = answer["data"]
         self.assertEqual(data["hdmi"]["mode"], 0)  # No file on the build machine: the default
-        self.assertEqual(data["serial"], {"on": False, "forced": False, "root_password": False})
+        self.assertEqual(data["serial"], {"on": False, "forced": False, "root_password": False,
+                                                       "weak_password": False})
         self.assertEqual(data["ssh"], ssh)
         self.assertTrue(data["media"]["on"])  # No file: on, as it always was
         self.assertIsNone(data["media"]["gadget"])  # No gadget on the build machine
@@ -98,7 +99,8 @@ class PagesTest(unittest.TestCase):
                                  ("GET", "/api/extras/privacy/media"), ("POST", "/api/extras/privacy/media"),
                                  ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh")})
         get = [f for (m, p, f) in app.routes if m == "GET" and p.endswith("/serial")][0]
-        self.assertEqual(asyncio.run(get(None))["data"], {"on": False, "forced": False, "root_password": False})
+        self.assertEqual(asyncio.run(get(None))["data"], {"on": False, "forced": False, "root_password": False,
+                                                       "weak_password": False})
 
     def test_screen_switches_need_its_pin(self) -> None:
         # The screen asks for its PIN first; the extras check it too, so the screen's socket alone is not enough.

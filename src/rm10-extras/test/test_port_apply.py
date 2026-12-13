@@ -142,6 +142,11 @@ class PortApplyTest(unittest.TestCase):
             path = os.path.join(tmp, "settings")
             self.assertFalse(port_apply.has_pin(path))
             port_apply.drop_pin(path)  # No file: nothing to do
+            lockout = os.path.join(tmp, "lockout")
+            with open(lockout, "w") as file:
+                file.write("wrong=2\nwaits=1\npending=0\n")
+            port_apply.drop_pin(path)  # Without a PIN the failures count for nothing
+            self.assertFalse(os.path.exists(lockout))
             with open(path, "w") as file:
                 file.write("lang=pt\nbrightness=80\npin=00ff:abc\nsleep=60\n")
             os.chmod(path, 0o600)

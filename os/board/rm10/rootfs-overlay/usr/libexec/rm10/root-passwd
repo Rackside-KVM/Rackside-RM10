@@ -36,7 +36,14 @@ save)
 			sync "$t"
 			mv "$t" "$F"
 			;;
-		*) rm -f "$F" ;;  # Locked again (passwd -l or the image's default), or a weak hash
+		*)
+			# Locked again (passwd -l or the image's default), no password, or a weak hash: the serial console
+			# must not stay on for it (serial-login checks too, at every login).
+			rm -f "$F"
+			if [ "$(cat "$R/userdata/system/kvmd/serial-console" 2>/dev/null)" = 1 ]; then
+				${ROOT_PASSWD_PORT_APPLY:-/usr/libexec/rm10-extras/port-apply} serial off || true
+			fi
+			;;
 	esac
 	;;
 *)

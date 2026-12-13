@@ -47,7 +47,8 @@ class SerialLoginTest(unittest.TestCase):
         fake(self.bin, "systemctl", f'echo "systemctl $*" >> {self.log}\n')
         fake(self.bin, "sleep", f'echo "sleep $*" >> {self.log}\n')
         self.env = {**os.environ, "PATH": self.bin + ":" + os.environ["PATH"], "SERIAL_LOGIN_STATE": self.state,
-                    "SERIAL_LOGIN_PROGRAM": os.path.join(self.bin, "login"), "SERIAL_LOGIN_HOOK": "/hook"}
+                    "SERIAL_LOGIN_PROGRAM": os.path.join(self.bin, "login"), "SERIAL_LOGIN_HOOK": "/hook",
+                    "SERIAL_LOGIN_CHECK": "true"}
 
     def run_login(self) -> int:
         return subprocess.run([script("serial-login"), "--", "root"], env=self.env, check=False,
@@ -93,6 +94,24 @@ class SerialLoginTest(unittest.TestCase):
         for _ in range(10):
             self.assertEqual(self.run_login(), 0)
 
+    def test_weak_root_password_hands_nothing_over(self) -> None:
+        # No hash check passing (passwd -d root, a weak hash): busybox login would let root in with no password.
+        self.env["SERIAL_LOGIN_CHECK"] = "false"
+        self.assertEqual(self.run_login(), 1)
+        self.assertEqual(self.lines(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "count")))
+
+    def test_no_place_for_the_count_means_no_login(self) -> None:
+        self.env["SERIAL_LOGIN_STATE"] = "/proc/nonexistent/serial-login"
+        self.assertEqual(self.run_login(), 1)
+        self.assertEqual(self.lines(), [])
+
+    def test_says_how_long_the_wait_is(self) -> None:
+        for _ in range(2):
+            self.run_login()
+        done = subprocess.run([script("serial-login")], env=self.env, check=False, capture_output=True, text=True)
+        self.assertIn("Wait 5 s", done.stderr)
+
     def test_broken_count_is_zero(self) -> None:
         os.makedirs(self.state)
         with open(os.path.join(self.state, "count"), "w") as file:
@@ -110,7 +129,16 @@ class RootPasswdTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, "userdata", "system"))
         self.saved = os.path.join(self.root, "userdata", "system", "root-passwd")
         self.shadow = os.path.join(self.root, "etc", "shadow")
-        self.env = {**os.environ, "ROOT_PASSWD_ROOT": self.root}
+        fake(self.root, "port-apply", f'echo "port-apply $*" >> {self.root}/log\n')
+        self.env = {**os.environ, "ROOT_PASSWD_ROOT": self.root,
+                    "ROOT_PASSWD_PORT_APPLY": os.path.join(self.root, "port-apply")}
+
+    def applied(self) -> list[str]:
+        try:
+            with open(os.path.join(self.root, "log")) as file:
+                return file.read().splitlines()
+        except OSError:
+            return []
 
     def put_shadow(self, h: str) -> None:
         with open(self.shadow, "w") as file:
@@ -155,6 +183,21 @@ class RootPasswdTest(unittest.TestCase):
         self.put_shadow("*")
         self.run_cmd("save")
         self.assertFalse(os.path.exists(self.saved))
+
+
+    def test_save_of_a_weak_hash_turns_serial_off_only_while_on(self) -> None:
+        flag = os.path.join(self.root, "userdata", "system", "kvmd")
+        os.makedirs(flag)
+        self.put_shadow("")  # passwd -d root
+        self.run_cmd("save")
+        self.assertEqual(self.applied(), [])
+        with open(os.path.join(flag, "serial-console"), "w") as file:
+            file.write("1\n")
+        self.run_cmd("save")
+        self.assertEqual(self.applied(), ["port-apply serial off"])
+        self.put_shadow(SHA512)
+        self.run_cmd("save")
+        self.assertEqual(self.applied(), ["port-apply serial off"])
 
 
 class SetRootPasswordTest(unittest.TestCase):
@@ -210,6 +253,13 @@ class SetRootPasswordTest(unittest.TestCase):
         fake(self.root, "id", "echo 1000\n")
         done = self.run_pw("")
         self.assertEqual(done.stdout.strip(), "busybox passwd")
+
+    def test_other_options_are_refused_for_root(self) -> None:
+        for args in (["-a", "sha512"], ["-a", "md5", "root"], ["-x"]):
+            done = subprocess.run([self.script, *args], env=self.env, text=True, capture_output=True, check=False)
+            self.assertEqual(done.returncode, 1, msg=args)
+            self.assertEqual(done.stdout, "")
+            self.assertEqual(self.root_field(), "*")
 
     def test_options_go_to_busybox(self) -> None:
         done = subprocess.run([self.script, "-l", "root"], env=self.env, text=True, capture_output=True,

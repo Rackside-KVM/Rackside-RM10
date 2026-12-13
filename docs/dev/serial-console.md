@@ -75,22 +75,28 @@ The getty used to restart at once, so busybox login's 3 tries per session were u
   `agetty --login-program /usr/libexec/rm10/serial-login`. The wrapper is the choice because there is no PAM
   on the image (no `pam_faillock`), and busybox login has no failure limit of its own. The development
   image's `autologin.conf` sorts after it and replaces the `ExecStart` (and sets `RestartSec=100ms`).
-- `serial-login` counts a session in `/run/rm10/serial-login/count` before it hands over to busybox login
-  (`exec`), so a session cut short by unplugging the cable still counts. It waits 5 s longer from the third
+- `serial-login` first runs `port-apply serial check` (root's `/etc/shadow` field must be a SHA-256 or SHA-512
+  hash, the one check that `kvmd-state` and the web use too) and hands over to nothing otherwise: busybox login
+  lets root in with an empty field (`passwd -d root`, or a weak hash put in by hand). Then it counts a session in
+  `/userdata/system/serial-login/count` before it hands over to busybox login (`exec`), so a session cut short by unplugging the cable still counts. It prints and waits 5 s longer from the third
   session, and after 10 sessions starts `rm10-serial-lockout.service`, which runs `port-apply serial
   lockout`: the console goes off like `serial off`, and `/userdata/system/kvmd/serial-lockout` makes the
-  web's bell show a notice (`rm10extras/notices.py`). That is at most 30 guesses before the lock.
+  web's bell show a notice (`rm10extras/notices.py`). That is at most 30 guesses before the lock, whatever the restarts in between: the count is kept until a right
+  password or until the console is turned on again.
 - A right password runs `serial-login-ok` (`LOGIN_PRE_SUID_SCRIPT` of busybox login, `CONFIG_LOGIN_SCRIPTS`)
   and the count starts over. `port-apply serial on` also starts over and removes the notice.
-- The count is in `/run`, so a restart clears it, but the lockout itself is on the userdata partition: the
-  console stays off until someone turns it on again.
+- The lockout is on the userdata partition too: the console stays off until someone turns it on again. Saving a
+  weak or empty hash with the console on (`root-passwd save`) turns it off the same way, without a notice.
+- `kvmd-state.service` has `After=` and `Wants=root-passwd.service`, so root's saved hash is back in `/etc/shadow`
+  before `kvmd-state` runs the check at boot (`WantedBy=sysinit.target` does not order the two).
 - Hashes: busybox makes SHA-512 (`os/board/rm10/busybox.fragment`, `post-build.sh` checks that it arrived).
   `root-passwd` keeps and restores only `$6$` or `$5$` hashes, and `port-apply serial on` and `kvmd-state`
   turn the console on only while root's hash in `/etc/shadow` is one of them. A password set by an older
   image with MD5 must be set again.
 - Length: busybox `passwd` only warns root about a short password, so `/usr/bin/passwd` is
   `set-root-password`, which asks twice, refuses fewer than 12 characters and writes a `$6$` hash into
-  `/etc/shadow` itself. With any option (`-l`, `-u`, `-d`) or for another user it is busybox passwd.
+  `/etc/shadow` itself. For root only `-l`, `-u` and `-d` go on to busybox passwd; another option (`-a md5`) is refused. For another
+  user it is busybox passwd.
   `busybox mkpasswd -m sha512 -P 0` is what makes the hash. Changing `/etc/shadow` with another tool
   (`vi`) skips the length check, as it always could for root.
 

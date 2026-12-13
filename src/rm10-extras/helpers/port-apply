@@ -5,6 +5,7 @@ every value itself.
   port-apply privacy 0|2|3     HDMI loop-out: 0 always on, 2 always off, 3 off while someone watches
   port-apply serial on|off     USB serial console with a root login prompt (kvmd-state repeats it at boot);
                                on needs root's password to be a SHA-512 or SHA-256 hash
+  port-apply serial check      exit 0 when root's password has such a hash (serial-login, kvmd-state, the web)
   port-apply serial lockout    off, and a notice: serial-login runs it after too many failed logins
   port-apply media on|off      virtual media (mass storage) in the USB gadget; kvmd-state repeats it at boot
   port-apply screen-pin status prints on or off: whether the front screen has a PIN
@@ -40,7 +41,7 @@ GADGET_DIR = "/sys/kernel/config/usb_gadget"
 SCREEN_SETTINGS = "/userdata/system/screen/settings"  # The front screen app's, 0600: the PIN's hash
 SHADOW = "/etc/shadow"
 SERIAL_LOCKOUT = "/userdata/system/kvmd/serial-lockout"  # Its content names the occasion of the notice
-SERIAL_LOGIN_COUNT = "/run/rm10/serial-login/count"  # serial-login's failed sessions
+SERIAL_LOGIN_COUNT = "/userdata/system/serial-login/count"  # serial-login's failed sessions, kept across restarts
 # What root's password may be hashed with: SHA-512 or SHA-256 crypt, and nothing weaker (MD5, DES).
 ROOT_HASH = re.compile(r"\$(5|6)\$(rounds=[0-9]+\$)?[^$:]{1,16}\$[./0-9A-Za-z]+")
 
@@ -85,8 +86,10 @@ def root_hash_ok(shadow: str = SHADOW) -> bool:
 
 
 def serial(args: list[str]) -> None:
-    if args not in (["on"], ["off"], ["lockout"]):
-        raise Refused("usage: serial on|off|lockout")
+    if args not in (["on"], ["off"], ["lockout"], ["check"]):
+        raise Refused("usage: serial on|off|lockout|check")
+    if args == ["check"]:
+        sys.exit(0 if root_hash_ok() else 1)
     if os.path.exists(DEV_YAML):
         raise Refused("The development image keeps the serial console on")
     on = (args == ["on"])
@@ -221,6 +224,8 @@ def has_pin(path: str = SCREEN_SETTINGS) -> bool:
 
 
 def drop_pin(path: str = SCREEN_SETTINGS) -> None:
+    # Without a PIN there is nothing to count against: a next PIN starts with no failures.
+    _remove(os.path.join(os.path.dirname(path), "lockout"))
     (lines, st) = _read_settings(path)
     kept = [line for line in lines if not line.startswith("pin=")]
     if st is None or kept == lines:
