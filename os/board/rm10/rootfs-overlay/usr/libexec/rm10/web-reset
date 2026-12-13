@@ -85,6 +85,10 @@ cut_web() {
 	! "$SYSTEMCTL" is-active -q kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service
 }
 
+# The setup hotspot stops with extras (StopPropagatedFrom): note whether it was on, to open it again at the end.
+AP_WAS=0
+"$SYSTEMCTL" is-active -q rm10-ap.service && AP_WAS=1
+
 if step stop-web cut_web; then
 	step approval "$APPROVAL" reset-web > /dev/null || true
 	# The key must go before the password; if it cannot, no file changes after it and the run says so (run it again).
@@ -102,6 +106,11 @@ fi
 step start-sockets "$SYSTEMCTL" start rm10-extras.socket rm10-extras-screen.socket || true
 step restart-extras "$SYSTEMCTL" restart rm10-extras.service || true
 step start-web "$SYSTEMCTL" start kvmd-nginx.service || true
+# The owner may be doing the setup by phone over the hotspot: it was stopped by us, so a start (not try-restart). A
+# failure is logged and does not change the result.
+if [ "$AP_WAS" = 1 ]; then
+	"$SYSTEMCTL" start rm10-ap.service || echo "web-reset: rm10-ap.service did not start again" >&2
+fi
 # Last, no-block (as port-apply does): os-health must not watch these restarts and fail an update trial. Its
 # ExecCondition makes this do nothing outside a trial.
 step os-commit "$SYSTEMCTL" restart --no-block os-commit.service || true

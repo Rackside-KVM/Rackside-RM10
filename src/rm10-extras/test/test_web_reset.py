@@ -48,9 +48,13 @@ else:
 '''
 
 FAKE_SYSTEMCTL = '''#!/bin/sh
-if [ "$1" = is-active ]; then [ -n "${FAKE_ACTIVE:-}" ] && exit 0; exit 1; fi
 echo "systemctl $* | status=$(cat "$SHIM_STATUS" 2>/dev/null | tr -d ' ') htpasswd=$(wc -c < "$SHIM_KVMD/htpasswd" | tr -d ' ') ipmipasswd=$(wc -c < "$SHIM_KVMD/ipmipasswd" | tr -d ' ') totp=$(wc -c < "$SHIM_KVMD/totp.secret" | tr -d ' ') flag=$([ -e "$SHIM_FLAG" ] && echo 1 || echo 0)" >> "$SHIM_TRACE"
+[ "$*" = "start rm10-ap.service" ] && [ -n "${FAKE_AP_FAIL:-}" ] && exit 1
 for a; do [ "$a" = "${FAKE_FAIL:-}" ] && exit 1; done
+if [ "$1" = is-active ]; then
+	case "$*" in *rm10-ap.service*) [ -n "${FAKE_AP_ACTIVE:-}" ]; exit;; esac
+	[ -n "${FAKE_ACTIVE:-}" ]; exit
+fi
 exit 0
 '''
 
@@ -207,25 +211,29 @@ class WebResetTest(unittest.TestCase):
         for secret in ("secret", "admin", "A" * 32):
             self.assertNotIn(secret, text)
 
-    ORDER = ["systemctl stop kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service", "approval reset-web", "auth-apply totp-off",
-             "systemctl restart kvmd.service",
-             "systemctl try-restart kvmd-janus.service kvmd-vnc.service kvmd-ipmi.service",
-             "systemctl start rm10-extras.socket rm10-extras-screen.socket",
-             "systemctl restart rm10-extras.service",
-             "systemctl start kvmd-nginx.service",
-             "systemctl restart --no-block os-commit.service"]
+    STOP = "systemctl stop kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service"
+    CUT = "systemctl is-active -q kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service"
+    AP = "systemctl is-active -q rm10-ap.service"
+    TAIL = ["systemctl start rm10-extras.socket rm10-extras-screen.socket", "systemctl restart rm10-extras.service",
+            "systemctl start kvmd-nginx.service"]
+    OS_COMMIT = "systemctl restart --no-block os-commit.service"
+    ORDER = [AP, STOP, CUT, "approval reset-web", "auth-apply totp-off", "systemctl restart kvmd.service",
+             "systemctl try-restart kvmd-janus.service kvmd-vnc.service kvmd-ipmi.service", *TAIL, OS_COMMIT]
+
+    def names(self) -> list[str]:
+        return [ln.split(" |")[0] for ln in self.lines()]
 
     def test_the_order(self) -> None:
         self.assertEqual(0, self.run_script().returncode)
         lines = self.lines()
         self.assertEqual(self.ORDER, [ln.split(" |")[0] for ln in lines])
         # The web is cut while every file is still whole, and the status already says running
-        self.assertIn("status={\"result\":\"running\",\"step\":\"start\"", lines[0])
-        self.assertIn("htpasswd=14 ipmipasswd=13 totp=33", lines[0])
+        self.assertIn("status={\"result\":\"running\",\"step\":\"start\"", lines[1])
+        self.assertIn("htpasswd=14 ipmipasswd=13 totp=33", lines[1])
         # The key is emptied while the password still exists: the key goes first
-        self.assertNotIn("htpasswd=0", lines[2])
+        self.assertNotIn("htpasswd=0", lines[4])
         # Every restart, and the start of the web, comes after every file change
-        for ln in lines[3:]:
+        for ln in lines[5:]:
             self.assertIn("htpasswd=0 ipmipasswd=0 totp=0 flag=1", ln)
         self.assertEqual("ok", self.status()["result"])
 
@@ -282,23 +290,49 @@ class WebResetTest(unittest.TestCase):
                 names = [ln.split(" |")[0] for ln in self.lines()]
                 self.assertEqual(self.ORDER, names)
 
-    def check_the_web_is_cut_and_nothing_changes(self, **env: str) -> None:
+    def expected_tail(self) -> list[str]:
+        return [self.AP, self.STOP, *self.TAIL, self.OS_COMMIT]
+
+    def check_the_web_is_cut_and_nothing_changes(self, cut: bool = False, **env: str) -> None:
         res = self.run_script(**env)
         self.assertEqual(1, res.returncode)
         self.assertEqual(("failed", "stop-web"), (self.status()["result"], self.status()["step"]))
         # No file and no approval changed; the web is started again
-        self.assertEqual([self.ORDER[i] for i in (0, 5, 6, 7, 8)], [ln.split(" |")[0] for ln in self.lines()])
+        self.assertEqual(self.expected_tail() if not cut else [self.AP, self.STOP, self.CUT, *self.TAIL, self.OS_COMMIT],
+                         self.names())
         for name in ("htpasswd", "ipmipasswd", "vncpasswd", "totp.secret", "totp.wrong"):
             self.assertGreater(os.stat(f"{self.kvmd}/{name}").st_size, 0, name)
         self.assertFalse(os.path.exists(self.flag))
         self.assertTrue(os.path.exists(f"{self.approval_run}/request.json"))
         self.assertTrue(os.path.exists(f"{self.approval_state}/budget.json"))
 
+    def test_the_setup_hotspot_comes_back_only_if_it_was_on(self) -> None:
+        self.assertEqual(0, self.run_script().returncode)
+        self.assertNotIn("systemctl start rm10-ap.service", self.names())
+        os.unlink(self.trace)
+        res = self.run_script(FAKE_AP_ACTIVE="1")
+        self.assertEqual(0, res.returncode)
+        names = self.names()
+        self.assertEqual(self.ORDER[:-1] + ["systemctl start rm10-ap.service", self.OS_COMMIT], names)
+        self.assertLess(names.index("systemctl restart rm10-extras.service"), names.index("systemctl start rm10-ap.service"))
+
+    def test_a_hotspot_that_does_not_start_is_logged_and_the_result_stays_ok(self) -> None:
+        res = self.run_script(FAKE_AP_ACTIVE="1", FAKE_AP_FAIL="1")
+        self.assertEqual(0, res.returncode)
+        self.assertIn("rm10-ap", res.stderr)
+        self.assertEqual("ok", self.status()["result"])
+
+    def test_the_cut_names_all_four_units(self) -> None:
+        self.assertEqual(0, self.run_script().returncode)
+        self.assertIn(self.CUT, self.names())
+        self.assertEqual({"kvmd-nginx.service", "rm10-extras.socket", "rm10-extras-screen.socket", "rm10-extras.service"},
+                         set(self.CUT.split()[3:]))
+
     def test_when_the_stop_fails_no_file_changes_and_the_web_starts_again(self) -> None:
         self.check_the_web_is_cut_and_nothing_changes(FAKE_FAIL="stop")
 
     def test_when_the_web_is_still_active_no_file_changes(self) -> None:
-        self.check_the_web_is_cut_and_nothing_changes(FAKE_ACTIVE="1")
+        self.check_the_web_is_cut_and_nothing_changes(FAKE_ACTIVE="1", cut=True)
 
     def after(self, text: str | None, result: str = "exit-code") -> str | None:
         if text is None:
@@ -331,7 +365,7 @@ class WebResetTest(unittest.TestCase):
         self.assertGreater(os.stat(f"{self.kvmd}/htpasswd").st_size, 0)
         self.assertFalse(os.path.exists(self.flag))
         # No file changed after it, and the web was stopped and is started again
-        self.assertEqual([self.ORDER[i] for i in (0, 1, 2, 5, 6, 7, 8)], [ln.split(" |")[0] for ln in self.lines()])
+        self.assertEqual([self.ORDER[i] for i in (0, 1, 2, 3, 4, *range(7, 11))], self.names())
 
 
 class ApprovalResetWebTest(unittest.TestCase):

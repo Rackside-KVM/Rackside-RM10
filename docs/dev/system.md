@@ -583,7 +583,8 @@ it clears web access and nothing else.
 emptied in place so owner and mode stay (as in `factory-reset`); and every open web session. It makes
 `/run/rm10/web-setup`, so nginx sends `/login` to `/setup/`.
 
-**Keeps:** network, Wi-Fi, SSH keys and the SSH switch, the HTTPS key and certificate, the front screen's
+**Keeps:** network, Wi-Fi (the setup hotspot, which stops with extras, comes back after them if it was on, so a setup
+by phone is not dropped; a failure to start it is only logged), SSH keys and the SSH switch, the HTTPS key and certificate, the front screen's
 settings and PIN, both OS slots and the device's identity (what `factory-reset` erases on top of this).
 
 Order, and why:
