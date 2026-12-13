@@ -27,7 +27,7 @@ Everything else happens on your own network, between your browser and the device
 - **The front screen** can be locked with a PIN ([The front screen](front-screen.md)).
 - **The setup Wi‑Fi** (**By phone**) only turns on from the front screen, uses a new password each
   time, and closes after 10 minutes.
-- **SSH** is off until an administrator adds a key and turns it on, and it never accepts a password.
+- **SSH** is off until an administrator adds a key and turns it on, and it never accepts a password. Adding a key from the web needs a code shown on the front screen (see below).
 - **The serial console** over USB is off unless an administrator turns it on, on the front screen (with a PIN) or over SSH. Not on the web. It needs a root
   password of at least 12 characters. After 10 failed login sessions it turns itself off and the bell
   tells you, so the connected computer cannot keep guessing.
@@ -62,6 +62,28 @@ Nothing changes until a code matches, so a mistake cannot lock you out.
 - Lost the phone and logged out? Hold the reset button for 10 seconds: a factory reset erases the key
   ([Recovery](recovery.md)). Over SSH as root, `/usr/libexec/rm10-extras/auth-apply totp-off` (or
   `kvmd-totp del`) turns it off without a code and without erasing anything else.
+
+## SSH keys
+
+SSH takes only keys, never a password. Whoever holds one of the keys listed on **Privacy and ports** has full
+control of the device, so adding one needs someone at the device:
+
+1. On **Privacy and ports**, paste the public key (the `.pub` file) in **SSH** and press **Add key**.
+2. The front screen wakes and shows a 6-digit code, the start and end of the key's fingerprint and its comment.
+   Check the fingerprint against your key (`ssh-keygen -lf key.pub`).
+3. Type the code in the page's box and press **Confirm**. The code works once, for that key, for 5 minutes.
+   Three wrong codes spend the request, and each time that happens the next request waits longer. **Refuse** on
+   the screen cancels it.
+
+Type the code only on the page where you asked for the key, and never read it to anyone. The comment is a label
+the key's owner wrote, not proof of who it is. Removing a key, or turning SSH on or off with keys already there,
+needs no code. An administrator logged in over SSH as root can add a key without one.
+
+**Keys added from the web before this version were not approved at the device.** Open **Privacy and ports** and
+review the list: remove any you do not know.
+
+The web login can also remove the front screen's PIN (for a lost PIN), so the PIN does not stop someone with the
+web password from asking for a key; the code still has to be typed by someone who can read the screen.
 
 ## Keep it safe
 

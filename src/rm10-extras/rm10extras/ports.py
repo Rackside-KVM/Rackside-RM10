@@ -5,11 +5,14 @@ which only the front screen changes (behind its PIN)."""
 import asyncio
 import glob
 import json
+import math
 import os
+import re
+import time
 
 from aiohttp import web
 
-from .errors import BadRequest, HelperError, run_helper
+from .errors import BadRequest, HelperError, run_helper, run_helper_out
 from .network import body_of
 
 HELPER = "/usr/libexec/rm10-extras/port-apply"
@@ -21,6 +24,9 @@ GADGET_DIR = "/sys/kernel/config/usb_gadget"
 MEDIA_FLAG = "/userdata/system/kvmd/media"  # 0 is off; anything else (or none) is on
 DEV_YAML = "/etc/kvmd/override.d/90-dev-serial.yaml"
 ROOT_PASSWD = "/userdata/system/root-passwd"
+APPROVAL_STATUS = "/run/rm10-approval-status/status.json"  # Root writes it, without the code; 0644
+_ID = re.compile(r"[0-9a-f]{16}")
+_CODE = re.compile(r"[0-9]{6}")
 
 
 SHADOW = "/etc/shadow"
@@ -115,6 +121,49 @@ async def _ssh() -> dict:
         raise HelperError("Could not read the SSH settings")
     state = json.loads(out)
     return {**state, "has_keys": bool(state["keys"])}
+
+
+def _asked(out: str) -> dict:
+    """What `ssh request` printed: the request's id and what is asked; never a code."""
+    try:
+        doc = json.loads(out)
+        return {key: doc[key] for key in ("id", "kind", "what", "expires_in")}
+    except (ValueError, KeyError, TypeError) as ex:
+        raise HelperError("The approval request gave no answer") from ex
+
+
+def _approval() -> dict:
+    """The state of the request on the front screen, from root's status file (read only, no code in it)."""
+    try:
+        fd = os.open(APPROVAL_STATUS, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd) as file:
+            doc = json.loads(file.read(65536))
+    except (OSError, ValueError):
+        return {"state": "none"}
+    if not isinstance(doc, dict):
+        return {"state": "none"}
+    keys = ("state", "tries_left", "expires_in", "id", "kind", "what", "previous", "wait")
+    out = {key: doc[key] for key in keys if key in doc}
+    # The file was written when the request was made: the time left comes from the boot clock, as root counts it
+    if out.get("state") == "waiting":
+        (at, boot) = (doc.get("expires_at"), doc.get("boot_id"))
+        if isinstance(at, (int, float)) and boot == _boot_id():
+            out["expires_in"] = max(0, math.ceil(at - _boottime()))
+            if out["expires_in"] == 0:
+                (out["state"], out["tries_left"]) = ("expired", 0)
+    return out
+
+
+def _boottime() -> float:
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def _boot_id() -> str:
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as file:
+            return file.read().strip()
+    except OSError:
+        return ""
 
 
 def _access_routes(routes: web.RouteTableDef, base: str, screen: bool = False) -> None:
@@ -226,17 +275,33 @@ def setup(app: web.Application) -> None:
 
     _access_routes(routes, base)
 
-    # Web only: a key is pasted, which the screen cannot do. One field: add a key, or remove one by its
-    # fingerprint.
+    # Web only: a key is pasted, which the screen cannot do. Adding takes two steps: "request" makes the front
+    # screen show a code (root makes it, this service never sees it), then "add" with the request's id and the
+    # code the person typed. Or remove a key by its fingerprint.
     @routes.post(f"{base}/ssh/keys")
     async def post_ssh_keys(request: web.Request) -> web.Response:
         body = await body_of(request)
+        if isinstance(body.get("request"), str):
+            out = await run_helper_out(HELPER, "ssh", "request", body["request"])
+            return web.json_response(_asked(out))
         if isinstance(body.get("add"), str):
-            await run_helper(HELPER, "ssh", "add", body["add"])
+            (req_id, code) = (body.get("id"), body.get("code"))
+            if not (isinstance(req_id, str) and _ID.fullmatch(req_id)):
+                raise BadRequest("The request id is missing or not valid: ask again")
+            if not (isinstance(code, str) and _CODE.fullmatch(code)):
+                raise BadRequest("The code is six digits")
+            # The code goes in stdin: arguments land in sudo's log and the process list
+            await run_helper_out(HELPER, "ssh", "add", body["add"], "--id", req_id, "--code", "-", stdin=code + "\n")
         elif isinstance(body.get("remove"), str):
             await run_helper(HELPER, "ssh", "remove", body["remove"])
         else:
-            raise BadRequest('Send {"add": "<public key>"} or {"remove": "<fingerprint>"}')
+            raise BadRequest('Send {"request": "<public key>"}, {"add": "<public key>", "id": ..., "code": ...} '
+                             'or {"remove": "<fingerprint>"}')
         return web.json_response(await _ssh())
+
+    # What the page shows while it waits for the person: no code in it, and no sudo to read it
+    @routes.get(f"{base}/ssh/approval")
+    async def get_ssh_approval(_: web.Request) -> web.Response:
+        return web.json_response(_approval())
 
     app.add_routes(routes)

@@ -111,7 +111,7 @@ network.
   `pyotp`.
 - **SSH**: the keys that can log in (`/userdata/system/ssh/authorized_keys`, root's) and the switch, through
   `helpers/port-apply ssh`. A key is checked field by field (type, sizes; no options such as `command=`)
-  before it is written; on needs a key, and removing the last key turns SSH off. `sshd` starts only while
+  before it is written, and only after the one-time code of the front screen is right for that key (`ssh request`, then `ssh add --id --code -` with the code on stdin; root over SSH adds without one); on needs a key, and removing the last key turns SSH off. `sshd` starts only while
   `/userdata/system/ssh/enabled` exists (`sshd.service.d/10-rm10.conf`); the development image clears that
   condition (`overlay-dev`, `90-dev.conf`) and keeps SSH on.
 - **Serial console** (shown read only on the web page; changed on the front screen or over SSH): kvmd-otg's serial port with a root login prompt, through `helpers/port-apply`. It turns

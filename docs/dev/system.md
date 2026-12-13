@@ -231,8 +231,14 @@ to what they were and the helper says so; the web page and the screen also read 
 repeats the switch at boot; a factory reset erases the flag. Root's `/etc/kvmd/override.yaml` loads after
 `override.d`, so a `kvmd.msd.type: otg` there silently overrides the switch.
 
-**Access policy level and going back.** `os-release` carries `ACCESS_POLICY` (set by `os/board/rm10/post-build.sh`,
-1 for "no USB identity or serial switch on the web"). The web's rollback (`sys-apply rollback`) refuses an image
+**Access policy level and going back.** `os-release` carries `ACCESS_POLICY` (set by `os/board/rm10/post-build.sh`):
+
+| Level | The web cannot |
+| :--- | :--- |
+| 1 | change the USB identity or the serial console |
+| 2 | add an SSH key without the code shown on the front screen |
+
+ The web's rollback (`sys-apply rollback`) refuses an image
 whose level is lower than the running one's, or missing, or unreadable (it fails closed), so going back from the
 web cannot land on an image that still has the old web pages; the System page shows why instead of the button.
 Root over SSH can still run `os-slot try` directly.
@@ -320,7 +326,7 @@ the capture recovered by itself. Tracker #31.
 `helpers/approval` (plus `approval_core.py`, which the helpers load by absolute path because they run as
 `python3 -I`). A web login must not turn into root without someone at the device: adding an SSH key and
 installing an image that is not signed will ask for a 6 digit code shown on the front screen. The helpers that
-do the action call `approval_core.confirm`; later changes wire them in. Root makes, stores and checks the
+do the action call `approval_core.confirm`; `port-apply ssh add` does (below); the image install is not wired yet. Root makes, stores and checks the
 code, so the extras service never sees it: it asks, shows the answer and relays what the person typed.
 
 | Command | Who | What |
@@ -355,6 +361,50 @@ not as a clean slate.
 Known limit: the waits stop guessing, not nuisance. A web session can keep replacing the owner's request
 every 10 s (the minimum interval), so the screen's code changes under the owner. Only the owner at the screen
 can approve, so this can annoy but never approve.
+
+### SSH key from the web
+
+1. `POST privacy/ssh/keys {"request": key}` runs `port-apply ssh request <key>`: it parses the key and refuses
+   before bothering anyone (not a key, already there, 32 keys), then calls `approval_core.request("ssh-key", ...)`
+   with the fingerprint and the comment. The answer is id, kind, what, expires_in; the code is never in it.
+2. The front screen shows the code, the fingerprint start and end and the comment. The page shows the same two
+   and polls `GET privacy/ssh/approval` every 2 s while its dialog is open (it reads `status.json` directly, no
+   sudo; the time left comes from the boot clock).
+3. `POST privacy/ssh/keys {"add": key, "id": id, "code": code}` validates the id (16 hex) and the code (6 digits)
+   and runs `port-apply ssh add <key> --id <id> --code -`: **the code goes on stdin**, because arguments end in
+   sudo's log and the process list. `port-apply` checks the key again, then `approval_core.confirm` spends the
+   request, and only then is `authorized_keys` written. If the write fails the code is gone: the person asks
+   again. Root typing `port-apply ssh add <key>` over SSH or the console (`is_root_direct`: euid 0 and no
+   `SUDO_UID`) adds without a code. Removing keys and turning SSH on or off need no code.
+
+A key whose comment has characters outside letters, digits, space and `@ . _ -` (up to 64) cannot be shown
+safely on the screen, so the request is refused with that reason; rename the comment and paste again. Keys added
+from the web before this version were not approved by anyone at the device: review the list.
+
+### Threat model and known limits
+
+In scope: a **web login** (any user of the web password, or a stolen session) must not reach root without someone
+at the device. Root makes, stores and checks the code, checks kind, subject and id again, and the screen reads it
+through its own group, so the unprivileged service never has it at rest.
+
+Out of scope, and said plainly: the `rm10-extras` process itself. If code runs in it, it can do more than the web
+page:
+
+- it holds `sudo` to the helpers with any arguments, and relays what the person types, so it can show the person a
+  different key than the one it asks root for (the screen shows root's, so the fingerprint on the screen is the
+  truth: compare it);
+- it reaches the Wi-Fi supplicant's control socket (group `netdev`);
+- it serves the pages, so it decides what the page shows;
+- a rollback to an older signed image of the same access level is allowed.
+
+Other things a web login can still do that lower a barrier, with no code: factory reset, restart, turning
+two-factor login off, removing the front screen's PIN, setting the time servers. The PIN removal matters most: the
+code is shown on a locked screen only after the PIN is entered, so a web login can remove the PIN, then ask.
+Whoever must be at the device is still at the device (the screen wakes and shows the code), but the PIN is not a
+second barrier against the web.
+
+Owner nuisance: a web session can replace the owner's request every 10 s (the minimum interval), so the code
+changes under them. It can annoy, never approve.
 
 ## How to build
 

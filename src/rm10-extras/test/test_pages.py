@@ -104,7 +104,7 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(paths, {
             ("GET", "/api/extras/privacy/state"), ("POST", "/api/extras/privacy/hdmi"),
             ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh"),
-            ("POST", "/api/extras/privacy/ssh/keys"),
+            ("POST", "/api/extras/privacy/ssh/keys"), ("GET", "/api/extras/privacy/ssh/approval"),
             ("GET", "/api/extras/privacy/screen-pin"), ("POST", "/api/extras/privacy/screen-pin"),
         })
         get = [f for (m, p, f) in app.routes if p == "/api/extras/privacy/state"][0]
@@ -130,6 +130,125 @@ class PagesTest(unittest.TestCase):
         # media are read only here.
         self.assertNotIn("usb", data)
         self.assertNotIn("edid", data)
+
+    def _keys_route(self):  # type: ignore[no-untyped-def]
+        app = _App()
+        ports.setup(app)
+        return [f for (m, p, f) in app.routes if m == "POST" and p.endswith("/ssh/keys")][0]
+
+    def _call_keys(self, body: dict) -> list:
+        """Posts to ssh/keys with the helper stubbed; returns the (args, stdin) of each helper call."""
+        calls: list = []
+
+        async def out(path: str, *args: str, stdin=None):  # type: ignore[no-untyped-def]
+            calls.append((args, stdin))
+            return '{"id": "0123456789abcdef", "kind": "ssh-key", "what": "SHA256:x y", "expires_in": 300, "code": "999999"}'
+
+        async def helper(path: str, *args: str) -> None:
+            calls.append((args, None))
+
+        async def ssh_state() -> dict:
+            return {"keys": []}
+
+        async def body_of(_):  # type: ignore[no-untyped-def]
+            return body
+
+        saved = (ports.body_of, ports.run_helper, ports.run_helper_out, ports._ssh)
+        (ports.body_of, ports.run_helper, ports.run_helper_out, ports._ssh) = (body_of, helper, out, ssh_state)  # type: ignore[assignment]
+        try:
+            self.answer = asyncio.run(self._keys_route()(None))
+        finally:
+            (ports.body_of, ports.run_helper, ports.run_helper_out, ports._ssh) = saved
+        return calls
+
+    def test_key_request_returns_the_ask_and_never_a_code(self) -> None:
+        calls = self._call_keys({"request": "ssh-ed25519 AAAA me"})
+        self.assertEqual(calls, [(("ssh", "request", "ssh-ed25519 AAAA me"), None)])
+        self.assertEqual(self.answer["data"], {"id": "0123456789abcdef", "kind": "ssh-key", "what": "SHA256:x y",
+                                               "expires_in": 300})  # Only what the page may have
+
+    def test_key_add_passes_the_code_on_stdin_never_in_arguments(self) -> None:
+        calls = self._call_keys({"add": "ssh-ed25519 AAAA me", "id": "0123456789abcdef", "code": "482915"})
+        self.assertEqual(calls, [(("ssh", "add", "ssh-ed25519 AAAA me", "--id", "0123456789abcdef", "--code", "-"),
+                                  "482915\n")])
+        for (args, _) in calls:
+            self.assertFalse(any("482915" in arg for arg in args))
+
+    def test_key_add_validates_id_and_code_before_any_helper(self) -> None:
+        good = {"add": "ssh-ed25519 AAAA me", "id": "0123456789abcdef", "code": "482915"}
+        for change in ({"id": None}, {"id": "xyz"}, {"id": "0123456789ABCDEF"}, {"id": "0123456789abcdef0"},
+                       {"code": None}, {"code": "12345"}, {"code": "1234567"}, {"code": "12345a"}, {"code": 482915},
+                       {"code": "123 456"}):
+            with self.assertRaises(BadRequest, msg=change):
+                calls = self._call_keys({**good, **change})
+                self.fail(f"a helper ran: {calls}")
+        calls: list = []
+        with self.assertRaises(BadRequest):
+            calls = self._call_keys({"add": "ssh-ed25519 AAAA me"})  # No id and code at all
+        self.assertEqual(calls, [])
+
+    def test_key_remove_and_unknown_bodies(self) -> None:
+        self.assertEqual(self._call_keys({"remove": "SHA256:abc"}), [(("ssh", "remove", "SHA256:abc"), None)])
+        with self.assertRaises(BadRequest):
+            self._call_keys({"code": "123456"})
+
+    def test_approval_status_is_read_without_sudo_and_without_a_code(self) -> None:
+        import json
+        import tempfile
+        from unittest import mock
+        app = _App()
+        ports.setup(app)
+        get = [f for (m, p, f) in app.routes if m == "GET" and p.endswith("/ssh/approval")][0]
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "status.json")
+            doc = {"id": "0123456789abcdef", "kind": "ssh-key", "what": "SHA256:x y", "subject": {"fingerprint": "x"},
+                   "state": "waiting", "tries_left": 2, "expires_in": 300, "expires_at": 1300.0, "boot_id": "b1",
+                   "previous": {"id": "fedcba9876543210", "state": "replaced"}, "wait": 12, "code": "482915"}
+            with mock.patch.object(ports, "APPROVAL_STATUS", path), mock.patch.object(ports, "_boot_id", lambda: "b1"), \
+                    mock.patch.object(ports, "_boottime", lambda: 1250.2):
+                self.assertEqual(asyncio.run(get(None))["data"], {"state": "none"})  # No file yet
+                with open(path, "w") as file:
+                    json.dump(doc, file)
+                data = asyncio.run(get(None))["data"]
+                self.assertEqual(data["state"], "waiting")
+                self.assertEqual(data["expires_in"], 50)  # From the boot clock, not the number written
+                self.assertEqual((data["tries_left"], data["id"], data["wait"]), (2, "0123456789abcdef", 12))
+                self.assertEqual(data["previous"]["state"], "replaced")
+                self.assertNotIn("code", data)
+                self.assertNotIn("subject", data)
+                self.assertNotIn("482915", json.dumps(data))
+                with mock.patch.object(ports, "_boottime", lambda: 1400.0):  # Past its time, root not yet looked
+                    data = asyncio.run(get(None))["data"]
+                    self.assertEqual((data["state"], data["expires_in"], data["tries_left"]), ("expired", 0, 0))
+                with open(path, "w") as file:
+                    file.write("not json")
+                self.assertEqual(asyncio.run(get(None))["data"], {"state": "none"})
+                with open(path, "w") as file:
+                    json.dump({**doc, "state": "burnt"}, file)
+                self.assertEqual(asyncio.run(get(None))["data"]["state"], "burnt")
+                os.unlink(path)
+                os.symlink("/etc/passwd", path)  # A link is not followed
+                self.assertEqual(asyncio.run(get(None))["data"], {"state": "none"})
+
+    def test_run_helper_out_sends_stdin_and_returns_stdout(self) -> None:
+        import stat
+        import tempfile
+        from unittest import mock
+        from rm10extras import errors
+        with tempfile.TemporaryDirectory() as d:
+            sudo = os.path.join(d, "sudo")
+            with open(sudo, "w") as file:  # sudo -n <path> <args>: runs the path
+                file.write('#!/bin/sh\nshift\nexec "$@"\n')
+            os.chmod(sudo, os.stat(sudo).st_mode | stat.S_IXUSR)
+            helper = os.path.join(d, "helper")
+            with open(helper, "w") as file:
+                file.write('#!/bin/sh\nread line\necho "got:$line:$1"\n[ "$1" = bad ] && { echo "No way" >&2; exit 2; }\nexit 0\n')
+            os.chmod(helper, os.stat(helper).st_mode | stat.S_IXUSR)
+            with mock.patch.dict(os.environ, {"PATH": d + os.pathsep + os.environ["PATH"]}):
+                self.assertEqual(asyncio.run(errors.run_helper_out(helper, "ok", stdin="482915\n")), "got:482915:ok\n")
+                with self.assertRaises(BadRequest) as cm:
+                    asyncio.run(errors.run_helper_out(helper, "bad", stdin="1\n"))
+                self.assertEqual(str(cm.exception), "No way")
 
     def test_media_reports_the_gadget(self) -> None:
         import tempfile
