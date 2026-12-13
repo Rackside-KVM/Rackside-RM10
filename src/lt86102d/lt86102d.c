@@ -681,18 +681,22 @@ static bool add_hdr(struct cea *c, const uint8_t mon[256])
 	if (!hdr || find_ext(c, 0x06))
 		return false;
 	/*
-	 * The monitor's EDID is not trusted: a block that is not the size CTA-861 gives reaches the computer's
-	 * parser as it is, so one that is not is treated as a monitor without HDR. Lengths count the extended
-	 * tag byte: colorimetry is the tag and 2 bytes; HDR static metadata is the tag, the EOTF byte, the
-	 * metadata descriptors byte and up to 3 luminance bytes (copied with at most those 6; a 7th is dropped).
+	 * The monitor's EDID is not trusted, so only the bytes CTA-861 defines reach the computer. Lengths count
+	 * the extended tag byte. HDR static metadata is the tag, the EOTF byte, the metadata descriptors byte
+	 * and up to 3 luminance bytes: 3 to 6. Colorimetry is the tag and 2 bytes: 3. A longer block is cut (a
+	 * source ignores the bytes it does not know); a shorter one makes this a monitor without HDR.
 	 */
-	if (hdr->len < 3 || hdr->len > 7 || (colo && colo->len != 3))
+	if (hdr->len < 3 || (colo && colo->len < 3))
 		return false;
-	struct cea_block h = *hdr;
+	struct cea_block h = *hdr, k;
 	if (h.len > 6)
 		h.len = 6;
+	if (colo) {
+		k = *colo;
+		k.len = 3;
+	}
 	if (colo && !find_ext(&t, 0x05) && t.nblocks < 32)
-		t.b[t.nblocks++] = *colo;
+		t.b[t.nblocks++] = k;
 	if (t.nblocks >= 32)
 		return false;
 	t.b[t.nblocks++] = h;
@@ -883,25 +887,28 @@ static int apply_identity(uint8_t e[256], const struct edid_identity *id)
 }
 
 /*
- * The monitor name descriptor's 13 bytes (text of printable ASCII, then a line feed and spaces, as the
- * standard has it) as they should reach the computer: out gets the text, the line feed and the padding.
- * False for anything else (a control character, no text, bytes after the padding): the caller keeps the
+ * The monitor name descriptor's 13 bytes as they should reach the computer. The text is printable ASCII and
+ * ends at the first line feed or NUL (monitors pad with either, or with spaces); after it only line feeds,
+ * NULs and spaces may follow. It needs one character that is not a space. out gets the text, a line feed
+ * (when there is room) and spaces, as the standard has it. False for anything else: the caller keeps the
  * capture chip's own name.
  */
 static bool clean_name(const uint8_t in[13], uint8_t out[13])
 {
 	int n = 0;
-	while (n < 13 && in[n] >= 0x20 && in[n] <= 0x7e)
-		n++;
-	if (n == 0)
-		return false;
-	if (n < 13) {
-		if (in[n] != 0x0a)
+	bool text = false;
+	while (n < 13 && in[n] != 0x0a && in[n] != 0x00) {
+		if (in[n] < 0x20 || in[n] > 0x7e)
 			return false;
-		for (int i = n + 1; i < 13; i++)
-			if (in[i] != 0x20)
-				return false;
+		if (in[n] != 0x20)
+			text = true;
+		n++;
 	}
+	if (!text)
+		return false;
+	for (int i = n; i < 13; i++)
+		if (in[i] != 0x0a && in[i] != 0x00 && in[i] != 0x20)
+			return false;
 	memset(out, ' ', 13);
 	memcpy(out, in, (size_t)n);
 	if (n < 13)
