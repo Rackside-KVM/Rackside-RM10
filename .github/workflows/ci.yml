@@ -43,7 +43,7 @@ jobs:
           # visudo may be sudo-rs, which forbids the wildcard arguments the files use. The image's sudo is Buildroot's
           # (2026.02.3, BR2_PACKAGE_SUDO), 1.9.17p2 on the device; Debian trixie's is the nearest in a
           # container (pinned by digest; the check below fails if it is not classic sudo).
-          docker run --rm -v "$PWD":/w:ro -w /w debian:trixie-slim@sha256:65d15c0ac2dd6639a130a05ffaf36b9d60697ef8d07125d79aecaaa9871bc97b sh -c '
+          docker run --rm -v "$PWD":/w:ro -w /w debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 sh -c '
             set -eu
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends sudo > /dev/null
