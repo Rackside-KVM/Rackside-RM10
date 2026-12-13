@@ -9,6 +9,7 @@ The logic is the class Gesture: events and ticks go in, actions come out, and it
 does the I/O around it. Paths and commands come from RESET_BUTTON_ROOT, RESET_BUTTON_SYSTEMCTL,
 RESET_BUTTON_AUTH_APPLY and RESET_BUTTON_FACTORY_RESET, for a test only: the unit never sets them."""
 
+import contextlib
 import fcntl
 import glob
 import json
@@ -23,7 +24,10 @@ from typing import Callable, NamedTuple
 
 DEVICE_NAME = "keys"
 KEY_RESTART = 408
+EV_SYN = 0
 EV_KEY = 1
+SYN_REPORT = 0
+SYN_DROPPED = 3  # The kernel's buffer overflowed: the events after it cannot be trusted until the next SYN_REPORT
 HOLD = 10.0  # Seconds down for the factory reset
 SHORT = 1.0  # A press down for this long or more is not counted, and ends the burst
 GAP = 3.0  # A burst goes on while the presses are less than this far apart, and ends this long after the last release
@@ -31,10 +35,12 @@ GESTURE = 3  # Presses of the opening gesture
 SETTLE = 5.0  # A burst that starts less than this long after the window opened is not a confirm (contract a)
 WINDOW = 600  # Seconds the window lasts
 RESET_WAIT = 330  # The web reset's unit times out at 5 min; give it a little more
+JOIN_WAIT = 5  # Seconds a run that was already going gets to be told apart from one of our own (as the screen waits)
 VIEW_EVERY = 1.0  # The view file is written at most this often
 CLAIM_SECONDS = 120  # As auth-apply: how long a claim waits for its presses, and a confirmed one is good
 EVENT = struct.Struct("llHHi")  # struct input_event: time, type, code, value
 EVIOCSCLOCKID = 0x400445A0  # _IOW('E', 0xa0, int): the clock of the events
+EVIOCGKEY = 0x80604518  # _IOR('E', 0x18, 96 bytes): which keys are down (KEY_MAX 0x2ff, in bits)
 
 
 class Seen(NamedTuple):
@@ -44,12 +50,14 @@ class Seen(NamedTuple):
     window: (float | None) = None  # `until` of a valid presence.json
     reset: (dict | None) = None  # web-reset.json, when it is a dict
     flag: bool = False  # /run/rm10/web-setup exists
+    has_password: bool = False  # `auth-apply has` says the web has a password (asked only after a failed run)
     claims: list = []  # claims.json, parsed tolerantly
 
 
 class Gesture:
     """Events and ticks in, actions out: ("factory_reset",), ("start_reset",), ("delete_claims",), ("write_window", until),
-    ("confirm", count), ("view", dict) and ("log", text). It never blocks and reads nothing."""
+    ("confirm", count), ("view", dict), ("close_window",), ("sync_key",) and ("log", text). It never blocks and reads
+    nothing."""
 
     def __init__(self) -> None:
         self.seen = Seen(0.0, 0.0)
@@ -58,7 +66,9 @@ class Gesture:
         self.count = 0  # Short presses of the burst in progress
         self.first: (float | None) = None  # When the burst's first press went down
         self.released: float = 0.0  # The last short release of the burst
+        self.dropping = False  # Between SYN_DROPPED and the next SYN_REPORT
         self.resetting = False
+        self.foreign = False  # A run that was going before the gesture was seen since (the gesture joins it)
         self.began = 0  # Whole boot seconds when the web reset was started
         self.give_up = 0.0
         self.until: (float | None) = None  # The window, CLOCK_BOOTTIME
@@ -69,30 +79,55 @@ class Gesture:
 
     # What the shell saw
 
+    def refresh(self, now: float, boot: float) -> None:
+        """The clocks of this wake, with what was last seen of the files (a lost look must not stop the button)."""
+        self.seen = self.seen._replace(now=now, boot=boot)
+
+    @staticmethod
+    def _number(value: object) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    def wants_password_check(self, rec: (dict | None)) -> bool:
+        """Whether this run's record says failed, so the shell asks if the web has a password."""
+        return (self.resetting and rec is not None and rec.get("result") == "failed"
+                and self._number(rec.get("started")) and rec["started"] >= self.began)
+
     def observe(self, seen: Seen) -> list[tuple]:
         self.seen = seen
         actions: list[tuple] = []
         opened = False
         if self.resetting:
-            rec = seen.reset
-            started = None if rec is None else rec.get("started", rec.get("at"))
-            if (rec is not None and rec.get("result") in ("ok", "failed") and isinstance(started, (int, float))
-                    and not isinstance(started, bool) and started >= self.began):
+            rec = seen.reset or {}
+            result = rec.get("result")
+            started = rec.get("started", rec.get("at"))
+            final = result in ("ok", "failed") and self._number(started)
+            if result == "running" and self._number(started) and started < self.began:
+                self.foreign = True  # A run already going: the gesture started nothing new, it joins that one
+            done = final and started >= self.began
+            if (not done and final and self.foreign and started < self.began and self._number(rec.get("at"))
+                    and rec["at"] >= self.began and seen.boot - self.began >= JOIN_WAIT):
+                done = True  # The end of the run it joined, from the gesture's second on
+                actions.append(("log", "joined a web reset that was already running"))
+            if done:
                 self.resetting = False
-                if seen.flag:
-                    self.until = seen.boot + WINDOW
+                if not seen.flag:
+                    actions.append(("log", f"web reset {result} but /run/rm10/web-setup is missing: no window"))
+                elif result == "failed" and seen.has_password:
+                    actions.append(("log", "web reset failed and the web still has a password: no window"))
+                else:
+                    self.until = int(seen.boot) + WINDOW
                     self.opened = seen.now
                     opened = True
-                    actions.append(("log", f"web reset {rec.get('result')} (step {rec.get('step')}): window open"))
+                    actions.append(("log", f"web reset {result} (step {rec.get('step')}): window open"))
                     actions.append(("write_window", self.until))
-                else:
-                    actions.append(("log", f"web reset {rec.get('result')} but /run/rm10/web-setup is missing: no window"))
             elif seen.boot >= self.give_up:
                 self.resetting = False
                 actions.append(("log", f"no result of the web reset after {RESET_WAIT} s: no window"))
         if not opened:
             if seen.window is not None and seen.window > seen.boot:
                 self.until = seen.window
+                if self.opened is None:
+                    self.opened = seen.now  # Found, not opened by us: count from now, as if it had just opened
             else:
                 self.until = None
                 self.opened = None
@@ -107,7 +142,15 @@ class Gesture:
     # The button
 
     def event(self, kind: int, code: int, value: int, ts: float) -> list[tuple]:
-        if kind != EV_KEY or code != KEY_RESTART:
+        if kind == EV_SYN:
+            if code == SYN_DROPPED:
+                self.dropping = True
+                return [("log", "input events were dropped: the key state is read again")]
+            if code == SYN_REPORT and self.dropping:
+                self.dropping = False
+                return [("sync_key",)]
+            return []
+        if self.dropping or kind != EV_KEY or code != KEY_RESTART:
             return []
         actions: list[tuple] = []
         if value == 1 and self.down is None:
@@ -132,7 +175,14 @@ class Gesture:
                 self.released = ts
         return actions
 
-    def tick(self, now: float) -> list[tuple]:
+    def key_state(self, is_down: bool, now: float) -> None:
+        """The real state of the key after dropped events: up clears the press and the burst, without acting."""
+        if not is_down:
+            (self.down, self.long, self.count, self.first) = (None, False, 0, None)
+        elif self.down is None:
+            (self.down, self.long) = (now, False)
+
+    def tick(self, now: float, view: bool = True) -> list[tuple]:
         actions: list[tuple] = []
         if self.down is not None:
             held = now - self.down
@@ -145,11 +195,19 @@ class Gesture:
                 actions.append(("factory_reset",))
         if self.count and self.down is None and now - self.released >= GAP:
             actions += self._finish()
-        if self.view() != self.sent and now - self.sent_at >= VIEW_EVERY:
-            self.sent = self.view()
+        return actions + (self.publish(now) if view else [])
+
+    def publish(self, now: float) -> list[tuple]:
+        """The view, when it changed and a second has passed since the last try. It counts as sent when the
+        shell tells so (view_written), so a write that failed is tried again."""
+        view = self.view()
+        if view != self.sent and now - self.sent_at >= VIEW_EVERY:
             self.sent_at = now
-            actions.append(("view", self.sent))
-        return actions
+            return [("view", view)]
+        return []
+
+    def view_written(self, view: dict) -> None:
+        self.sent = view
 
     def next_wait(self, now: float) -> (float | None):
         """Seconds until something needs a tick, or None when only an event can change anything."""
@@ -180,10 +238,12 @@ class Gesture:
             self.began = int(seen.boot)  # Whole seconds, as the unit writes `started`
             self.give_up = seen.boot + RESET_WAIT
             self.last = None
-            return [("log", "burst of 3: web reset"), ("start_reset",), ("delete_claims",)]
+            self.foreign = False
+            (self.until, self.opened) = (None, None)  # The old window closes with the gesture
+            return [("log", "burst of 3: web reset"), ("close_window",), ("start_reset",), ("delete_claims",)]
         if self.until is None or self.until <= seen.boot:
             return [("log", f"burst of {count}: no window, ignored")]
-        if self.opened is not None and (first is None or first - self.opened < SETTLE):
+        if self.opened is None or first is None or first - self.opened < SETTLE:
             return [("log", f"burst of {count} right after the window opened: ignored")]
         return [("confirm", count)]
 
@@ -207,7 +267,7 @@ class Gesture:
                 elif c["state"] == "confirmed":
                     age = seen.boot - c.get("confirmed_at", c["created"])
                     confirmed = confirmed or 0 <= age < CLAIM_SECONDS
-        return {"phase": phase, "until": self.until if phase == "open" else None, "presses": self.count,
+        return {"phase": phase, "until": int(self.until) if phase == "open" and self.until is not None else None, "presses": self.count,
                 "asking": asking, "confirmed": confirmed, "last": self.last}
 
 
@@ -274,11 +334,32 @@ def atomic_write(path: str, text: str, mode: int = 0o644) -> None:
         raise
 
 
+def decode(data: bytes, monotonic: bool, read_at: float, wall_offset: float) -> list[tuple]:
+    """struct input_event records to (type, code, value, timestamp on the monotonic clock). When the event clock
+    could not be set the kernel stamps wall time: wall_offset (time.time() minus time.monotonic(), taken at the
+    read) maps it over."""
+    events = []
+    for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
+        (sec, usec, kind, code, value) = EVENT.unpack_from(data, i)
+        stamp = sec + usec / 1e6
+        events.append((kind, code, value, stamp if monotonic else min(read_at, stamp - wall_offset)))
+    return events
+
+
+def key_is_down(fd: int) -> bool:
+    buf = fcntl.ioctl(fd, EVIOCGKEY, bytes(96))
+    return bool(buf[KEY_RESTART // 8] >> (KEY_RESTART % 8) & 1)
+
+
 class Shell:
-    def __init__(self, paths: Paths, gesture: Gesture, boot_clock: Callable[[], float] = boot_seconds) -> None:
+    def __init__(self, paths: Paths, gesture: Gesture, boot_clock: Callable[[], float] = boot_seconds,
+                 key_down: (Callable[[], bool] | None) = None) -> None:
         self.paths = paths
         self.gesture = gesture
         self.boot_clock = boot_clock
+        self.key_down = key_down  # The real state of the key, after dropped events
+        self.lock_wait = 5.0  # Seconds to wait for the claims lock before giving up on a delete
+        self.now = 0.0
         self.view_writes = 0
         self.claim_reads = 0
         self._claims_key: (tuple | None) = None
@@ -375,21 +456,52 @@ class Shell:
                 os.close(lock)
         return self._claims
 
-    def observe(self, now: float) -> Seen:
-        boot = self.boot_clock()
+    def has_password(self) -> bool:
+        """`auth-apply has` as root: 0 a password, 1 none. Anything else counts as a password (no window on a doubt)."""
+        try:
+            res = subprocess.run([self.paths.auth_apply, "has"], capture_output=True, check=False, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return True
+        return res.returncode != 1
+
+    def observe(self, now: float, boot: float) -> Seen:
         resetting = self.gesture.resetting
-        return Seen(now=now, boot=boot, window=self.window(),
-                    reset=self.reset_record() if resetting else None,
-                    flag=os.path.exists(self.paths.flag) if resetting else False, claims=self.claims())
+        reset = self.reset_record() if resetting else None
+        return Seen(now=now, boot=boot, window=self.window(), reset=reset,
+                    flag=os.path.exists(self.paths.flag) if resetting else False,
+                    has_password=self.has_password() if self.gesture.wants_password_check(reset) else False,
+                    claims=self.claims())
 
     # Doing
 
     def cycle(self, events: list[tuple], now: float) -> None:
+        """The button first, on what was last seen (a lost look at the files must not stop a hold or lose a
+        release), then the looking and the writing."""
         gesture = self.gesture
-        self.execute(gesture.observe(self.observe(now)))
+        self.now = now
+        try:
+            boot = self.boot_clock()
+        except Exception as ex:
+            print(f"reset-button: boot clock: {ex!r}", file=sys.stderr, flush=True)
+            boot = gesture.seen.boot
+        gesture.refresh(now, boot)
         for (kind, code, value, ts) in events:
-            self.execute(gesture.event(kind, code, value, ts))
-        self.execute(gesture.tick(now))
+            try:
+                self.execute(gesture.event(kind, code, value, ts))
+            except Exception as ex:
+                print(f"reset-button: event failed: {ex!r}", file=sys.stderr, flush=True)
+        try:
+            self.execute(gesture.tick(now, view=False))
+        except Exception as ex:
+            print(f"reset-button: tick failed: {ex!r}", file=sys.stderr, flush=True)
+        try:
+            self.execute(gesture.observe(self.observe(now, boot)))
+        except Exception as ex:
+            print(f"reset-button: look failed: {ex!r}", file=sys.stderr, flush=True)
+        try:
+            self.execute(gesture.publish(now))
+        except Exception as ex:
+            print(f"reset-button: view failed: {ex!r}", file=sys.stderr, flush=True)
 
     def cycle_safely(self, events: list[tuple], now: float) -> None:
         try:
@@ -417,31 +529,59 @@ class Shell:
             self.gesture.start_failed()
             raise RuntimeError(f"the web reset did not start: {ex!r}") from ex
 
-    def do_delete_claims(self) -> None:
-        """So the claims of an earlier window are gone (contract c). Under the claims lock when it is free soon."""
-        lock = None
+    @contextlib.contextmanager
+    def claims_locked(self):  # type: ignore[no-untyped-def]
+        """The exclusive lock auth-apply takes on the claims, waited for a little and never forever. Nothing
+        touches claims.json without it."""
+        if not os.path.isdir(self.paths.claims_dir):
+            yield  # No claims folder: nothing to protect
+            return
+        lock = os.open(self.paths.lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
-            lock = os.open(self.paths.lock, os.O_RDWR | os.O_NOFOLLOW)
-            for _ in range(20):
+            deadline = time.monotonic() + self.lock_wait
+            while True:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except OSError:
-                    time.sleep(0.05)
-        except OSError:
-            pass
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("the claims are locked by someone else") from None
+                    time.sleep(0.02)
+            yield
+        finally:
+            os.close(lock)
+
+    def forget_claims(self) -> None:
         try:
             os.unlink(self.paths.claims)
         except FileNotFoundError:
             pass
-        finally:
-            if lock is not None:
-                os.close(lock)
         self._claims_key = None
 
+    def do_close_window(self) -> None:
+        """The gesture ends the old window at once (contract c)."""
+        try:
+            os.unlink(self.paths.presence)
+        except FileNotFoundError:
+            pass
+
+    def do_delete_claims(self) -> None:
+        """So the claims of an earlier window are gone (contract c)."""
+        with self.claims_locked():
+            self.forget_claims()
+
     def do_write_window(self, until: float) -> None:
+        """The claims go once more under the lock, and the window is renamed in before the lock is let go: a
+        claim of the time before cannot be there when the window opens."""
         os.makedirs(self.paths.run, mode=0o755, exist_ok=True)
-        atomic_write(self.paths.presence, json.dumps({"until": until}, separators=(",", ":")) + "\n")
+        with self.claims_locked():
+            self.forget_claims()
+            atomic_write(self.paths.presence, json.dumps({"until": int(until)}, separators=(",", ":")) + "\n")
+
+    def do_sync_key(self) -> None:
+        if self.key_down is None:
+            return
+        self.gesture.key_state(self.key_down(), self.now)
 
     def refused_reasons(self) -> dict[str, str]:
         try:
@@ -473,6 +613,7 @@ class Shell:
         os.makedirs(self.paths.run, mode=0o755, exist_ok=True)
         atomic_write(self.paths.view, json.dumps(view, separators=(",", ":")) + "\n")
         self.view_writes += 1
+        self.gesture.view_written(view)
 
 
 def find_device() -> (str | None):
@@ -495,7 +636,7 @@ def main() -> None:
     monotonic_events = set_event_clock(fd)
     if not monotonic_events:
         print("reset-button: the event clock could not be set, timing presses by when they are read", file=sys.stderr)
-    shell = Shell(Paths.from_env(), Gesture())
+    shell = Shell(Paths.from_env(), Gesture(), key_down=lambda: key_is_down(fd))
     while True:
         try:
             wait = shell.gesture.next_wait(time.monotonic())
@@ -514,9 +655,7 @@ def main() -> None:
             if not data:
                 sys.exit(1)
             read_at = time.monotonic()
-            for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
-                (sec, usec, kind, code, value) = EVENT.unpack_from(data, i)
-                events.append((kind, code, value, sec + usec / 1e6 if monotonic_events else read_at))
+            events = decode(data, monotonic_events, read_at, time.time() - read_at)
         shell.cycle_safely(events, time.monotonic())
 
 
