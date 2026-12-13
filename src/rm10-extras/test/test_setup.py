@@ -255,7 +255,7 @@ class SetupCodeTest(unittest.TestCase):
         msg = self.spend("10.6.0.1", setup.SOURCE_BUDGET_MAX)
         self.assertIn("from this address", msg)
         self.assertIn("min", msg)
-        self.assertNotIn("wait 300 s", msg)
+        self.assertNotIn("before the next try", msg)
 
     def test_owner_who_used_the_share_gets_back_in_with_time(self) -> None:
         self.spend("10.6.1.1", setup.SOURCE_BUDGET_MAX)
