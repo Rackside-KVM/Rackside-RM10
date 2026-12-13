@@ -76,7 +76,65 @@ class PortApplyTest(unittest.TestCase):
             return mock.Mock(returncode=0)
         with mock.patch.object(port_apply.subprocess, "run", run):
             self.assertTrue(port_apply._restart_usb())
-        self.assertEqual(calls, [["stop", "kvmd.service"], ["restart", "kvmd-otg.service"], ["start", "kvmd.service"]])
+        # os-commit is started again last: a stop of kvmd must not leave an update trial unconfirmed.
+        self.assertEqual(calls, [["stop", "kvmd.service"], ["restart", "kvmd-otg.service"], ["start", "kvmd.service"],
+                                 ["start", "--no-block", "os-commit.service"]])
+        calls.clear()
+
+        def fail(cmd: list[str], check: bool = False) -> mock.Mock:
+            calls.append(cmd[1:])
+            return mock.Mock(returncode=1 if cmd[2] == "kvmd-otg.service" else 0)
+        with mock.patch.object(port_apply.subprocess, "run", fail):
+            self.assertFalse(port_apply._restart_usb())  # kvmd still starts again, and os-commit runs
+        self.assertEqual(calls[-2:], [["start", "kvmd.service"], ["start", "--no-block", "os-commit.service"]])
+
+    def test_media_kept_on_by_root_override(self) -> None:
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            flag, yaml = os.path.join(tmp, "media"), os.path.join(tmp, "55-media.yaml")
+            with mock.patch.object(port_apply, "MEDIA_FLAG", flag), mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
+                    mock.patch.object(port_apply, "_restart_usb", lambda: True), \
+                    mock.patch.object(port_apply, "_gadget_has_drive", lambda: True):
+                with self.assertRaises(port_apply.Refused) as ctx:
+                    port_apply.media(["off"])  # The gadget still has the drive
+                self.assertIn("override.yaml", str(ctx.exception))
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "1\n")  # Back to what it was
+                self.assertFalse(os.path.exists(yaml))
+            with mock.patch.object(port_apply, "MEDIA_FLAG", flag), mock.patch.object(port_apply, "MEDIA_YAML", yaml), \
+                    mock.patch.object(port_apply, "_restart_usb", lambda: True), \
+                    mock.patch.object(port_apply, "_gadget_has_drive", lambda: False):
+                port_apply.media(["off"])  # The gadget agrees
+                self.assertTrue(os.path.exists(yaml))
+
+    def test_serial_restores_on_a_failed_restart(self) -> None:
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            (flag, yaml, passwd) = (os.path.join(tmp, "serial"), os.path.join(tmp, "50.yaml"), os.path.join(tmp, "pw"))
+            open(passwd, "w").close()
+            runs: list[list[str]] = []
+            patches = [mock.patch.object(port_apply, "SERIAL_FLAG", flag), mock.patch.object(port_apply, "SERIAL_YAML", yaml),
+                       mock.patch.object(port_apply, "ROOT_PASSWD", passwd),
+                       mock.patch.object(port_apply, "DEV_YAML", os.path.join(tmp, "none")),
+                       mock.patch.object(port_apply.subprocess, "run", lambda cmd, **_: runs.append(cmd) or mock.Mock(returncode=0))]
+            for p in patches:
+                p.start()
+            try:
+                with mock.patch.object(port_apply, "_restart_usb", lambda: False):
+                    with self.assertRaises(port_apply.Refused):
+                        port_apply.serial(["on"])
+                with open(flag) as file:
+                    self.assertEqual(file.read(), "0\n")
+                self.assertFalse(os.path.exists(yaml))
+                self.assertFalse(any("start" in c and "--no-block" in c for c in runs))  # No getty on a failure
+                with mock.patch.object(port_apply, "_restart_usb", lambda: True):
+                    port_apply.serial(["on"])  # No traceback from the getty start either
+                self.assertTrue(os.path.exists(yaml))
+            finally:
+                for p in patches:
+                    p.stop()
 
     def test_screen_pin(self) -> None:
         import tempfile

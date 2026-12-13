@@ -57,8 +57,10 @@ function render(state) {
 	} else {
 		$("serial-detail").textContent = "No serial port on the USB cable";
 	}
-	$("media-title").textContent = state.media.on ? "On" : "Off";
-	$("media-detail").textContent = state.media.on ? "Drives from the web page" : "No drive on the USB cable";
+	// What the USB gadget really has wins over the saved switch when they disagree (as on the front screen).
+	const media = (typeof state.media.gadget === "boolean") ? state.media.gadget : state.media.on;
+	$("media-title").textContent = media ? "On" : "Off";
+	$("media-detail").textContent = media ? "Drives from the web page" : "No drive on the USB cable";
 }
 
 // SSH: the switch, and the keys list redrawn only when it changed (the page reads the state every 3 s).
