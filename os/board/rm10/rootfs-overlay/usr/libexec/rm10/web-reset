@@ -1,0 +1,118 @@
+#!/bin/sh
+# Web reset: clears web access only, so an owner who lost the password or the two-factor phone gets back to the
+# first setup (a code from the front screen) without a factory reset. Started as root by rm10-web-reset.service,
+# which nothing on the web side can start. Every step can run again with the same result.
+#   Cleared: the web, IPMI and VNC passwords, the two-factor key and its count of wrong codes, the live approval
+#   request and the wrong codes and waits of approvals, and every open web session (kvmd, its stream and nginx restart).
+#   Kept: network, Wi-Fi, SSH and its keys, the HTTPS key and certificate, the front screen's settings and PIN,
+#   both system slots and the device's identity.
+# The order matters (docs/dev/system.md): the web is stopped (nginx and extras, with its sockets) before any file changes, so no old session
+# can set a key of its own between the steps; the two-factor key goes before the password, so a run that stops half way
+# never leaves a device with no password and a key an old phone must answer; kvmd and the others restart after every
+# file has changed; the web starts again at the end, whatever failed (it never stays down); extras starts after htpasswd
+# is empty, because it remembers that a password exists; os-commit goes last, so os-health does not watch a restart.
+#   web-reset --after   (the unit's ExecStopPost) a run that died while the status says running becomes failed, step killed
+#   web-reset      (RESET_ROOT: another tree, for a test; WEB_RESET_SYSTEMCTL, WEB_RESET_AUTH_APPLY and
+#                  WEB_RESET_APPROVAL: other commands, for a test)
+set -u
+umask 022
+ROOT="${RESET_ROOT:-}"
+D="$ROOT/userdata/system/kvmd"
+RUN="$ROOT/run/rm10"
+SYSTEMCTL="${WEB_RESET_SYSTEMCTL:-systemctl}"
+AUTH_APPLY="${WEB_RESET_AUTH_APPLY:-/usr/libexec/rm10-extras/auth-apply}"
+APPROVAL="${WEB_RESET_APPROVAL:-/usr/libexec/rm10-extras/approval}"
+
+STEP=start
+FAILED=
+# step <name> <command...>: the first step that fails is the one the status file names; the log gets the others too.
+step() {
+	STEP="$1"
+	shift
+	"$@" || {
+		echo "web-reset: step $STEP failed" >&2
+		[ -n "$FAILED" ] || FAILED="$STEP"
+		return 1
+	}
+}
+# "true >", never ": >": a failed redirection on a special builtin (":") ends a POSIX shell (dash), and the steps
+# after it, with the status file, would never run.
+emptied() {
+	bad=0
+	for f in "$@"; do
+		[ -e "$D/$f" ] || continue
+		true > "$D/$f" || bad=1  # In place: the owner and the mode stay; the others are still emptied
+	done
+	return "$bad"
+}
+flag() {
+	mkdir -p "$RUN" && true > "$RUN/web-setup"  # As kvmd-state makes it: nginx sends /login to /setup/ while it exists
+}
+status() {
+	# result: running, ok or failed. Seconds since boot (CLOCK_BOOTTIME), as the other helpers keep time; no secret in it.
+	up=0
+	{ read -r up _ < /proc/uptime; } 2> /dev/null || up=0
+	result="${1:-ok}"
+	if [ "$result" != running ]; then
+		result=ok
+		[ -z "$FAILED" ] || { result=failed; STEP="$FAILED"; }
+	fi
+	mkdir -p "$RUN" || return 1
+	printf '{"result":"%s","step":"%s","at":%s}\n' "$result" "$STEP" "${up%%.*}" > "$RUN/web-reset.json.new" &&
+		chmod 0644 "$RUN/web-reset.json.new" && mv -f "$RUN/web-reset.json.new" "$RUN/web-reset.json"
+}
+
+# ExecStopPost: the run died (timeout, a hung systemctl, a stop from outside) and the status still says running. A run that
+# finished wrote ok or failed itself and is left alone, and so is a stop with nothing running.
+if [ "${1:-}" = --after ]; then
+	[ "${SERVICE_RESULT:-}" != success ] || exit 0
+	grep -q '"result":"running"' "$RUN/web-reset.json" 2> /dev/null || exit 0
+	FAILED=killed
+	status || echo "web-reset: the status file could not be written" >&2
+	exit 0
+fi
+
+# The screen reads progress, not the last run's result.
+status running || echo "web-reset: the status file could not be written" >&2
+
+# Cut the web first: nginx ends every session and the extras service (which holds sudo to auth-apply) is down, so
+# nothing old can set a key or a password while the files change. One command stops the four units, the sockets with
+# the service: the front screen polls extras all the time, and a socket still listening would start the service again
+# before htpasswd is empty (it would remember that a password exists, and refuse the setup). If the stop fails, or any
+# of them is still active, no file is touched (as when the key cannot go), the web comes back below and the run says so.
+cut_web() {
+	"$SYSTEMCTL" stop kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service || return 1
+	! "$SYSTEMCTL" is-active -q kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service
+}
+
+# The setup hotspot stops with extras (StopPropagatedFrom): note whether it was on, to open it again at the end.
+AP_WAS=0
+"$SYSTEMCTL" is-active -q rm10-ap.service && AP_WAS=1
+
+if step stop-web cut_web; then
+	step approval "$APPROVAL" reset-web > /dev/null || true
+	# The key must go before the password; if it cannot, no file changes after it and the run says so (run it again).
+	if step totp "$AUTH_APPLY" totp-off; then
+		step passwords emptied htpasswd ipmipasswd vncpasswd
+		step flag flag
+		# kvmd ends its own sessions. The others are restarted only when they run (try-restart), so a Janus, VNC or IPMI
+		# the owner stopped stays stopped; their open clients end. Setup works without kvmd.
+		step restart-kvmd "$SYSTEMCTL" restart kvmd.service || true
+		step restart-others "$SYSTEMCTL" try-restart kvmd-janus.service kvmd-vnc.service kvmd-ipmi.service || true
+	fi
+fi
+# The web is back, with the files as they are. The sockets, then a restart (not a start) of extras, so it always comes
+# up after htpasswd is empty even if something woke it: it keeps "a password exists" once it has seen one. Then nginx.
+step start-sockets "$SYSTEMCTL" start rm10-extras.socket rm10-extras-screen.socket || true
+step restart-extras "$SYSTEMCTL" restart rm10-extras.service || true
+step start-web "$SYSTEMCTL" start kvmd-nginx.service || true
+# The owner may be doing the setup by phone over the hotspot: it was stopped by us, so a start (not try-restart). A
+# failure is logged and does not change the result.
+if [ "$AP_WAS" = 1 ]; then
+	"$SYSTEMCTL" start rm10-ap.service || echo "web-reset: rm10-ap.service did not start again" >&2
+fi
+# Last, no-block (as port-apply does): os-health must not watch these restarts and fail an update trial. Its
+# ExecCondition makes this do nothing outside a trial.
+step os-commit "$SYSTEMCTL" restart --no-block os-commit.service || true
+status || echo "web-reset: the status file could not be written" >&2
+[ -z "$FAILED" ]

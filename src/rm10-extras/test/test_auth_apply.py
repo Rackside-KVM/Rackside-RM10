@@ -158,6 +158,15 @@ class TotpTest(unittest.TestCase):
         os.unlink(self.path)
         auth_apply.totp_off([])  # Nothing to empty is fine, and nothing to ask for
 
+    def test_off_as_root_forgets_the_count_even_when_the_key_is_empty(self) -> None:
+        self.write("")  # No key, but a count left behind
+        with open(auth_apply.WRONG, "w") as file:
+            file.write('{"wrong": 3}\n')
+        with mock.patch.object(auth_apply, "direct_root", lambda: True):
+            auth_apply.totp_off([])
+        self.assertFalse(os.path.exists(auth_apply.WRONG))
+        self.assertTrue(os.path.exists(auth_apply.WRONG + ".lock"))  # Taken, as the count's own writers do
+
     def off_through_sudo(self, stdin: str) -> None:
         with mock.patch.object(auth_apply, "direct_root", lambda: False), \
                 mock.patch.object(auth_apply.sys, "stdin", io.StringIO(stdin)):

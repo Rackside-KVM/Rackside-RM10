@@ -558,11 +558,20 @@ def _forget_wrong() -> None:
 def totp_off(args: list[str]) -> None:
     if args:
         raise Refused("usage: auth-apply totp-off")
-    if not has_totp():
-        return  # Nothing to turn off
     if direct_root():
-        _forget_wrong()  # Recovery over SSH: an old count must not follow the next key
+        # Recovery over SSH, or the web reset: an old count must not follow the next key, even when the key is
+        # already empty. Under the lock the count is kept with, so a count being written does not come back after.
+        lock = os.open(WRONG + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            _forget_wrong()
+        finally:
+            os.close(lock)
+        if not has_totp():
+            return
     else:
+        if not has_totp():
+            return  # Nothing to turn off
         lock = os.open(WRONG + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)  # Two at once cannot both count the same free try
