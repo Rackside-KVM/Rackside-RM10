@@ -44,6 +44,10 @@ for page in "$REPO"/src/rm10-extras/extras/* "$REPO"/src/rm10-extras/web/*; do
 	[ -d "$TARGET/usr/share/kvmd/$kind/$(basename "$page")" ] || { echo "the image has no $kind page $(basename "$page")" >&2; exit 1; }
 done
 
+# The USB ATX board's plugin (main.yaml chooses it): without it kvmd would not start.
+[ -n "$(find "$TARGET"/usr/lib/python3*/site-packages/kvmd/plugins/atx -name 'usb.py*' -o -name 'usb.*.pyc' 2>/dev/null)" ] ||
+	{ echo "the image has no kvmd ATX plugin 'usb'" >&2; exit 1; }
+
 # Credits for the front screen and the web page /legal: every third-party package of the image with its
 # version, license texts and source, from Buildroot's own data (show-info reads the configuration, it builds
 # nothing).

@@ -10,6 +10,7 @@ How Rackside OS differs from the vendor firmware, part by part. The owner-facing
 | [system.md](system.md) | The OS: Buildroot, boot, the two system copies, updates, measurements |
 | [kernel.md](kernel.md) | Our kernel and how it was compared with the vendor's |
 | [front-screen.md](front-screen.md) | The front touchscreen app |
+| [atx.md](atx.md) | The USB ATX board's kvmd plugin: design, protocol, what the real board must confirm |
 | [phase4.md](phase4.md) | The extras service and pages (network, privacy, system, updates) |
 | [serial-console.md](serial-console.md) | The opt-in serial console over USB |
 | [releases.md](releases.md) | Versions, release signing and updates |

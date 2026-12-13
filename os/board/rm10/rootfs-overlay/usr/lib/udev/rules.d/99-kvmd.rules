@@ -8,3 +8,9 @@ SUBSYSTEM=="dma_heap", GROUP="video", MODE="0660"
 KERNEL=="hidg0", GROUP="kvmd", SYMLINK+="kvmd-hid-keyboard"
 KERNEL=="hidg1", GROUP="kvmd", SYMLINK+="kvmd-hid-mouse"
 KERNEL=="hidg2", GROUP="kvmd", SYMLINK+="kvmd-hid-mouse-alt"
+# USB ATX board (CDC-ACM serial, src/rm10-extras/kvmd-plugins/atx/usb.py): kvmd opens it.
+# TODO(board): read the board's VID:PID when it is plugged in (udevadm info -a -n /dev/ttyACM0) and match it
+# here with ATTRS{idVendor} and ATTRS{idProduct}, plus SYMLINK+="kvmd-atx"; then set the plugin's `device`
+# to /dev/kvmd-atx. Until then any ACM serial device is handed to kvmd, which only opens it when its path
+# is the plugin's `device` (default /dev/ttyACM0).
+KERNEL=="ttyACM[0-9]*", SUBSYSTEM=="tty", GROUP="kvmd", MODE="0660"

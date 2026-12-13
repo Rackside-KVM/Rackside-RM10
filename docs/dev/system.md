@@ -188,7 +188,7 @@ Packages in `os/package`, all from source and with a hash:
 
 The Comet platform (the place of PiKVM's `kvmd-platform-*` package) lives in `board/rm10/rootfs-overlay`:
 `/usr/lib/kvmd/main.yaml` (NV12 video through `ustreamer` with MPP at 20 Mbps, HID and virtual media
-through `kvmd-otg`, no ATX for now) and `99-kvmd.rules` (fixed `/dev/kvmd-*` names and `video` group
+through `kvmd-otg`, ATX through the optional USB ATX board, [atx.md](atx.md)) and `99-kvmd.rules` (fixed `/dev/kvmd-*` names and `video` group
 access to the encoder). Only `kvmd`, `kvmd-otg`, `kvmd-nginx`, `kvmd-media` and `kvmd-janus` come up; the
 other PiKVM services belong to its hardware or are optional.
 

@@ -15,7 +15,9 @@ kvmd:
     hid:
         type: otg
     atx:
-        type: disabled
+        # The USB ATX board (src/rm10-extras/kvmd-plugins/atx/usb.py). It is optional: with no board plugged
+        # the plugin reports ATX as disabled and the web hides the controls; plugging it in turns them on.
+        type: usb
     msd:
         # Images on the media partition (/etc/fstab, X-kvmd.otgmsd-*), read-only except while kvmd writes
         type: otg

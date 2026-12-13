@@ -1,0 +1,403 @@
+# SPDX-FileCopyrightText: 2026 the Rackside OS authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""kvmd ATX plugin for the USB ATX board (a CDC-ACM serial device, /dev/ttyACM0 by default).
+
+Installed by the rm10-extras package as kvmd/plugins/atx/usb.py and chosen with `kvmd.atx.type: usb`
+(os/board/rm10/rootfs-overlay/usr/lib/kvmd/main.yaml). Protocol, one text line per command, ended by "\\n":
+
+  GET_POWER_STATE   the board echoes "RCV: GET_POWER_STATE", then a line with 0 (off), 1 (on) or 2 (sleep)
+  POWER_SW          short press of the power button; the board echoes it
+  POWER_SW_FORCE n  press of the power button for n milliseconds (the long press); the board echoes it
+  POWER_RESET       press of the reset button; the board echoes it
+
+The board is optional: while it does not answer, the plugin reports `enabled: false` (the web hides the ATX
+menu) and keeps trying, so plugging it in turns the controls on without a restart. Nothing the web sends
+reaches the wire as text: the commands are the members of `Cmd`, and no other command can be built. The
+board's firmware-update command is deliberately not there.
+"""
+
+import asyncio
+import concurrent.futures
+import copy
+import enum
+import functools
+import os
+import re
+import select
+import stat
+import termios
+import threading
+import time
+import tty
+
+from typing import AsyncGenerator
+from typing import Callable
+from typing import Final
+
+from ...logging import get_logger
+
+from ... import aiotools
+
+from ...yamlconf import Option
+from ...yamlconf import Section
+
+from . import AtxOperationError
+from . import AtxIsBusyError
+from . import BaseAtx
+
+
+# =====
+class BoardError(Exception):
+    pass
+
+
+class Cmd(enum.Enum):
+    """The only commands this code can send. Anything else (the bootloader command above all) is not here."""
+
+    GET_POWER_STATE = "GET_POWER_STATE"
+    POWER_SW = "POWER_SW"
+    POWER_SW_FORCE = "POWER_SW_FORCE"
+    POWER_RESET = "POWER_RESET"
+
+
+# The board's GET_POWER_STATE numbers; sleep is not "on" for the power LED (a power click wakes it)
+_POWER: Final[dict[int, bool]] = {0: False, 1: True, 2: False}
+
+_REPLY_MAX: Final[int] = 4096
+_LOST_AFTER: Final[int] = 3  # Failed polls in a row before the board counts as gone
+_HOLD_MS_MIN: Final[int] = 500
+_HOLD_MS_MAX: Final[int] = 20000
+
+
+def wire_line(cmd: Cmd, hold_ms: (int | None)=None) -> str:
+    """The text of a command, without the line end. Only the forced press takes an argument, a number."""
+
+    if not isinstance(cmd, Cmd):
+        raise TypeError("not an ATX board command")
+    if cmd is Cmd.POWER_SW_FORCE:
+        if isinstance(hold_ms, bool) or not isinstance(hold_ms, int) or not (_HOLD_MS_MIN <= hold_ms <= _HOLD_MS_MAX):
+            raise ValueError("the forced press needs a hold time in milliseconds")
+        return f"{cmd.value} {hold_ms}"
+    if hold_ms is not None:
+        raise ValueError(f"{cmd.value} takes no argument")
+    return cmd.value
+
+
+class Board:
+    """The serial line of the board. Blocking, with a deadline on every call; the plugin runs it in a thread."""
+
+    def __init__(self, path: str) -> None:
+        self.__path = path
+        self.__fd: (int | None) = None
+        self.__lock = threading.Lock()
+
+    def close(self) -> None:
+        with self.__lock:
+            self.__close()
+
+    def exchange(self, cmd: Cmd, hold_ms: (int | None)=None, timeout: float=1.0) -> int:
+        """Sends one command and waits for its answer: the power state number of GET_POWER_STATE, else 0 once
+        the board echoed the command. Raises BoardError for anything else, and closes the line, so the
+        next call opens it again."""
+
+        line = wire_line(cmd, hold_ms)
+        with self.__lock:
+            try:
+                fd = self.__open()
+                deadline = time.monotonic() + timeout
+                termios.tcflush(fd, termios.TCIFLUSH)  # Drop what an earlier timed-out call left
+                self.__write(fd, (line + "\n").encode("ascii"), deadline)
+                return self.__read(fd, cmd, line, deadline)
+            except BoardError:
+                self.__close()
+                raise
+            except OSError as ex:
+                self.__close()
+                raise BoardError(f"serial line: {ex.strerror or ex}") from ex
+
+    # =====
+
+    def __open(self) -> int:
+        if self.__fd is not None:
+            return self.__fd
+        if not os.path.realpath(self.__path).startswith("/dev/"):
+            raise BoardError("the device is not under /dev")
+        fd = os.open(self.__path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            if not stat.S_ISCHR(os.fstat(fd).st_mode):
+                raise BoardError("the device is not a character device")
+            attrs = termios.tcgetattr(fd)
+            tty.cfmakeraw(attrs)  # Raw, and no echo (stty -echo)
+            attrs[2] |= termios.CLOCAL | termios.CREAD
+            termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        except BaseException:
+            os.close(fd)
+            raise
+        self.__fd = fd
+        return fd
+
+    def __close(self) -> None:
+        if self.__fd is not None:
+            try:
+                os.close(self.__fd)
+            except OSError:
+                pass
+            self.__fd = None
+
+    def __write(self, fd: int, data: bytes, deadline: float) -> None:
+        while data:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise BoardError("timeout writing to the board")
+            (_, ready, _) = select.select([], [fd], [], left)
+            if ready:
+                try:
+                    data = data[os.write(fd, data):]
+                except BlockingIOError:
+                    pass
+
+    def __read(self, fd: int, cmd: Cmd, line: str, deadline: float) -> int:
+        buf = b""
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise BoardError(f"no answer to {cmd.value}")
+            (ready, _, _) = select.select([fd], [], [], left)
+            if not ready:
+                continue
+            try:
+                chunk = os.read(fd, 256)
+            except BlockingIOError:
+                continue
+            if not chunk:
+                raise BoardError("the board closed the line")
+            buf += chunk
+            if len(buf) > _REPLY_MAX:
+                raise BoardError("too much data from the board")
+            (*lines, buf) = buf.split(b"\n")
+            for raw in lines:
+                done = self.__answer(cmd, line, raw)
+                if done is not None:
+                    return done
+
+    @staticmethod
+    def __answer(cmd: Cmd, line: str, raw: bytes) -> (int | None):
+        text = " ".join(raw.decode("ascii", errors="ignore").split())
+        if not text:
+            return None
+        if text.startswith("RCV:"):
+            # The echo of a command; an echo of another one is stale
+            if " ".join(text[4:].split()) == line and cmd is not Cmd.GET_POWER_STATE:
+                return 0
+            return None
+        if cmd is Cmd.GET_POWER_STATE and re.fullmatch(r"[0-9]{1,3}", text):
+            value = int(text)
+            if value not in _POWER:
+                raise BoardError(f"unknown power state {value}")
+            return value
+        return None
+
+
+# =====
+def _valid_dev_path(arg: object) -> str:
+    path = str(arg).strip()
+    if not path.startswith("/dev/") or "\0" in path or ".." in path.split("/") or path.endswith("/"):
+        raise ValueError(f"The device {path!r} must be a path under /dev")
+    return path
+
+
+def _valid_float(min_: float, max_: float) -> Callable[[object], float]:
+    def valid(arg: object) -> float:
+        value = float(arg)  # type: ignore
+        if not (min_ <= value <= max_):
+            raise ValueError(f"The argument {value!r} must be from {min_} to {max_}")
+        return value
+    return valid
+
+
+# =====
+class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
+    def __init__(self, c: Section) -> None:
+        super().__init__(c)
+
+        self.__poll_interval: Final[float] = c.poll_interval
+        self.__retry_interval: Final[float] = c.retry_interval
+        self.__timeout: Final[float] = c.timeout
+        self.__click_delay: Final[float] = c.click_delay
+        self.__hold_ms: Final[int] = int(round(c.long_click_delay * 1000))
+
+        self.__board = Board(c.device)
+        self.__executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="atx-board")
+        self.__lock = asyncio.Lock()  # Every use of the serial line, polls included
+
+        self.__notifier = aiotools.AioNotifier()
+        self.__region = aiotools.AioExclusiveRegion(AtxIsBusyError, self.__notifier)
+        self.__act = ""  # "power" or "reset" while a press runs
+
+        self.__present = False  # The board answered lately
+        self.__power: (bool | None) = None
+        self.__fails = 0
+
+    @classmethod
+    def get_plugin_options(cls) -> dict:
+        # TODO(board): once the board's VID:PID is read, a udev rule gives it a stable name (see
+        # docs/dev/atx.md) and this default becomes that name.
+        return {
+            "device": Option("/dev/ttyACM0", type=_valid_dev_path),
+            "poll_interval": Option(1.5, type=_valid_float(0.5, 30)),
+            "retry_interval": Option(5.0, type=_valid_float(1, 60)),  # While no board answers
+            "timeout": Option(1.0, type=_valid_float(0.2, 5)),
+            "click_delay": Option(0.5, type=_valid_float(0.1, 5)),  # Busy time of a short press
+            "long_click_delay": Option(6.5, type=_valid_float(1, 20)),
+        }
+
+    async def get_state(self) -> dict:
+        busy = self.__region.is_busy()
+        return {
+            "enabled": self.__present,
+            "busy": busy,
+            "acts": {
+                "power": (busy and self.__act == "power"),
+                "reset": (busy and self.__act == "reset"),
+            },
+            "leds": {
+                "power": (self.__power is True),
+                "hdd": False,  # The board has no disk LED
+            },
+        }
+
+    async def trigger_state(self) -> None:
+        self.__notifier.notify(1)
+
+    async def poll_state(self) -> AsyncGenerator[dict]:
+        prev: dict = {}
+        while True:
+            if (await self.__notifier.wait()) > 0:
+                prev = {}
+            new = await self.get_state()
+            if new != prev:
+                prev = copy.deepcopy(new)
+                yield new
+
+    async def systask(self) -> None:
+        while True:
+            try:
+                await self.__probe()
+            except Exception:
+                get_logger(0).exception("ATX board poll failed")
+            await asyncio.sleep(self.__poll_interval if self.__present else self.__retry_interval)
+
+    async def cleanup(self) -> None:
+        self.__executor.shutdown(wait=False, cancel_futures=True)
+        self.__board.close()
+
+    # =====
+
+    async def power_on(self, wait: bool) -> None:
+        if not self.__known_power():
+            await self.click_power(wait)
+
+    async def power_off(self, wait: bool) -> None:
+        if self.__known_power():
+            await self.click_power(wait)
+
+    async def power_off_hard(self, wait: bool) -> None:
+        if self.__known_power():
+            await self.click_power_long(wait)
+
+    async def power_reset_hard(self, wait: bool) -> None:
+        if self.__known_power():
+            await self.click_reset(wait)
+
+    # =====
+
+    async def click_power(self, wait: bool) -> None:
+        await self.__click("power", "power", Cmd.POWER_SW, None, self.__click_delay, wait)
+
+    async def click_power_long(self, wait: bool) -> None:
+        await self.__click("power_long", "power", Cmd.POWER_SW_FORCE, self.__hold_ms, self.__hold_ms / 1000, wait)
+
+    async def click_reset(self, wait: bool) -> None:
+        await self.__click("reset", "reset", Cmd.POWER_RESET, None, self.__click_delay, wait)
+
+    # =====
+
+    def __known_power(self) -> bool:
+        if not self.__present or self.__power is None:
+            raise AtxOperationError("The ATX board is not connected")
+        return self.__power
+
+    async def __call(self, cmd: Cmd, hold_ms: (int | None), timeout: float, settle: float=0) -> int:
+        """One use of the serial line. The lock is kept through the press, so a poll does not meet a board
+        that is still busy with it and take it for gone."""
+
+        async with self.__lock:
+            value = await asyncio.get_running_loop().run_in_executor(
+                self.__executor,
+                functools.partial(self.__board.exchange, cmd, hold_ms, timeout),
+            )
+            if settle > 0:
+                await asyncio.sleep(settle)
+            return value
+
+    async def __probe(self) -> None:
+        before = (self.__present, self.__power)
+        try:
+            value = await self.__call(Cmd.GET_POWER_STATE, None, self.__timeout)
+        except BoardError as ex:
+            self.__fails += 1
+            if self.__fails >= _LOST_AFTER and self.__present:
+                get_logger(0).warning("ATX board lost: %s", ex)
+                self.__present = False
+                self.__power = None
+        else:
+            self.__fails = 0
+            if not self.__present:
+                get_logger(0).info("ATX board found")
+            self.__present = True
+            self.__power = _POWER[value]
+        if (self.__present, self.__power) != before:
+            self.__notifier.notify()
+
+    async def __click(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        name: str,
+        act: str,
+        cmd: Cmd,
+        hold_ms: (int | None),
+        delay: float,
+        wait: bool,
+    ) -> None:
+
+        if not self.__present:
+            raise AtxOperationError("The ATX board is not connected")
+        if wait:
+            with self.__region:
+                await self.__inner_click(name, act, cmd, hold_ms, delay)
+        else:
+            await aiotools.run_region_task(
+                f"Can't perform ATX {name} click or operation was not completed",
+                self.__region, self.__inner_click, name, act, cmd, hold_ms, delay,
+            )
+
+    @aiotools.atomic_fg
+    async def __inner_click(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        name: str,
+        act: str,
+        cmd: Cmd,
+        hold_ms: (int | None),
+        delay: float,
+    ) -> None:
+
+        self.__act = act
+        try:
+            # The board may answer a forced press only when it ends
+            ack = self.__timeout + (delay if cmd is Cmd.POWER_SW_FORCE else 0)
+            await self.__call(cmd, hold_ms, ack, delay)
+        except BoardError as ex:
+            raise AtxOperationError(f"The ATX board did not take the {name} click: {ex}") from ex
+        finally:
+            self.__act = ""
+            self.__notifier.notify()
+        get_logger(0).info("Clicked ATX button %r", name)

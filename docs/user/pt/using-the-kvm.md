@@ -87,4 +87,8 @@ voltam.
 
 A página do KVM é do [PiKVM](https://docs.pikvm.org/), o projeto de código aberto em que o Rackside OS se
 baseia. A documentação dele explica cada menu em detalhe. Alguns recursos do PiKVM precisam de hardware
-que este aparelho não tem (botões de energia por ATX, por exemplo), por isso não aparecem.
+que este aparelho não tem, por isso não aparecem.
+
+**Botões de energia (ATX).** Com a placa ATX USB opcional ligada ao aparelho e ao computador, aparece no
+menu a entrada **ATX**, com os botões de energia e de reset. Sem a placa, a entrada fica
+escondida.
