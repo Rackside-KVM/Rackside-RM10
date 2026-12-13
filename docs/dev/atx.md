@@ -13,10 +13,10 @@ list of what the real board must still confirm is at the end.
   Python package (`rm10-extras.mk`), and `board/rm10/post-build.sh` fails the build if it is missing.
   `main.yaml` sets `kvmd.atx.type: usb`.
 - **The board is optional, and nothing needs toggling.** With no board (or a device that does not answer),
-  the plugin reports `enabled: false`, so the web hides the ATX menu, and retries every 5 s. When the board
+  the plugin reports `enabled: false`, so the web hides the ATX menu, and retries (first after 5 s, then with a doubling wait, see below). When the board
   answers `GET_POWER_STATE` the plugin reports `enabled: true` and the controls appear in the open page,
   with no restart and no override file. Three failed polls in a row (about 5 s) count as unplugged. A
-  device that never answers is probed with a doubling wait (5 s up to 60 s, `retry_max`), and a new node
+  device that never answers is probed with a doubling wait (5 s, 10 s, 20 s, up to 60 s, `retry_max`), and a new node
   under the path (a plug) ends the wait, so an unrelated serial device is not written to all the time. This
   replaces a helper that writes an `override.d` file: there is no root helper, no sudo rule and no new
   network surface.
@@ -61,7 +61,7 @@ that prints 0 or 1 cannot enable ATX; this must be confirmed on the board.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
-| `device` | `/dev/ttyACM0` | Must be a path under `/dev`; at open it must resolve under `/dev` and be a character device |
+| `device` | `/dev/ttyACM0` | Must be a path under `/dev`; at open it must resolve under `/dev` and be a `ttyACM` character device (major 166) |
 | `poll_interval` | 1.5 s | State poll while the board is there |
 | `retry_interval` | 5 s | Probe while it is not; doubles up to `retry_max` |
 | `retry_max` | 60 s | Longest wait between probes of a device that does not answer |

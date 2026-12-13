@@ -513,6 +513,16 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await plugin.get_state())["enabled"])
         self.assertLess(len(self.fake.lines("GET_POWER_STATE")), 12)  # Every 0.05 s would be 30
 
+    async def test_the_wait_starts_at_the_retry_interval_and_doubles(self) -> None:
+        self.fake.silent = True
+        await self.start(timeout=0.05, retry_interval=0.2, retry_max=0.8)
+        await asyncio.sleep(2.6)
+        times = [t for (t, _) in self.fake.log]
+        gaps = [b - a - 0.05 for (a, b) in zip(times, times[1:])]  # The wait: the gap less the probe's timeout
+        self.assertGreaterEqual(len(gaps), 4)
+        for (got, want) in zip(gaps, (0.2, 0.4, 0.8, 0.8)):
+            self.assertAlmostEqual(got, want, delta=0.12)
+
     async def test_a_cancelled_click_does_not_free_the_board_for_a_second_press(self) -> None:
         plugin = await self.start()
         await self.until(plugin, lambda s: s["enabled"])

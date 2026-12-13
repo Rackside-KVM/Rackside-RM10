@@ -291,8 +291,8 @@ class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
         return {
             "device": Option("/dev/ttyACM0", type=_valid_dev_path),
             "poll_interval": Option(1.5, type=_valid_float(0.5, 30)),
-            "retry_interval": Option(5.0, type=_valid_float(0.05, 60)),  # While no board answers, doubled up to retry_max
-            "retry_max": Option(_BACKOFF_MAX, type=_valid_float(0.05, 600)),
+            "retry_interval": Option(5.0, type=_valid_float(1, 60)),  # While no board answers, doubled up to retry_max
+            "retry_max": Option(_BACKOFF_MAX, type=_valid_float(1, 600)),
             "timeout": Option(1.0, type=_valid_float(0.2, 5)),
             "click_delay": Option(0.5, type=_valid_float(0.1, 5)),  # Busy time of a short press
             "long_click_delay": Option(6.5, type=_valid_float(1, 20)),
@@ -339,7 +339,10 @@ class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
         """Between polls. While no board answers the wait doubles up to retry_max, so a device that is not the
         board is not written to all the time; another node under the path (a plug) ends the wait."""
 
-        delay = (self.__poll_interval if self.__present else self.__backoff)
+        delay = self.__poll_interval
+        if not self.__present:
+            delay = self.__backoff  # 5 s, then 10, 20, ...
+            self.__backoff = min(self.__backoff * 2, self.__retry_max)
         end = time.monotonic() + delay
         while (left := end - time.monotonic()) > 0:
             await asyncio.sleep(min(left, 1.0))
@@ -413,8 +416,6 @@ class Plugin(BaseAtx):  # pylint: disable=too-many-instance-attributes
                 get_logger(0).warning("ATX board lost: %s", ex)
                 self.__present = False
                 self.__power = None
-            if not self.__present:
-                self.__backoff = min(self.__backoff * 2, self.__retry_max)
         else:
             self.__fails = 0
             self.__backoff = self.__retry_interval
