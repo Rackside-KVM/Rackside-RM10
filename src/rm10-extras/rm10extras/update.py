@@ -161,7 +161,8 @@ def verify(manifest: bytes, sig: bytes, image_path: str, key: str = KEY) -> dict
     if proc.returncode != 0:
         return {"signed": False, "why": "The signature does not match the project key"}
     (digest, size) = sha256_of(image_path)
-    if digest != info.get("sha256") or size != info.get("size"):
+    # An exact int: 4.0 equals 4 here, but the screen reads the size as a JSON integer.
+    if digest != info.get("sha256") or type(info.get("size")) is not int or size != info["size"]:
         return {"signed": False, "why": "The image does not match its signed manifest"}
     return {"signed": True, "manifest": info}
 

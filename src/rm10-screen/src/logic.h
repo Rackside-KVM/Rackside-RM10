@@ -321,19 +321,17 @@ void web_own_expect(double until);
  * one request, made after the hold (its life began at expires_at - WEB_LIFETIME), for the image the job says (sha256
  * and size, both known), within WEB_ARM_MAX_S of the hold. Anything else is not the screen's own. */
 #define WEB_LIFETIME 300
-#define WEB_ARM_S 60
 #define WEB_ARM_MAX_S 600
 bool web_own_accept(const struct web_request *r, double armed_at, double now, const char *sha256, long long size);
-/* The hold on Install of an image that is not signed, as netsetup.c keeps it. The 60 s (WEB_ARM_S) to read the
- * code count from the moment the job first shows approving after the hold (a download and a copy of a
- * big image take minutes), and never past WEB_ARM_MAX_S since the hold. */
+/* The hold on Install of an image that is not signed, as netsetup.c keeps it: one request, read at most
+ * WEB_ARM_MAX_S after the hold (a download and the copy of a big image take minutes). What binds it to the hold
+ * is web_own_accept: made after the hold, for the image the job names. */
 struct own_arm {
 	bool armed;
-	double at, started;     /* boot seconds: the hold; the job's first approving (0: not yet) */
+	double at;              /* boot seconds: the hold */
 };
 void own_arm_hold(struct own_arm *a, double now);
 void own_arm_disarm(struct own_arm *a);
-void own_arm_job(struct own_arm *a, const char *job_state, double now);
 bool own_arm_ok(const struct own_arm *a, double now);
 /* How much the web may ask of the screen. After Later or Refuse a new request neither comes forward nor lights
  * the panel for WEB_BACKOFF_MIN, which doubles at each dismissal up to WEB_BACKOFF_MAX; a used code or a tap on

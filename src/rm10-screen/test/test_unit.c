@@ -1021,7 +1021,7 @@ static void test_web_own_accept(void)
 	CHECK(web_own_accept(&r, 1000, 1001, sha, r.size));
 	CHECK(web_own_accept(&r, 1001, 1005, sha, r.size));            /* a second of slack before the hold */
 	CHECK(!web_own_accept(&r, 1002, 1005, sha, r.size));           /* made before the hold */
-	CHECK(web_own_accept(&r, 1000, 1000 + WEB_ARM_S + 1, sha, r.size));    /* the 60 s count from the job, see own_arm */
+	CHECK(web_own_accept(&r, 1000, 1000 + WEB_ARM_MAX_S, sha, r.size));    /* a download and a copy take minutes */
 	CHECK(!web_own_accept(&r, 1000, 1000 + WEB_ARM_MAX_S + 1, sha, r.size));   /* the hold is too old */
 	CHECK(!web_own_accept(&r, 1000, 999, sha, r.size));            /* time does not run back */
 	CHECK(!web_own_accept(&r, 1000, 1001, "", r.size));            /* the job names no image */
@@ -1036,7 +1036,7 @@ static void test_web_own_accept(void)
 	CHECK(!web_own_accept(&r, 1000, 1001, sha, 1));                /* a key is never the screen's install */
 }
 
-/* The hold on Install of an unsigned image: the 60 s count from the job's copying or approving. */
+/* The hold on Install of an unsigned image: one request, at most 10 min after the hold. */
 static void test_own_arm(void)
 {
 	struct own_arm a = { 0 };
@@ -1044,36 +1044,11 @@ static void test_own_arm(void)
 	CHECK(!own_arm_ok(&a, 100));                        /* never held */
 	own_arm_hold(&a, 100);
 	CHECK(own_arm_ok(&a, 100));
-	/* A long download: the job is downloading for minutes, and the arm waits. */
-	own_arm_job(&a, "downloading", 130);
-	own_arm_job(&a, "verifying", 400);
-	CHECK(own_arm_ok(&a, 400));
-	/* The copy of 512 MB shows first: the 60 s start there. */
-	own_arm_job(&a, "copying", 420);
-	own_arm_job(&a, "approving", 450);                  /* does not restart the count */
-	CHECK(own_arm_ok(&a, 420 + WEB_ARM_S));
-	CHECK(!own_arm_ok(&a, 420 + WEB_ARM_S + 1));
-	/* Never more than 10 min since the hold, even if the job never says copying. */
-	own_arm_hold(&a, 1000);
-	CHECK(own_arm_ok(&a, 1000 + WEB_ARM_MAX_S));
-	CHECK(!own_arm_ok(&a, 1000 + WEB_ARM_MAX_S + 1));
-	/* ... nor 60 s counted from a job that shows up late */
-	own_arm_hold(&a, 2000);
-	own_arm_job(&a, "approving", 2000 + WEB_ARM_MAX_S - 10);
-	CHECK(own_arm_ok(&a, 2000 + WEB_ARM_MAX_S - 5));
-	CHECK(!own_arm_ok(&a, 2000 + WEB_ARM_MAX_S + 1));
-	/* A job before the hold is not counted: a new hold starts clean. */
-	own_arm_hold(&a, 3000);
-	CHECK(a.started == 0);
-	own_arm_job(&a, "idle", 3001);
-	own_arm_job(&a, NULL, 3001);
-	CHECK(a.started == 0);
-	own_arm_disarm(&a);
-	CHECK(!own_arm_ok(&a, 3001));
-	own_arm_job(&a, "copying", 3002);                   /* disarmed: nothing starts */
-	CHECK(!own_arm_ok(&a, 3002));
-	/* Time does not run back */
-	own_arm_hold(&a, 4000);
+	CHECK(own_arm_ok(&a, 100 + WEB_ARM_MAX_S));         /* a long download and the copy fit */
+	CHECK(!own_arm_ok(&a, 100 + WEB_ARM_MAX_S + 1));    /* the hold is too old */
+	own_arm_disarm(&a);                                 /* read once */
+	CHECK(!own_arm_ok(&a, 101));
+	own_arm_hold(&a, 4000);                             /* time does not run back */
 	CHECK(!own_arm_ok(&a, 3999));
 }
 

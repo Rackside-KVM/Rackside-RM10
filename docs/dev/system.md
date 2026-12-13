@@ -470,7 +470,7 @@ web must not show a code to the person who just asked at the device, and the ext
 so the screen does both halves itself: it reads `/run/rm10-approval/request.json` (group `rm10-screen`, 0640) for
 the code of the id the job gave, and posts `{id, code}` to `screen/approve`, which runs the same
 `install-update --id --code -` and restarts. The hold on the "not signed" warning is the person's yes, and the
-screen reads the code only because of it: `approve_own` acts only while a hold armed it (one-shot, 60 s, cleared at
+screen reads the code only because of it: `approve_own` acts only while a hold armed it (one-shot, at most 10 min, cleared at
 first use; see below for the new download), only for a request made after the hold (`expires_at - 300 >= hold - 1`) and only when the request's
 sha256 and size are those the job names (`web_own_accept`; the extras computes them from the image it staged). Without
 that rule a compromised extras service could serve `job: approving` with a request id of its own and have the code
@@ -483,9 +483,8 @@ not shown either, because root copies the image before the id exists. If the cod
 replaced or expired) the screen posts `screen/cancel`, which discards the job. A request the web made is not the
 screen's: `screen_state` shows it as an image that is ready, not verified (no id), and the screen's own hold makes a
 new request that replaces it. The screen's own hold also works through a new download: the hold arms the
-screen for a window of 60 s counted from the first `approving` the job shows after it (a download that
-starts after the hold moves the start of the window with it), and never more than 10 min after the hold itself.
-Past either limit the hold is spent: the screen cancels that install, and the person holds again.
+screen for one request, read at most 10 min after the hold. Past that the hold is spent: the screen cancels that
+install, and the person holds again.
 
 **Who can read the panel.** `kvmd` is in group `video` (`kvmd.mk`: it needs `video` for `/dev/mpp_service` and
 `dma_heap`, which `99-kvmd.rules` gives to that group). The kernel has `CONFIG_FB=y` and

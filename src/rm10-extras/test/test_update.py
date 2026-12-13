@@ -139,6 +139,13 @@ class SignatureTest(unittest.TestCase):
         result = update.verify(self.manifest, sig, self.image, self.pub)
         self.assertEqual(result["why"], "The image does not match its signed manifest")
 
+    def test_size_must_be_an_exact_integer(self) -> None:
+        info = json.loads(self.manifest)
+        for size in (float(info["size"]), str(info["size"]), True if info["size"] == 1 else None):
+            m = json.dumps({**info, "size": size}).encode()
+            result = update.verify(m, self.sign(m, self.key), self.image, self.pub)
+            self.assertEqual(result["why"], "The image does not match its signed manifest", repr(size))
+
     def test_no_key(self) -> None:
         result = update.verify(self.manifest, b"x" * 64, self.image, "/nonexistent.pem")
         self.assertFalse(result["signed"])

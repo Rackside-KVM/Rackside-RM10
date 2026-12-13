@@ -789,26 +789,16 @@ void own_arm_hold(struct own_arm *a, double now)
 {
 	a->armed = true;
 	a->at = now;
-	a->started = 0;
 }
 
 void own_arm_disarm(struct own_arm *a)
 {
 	a->armed = false;
-	a->started = 0;
-}
-
-void own_arm_job(struct own_arm *a, const char *job_state, double now)
-{
-	if (a->armed && !a->started && job_state && (!strcmp(job_state, "copying") || !strcmp(job_state, "approving")))
-		a->started = now;
 }
 
 bool own_arm_ok(const struct own_arm *a, double now)
 {
-	if (!a->armed || !(now >= a->at && now - a->at <= WEB_ARM_MAX_S))
-		return false;
-	return !a->started || (now >= a->started && now - a->started <= WEB_ARM_S);
+	return a->armed && now >= a->at && now - a->at <= WEB_ARM_MAX_S;
 }
 
 void web_pace_dismiss(struct web_pace *p, double now)
