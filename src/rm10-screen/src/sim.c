@@ -257,6 +257,24 @@ int main(int argc, char **argv)
 		st.hdmi_signal = true;
 		st.watching = 1;
 		st.hdmi_out_open = false;
+		/* HDR: the computer sends bt2020 (3840x2160 at 30 Hz, as the canvas board). */
+		st.hdmi_color = COLOR_BT2020;
+		st.hdmi_hz = 30;
+		ui_show(SCR_HDMI);
+		ui_update(&st);
+		settle();
+		snprintf(path, sizeof(path), "%s/HdmiHdr-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		/* A relock: the word is unknown for a moment and the badge stays. */
+		st.hdmi_color = COLOR_UNKNOWN;
+		ui_update(&st);
+		settle();
+		snprintf(path, sizeof(path), "%s/HdmiHdrRelock-%s.bmp", argv[2], lang_code((enum lang)lang));
+		write_bmp(path);
+		st.hdmi_color = COLOR_BT709;
+		st.hdmi_hz = 60;
+		ui_update(&st);
+		settle();
 		/* Software update, every state of the canvas board Update (Update-<state>-<lang>). */
 		{
 			static const struct {
