@@ -6,16 +6,15 @@
 #include "icons.h"
 #include "ui.h"
 
-#define TRIES 5            /* wrong PINs before a wait */
-#define WAIT_MS 30000      /* the first wait; each one after doubles, up to WAIT_MAX_MS */
-#define WAIT_MAX_MS (16 * 60 * 1000)
+/* The failures are kept in this file (the tries and the waits survive a restart, so cutting the power gives
+ * nothing back). There is no clock to trust at boot: after a restart the last wait starts again from there. */
+#define LOCKOUT "/userdata/system/screen/lockout"
 
 static enum { M_UNLOCK, M_NEW, M_REPEAT } mode;
 static bool setting;       /* setting a new PIN, not unlocking */
 static enum screen_id back;
 static char typed[PIN_LEN + 1], first[PIN_LEN + 1];
-static int wrong;
-static int waits;          /* waits since the last right PIN */
+static struct lockout lo;  /* wrong PINs in this round, and waits since the last right PIN */
 static uint32_t wait_until;
 static enum text note;     /* T_COUNT: the mode's title */
 
@@ -76,24 +75,25 @@ static void ok(void)
 	switch (mode) {
 	case M_UNLOCK:
 		if (settings_pin_ok(ui_settings(), typed)) {
-			wrong = 0;
-			waits = 0;
+			lo.wrong = 0;
+			lo.waits = 0;
 			wait_until = 0;
+			lockout_save(LOCKOUT, &lo);
 			clear(typed);
 			ui_lock(false);
 			ui_show(ui_home());
 			return;
 		}
 		note = T_WRONG_PIN;
-		if (++wrong >= TRIES) {
-			uint32_t ms = waits >= 5 ? WAIT_MAX_MS : (uint32_t)WAIT_MS << waits;
-
-			wrong = 0;
-			waits++;
-			wait_until = lv_tick_get() + (ms > WAIT_MAX_MS ? WAIT_MAX_MS : ms);
+		if (++lo.wrong >= LOCKOUT_TRIES) {
+			lo.wrong = 0;
+			lo.waits++;
+			wait_until = lv_tick_get() + lockout_wait_ms(lo.waits - 1);
 			if (!wait_until)
 				wait_until = 1;
 		}
+		/* Before the next try: a failure that is not on disk could be taken back by a power cut. */
+		lockout_save(LOCKOUT, &lo);
 		break;
 	case M_NEW:
 		memcpy(first, typed, sizeof(first));
@@ -236,6 +236,7 @@ void lock_build(void)
 	static int32_t rows[] = { LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST };
 	static const char digits[] = "1234567890";
 	static lv_timer_t *timer;
+	static bool built;
 	lv_obj_t *scr = ui_screen(), *left, *dots, *grid;
 	char d[2] = "";
 	int i;
@@ -286,6 +287,15 @@ void lock_build(void)
 
 	lv_obj_add_event_cb(scr, loading, LV_EVENT_SCREEN_LOAD_START, NULL);
 	lv_obj_add_event_cb(scr, loading, LV_EVENT_SCREEN_UNLOAD_START, NULL);
+	if (!built) {
+		built = true;
+		lockout_load(LOCKOUT, &lo);
+		if (lo.waits && settings_has_pin(ui_settings())) {
+			wait_until = lv_tick_get() + lockout_wait_ms(lo.waits - 1);
+			if (!wait_until)
+				wait_until = 1;
+		}
+	}
 	if (!timer)
 		timer = lv_timer_create(tick, 500, NULL);
 	refresh();
