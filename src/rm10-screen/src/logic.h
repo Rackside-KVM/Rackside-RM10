@@ -127,7 +127,7 @@ struct wifi_view {
 	/* The setup by phone: the device's own Wi-Fi. busy while it starts or stops; failed when it could not. */
 	struct {
 		bool on, busy, failed;
-		char ssid[33], password[16], page[32];
+		char ssid[33], password[64], page[32];
 		int phones, left;
 	} phone;
 	struct update_view update;
