@@ -1,11 +1,10 @@
 # Merged into Buildroot's busybox configuration (BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES); post-build.sh
 # checks that these arrived.
-# Root's password: SHA-512 ($6$) when passwd or mkpasswd make a hash (Buildroot sets the method from
-# BR2_TARGET_GENERIC_PASSWD_SHA512 in the defconfig, over this file). The internal implementation does not
-# depend on libcrypt.
+# Root's password: SHA-512 ($6$) when passwd or mkpasswd make a hash. The method is not set here: Buildroot's
+# busybox.mk takes it from BR2_TARGET_GENERIC_PASSWD_SHA512 in rm10_defconfig, over this file. The internal
+# implementation does not depend on libcrypt.
 CONFIG_USE_BB_CRYPT=y
 CONFIG_USE_BB_CRYPT_SHA=y
-CONFIG_FEATURE_DEFAULT_PASSWD_ALGO="sha512"
 # login runs LOGIN_PRE_SUID_SCRIPT after a right password: how serial-login learns a login worked.
 CONFIG_LOGIN_SCRIPTS=y
 # passwd's own checks (the minimum for root is enforced by set-root-password, which replaces passwd).

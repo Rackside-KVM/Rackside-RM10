@@ -31,9 +31,9 @@ grep -q '^Include /etc/ssh/sshd_config.d/\*.conf' "$TARGET/etc/ssh/sshd_config" 
 	sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' "$TARGET/etc/ssh/sshd_config"
 
 # Root's passwords: SHA-512 and a login that reports the right password (board/rm10/busybox.fragment, which
-# Buildroot merges into busybox's .config), and passwd with a minimum length for root.
+# Buildroot merges into busybox's .config, with the method from the defconfig), and passwd with a minimum length for root.
 for opt in 'CONFIG_FEATURE_DEFAULT_PASSWD_ALGO="sha512"' CONFIG_LOGIN_SCRIPTS=y CONFIG_PASSWORD_MINLEN=12; do
-	grep -qx "$opt" "$BUILD_DIR"/busybox-*/.config || { echo "busybox's .config lacks $opt (board/rm10/busybox.fragment)" >&2; exit 1; }
+	grep -qx "$opt" "$BUILD_DIR"/busybox-*/.config || { echo "busybox's .config lacks $opt (board/rm10/busybox.fragment and BR2_TARGET_GENERIC_PASSWD_SHA512 in the defconfig): build again with scripts/build-os.sh busybox-dirclean all" >&2; exit 1; }
 done
 ln -sf ../libexec/rm10/set-root-password "$TARGET/usr/bin/passwd"
 

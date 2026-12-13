@@ -67,7 +67,8 @@ exec podman run --rm --arch arm64 \
         # Our fixes to Buildroot itself (patches/buildroot), applied on the clean version at every build.
         git checkout -q -- .
         for p in /repo/patches/buildroot/*.patch; do git apply \"\$p\"; done
-        # Always from the repository's defconfig: a change to it applies at the next build.
+        # Always from the repository's defconfig. A change to it reaches the configuration of a package that is
+        # already built only through the clean below (busybox's settings): Buildroot does not redo it by itself.
         make -s O=$out BR2_EXTERNAL=/repo/os rm10_defconfig
         # Buildroot does not track overlay files: one that was copied into target/ stays after the overlay
         # stops listing it, and the image would keep it (the root autologin of a DEV build, in a release).
@@ -85,6 +86,11 @@ exec podman run --rm --arch arm64 \
             grep -q 'board/rm10/overlay-dev\"\$' $out/.config || { echo 'could not add overlay-dev' >&2; exit 1; }
             make -s O=$out olddefconfig
         fi
+        # busybox's .config is made from the fragment and the defconfig's password method when it is first
+        # configured, so when either changes the package is cleaned and built again.
+        sum=\$({ cat /repo/os/board/rm10/busybox.fragment; grep '^BR2_TARGET_GENERIC_PASSWD' $out/.config; } | sha256sum)
+        [ \"\$(cat $out/.busybox-config-sum 2>/dev/null)\" = \"\$sum\" ] || make -s O=$out busybox-dirclean
+        echo \"\$sum\" > $out/.busybox-config-sum
         # Our own packages (SITE_METHOD local) are copied from the repository into build/ once, and the copy
         # keeps any file newer than the repository's (rsync -u): a build would ship their old code. They are
         # small, so every build starts them from a fresh copy.
