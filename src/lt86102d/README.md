@@ -9,8 +9,9 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
 
 - initialises the chip and gives the computer the capture chip's EDID: 4K30 when there is no monitor on
   the loop-out or the monitor accepts 4K30, 1080p otherwise;
-- passes the loop-out monitor's HDR to the computer: its HDR static metadata and colorimetry blocks and
-  its 30-bit deep colour; the computer decides whether to send HDR;
+- passes the loop-out monitor's HDR to the computer: its HDR static metadata and colorimetry blocks (not
+  its deep colour, which lets the computer send more than the declared TMDS clock; a Mac sends HDR as
+  YCbCr 4:2:2, other computers may send 8 bits); the computer decides whether to send HDR;
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - writes the EDID again when the input has a picture and the capture chip has had none for 9 s (up to
   3 times, 30 s apart): a computer that switches HDR on or off can leave the capture chip without it;

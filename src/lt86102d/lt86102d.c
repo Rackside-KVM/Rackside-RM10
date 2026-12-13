@@ -12,7 +12,8 @@
  * monitor never receives a signal it cannot show. The EDID is rewritten only when it changes.
  *
  * HDR: when the monitor declares HDR, the computer also gets the monitor's HDR and colorimetry blocks
- * and its deep colour (30 bit), and decides itself whether to send HDR; the device only passes the signal.
+ * (not its deep colour: see add_hdr), and decides itself whether to send HDR; the device only passes the
+ * signal.
  * When the capture chip loses the picture while the input still has one (it happens when the computer
  * switches HDR on or off), the EDID is written again: its hot-plug pulse makes the computer resend it.
  * The monitor's identity (maker, product, serial, name) and colours (gamma and the chromaticity of its
@@ -665,11 +666,14 @@ static int cea_size(const struct cea *c)
 }
 
 /*
- * HDR from the monitor (block 1 of its EDID): its HDR static metadata and colorimetry blocks, and the
- * 30-bit and YCbCr 4:4:4 deep colour flags of its HDMI block in the capture chip's (vsdb, an index in
- * c). False, with c unchanged, when the monitor has no HDR or the blocks would push out a timing.
+ * HDR from the monitor (block 1 of its EDID): its HDR static metadata and colorimetry blocks in the
+ * capture chip's. False, with c unchanged, when the monitor has no HDR or the blocks would push out a
+ * timing. The monitor's deep colour flags are not passed: 10 bits at 4:4:4 needs 1.25 times the pixel
+ * clock (371 MHz for 4K30, 186 MHz for 1080p60), above the TMDS clock this EDID declares (300 and
+ * 165 MHz), and a Mac sends it anyway, which the loop-out monitor shows as out of range. A Mac sends
+ * HDR as YCbCr 4:2:2, which carries 10 or 12 bits at the 8-bit clock; other computers may send 8 bits.
  */
-static bool add_hdr(struct cea *c, int vsdb, const uint8_t mon[256])
+static bool add_hdr(struct cea *c, const uint8_t mon[256])
 {
 	struct cea m, t = *c;
 	cea_parse(mon + 128, &m);
@@ -681,16 +685,6 @@ static bool add_hdr(struct cea *c, int vsdb, const uint8_t mon[256])
 	if (t.nblocks >= 32)
 		return false;
 	t.b[t.nblocks++] = *hdr;
-	uint8_t dc = 0;
-	for (int n = 0; n < m.nblocks; n++)
-		if (is_hdmi_vsdb(&m.b[n]) && m.b[n].len >= 6)
-			dc = m.b[n].data[5] & 0x18;
-	struct cea_block *v = &t.b[vsdb];
-	if (dc) {
-		while (v->len < 6)
-			v->data[v->len++] = 0;
-		v->data[5] |= dc;
-	}
 	if (cea_size(&t) > 127)
 		return false;
 	*c = t;
@@ -714,6 +708,9 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *m
 	if (vsdb < 0)
 		return -1;                       /* the capture chip always has one; refuse anything else */
 	struct cea_block *v = &c.b[vsdb];
+	/* No deep colour, whatever the capture chip's firmware declares: see add_hdr. */
+	if (v->len >= 6)
+		v->data[5] &= (uint8_t)~0x78;
 
 	if (allow_4k) {
 		while (v->len < 7)
@@ -753,7 +750,7 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *m
 		}
 		edid_checksum(out);
 	}
-	bool with_hdr = mon && add_hdr(&c, vsdb, mon);
+	bool with_hdr = mon && add_hdr(&c, mon);
 	if (hdr)
 		*hdr = with_hdr;
 	if (cea_build(&c, out + 128))
