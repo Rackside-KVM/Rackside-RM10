@@ -1,3 +1,9 @@
-# The front screen app (group video) sets the backlight. It never blanks the panel itself: the touch
-# controller is the same chip and would stop answering.
-ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="backlight", RUN+="/bin/chgrp video /sys%p/brightness /sys%p/bl_power", RUN+="/bin/chmod g+w /sys%p/brightness /sys%p/bl_power"
+# The panel (the framebuffer, the DRM card and the backlight) belongs to the front screen app alone. The
+# default rules give fb0 and card* to group video, and kvmd is in video (for mpp_service and dma_heap): it
+# could read the one-time code off the panel, draw a fake screen or turn the backlight off. This file runs
+# after 50-udev-default.rules, so its GROUP and MODE win.
+SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", GROUP="rm10-screen", MODE="0660"
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", GROUP="rm10-screen", MODE="0660"
+# The app sets the backlight. It never blanks the panel itself: the touch controller is the same chip and
+# would stop answering.
+ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="backlight", RUN+="/bin/chgrp rm10-screen /sys%p/brightness /sys%p/bl_power", RUN+="/bin/chmod g+w /sys%p/brightness /sys%p/bl_power"
