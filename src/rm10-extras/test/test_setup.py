@@ -1,5 +1,5 @@
-"""First password: the setup code's guess limit. Wrong guesses never burn the code the owner reads off the
-screen; they make everybody wait, longer each time, until the right code comes."""
+"""First password: the setup code's guess limits. Wrong guesses wait per source (address), never for everybody;
+a shared budget of wrong guesses burns the code, and each burn makes the next code come later."""
 
 import asyncio
 import os
@@ -44,15 +44,15 @@ class SetupCodeTest(unittest.TestCase):
         spawn.start()
         self.addCleanup(spawn.stop)
         self.s = setup.Setup(None)
-        self.s._Setup__needed = True  # type: ignore[attr-defined]
+        self.s.needed = mock.AsyncMock(return_value=True)  # type: ignore[method-assign]
         asyncio.run(self.s.make_code())
         self.code = self.s.shown()["code"]
         self.assertEqual(len(self.code), 6)
         self.wrong = "000000" if self.code != "000000" else "111111"
 
-    def guess(self, code: str) -> str:
+    def guess(self, code: str, source: str = "10.0.0.1") -> str:
         try:
-            asyncio.run(self.s.create(code, "a-long-enough-password", ""))
+            asyncio.run(self.s.create(code, "a-long-enough-password", "", source))
         except BadRequest as ex:
             return str(ex)
         return ""
@@ -64,6 +64,7 @@ class SetupCodeTest(unittest.TestCase):
         self.assertEqual(self.s.shown()["code"], self.code)
         self.assertEqual(self.guess(self.code), "")
 
+    @mock.patch.object(setup, "SOURCE_BUDGET_MAX", 100)
     def test_free_tries_then_growing_wait(self) -> None:
         for left in range(setup.FREE_TRIES - 1, -1, -1):
             self.assertIn(f"{left} tries", self.guess(self.wrong))
@@ -89,8 +90,10 @@ class SetupCodeTest(unittest.TestCase):
             self.guess(self.wrong)
             self.now += setup.MAX_WAIT_SECONDS + 1
         self.assertEqual(self.guess(self.code), "")
-        self.assertEqual(self.s._Setup__wrong, 0)  # type: ignore[attr-defined]
-        self.assertEqual(self.s._Setup__wait_until, 0.0)  # type: ignore[attr-defined]
+        # The wait and the count are gone: with a new code (as if the password were unset again) the free tries are back.
+        self.now += setup.NEW_CODE_SECONDS + 1
+        asyncio.run(self.s.make_code())
+        self.assertIn(f"{setup.FREE_TRIES - 1} tries", self.guess(self.wrong))
 
     def test_old_misses_are_forgotten(self) -> None:
         for _ in range(setup.FREE_TRIES + 1):
@@ -116,6 +119,202 @@ class SetupCodeTest(unittest.TestCase):
         self.assertIn("new one", self.guess(self.code))
         asyncio.run(self.s.make_code())
         self.assertEqual(len(self.s.shown()["code"]), 6)
+
+    def burn(self) -> str:
+        """CODE_WRONG_MAX wrong guesses, each from another address (so that none is ever in a wait)."""
+        msg = ""
+        for i in range(setup.CODE_WRONG_MAX):
+            msg = self.guess(self.wrong, f"10.1.{i // 200}.{i % 200}")
+        return msg
+
+    def new_code(self) -> None:
+        asyncio.run(self.s.make_code())
+        self.code = self.s.shown()["code"]
+        self.wrong = "000000" if self.code != "000000" else "111111"
+
+    def test_other_source_is_not_delayed(self) -> None:
+        for _ in range(setup.FREE_TRIES + 1):
+            self.guess(self.wrong, "10.0.0.9")
+        self.assertIn("Too many", self.guess(self.code, "10.0.0.9"))
+        self.assertEqual(self.guess(self.code, "10.0.0.2"), "")
+
+    def test_same_source_waits_and_other_sources_count_apart(self) -> None:
+        for _ in range(setup.FREE_TRIES):
+            self.guess(self.wrong, "10.0.0.9")
+        self.assertIn(f"{setup.FREE_TRIES - 1} tries", self.guess(self.wrong, "10.0.0.2"))
+        self.assertIn("wait 30 s", self.guess(self.wrong, "10.0.0.9"))
+
+    def test_slow_attacker_does_not_lock_the_owner(self) -> None:
+        for _ in range(setup.FREE_TRIES + 10):
+            self.guess(self.wrong, "10.0.0.9")
+            self.now += setup.MAX_WAIT_SECONDS + 1
+        self.assertEqual(self.guess(self.code, "10.0.0.2"), "")
+
+    def test_cap_burns_the_code(self) -> None:
+        for i in range(setup.CODE_WRONG_MAX - 1):
+            self.assertNotIn("new one", self.guess(self.wrong, f"10.1.0.{i}"))
+        burning = self.guess(self.wrong, "10.1.1.1")
+        self.assertIn("new one", burning)
+        self.assertNotIn("expired", burning)
+        self.assertEqual(self.s.shown()["code"], "")
+        for source in ("10.1.1.2", "10.1.0.0"):  # Later guesses get the same text, not "expired"
+            self.assertEqual(self.guess(self.code, source), burning)
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+        self.assertEqual(self.guess(self.code, "10.1.1.2"), "")
+
+    def test_new_codes_after_burns_come_slower_and_success_resets(self) -> None:
+        for expected in (60, 120, 240, 480, 960, 1920, 3600, 3600):
+            self.burn()
+            self.now += expected - 1
+            with self.assertRaises(BadRequest) as ctx:
+                asyncio.run(self.s.make_code())
+            self.assertIn("for a new code", str(ctx.exception))
+            self.now += 1
+            self.new_code()
+        self.assertEqual(self.guess(self.code, "10.9.9.9"), "")
+        self.burn()
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+
+    def test_source_table_is_bounded(self) -> None:
+        with mock.patch.object(setup, "MAX_SOURCES", 4):
+            for _ in range(setup.FREE_TRIES + 1):
+                self.guess(self.wrong, "10.0.0.9")
+            self.assertIn("Too many", self.guess(self.code, "10.0.0.9"))
+            for i in range(4):
+                self.now += 1
+                self.guess(self.wrong, f"10.0.2.{i}")
+            self.assertEqual(self.guess(self.code, "10.0.0.9"), "")  # The stalest one was dropped
+
+    def test_budget_is_not_refilled_by_an_expired_code(self) -> None:
+        with mock.patch.object(setup, "CODE_SECONDS", 600):
+            self.now += 10 ** 6 + 1  # Past the long-lived code of setUp
+            self.new_code()  # Not the long-lived one from setUp: this one really expires
+            for i in range(setup.CODE_WRONG_MAX - 1):
+                self.assertNotIn("new one", self.guess(self.wrong, f"10.3.0.{i}"))
+            self.now += 601
+            self.assertIn("new one", self.guess(self.code, "10.3.1.1"))  # Expired
+            self.new_code()
+            self.assertIn("new one", self.guess(self.wrong, "10.3.1.2"))  # The 30th wrong guess burns this one
+            self.assertEqual(self.s.shown()["code"], "")
+            self.now += setup.NEW_CODE_SECONDS - 1
+            with self.assertRaises(BadRequest):
+                asyncio.run(self.s.make_code())
+            self.now += 1
+            self.new_code()
+            self.assertEqual(self.guess(self.code, "10.3.1.3"), "")
+
+    def test_burning_source_keeps_its_wait(self) -> None:
+        for _ in range(7):
+            self.guess(self.wrong, "10.0.0.9")
+            self.now += setup.MAX_WAIT_SECONDS + 1
+        for i in range(setup.CODE_WRONG_MAX - 8):
+            self.guess(self.wrong, f"10.4.0.{i}")
+        self.assertIn("new one", self.guess(self.wrong, "10.0.0.9"))  # The burning guess
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+        self.assertIn("Too many", self.guess(self.code, "10.0.0.9"))
+        self.assertEqual(self.guess(self.code, "10.0.0.2"), "")
+
+    def spend(self, source: str, n: int) -> str:
+        msg = ""
+        for _ in range(n):
+            msg = self.guess(self.wrong, source)
+            self.now += setup.MAX_WAIT_SECONDS + 1  # Sit out the source's own wait
+        return msg
+
+    def test_one_source_cannot_burn_a_code(self) -> None:
+        self.spend("10.5.0.1", setup.SOURCE_BUDGET_MAX)
+        for _ in range(setup.CODE_WRONG_MAX * 2):
+            self.assertIn("from this address", self.guess(self.wrong, "10.5.0.1"))
+        self.assertIn("from this address", self.guess(self.code, "10.5.0.1"))  # Refused before comparing
+        self.assertEqual(self.s.shown()["code"], self.code)
+        self.assertEqual(self.guess(self.code, "10.5.0.2"), "")
+
+    def test_three_sources_can_burn_a_code(self) -> None:
+        for i in range(3):
+            msg = self.spend(f"10.5.1.{i}", setup.SOURCE_BUDGET_MAX)
+        self.assertIn("new one", msg)
+        self.assertEqual(self.s.shown()["code"], "")
+
+    def test_source_shares_are_refilled_by_a_burn_and_by_success(self) -> None:
+        for i in range(3):
+            self.spend(f"10.5.2.{i}", setup.SOURCE_BUDGET_MAX)
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+        self.assertIn("tries", self.guess(self.wrong, "10.5.2.0"))
+        self.spend("10.5.2.0", setup.SOURCE_BUDGET_MAX - 1)
+        self.assertIn("from this address", self.guess(self.wrong, "10.5.2.0"))
+        self.assertEqual(self.guess(self.code, "10.5.2.1"), "")
+        self.now += setup.NEW_CODE_SECONDS
+        self.new_code()
+        self.assertIn("tries", self.guess(self.wrong, "10.5.2.0"))
+
+    def test_the_guess_that_uses_the_share_says_so(self) -> None:
+        msg = self.spend("10.6.0.1", setup.SOURCE_BUDGET_MAX)
+        self.assertIn("from this address", msg)
+        self.assertIn("min", msg)
+        self.assertNotIn("before the next try", msg)
+
+    def test_owner_who_used_the_share_gets_back_in_with_time(self) -> None:
+        self.spend("10.6.1.1", setup.SOURCE_BUDGET_MAX)
+        self.assertIn("try again in", self.guess(self.code, "10.6.1.1"))  # Even the right code
+        self.now += setup.FORGET_SECONDS - 1000
+        self.assertIn("try again in", self.guess(self.code, "10.6.1.1"))
+        self.now += 1001
+        # The shared budget is not given back: 10 + 10 + 10 burns, though the first share is forgotten.
+        self.spend("10.6.1.2", setup.SOURCE_BUDGET_MAX)
+        self.assertIn("new one", self.spend("10.6.1.3", setup.SOURCE_BUDGET_MAX))
+        self.assertEqual(self.s.shown()["code"], "")
+
+    def test_owner_who_used_the_share_can_enter_the_right_code_later(self) -> None:
+        self.spend("10.6.2.1", setup.SOURCE_BUDGET_MAX)
+        self.now += setup.FORGET_SECONDS + 1
+        self.assertEqual(self.guess(self.code, "10.6.2.1"), "")
+
+    def test_post_password_takes_the_source_from_x_real_ip(self) -> None:
+        class Routes:
+            def __init__(self) -> None:
+                self.handlers: dict = {}
+
+            def get(self, path: str):  # type: ignore[no-untyped-def]
+                return lambda fn: self.handlers.setdefault(("GET", path), fn)
+
+            def post(self, path: str):  # type: ignore[no-untyped-def]
+                return lambda fn: self.handlers.setdefault(("POST", path), fn)
+
+        routes = Routes()
+        fake_web = types.SimpleNamespace(RouteTableDef=lambda: routes, json_response=lambda data, status=200: data)
+        app = types.SimpleNamespace(add_routes=lambda _: None)
+
+        async def json() -> dict:
+            return {"code": "123456", "password": "a-long-enough-password"}
+
+        with mock.patch.object(setup, "web", fake_web):
+            s = setup.setup_web(app, None)  # type: ignore[arg-type]
+            s.create = mock.AsyncMock()  # type: ignore[method-assign]
+            handler = routes.handlers[("POST", f"{setup.BASE}/password")]
+            for headers, source in (({"X-Real-IP": "::ffff:10.0.0.7"}, "10.0.0.7"), ({}, setup.UNKNOWN_SOURCE)):
+                s.create.reset_mock()
+                asyncio.run(handler(types.SimpleNamespace(headers=headers, json=json)))
+                s.create.assert_awaited_once_with("123456", "a-long-enough-password", "", source)
+
+    def test_source_comes_from_x_real_ip(self) -> None:
+        self.assertEqual(setup.source_of_request({"X-Real-IP": "::ffff:10.0.0.7"}), "10.0.0.7")
+        self.assertEqual(setup.source_of_request({}), setup.UNKNOWN_SOURCE)
+        self.assertEqual(setup.source_of_request({"X-Forwarded-For": "10.0.0.7"}), setup.UNKNOWN_SOURCE)
+
+    def test_source_of(self) -> None:
+        unknown = setup.UNKNOWN_SOURCE
+        for raw in (None, "", "  ", "garbage", "1.2.3", "1.2.3.4, 5.6.7.8", "999.1.1.1"):
+            self.assertEqual(setup.source_of(raw), unknown, raw)
+        self.assertEqual(setup.source_of("192.168.1.5"), "192.168.1.5")
+        self.assertEqual(setup.source_of(" 192.168.1.5 "), "192.168.1.5")
+        self.assertEqual(setup.source_of("2001:0db8:0:0:0:0:0:1"), "2001:db8::1")
+        self.assertNotEqual(setup.source_of("2001:db8::1"), setup.source_of("2001:db8::2"))  # Full address, no /64
+        self.assertEqual(setup.source_of("::ffff:192.168.1.5"), "192.168.1.5")
+        self.assertEqual(setup.source_of("::ffff:c0a8:105"), "192.168.1.5")
 
 
 if __name__ == "__main__":
