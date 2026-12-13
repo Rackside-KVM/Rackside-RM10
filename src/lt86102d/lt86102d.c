@@ -680,11 +680,22 @@ static bool add_hdr(struct cea *c, const uint8_t mon[256])
 	const struct cea_block *hdr = find_ext(&m, 0x06), *colo = find_ext(&m, 0x05);
 	if (!hdr || find_ext(c, 0x06))
 		return false;
+	/*
+	 * The monitor's EDID is not trusted: a block that is not the size CTA-861 gives reaches the computer's
+	 * parser as it is, so one that is not is treated as a monitor without HDR. Lengths count the extended
+	 * tag byte: colorimetry is the tag and 2 bytes; HDR static metadata is the tag, the EOTF byte, the
+	 * metadata descriptors byte and up to 3 luminance bytes (copied with at most those 6; a 7th is dropped).
+	 */
+	if (hdr->len < 3 || hdr->len > 7 || (colo && colo->len != 3))
+		return false;
+	struct cea_block h = *hdr;
+	if (h.len > 6)
+		h.len = 6;
 	if (colo && !find_ext(&t, 0x05) && t.nblocks < 32)
 		t.b[t.nblocks++] = *colo;
 	if (t.nblocks >= 32)
 		return false;
-	t.b[t.nblocks++] = *hdr;
+	t.b[t.nblocks++] = h;
 	if (cea_size(&t) > 127)
 		return false;
 	*c = t;
@@ -872,6 +883,33 @@ static int apply_identity(uint8_t e[256], const struct edid_identity *id)
 }
 
 /*
+ * The monitor name descriptor's 13 bytes (text of printable ASCII, then a line feed and spaces, as the
+ * standard has it) as they should reach the computer: out gets the text, the line feed and the padding.
+ * False for anything else (a control character, no text, bytes after the padding): the caller keeps the
+ * capture chip's own name.
+ */
+static bool clean_name(const uint8_t in[13], uint8_t out[13])
+{
+	int n = 0;
+	while (n < 13 && in[n] >= 0x20 && in[n] <= 0x7e)
+		n++;
+	if (n == 0)
+		return false;
+	if (n < 13) {
+		if (in[n] != 0x0a)
+			return false;
+		for (int i = n + 1; i < 13; i++)
+			if (in[i] != 0x20)
+				return false;
+	}
+	memset(out, ' ', 13);
+	memcpy(out, in, (size_t)n);
+	if (n < 13)
+		out[n] = 0x0a;
+	return true;
+}
+
+/*
  * The loop-out monitor's identity and colours into block 0: maker, product, serial, week and year
  * (bytes 8-17), gamma (0x17), the sRGB flag of the features byte (0x18), the chromaticity of red,
  * green, blue and white (0x19-0x22) and the monitor name descriptor. The timings stay the capture chip's.
@@ -890,8 +928,9 @@ static void apply_monitor(uint8_t e[256], const uint8_t mon[256])
 		if (!mon[i] && !mon[i + 1] && mon[i + 3] == 0xfc)
 			mname = mon + i;
 	}
-	if (name && mname)
-		memcpy(name + 5, mname + 5, 13);
+	uint8_t clean[13];
+	if (name && mname && clean_name(mname + 5, clean))
+		memcpy(name + 5, clean, 13);
 	edid_checksum(e);
 }
 
