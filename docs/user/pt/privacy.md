@@ -56,8 +56,7 @@ code com o aplicativo (ou digite a chave à mão), digite o código que o aplica
 - Para desligar, aperte **Turn off** na mesma página e digite o código que o aplicativo mostra agora. Estar
   logado não basta para desligar nessa página. Ainda não é uma trava completa: quem está logado ainda pode
   adicionar uma chave SSH e ligar o SSH, ou instalar uma atualização sem assinatura, e qualquer um dos dois dá
-  root, que pode tirar o segundo fator. Saia da conta em computadores compartilhados e deixe o SSH desligado
-  se você não usa.
+  root, que pode tirar o segundo fator. Saia da conta em computadores compartilhados.
 - Perdeu o celular e saiu da conta? Segure o botão reset por 10 segundos: o reset de fábrica apaga a
   chave ([Recuperação](recovery.md)). Pelo SSH como root, `/usr/libexec/rm10-extras/auth-apply totp-off` (ou
   `kvmd-totp del`) desliga sem código e sem apagar mais nada.

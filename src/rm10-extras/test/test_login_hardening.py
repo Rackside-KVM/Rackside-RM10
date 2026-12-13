@@ -49,6 +49,15 @@ class FactoryResetTest(unittest.TestCase):
         self.assertIn("erase kvmd/totp.wrong.lock", out)
 
 
+class KvmdStateTest(unittest.TestCase):
+    def test_the_state_directory_is_root_s(self) -> None:
+        with open(script("kvmd-state")) as file:
+            lines = [line.strip() for line in file]
+        # Every boot, after the directory exists: a directory an older image left with another owner is fixed
+        self.assertIn('chown root:root "$D"', lines)
+        self.assertLess(lines.index('mkdir -p "$D/ssl"'), lines.index('chown root:root "$D"'))
+
+
 class SerialLoginTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()

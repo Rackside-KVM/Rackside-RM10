@@ -13,8 +13,10 @@ Checks every value itself.
   auth-apply totp-off        turns it off: empties the secret file, as `kvmd-totp del` does. Through sudo
                              (the web page) stdin must hold the current code, checked here; root on a shell
                              (SSH, no sudo) needs none: that is the way back when the phone is lost.
-                             Exit 4: wrong code ("Wrong code, N tries before a wait"); exit 5: a wait from
-                             earlier wrong codes is not over ("Wait N s"), and nothing was compared
+                             Exit 4: wrong code ("Wrong code, N tries before a wait", or "Wrong code. Wait
+                             N s" when it starts a wait); exit 5: a wait from earlier wrong codes is not
+                             over ("Wait N s"), and nothing was compared; exit 1 when the try cannot be
+                             written down (then nothing is compared either)
 
 kvmd reads the secret file at every login, so none of these restarts anything.
 """
@@ -59,6 +61,10 @@ class WrongCode(Exception):  # Exit 4
 
 
 class MustWait(Exception):  # Exit 5
+    pass
+
+
+class CannotCount(Exception):  # Exit 1: the try could not be written down, so nothing is compared
     pass
 
 
@@ -165,6 +171,7 @@ def totp_set(args: list[str]) -> None:
             file.flush()
             os.fsync(file.fileno())
         os.rename(temp, SECRET)
+        _forget_wrong()  # A new key starts with a clean count
     finally:
         try:
             os.unlink(temp)  # Still there only when something failed before the rename
@@ -255,11 +262,16 @@ def totp_off(args: list[str]) -> None:
         raise Refused("usage: auth-apply totp-off")
     if not has_totp():
         return  # Nothing to turn off
-    if not direct_root():
+    if direct_root():
+        _forget_wrong()  # Recovery over SSH: an old count must not follow the next key
+    else:
         lock = os.open(WRONG + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)  # Two at once cannot both count the same free try
-            _check_code()
+            try:
+                _check_code()
+            except OSError as ex:  # The count or the key cannot be read or written: nothing is compared
+                raise CannotCount(f"Could not keep the count of wrong codes: {ex.strerror or ex}") from ex
         finally:
             os.close(lock)  # Closing drops the lock
     try:
@@ -277,13 +289,9 @@ def _check_code() -> None:
     left = state["until"] - _now() if state["boot_id"] == _boot_id() else state["span"]
     if left > 0:
         raise MustWait(f"Wait {math.ceil(left)} s")  # Not even compared: the wait leaks nothing
-    with open(SECRET) as file:
-        secret = file.read().strip()
-    # A key that is not valid base32 never matches (and does not fail with a trace)
-    valid = bool(SECRET_RE.fullmatch(secret)) and re.fullmatch(r"[0-9]{6}", code) is not None
-    if valid and totp_matches(secret, code, time.time()):
-        _forget_wrong()
-        return
+    if state["span"] > 0:  # The wait has run out: a reboot must not start it again
+        (state["span"], state["until"]) = (0.0, 0.0)
+    # The try is written down before the code is compared, so that a failure to write cannot be a free guess
     state["wrong"] += 1
     over = state["wrong"] - FREE_TRIES
     if over > 0:
@@ -291,7 +299,16 @@ def _check_code() -> None:
         state["until"] = _now() + state["span"]
         state["boot_id"] = _boot_id()
     _save_wrong(state)
-    raise WrongCode(f"Wrong code, {max(0, FREE_TRIES - state['wrong'])} tries before a wait")
+    with open(SECRET) as file:
+        secret = file.read().strip()
+    # A key that is not valid base32 never matches (and does not fail with a trace)
+    valid = bool(SECRET_RE.fullmatch(secret)) and re.fullmatch(r"[0-9]{6}", code) is not None
+    if valid and totp_matches(secret, code, time.time()):
+        _forget_wrong()
+        return
+    if state["span"] > 0:
+        raise WrongCode(f"Wrong code. Wait {math.ceil(state['span'])} s")
+    raise WrongCode(f"Wrong code, {FREE_TRIES - state['wrong']} tries before a wait")
 
 
 def main() -> None:
@@ -320,6 +337,9 @@ def main() -> None:
     except MustWait as ex:
         print(ex, file=sys.stderr)
         sys.exit(EXIT_WAIT)
+    except CannotCount as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

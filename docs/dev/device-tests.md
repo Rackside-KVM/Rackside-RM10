@@ -65,7 +65,7 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 - [ ] **Two-factor login** on the Privacy and ports page: turn it on (scan the QR code, type the code);
   `/userdata/system/kvmd/totp.secret` stays `kvmd:kvmd` with mode 0600; log in with the code in the **2FA
   code** field; a wrong code is refused; turn it off (the page asks for the current code; a wrong one is refused and
-  the sixth in a row makes it wait) and log in without a code. Lost phone: over SSH as root,
+  the sixth in a row makes it wait; `/userdata/system/kvmd` is `root:root`, and `totp.wrong` is root's, 0600) and log in without a code. Lost phone: over SSH as root,
   `/usr/libexec/rm10-extras/auth-apply totp-off` turns it off with no code; through `sudo` as `rm10-extras` it
   refuses without the current code on stdin. After a restart with no
   time server, codes are refused until the clock syncs.
