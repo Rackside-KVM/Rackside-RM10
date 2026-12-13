@@ -30,14 +30,16 @@ NEW_CODE_SECONDS = 60  # A new code at most this often, and never while the one 
 # that source wait, 30 s doubling up to MAX_WAIT_SECONDS, until it is quiet for FORGET_SECONDS. A guess made
 # during the wait is not even compared, so the wait leaks nothing. Other sources are never delayed by it.
 # Many addresses could still add up, so wrong guesses also have a budget of CODE_WRONG_MAX in total, shared by
-# all sources and NOT refilled by a new code or by a code that expires: the 30th wrong guess burns the code
-# showing and empties the budget. One source can spend only SOURCE_BUDGET_MAX of it between burns (then its
-# guesses are refused before comparing), so it takes at least 3 addresses to burn a code. After a burn the
+# all sources and NOT refilled by a new code, by a code that expires or by time: the 30th wrong guess burns
+# the code showing and empties the budget. One source can spend only SOURCE_BUDGET_MAX of it (then its
+# guesses are refused before comparing, even the right code) until it makes no wrong guess for
+# FORGET_SECONDS, or until a burn or a created password refills every share; so one burn takes 3 sources, or
+# one source over about 3 hours (10 guesses an hour, the shared budget is not given back). After a burn the
 # next code can be made only after NEW_CODE_SECONDS, doubling with each burn (60, 120, 240 ... up to
 # MAX_NEW_CODE_SECONDS) until a password is created. That bounds compared guesses to about CODE_WRONG_MAX per
-# backoff interval, so about 30 an hour at steady state against 1e6 codes. What stays: an attacker with 3 or
-# more LAN addresses can burn codes and keep the owner waiting up to an hour per burn; a single address can
-# neither burn a code nor delay the owner.
+# backoff interval, so about 30 an hour at steady state against 1e6 codes. What stays: an attacker can burn
+# codes and keep the owner waiting, up to an hour per burn: with 3 or more LAN addresses as often as the
+# backoff allows, with a single address about once in 3 hours.
 FREE_TRIES = 5
 FIRST_WAIT_SECONDS = 30
 MAX_WAIT_SECONDS = 300
@@ -79,7 +81,7 @@ class Setup:
         self.__made = -NEW_CODE_SECONDS * 2.0
         self.__sources: dict[str, list[float]] = {}  # Per source: [wrong guesses in a row, last wrong at, wait until]
         self.__code_wrong = 0  # Wrong guesses since the last burn, all sources and codes together
-        self.__spent: dict[str, int] = {}  # Per source: wrong guesses counted in the budget since the last burn
+        self.__spent: dict[str, list[float]] = {}  # Per source: [wrong guesses counted in the budget, last one at]
         self.__burned = False  # The code was burned (not expired): until a new one is made
         self.__burns = 0
         self.__next_code = 0.0
@@ -105,6 +107,18 @@ class Setup:
         self.__code = ""
         self.__expires = 0.0
 
+    @staticmethod
+    def __share_used(spent: list[float], now: float) -> str:
+        minutes = int((spent[1] + FORGET_SECONDS - now) // 60) + 1
+        return f"Too many wrong codes from this address: try again in {minutes} min, or from another device"
+
+    def __spent_by(self, source: str, now: float) -> (list[float] | None):
+        spent = self.__spent.get(source)
+        if spent is not None and now - spent[1] > FORGET_SECONDS:
+            del self.__spent[source]
+            return None
+        return spent
+
     def __wrong_guess(self, source: str, now: float) -> str:
         self.__sources = {k: v for k, v in self.__sources.items() if now - v[1] <= FORGET_SECONDS}
         entry = self.__sources.get(source)
@@ -115,7 +129,8 @@ class Setup:
         entry[0] += 1
         entry[1] = now
         self.__code_wrong += 1
-        self.__spent[source] = self.__spent.get(source, 0) + 1
+        self.__spent_by(source, now)
+        spent = self.__spent[source] = [self.__spent.get(source, [0, now])[0] + 1, now]
         over = int(entry[0]) - FREE_TRIES
         wait = min(FIRST_WAIT_SECONDS * 2 ** (over - 1), MAX_WAIT_SECONDS) if over > 0 else 0
         if wait:
@@ -128,6 +143,8 @@ class Setup:
             self.__burns += 1
             self.__next_code = now + min(NEW_CODE_SECONDS * 2 ** (self.__burns - 1), MAX_NEW_CODE_SECONDS)
             return BURNED
+        if spent[0] >= SOURCE_BUDGET_MAX:
+            return self.__share_used(spent, now)
         if not wait:
             return f"Wrong code ({FREE_TRIES - int(entry[0])} tries before a wait)"
         return f"Wrong code: wait {wait} s before the next try"
@@ -157,8 +174,9 @@ class Setup:
             if not self.__code or self.__expires <= now:
                 self.__drop()
                 raise BadRequest(BURNED if self.__burned else "The code expired: ask for a new one")
-            if self.__spent.get(source, 0) >= SOURCE_BUDGET_MAX:
-                raise BadRequest("Too many wrong codes from this address: wait for the owner's code")
+            spent = self.__spent_by(source, now)
+            if spent is not None and spent[0] >= SOURCE_BUDGET_MAX:
+                raise BadRequest(self.__share_used(spent, now))
             entry = self.__sources.get(source)
             if entry is not None and now < entry[2]:
                 raise BadRequest(f"Too many wrong codes: wait {int(entry[2] - now) + 1} s and try again")

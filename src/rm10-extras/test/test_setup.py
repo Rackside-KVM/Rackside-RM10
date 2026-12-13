@@ -44,7 +44,7 @@ class SetupCodeTest(unittest.TestCase):
         spawn.start()
         self.addCleanup(spawn.stop)
         self.s = setup.Setup(None)
-        self.s._Setup__needed = True  # type: ignore[attr-defined]
+        self.s.needed = mock.AsyncMock(return_value=True)  # type: ignore[method-assign]
         asyncio.run(self.s.make_code())
         self.code = self.s.shown()["code"]
         self.assertEqual(len(self.code), 6)
@@ -91,7 +91,6 @@ class SetupCodeTest(unittest.TestCase):
             self.now += setup.MAX_WAIT_SECONDS + 1
         self.assertEqual(self.guess(self.code), "")
         # The wait and the count are gone: with a new code (as if the password were unset again) the free tries are back.
-        self.s._Setup__needed = True  # type: ignore[attr-defined]
         self.now += setup.NEW_CODE_SECONDS + 1
         asyncio.run(self.s.make_code())
         self.assertIn(f"{setup.FREE_TRIES - 1} tries", self.guess(self.wrong))
@@ -174,7 +173,6 @@ class SetupCodeTest(unittest.TestCase):
             self.now += 1
             self.new_code()
         self.assertEqual(self.guess(self.code, "10.9.9.9"), "")
-        self.s._Setup__needed = True  # type: ignore[attr-defined]
         self.burn()
         self.now += setup.NEW_CODE_SECONDS
         self.new_code()
@@ -230,7 +228,6 @@ class SetupCodeTest(unittest.TestCase):
         self.spend("10.5.0.1", setup.SOURCE_BUDGET_MAX)
         for _ in range(setup.CODE_WRONG_MAX * 2):
             self.assertIn("from this address", self.guess(self.wrong, "10.5.0.1"))
-            self.now += setup.MAX_WAIT_SECONDS + 1
         self.assertIn("from this address", self.guess(self.code, "10.5.0.1"))  # Refused before comparing
         self.assertEqual(self.s.shown()["code"], self.code)
         self.assertEqual(self.guess(self.code, "10.5.0.2"), "")
@@ -250,10 +247,58 @@ class SetupCodeTest(unittest.TestCase):
         self.spend("10.5.2.0", setup.SOURCE_BUDGET_MAX - 1)
         self.assertIn("from this address", self.guess(self.wrong, "10.5.2.0"))
         self.assertEqual(self.guess(self.code, "10.5.2.1"), "")
-        self.s._Setup__needed = True  # type: ignore[attr-defined]
         self.now += setup.NEW_CODE_SECONDS
         self.new_code()
         self.assertIn("tries", self.guess(self.wrong, "10.5.2.0"))
+
+    def test_the_guess_that_uses_the_share_says_so(self) -> None:
+        msg = self.spend("10.6.0.1", setup.SOURCE_BUDGET_MAX)
+        self.assertIn("from this address", msg)
+        self.assertIn("min", msg)
+        self.assertNotIn("wait 300 s", msg)
+
+    def test_owner_who_used_the_share_gets_back_in_with_time(self) -> None:
+        self.spend("10.6.1.1", setup.SOURCE_BUDGET_MAX)
+        self.assertIn("try again in", self.guess(self.code, "10.6.1.1"))  # Even the right code
+        self.now += setup.FORGET_SECONDS - 1000
+        self.assertIn("try again in", self.guess(self.code, "10.6.1.1"))
+        self.now += 1001
+        # The shared budget is not given back: 10 + 10 + 10 burns, though the first share is forgotten.
+        self.spend("10.6.1.2", setup.SOURCE_BUDGET_MAX)
+        self.assertIn("new one", self.spend("10.6.1.3", setup.SOURCE_BUDGET_MAX))
+        self.assertEqual(self.s.shown()["code"], "")
+
+    def test_owner_who_used_the_share_can_enter_the_right_code_later(self) -> None:
+        self.spend("10.6.2.1", setup.SOURCE_BUDGET_MAX)
+        self.now += setup.FORGET_SECONDS + 1
+        self.assertEqual(self.guess(self.code, "10.6.2.1"), "")
+
+    def test_post_password_takes_the_source_from_x_real_ip(self) -> None:
+        class Routes:
+            def __init__(self) -> None:
+                self.handlers: dict = {}
+
+            def get(self, path: str):  # type: ignore[no-untyped-def]
+                return lambda fn: self.handlers.setdefault(("GET", path), fn)
+
+            def post(self, path: str):  # type: ignore[no-untyped-def]
+                return lambda fn: self.handlers.setdefault(("POST", path), fn)
+
+        routes = Routes()
+        fake_web = types.SimpleNamespace(RouteTableDef=lambda: routes, json_response=lambda data, status=200: data)
+        app = types.SimpleNamespace(add_routes=lambda _: None)
+
+        async def json() -> dict:
+            return {"code": "123456", "password": "a-long-enough-password"}
+
+        with mock.patch.object(setup, "web", fake_web):
+            s = setup.setup_web(app, None)  # type: ignore[arg-type]
+            s.create = mock.AsyncMock()  # type: ignore[method-assign]
+            handler = routes.handlers[("POST", f"{setup.BASE}/password")]
+            for headers, source in (({"X-Real-IP": "::ffff:10.0.0.7"}, "10.0.0.7"), ({}, setup.UNKNOWN_SOURCE)):
+                s.create.reset_mock()
+                asyncio.run(handler(types.SimpleNamespace(headers=headers, json=json)))
+                s.create.assert_awaited_once_with("123456", "a-long-enough-password", "", source)
 
     def test_source_comes_from_x_real_ip(self) -> None:
         self.assertEqual(setup.source_of_request({"X-Real-IP": "::ffff:10.0.0.7"}), "10.0.0.7")
