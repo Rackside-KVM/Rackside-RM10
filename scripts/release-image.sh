@@ -96,11 +96,27 @@ done
 printf '%s\n' "$build" | grep -qxE '[0-9a-f]{7,40}' \
 	|| { echo "the image's BUILD_ID is not a commit (built with uncommitted changes, or not from git)" >&2; exit 1; }
 # Never the development image (DEV=1 scripts/build-os.sh): a root shell with no password on the USB serial
-# port, and SSH keys that survive a factory reset. Checked by its marker and by its files.
+# port, and SSH keys that survive a factory reset. Checked by its marker and by every file of overlay-dev.
 [ "$(field VARIANT_ID)" != dev ] || { echo "this is the development image (VARIANT_ID=dev)" >&2; exit 1; }
-if unsquashfs -l "$image" | grep -qE '/(usr/lib/rm10/factory-reset\.conf|etc/kvmd/override\.d/90-dev-serial\.yaml|usr/libexec/rm10/dev-deadman)$'; then
-	echo "the image carries files of overlay-dev: build it without DEV=1" >&2; exit 1
-fi
+# Every file of overlay-dev, taken from the folder (a new one is covered with no edit here). Buildroot never
+# removes an overlay file from the target, so a build without DEV=1 made after one with it, in the same output
+# folder, would carry them all (scripts/build-os.sh cleans the target when the variant changes). Files the main
+# overlay also has (a dev copy that overrides one) say nothing about the variant and are left out.
+dev_overlay=$repo/os/board/rm10/overlay-dev
+main_overlay=$repo/os/board/rm10/rootfs-overlay
+[ -d "$dev_overlay" ] || { echo "no overlay-dev folder to check the image against: $dev_overlay" >&2; exit 1; }
+listing=$(mktemp)
+unsquashfs -l "$image" | sed -n 's#^squashfs-root##p' > "$listing"
+dev_files=$(cd "$dev_overlay" && find . -type f | sed 's#^\.##' | sort)
+[ -n "$dev_files" ] || { echo "overlay-dev has no files: nothing to check the image against" >&2; rm -f "$listing"; exit 1; }
+for f in $dev_files; do
+	[ ! -e "$main_overlay$f" ] || continue
+	if grep -qxF "$f" "$listing"; then
+		rm -f "$listing"
+		echo "the image carries a file of overlay-dev ($f): build it without DEV=1, from a clean target" >&2; exit 1
+	fi
+done
+rm -f "$listing"
 
 dir=$(dirname "$image")
 file="$BRAND_FILE-$version.squashfs"

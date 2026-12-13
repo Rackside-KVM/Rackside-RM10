@@ -5,6 +5,9 @@
 #   DEV=1         the development image: adds os/board/rm10/overlay-dev (root shell on the USB serial
 #                 port with no password, SSH keys kept by a factory reset, journal saved at shutdown).
 #                 os-release says VARIANT_ID=dev, and scripts/release-image.sh refuses it.
+#   The output folder remembers the variant it was built as (.rs-variant: dev or release). Buildroot never
+#   removes a file an overlay put in target/, so when the variant changes the target is cleaned first, as the
+#   Buildroot manual says to do after changing a rootfs overlay (the rest of the build is kept).
 # Buildroot, downloads and output live in the podman volume rs-br (/b/buildroot, /b/dl, /b/out).
 # Buildroot gets the patches in patches/buildroot before it builds.
 # OUT_DIR=/b/<folder> builds in another folder of the volume (to compare two builds from scratch). Never for a
@@ -22,6 +25,8 @@ PACKAGES="build-essential file wget cpio unzip rsync bc python3 git ca-certifica
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 targets=${*:-all}
+variant=${DEV:+dev}
+variant=${variant:-release}
 out=${OUT_DIR:-/b/out}
 # The build in os-release: the repository's commit, with "+" when there were uncommitted changes.
 build=$(git -C "$repo" rev-parse --short HEAD)
@@ -56,6 +61,17 @@ exec podman run --rm --arch arm64 \
         for p in /repo/patches/buildroot/*.patch; do git apply \"\$p\"; done
         # Always from the repository's defconfig: a change to it applies at the next build.
         make -s O=$out BR2_EXTERNAL=/repo/os rm10_defconfig
+        # Buildroot does not track overlay files: one that was copied into target/ stays after the overlay
+        # stops listing it, and the image would keep it (the root autologin of a DEV build, in a release).
+        # The manual's way to rebuild the target: remove it and the stamps that say it was installed (and
+        # host-gcc-final's, which installs the runtime libraries into it).
+        if [ \"\$(cat $out/.rs-variant 2>/dev/null || true)\" != $variant ] && [ -e $out/target ]; then
+            echo 'build variant changed (or unknown): cleaning $out/target' >&2
+            rm -rf $out/target
+            find $out/build -name .stamp_target_installed -delete
+            rm -f $out/build/host-gcc-final-*/.stamp_host_installed
+        fi
+        echo $variant > $out/.rs-variant
         if [ \"${DEV:-}\" ]; then
             sed -i 's#^BR2_ROOTFS_OVERLAY=\"\\(.*\\)\"\$#BR2_ROOTFS_OVERLAY=\"\\1 \$(BR2_EXTERNAL_RM10_PATH)/board/rm10/overlay-dev\"#' $out/.config
             grep -q 'board/rm10/overlay-dev\"\$' $out/.config || { echo 'could not add overlay-dev' >&2; exit 1; }
