@@ -292,8 +292,12 @@ class SshKeysTest(unittest.TestCase):
         port_apply.SSH_DEV = os.path.join(self.dir, "not-dev")
         self.runs: list = []
         port_apply.subprocess.run = lambda cmd, **_: self.runs.append(cmd)  # type: ignore[assignment]
+        # Root at a console: adds without a code (SshApprovalTest has the code's cases)
+        self.approval = port_apply._approval
+        port_apply._approval = lambda: __import__("types").SimpleNamespace(is_root_direct=lambda: True)
 
     def tearDown(self) -> None:
+        port_apply._approval = self.approval
         (port_apply.SSH_DIR, port_apply.SSH_KEYS, port_apply.SSH_FLAG, port_apply.SSH_DEV,
          port_apply.subprocess.run) = self.saved
 
@@ -339,6 +343,172 @@ class SshKeysTest(unittest.TestCase):
         port_apply.ssh(["remove", port_apply.read_keys()[0]["fp"]])
         with open(port_apply.SSH_KEYS) as file:
             self.assertEqual(file.read(), "# mine\n")
+
+
+class SshApprovalTest(unittest.TestCase):
+    """Adding a key needs the code from the front screen: request, add with a code, root's shortcut, stdin."""
+
+    KEY = SshKeysTest.KEY + " me@laptop"
+    OTHER = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g"
+
+    def setUp(self) -> None:
+        import tempfile
+        from unittest import mock
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = os.path.join(tmp.name, "ssh")
+        self.env = {
+            "RM10_APPROVAL_RUN": os.path.join(tmp.name, "run"),
+            "RM10_APPROVAL_STATUS": os.path.join(tmp.name, "status"),
+            "RM10_APPROVAL_STATE": os.path.join(tmp.name, "state"),
+            "RM10_APPROVAL_GROUP": __import__("grp").getgrgid(os.getgid()).gr_name,
+        }
+        for patch in (
+            mock.patch.dict(os.environ, self.env),
+            mock.patch("os.geteuid", return_value=1000),  # Not root, whoever runs the tests
+            mock.patch.object(port_apply, "SSH_DIR", self.dir),
+            mock.patch.object(port_apply, "SSH_KEYS", os.path.join(self.dir, "authorized_keys")),
+            mock.patch.object(port_apply, "SSH_FLAG", os.path.join(self.dir, "enabled")),
+            mock.patch.object(port_apply, "SSH_DEV", os.path.join(tmp.name, "not-dev")),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.core = port_apply._approval()
+        self.core.is_root_direct = lambda: False
+        patch = mock.patch.object(port_apply, "_approval", lambda: self.core)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def request(self, key: str = "") -> dict:
+        import contextlib
+        import io
+        import json
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            port_apply.ssh(["request", key or self.KEY])
+        return json.loads(out.getvalue())
+
+    def code(self) -> str:
+        import json
+        with open(os.path.join(self.env["RM10_APPROVAL_RUN"], "request.json")) as file:
+            return json.load(file)["code"]
+
+    def keys(self) -> list:
+        return port_apply.read_keys()
+
+    def test_request_prints_what_is_asked_and_never_the_code(self) -> None:
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            port_apply.ssh(["request", self.KEY])
+        text = out.getvalue()
+        import json
+        doc = json.loads(text)
+        self.assertEqual(sorted(doc), ["expires_in", "id", "kind", "what"])
+        self.assertEqual(doc["kind"], "ssh-key")
+        self.assertTrue(doc["what"].startswith("SHA256:") and doc["what"].endswith(" me@laptop"))
+        self.assertNotIn(self.code(), text)
+        self.assertEqual(self.keys(), [])  # Asking changes nothing
+
+    def test_request_refuses_before_bothering_anyone(self) -> None:
+        from unittest import mock
+        run = self.env["RM10_APPROVAL_RUN"]
+        for bad in ("", "hello", f'command="sh" {self.KEY}', self.KEY + " café", self.KEY.split()[0] + " " + self.KEY.split()[1] + " a;b"):
+            with self.assertRaises(port_apply.Refused, msg=repr(bad)):
+                port_apply.ssh(["request", bad])
+        # a comment root could not show on the screen
+        with self.assertRaises(port_apply.Refused):
+            port_apply.ssh(["request", self.KEY.split()[0] + " " + self.KEY.split()[1] + " a;b"])
+        self.assertFalse(os.path.exists(os.path.join(run, "request.json")))
+        port_apply.ssh(["add", self.KEY, "--id", self.request()["id"], "--code", self.code()])
+        with self.assertRaises(port_apply.Refused) as cm:  # Already there
+            port_apply.ssh(["request", self.KEY])
+        self.assertIn("already", str(cm.exception))
+        with mock.patch.object(port_apply, "SSH_MAX_KEYS", 1):
+            with self.assertRaises(port_apply.Refused) as cm:
+                port_apply.ssh(["request", self.OTHER])
+            self.assertIn("At most", str(cm.exception))
+
+    def test_add_without_a_code_through_sudo_is_refused(self) -> None:
+        self.request()
+        for args in (["add", self.KEY], ["add", self.KEY, "--code", self.code()], ["add", self.KEY, "--id", "x"]):
+            with self.assertRaises(port_apply.Refused, msg=args):
+                port_apply.ssh(args)
+        self.assertEqual(self.keys(), [])
+
+    def test_wrong_code_writes_nothing(self) -> None:
+        req = self.request()
+        wrong = "000000" if self.code() != "000000" else "111111"
+        with self.assertRaises(port_apply.Refused) as cm:
+            port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", wrong])
+        self.assertIn("Wrong code", str(cm.exception))
+        self.assertEqual(self.keys(), [])
+        self.assertFalse(os.path.exists(port_apply.SSH_KEYS))
+
+    def test_the_right_code_writes_once(self) -> None:
+        req = self.request()
+        code = self.code()
+        port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", code])
+        self.assertEqual([k["comment"] for k in self.keys()], ["me@laptop"])
+        self.assertEqual(os.stat(port_apply.SSH_KEYS).st_mode & 0o777, 0o600)
+        # The same code again, for another key: spent
+        with self.assertRaises(port_apply.Refused):
+            port_apply.ssh(["add", self.OTHER, "--id", req["id"], "--code", code])
+        self.assertEqual(len(self.keys()), 1)
+
+    def test_the_code_is_for_that_key_only(self) -> None:
+        req = self.request()
+        with self.assertRaises(port_apply.Refused) as cm:
+            port_apply.ssh(["add", self.OTHER, "--id", req["id"], "--code", self.code()])
+        self.assertIn("not what the screen is showing", str(cm.exception))
+        self.assertEqual(self.keys(), [])
+
+    def test_the_code_is_spent_even_when_the_write_fails(self) -> None:
+        from unittest import mock
+        req = self.request()
+        code = self.code()
+        with mock.patch.object(port_apply, "_write_keys", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", code])
+        with self.assertRaises(port_apply.Refused):  # Ask again
+            port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", code])
+        self.assertEqual(self.keys(), [])
+
+    def test_root_direct_adds_without_a_code(self) -> None:
+        self.core.is_root_direct = lambda: True
+        port_apply.ssh(["add", self.KEY])
+        self.assertEqual(len(self.keys()), 1)
+        with self.assertRaises(port_apply.Refused):  # Still the same checks
+            port_apply.ssh(["add", self.KEY])
+
+    def test_the_code_is_read_from_stdin(self) -> None:
+        import io
+        from unittest import mock
+        req = self.request()
+        with mock.patch.object(port_apply.sys, "stdin", io.StringIO(self.code() + "\n")):
+            port_apply.ssh(["add", self.KEY, "--id", req["id"], "--code", "-"])
+        self.assertEqual(len(self.keys()), 1)
+
+    def test_it_loads_under_dash_i_as_a_new_process(self) -> None:
+        # The helper runs as python3 -I (no folder on sys.path): the shared module must load by its path
+        import subprocess
+        import sys
+        helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "helpers", "port-apply")
+        env = {**os.environ, **self.env, "SUDO_UID": "1000"}  # As through sudo: not root's own shortcut
+        run = lambda *a, **k: subprocess.run([sys.executable, "-I", helper, *a], env=env, capture_output=True,  # noqa: E731
+                                             text=True, check=False, **k)
+        done = run("ssh", "request", self.KEY)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        import json
+        req = json.loads(done.stdout)
+        self.assertNotIn(self.code(), done.stdout + done.stderr)
+        wrong = run("ssh", "add", self.KEY, "--id", req["id"], "--code", "-", input="000000\n" if self.code() != "000000" else "111111\n")
+        self.assertEqual(wrong.returncode, 2)
+        self.assertIn("Wrong code", wrong.stderr)
+        none = run("ssh", "add", self.KEY)
+        self.assertEqual(none.returncode, 2)
+        self.assertFalse(os.path.exists(port_apply.SSH_KEYS))
 
 
 if __name__ == "__main__":

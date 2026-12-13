@@ -115,14 +115,169 @@ async function sshKeys(body, button) {
 	try {
 		showError(null);
 		renderSsh(await call("POST", "ssh/keys", body));
-		if (body.add !== undefined) {
-			$("ssh-key").value = "";
-		}
 	} catch (ex) {
 		showError(ex.message);
 	} finally {
 		button.disabled = false;
 		busy = false;
+	}
+}
+
+// Adding a key: the device shows a one-time code on its front screen, and the person types it here. The page
+// asks (request), shows what is asked as the screen does, polls the state every 2 s only while the dialog is
+// open, and sends the key again with the request's id and the code. The code never comes through this page's
+// server except as what the person typed.
+const APPROVAL_ENDED = {
+	expired: "The code expired. Ask again.",
+	refused: "Refused on the device.",
+	burnt: "Too many wrong codes: this request is spent. Wait a little, then ask again.",
+	replaced: "A newer request replaced this one. Ask again.",
+	done: "This request was already used.",
+	none: "This request is gone. Ask again.",
+};
+let ap = null;  // {key, id, timer, sending, ended} while the dialog is open
+
+// As the front screen shows it: SHA256:, the first 8 and the last 6 of the digest
+function shortFingerprint(what) {
+	const fp = String(what).split(" ")[0];
+	return (/^SHA256:[A-Za-z0-9+/]{43}$/.test(fp)) ? `${fp.slice(0, 15)}\u2026${fp.slice(-6)}` : fp;
+}
+
+function showAddError(text) {
+	$("ssh-add-error").hidden = !text;
+	$("ssh-add-error").textContent = text || "";
+}
+
+function showApprovalError(text) {
+	// Emptied first and filled a frame later, so a second message is announced again
+	const box = $("ap-error");
+	box.textContent = "";
+	box.hidden = !text;
+	if (text) {
+		requestAnimationFrame(() => {
+			box.textContent = text;
+		});
+	}
+}
+
+function approvalEnded(text) {
+	ap.ended = true;
+	clearInterval(ap.timer);
+	ap.timer = null;
+	$("ap-code").disabled = true;
+	$("ap-confirm").hidden = true;
+	$("ap-again").hidden = false;
+	$("ap-left").textContent = "";
+	showApprovalError(text);
+}
+
+function closeApproval() {
+	if (ap && ap.timer) {
+		clearInterval(ap.timer);
+	}
+	ap = null;
+	$("ap-box").hidden = true;
+	$("ap-code").value = "";
+	$("ap-what").textContent = "";
+	$("ap-comment").textContent = "";
+	showApprovalError(null);
+}
+
+function openApproval(key, asked) {
+	closeApproval();
+	ap = {key: key, id: asked.id, timer: null, sending: false, ended: false};
+	const what = String(asked.what);
+	const comment = what.includes(" ") ? what.slice(what.indexOf(" ") + 1) : "";
+	$("ap-what").textContent = shortFingerprint(what);
+	$("ap-comment").textContent = comment ? `Comment in the key (written by whoever made it): "${comment}"` : "The key has no comment.";
+	$("ap-code").disabled = false;
+	$("ap-code").value = "";
+	$("ap-confirm").hidden = false;
+	$("ap-confirm").disabled = false;
+	$("ap-again").hidden = true;
+	$("ap-left").textContent = "";
+	showApprovalError(null);
+	$("ap-box").hidden = false;
+	$("ap-code").focus();
+	ap.timer = setInterval(pollApproval, 2000);
+}
+
+async function pollApproval() {
+	const mine = ap;
+	if (!mine || mine.sending || mine.ended) {
+		return;
+	}
+	let doc;
+	try {
+		doc = await call("GET", "ssh/approval");
+	} catch {
+		return;  // The next poll tries again
+	}
+	if (ap !== mine || mine.sending) {
+		return;  // Closed, or a submit started meanwhile: its answer is the newer one
+	}
+	if (doc.id !== mine.id) {
+		approvalEnded(APPROVAL_ENDED[doc.state === "none" ? "none" : "replaced"]);
+	} else if (doc.state !== "waiting") {
+		approvalEnded(APPROVAL_ENDED[doc.state] || APPROVAL_ENDED.none);
+	} else {
+		const left = Math.max(0, Number(doc.expires_in) || 0);
+		$("ap-left").textContent = `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+			+ (doc.tries_left < 3 ? `. ${doc.tries_left} ${doc.tries_left === 1 ? "try" : "tries"} left.` : "");
+	}
+}
+
+async function askKey(key, button) {
+	button.disabled = true;
+	try {
+		showAddError(null);
+		openApproval(key, await call("POST", "ssh/keys", {request: key}));
+	} catch (ex) {
+		showAddError(ex.message);
+	} finally {
+		button.disabled = false;
+	}
+}
+
+async function sendCode() {
+	const mine = ap;
+	const code = $("ap-code").value.replace(/\s+/g, "");
+	if (!mine || mine.ended) {
+		return;
+	}
+	if (!/^[0-9]{6}$/.test(code)) {
+		showApprovalError("The code is 6 digits.");
+		return;
+	}
+	mine.sending = true;
+	$("ap-confirm").disabled = true;
+	showApprovalError(null);
+	try {
+		const state = await call("POST", "ssh/keys", {add: mine.key, id: mine.id, code: code});
+		if (ap === mine) {
+			closeApproval();
+		}
+		$("ssh-key").value = "";
+		renderSsh(state);
+		return;
+	} catch (ex) {
+		if (ap !== mine) {
+			return;
+		}
+		mine.sending = false;
+		$("ap-confirm").disabled = false;
+		$("ap-code").select();
+		showApprovalError(ex.message);
+		// The state says whether the request lives on (wrong code: tries left) or ended (spent, expired)
+		try {
+			const doc = await call("GET", "ssh/approval");
+			if (ap === mine && (doc.id !== mine.id || doc.state !== "waiting")) {
+				approvalEnded(doc.id !== mine.id ? APPROVAL_ENDED[doc.state === "none" ? "none" : "replaced"]
+					: (APPROVAL_ENDED[doc.state] || ex.message));
+			}
+		} catch {
+			// The message above stands
+		}
 	}
 }
 
@@ -285,7 +440,19 @@ document.addEventListener("DOMContentLoaded", () => {
 		ev.preventDefault();
 		const key = $("ssh-key").value.trim();
 		if (key) {
-			sshKeys({add: key}, $("ssh-add-button"));
+			askKey(key, $("ssh-add-button"));
+		}
+	});
+	$("ap-form").addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		sendCode();
+	});
+	$("ap-cancel").addEventListener("click", closeApproval);
+	$("ap-again").addEventListener("click", () => {
+		const key = ap ? ap.key : "";
+		closeApproval();
+		if (key) {
+			askKey(key, $("ssh-add-button"));
 		}
 	});
 	$("pin-remove").addEventListener("click", async (ev) => {

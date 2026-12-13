@@ -49,3 +49,12 @@
 .tf-wrong[hidden] { display: none; }
 .tf-clock { margin-top: 8px; color: #9aa1aa; }
 .net-card + .tf-confirm, .tf-confirm + .tf-setup { margin-top: 8px; }
+.ap-box { margin: 0; border-top: thin solid #3f4248; border-radius: 0; flex-direction: column; align-items: stretch; gap: 6px; }
+.ap-box[hidden] { display: none; }
+.ap-title { font-size: 15px; }
+.ap-what { font: 13px monospace; overflow-wrap: anywhere; }
+.ap-comment { overflow-wrap: anywhere; }
+.ap-text { font-size: 13px; line-height: 1.45; margin: 4px 0; }
+.ap-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ap-gap { flex: 1; }
+.net input.ap-code { text-align: center; }
