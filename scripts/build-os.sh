@@ -91,6 +91,11 @@ exec podman run --rm --arch arm64 \
         sum=\$({ cat /repo/os/board/rm10/busybox.fragment; grep '^BR2_TARGET_GENERIC_PASSWD' $out/.config; } | sha256sum)
         [ \"\$(cat $out/.busybox-config-sum 2>/dev/null)\" = \"\$sum\" ] || make -s O=$out busybox-dirclean
         echo \"\$sum\" > $out/.busybox-config-sum
+        # systemd takes libseccomp (the filters in the units' settings) only when it is configured: adding the
+        # package to the defconfig does not make Buildroot build systemd again, so it is cleaned when that changes.
+        seccomp=\$(grep '^BR2_PACKAGE_LIBSECCOMP=' $out/.config || echo off)
+        [ \"\$(cat $out/.systemd-seccomp 2>/dev/null)\" = \"\$seccomp\" ] || make -s O=$out systemd-dirclean
+        echo \"\$seccomp\" > $out/.systemd-seccomp
         # Our own packages (SITE_METHOD local) are copied from the repository into build/ once, and the copy
         # keeps any file newer than the repository's (rsync -u): a build would ship their old code. They are
         # small, so every build starts them from a fresh copy.

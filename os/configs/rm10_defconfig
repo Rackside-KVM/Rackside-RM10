@@ -54,6 +54,9 @@ BR2_LINUX_KERNEL_INTREE_DTS_NAME="rockchip/rv1126bp-gl-rm10"
 BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
 BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
 
+# systemd's seccomp: without it the system call filters and address family limits of the units are ignored.
+BR2_PACKAGE_LIBSECCOMP=y
+
 # Network: cable and Wi-Fi through systemd-networkd and wpa_supplicant
 BR2_PACKAGE_SYSTEMD_NETWORKD=y
 BR2_PACKAGE_SYSTEMD_RESOLVED=y
