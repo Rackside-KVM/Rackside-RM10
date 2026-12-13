@@ -24,6 +24,7 @@ from .network import Network, body_of, str_of
 HELPER = "/usr/libexec/rm10-extras/auth-apply"
 BASE = "/api/extras/setup"
 CODE_SECONDS = 600
+NO_PASSWORD_CACHE_SECONDS = 2  # `has` runs at most this often while there is no password
 NEW_CODE_SECONDS = 60  # A new code at most this often, and never while the one showing is still valid
 # Wrong guesses cost the guesser, never the code the owner is reading. Each source (the client address nginx
 # puts in X-Real-IP) has its own count: its first FREE_TRIES wrong codes are free, then each wrong one makes
@@ -76,6 +77,7 @@ class Setup:
         self.__net = net
         self.__lock = asyncio.Lock()
         self.__needed: (bool | None) = None
+        self.__asked = 0.0  # When `has` last said there is no password
         self.__code = ""
         self.__expires = 0.0
         self.__made = -NEW_CODE_SECONDS * 2.0
@@ -89,7 +91,8 @@ class Setup:
     async def needed(self) -> bool:
         # Once there is a password it stays; while the cache says there is none, ask again each time: the
         # owner may have set one over SSH (kvmd-htpasswd), and then the page must not send them to /setup/.
-        if self.__needed is not False:
+        fresh = self.__needed and time.monotonic() - self.__asked < NO_PASSWORD_CACHE_SECONDS
+        if self.__needed is not False and not fresh:
             proc = await asyncio.create_subprocess_exec(
                 "sudo", "-n", HELPER, "has", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
             )
@@ -97,6 +100,7 @@ class Setup:
             if code not in (0, 1):
                 raise HelperError("Could not read whether the web has a password")
             self.__needed = (code == 1)
+            self.__asked = time.monotonic()
         return self.__needed
 
     def shown(self) -> dict:

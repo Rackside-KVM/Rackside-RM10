@@ -52,10 +52,16 @@ class _Answers:
 class NeededTest(unittest.TestCase):
     def test_a_password_set_another_way_ends_the_setup(self) -> None:
         answers = _Answers(1, 1, 0)
-        with mock.patch("asyncio.create_subprocess_exec", answers):
+        now = [100.0]
+        with mock.patch("asyncio.create_subprocess_exec", answers), mock.patch.object(setup.time, "monotonic", lambda: now[0]):
             s = setup.Setup(None)
             self.assertTrue(asyncio.run(s.needed()))
-            self.assertTrue(asyncio.run(s.needed()))  # Asked again, not cached
+            self.assertTrue(asyncio.run(s.needed()))  # Within 2 s: from the cache
+            self.assertEqual(answers.calls, 1)
+            now[0] += setup.NO_PASSWORD_CACHE_SECONDS + 0.1
+            self.assertTrue(asyncio.run(s.needed()))  # Asked again, not cached for good
+            self.assertEqual(answers.calls, 2)
+            now[0] += 3
             self.assertFalse(asyncio.run(s.needed()))  # A password appeared over SSH
             self.assertFalse(asyncio.run(s.needed()))  # And it stays so without asking again
         self.assertEqual(answers.calls, 3)
