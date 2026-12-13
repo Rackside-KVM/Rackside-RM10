@@ -895,17 +895,22 @@ static void test_web_format(void)
 	CHECK_STR(buf, "");
 	f = install_fields();
 	CHECK(web_request_parse(&f, &r));
-	web_comment(buf, sizeof(buf), &r);
-	CHECK_STR(buf, "");
+	/* The image: the hash on line 1, the size on line 2 where the key's comment goes (no quotes). */
 	web_subject(buf, sizeof(buf), &r);
-	CHECK_STR(buf, "sha256 9f2c1b7a3d4e5f60 \u00b7 54.7 MB");
+	CHECK_STR(buf, "sha256 9f2c1b7a3d4e5f60");
+	web_comment(buf, sizeof(buf), &r);
+	CHECK_STR(buf, "54.7 MB");
 	f.size = 999;
 	CHECK(web_request_parse(&f, &r));
 	web_subject(buf, sizeof(buf), &r);
-	CHECK_STR(buf, "sha256 9f2c1b7a3d4e5f60 \u00b7 0.0 MB");
+	CHECK_STR(buf, "sha256 9f2c1b7a3d4e5f60");
+	web_comment(buf, sizeof(buf), &r);
+	CHECK_STR(buf, "0.0 MB");
 	/* Never overflows a small buffer. */
 	web_subject(buf, 8, &r);
 	CHECK(strlen(buf) < 8);
+	web_comment(buf, 4, &r);
+	CHECK(strlen(buf) < 4);
 }
 
 static void test_web_left(void)
@@ -1016,7 +1021,8 @@ static void test_web_own_accept(void)
 	CHECK(web_own_accept(&r, 1000, 1001, sha, r.size));
 	CHECK(web_own_accept(&r, 1001, 1005, sha, r.size));            /* a second of slack before the hold */
 	CHECK(!web_own_accept(&r, 1002, 1005, sha, r.size));           /* made before the hold */
-	CHECK(!web_own_accept(&r, 1000, 1000 + WEB_ARM_S + 1, sha, r.size));   /* the hold is too old */
+	CHECK(web_own_accept(&r, 1000, 1000 + WEB_ARM_S + 1, sha, r.size));    /* the 60 s count from the job, see own_arm */
+	CHECK(!web_own_accept(&r, 1000, 1000 + WEB_ARM_MAX_S + 1, sha, r.size));   /* the hold is too old */
 	CHECK(!web_own_accept(&r, 1000, 999, sha, r.size));            /* time does not run back */
 	CHECK(!web_own_accept(&r, 1000, 1001, "", r.size));            /* the job names no image */
 	CHECK(!web_own_accept(&r, 1000, 1001, NULL, r.size));
@@ -1028,6 +1034,133 @@ static void test_web_own_accept(void)
 	f.expires_at = 1000 + WEB_LIFETIME;
 	CHECK(web_request_parse(&f, &r));
 	CHECK(!web_own_accept(&r, 1000, 1001, sha, 1));                /* a key is never the screen's install */
+}
+
+/* The hold on Install of an unsigned image: the 60 s count from the job's copying or approving. */
+static void test_own_arm(void)
+{
+	struct own_arm a = { 0 };
+
+	CHECK(!own_arm_ok(&a, 100));                        /* never held */
+	own_arm_hold(&a, 100);
+	CHECK(own_arm_ok(&a, 100));
+	/* A long download: the job is downloading for minutes, and the arm waits. */
+	own_arm_job(&a, "downloading", 130);
+	own_arm_job(&a, "verifying", 400);
+	CHECK(own_arm_ok(&a, 400));
+	/* The copy of 512 MB shows first: the 60 s start there. */
+	own_arm_job(&a, "copying", 420);
+	own_arm_job(&a, "approving", 450);                  /* does not restart the count */
+	CHECK(own_arm_ok(&a, 420 + WEB_ARM_S));
+	CHECK(!own_arm_ok(&a, 420 + WEB_ARM_S + 1));
+	/* Never more than 10 min since the hold, even if the job never says copying. */
+	own_arm_hold(&a, 1000);
+	CHECK(own_arm_ok(&a, 1000 + WEB_ARM_MAX_S));
+	CHECK(!own_arm_ok(&a, 1000 + WEB_ARM_MAX_S + 1));
+	/* ... nor 60 s counted from a job that shows up late */
+	own_arm_hold(&a, 2000);
+	own_arm_job(&a, "approving", 2000 + WEB_ARM_MAX_S - 10);
+	CHECK(own_arm_ok(&a, 2000 + WEB_ARM_MAX_S - 5));
+	CHECK(!own_arm_ok(&a, 2000 + WEB_ARM_MAX_S + 1));
+	/* A job before the hold is not counted: a new hold starts clean. */
+	own_arm_hold(&a, 3000);
+	CHECK(a.started == 0);
+	own_arm_job(&a, "idle", 3001);
+	own_arm_job(&a, NULL, 3001);
+	CHECK(a.started == 0);
+	own_arm_disarm(&a);
+	CHECK(!own_arm_ok(&a, 3001));
+	own_arm_job(&a, "copying", 3002);                   /* disarmed: nothing starts */
+	CHECK(!own_arm_ok(&a, 3002));
+	/* Time does not run back */
+	own_arm_hold(&a, 4000);
+	CHECK(!own_arm_ok(&a, 3999));
+}
+
+/* After Later or Refuse, the web may not pull the screen forward nor light the panel for a while; caps per hour. */
+static void test_web_pace(void)
+{
+	struct web_pace p = { 0 };
+	int i;
+
+	CHECK(web_pace_pull_ok(&p, 50) && web_pace_lit_ok(&p, 50));
+	web_pace_dismiss(&p, 100);
+	CHECK(!web_pace_pull_ok(&p, 100));
+	CHECK(!web_pace_pull_ok(&p, 100 + WEB_BACKOFF_MIN - 1));
+	CHECK(web_pace_pull_ok(&p, 100 + WEB_BACKOFF_MIN));
+	/* dismissing again doubles, up to an hour */
+	web_pace_dismiss(&p, 1000);
+	CHECK(!web_pace_pull_ok(&p, 1000 + 2 * WEB_BACKOFF_MIN - 1));
+	CHECK(web_pace_pull_ok(&p, 1000 + 2 * WEB_BACKOFF_MIN));
+	web_pace_dismiss(&p, 5000);
+	CHECK(!web_pace_pull_ok(&p, 5000 + 4 * WEB_BACKOFF_MIN - 1));
+	web_pace_dismiss(&p, 9000);
+	CHECK(!web_pace_pull_ok(&p, 9000 + WEB_BACKOFF_MAX - 1));
+	CHECK(web_pace_pull_ok(&p, 9000 + WEB_BACKOFF_MAX));
+	web_pace_dismiss(&p, 20000);
+	CHECK(!web_pace_pull_ok(&p, 20000 + WEB_BACKOFF_MAX - 1));   /* stays at an hour */
+	CHECK(web_pace_pull_ok(&p, 20000 + WEB_BACKOFF_MAX));
+	/* a used code (or a tap on the chip) starts over */
+	web_pace_reset(&p);
+	CHECK(web_pace_pull_ok(&p, 20001));
+	web_pace_dismiss(&p, 20001);
+	CHECK(!web_pace_pull_ok(&p, 20001 + WEB_BACKOFF_MIN - 1));
+	CHECK(web_pace_pull_ok(&p, 20001 + WEB_BACKOFF_MIN));
+
+	/* the panel is not lit for a new request in the backoff either */
+	memset(&p, 0, sizeof(p));
+	web_pace_dismiss(&p, 100);
+	CHECK(!web_pace_lit_ok(&p, 100 + WEB_BACKOFF_MIN - 1));
+	CHECK(web_pace_lit_ok(&p, 100 + WEB_BACKOFF_MIN));
+	web_pace_reset(&p);
+	CHECK(web_pace_lit_ok(&p, 101));
+
+	/* At most 4 pull-forwards in any hour */
+	memset(&p, 0, sizeof(p));
+	for (i = 0; i < WEB_PULLS_PER_HOUR; i++) {
+		CHECK(web_pace_pull_ok(&p, 100 + i * 20));
+		web_pace_pulled(&p, 100 + i * 20);
+	}
+	CHECK(!web_pace_pull_ok(&p, 200));
+	CHECK(!web_pace_pull_ok(&p, 100 + 3600 - 1));
+	CHECK(web_pace_pull_ok(&p, 100 + 3600));             /* the first left the hour */
+	web_pace_pulled(&p, 100 + 3600);
+	CHECK(!web_pace_pull_ok(&p, 100 + 3600 + 1));        /* 120, 140, 160 and the new one */
+	CHECK(web_pace_pull_ok(&p, 120 + 3600));
+	web_pace_reset(&p);                                  /* a reset does not give the caps back */
+	CHECK(!web_pace_pull_ok(&p, 100 + 3600 + 1));
+
+	/* At most 5 min lit per hour */
+	memset(&p, 0, sizeof(p));
+	for (i = 0; i < 299; i++) {
+		CHECK(web_pace_lit_ok(&p, 100 + i));
+		web_pace_lit(&p, 100 + i, 1);
+	}
+	CHECK(web_pace_lit_ok(&p, 399));
+	web_pace_lit(&p, 399, 1);
+	CHECK(!web_pace_lit_ok(&p, 400));
+	CHECK(!web_pace_lit_ok(&p, 3000));
+	CHECK(web_pace_lit_ok(&p, 100 + 3600));              /* the hour that began at the first light is over */
+	web_pace_lit(&p, 100 + 3600, 1);
+	CHECK(web_pace_lit_ok(&p, 100 + 3601));
+}
+
+/* The chip on the home screen: a request that is live and could be read, but is not in front. */
+static void test_web_chip(void)
+{
+	struct web_fields f = ssh_fields();
+	struct web_request r;
+
+	CHECK(web_request_parse(&f, &r));
+	web_own_id_set("");
+	CHECK(web_chip_visible(&r, 700, false, NULL));
+	CHECK(!web_chip_visible(NULL, 700, false, NULL));
+	CHECK(!web_chip_visible(&r, 1001, false, NULL));            /* expired */
+	CHECK(!web_chip_visible(&r, 700, true, NULL));              /* locked: the PIN pad has its note, no code */
+	CHECK(!web_chip_visible(&r, 700, false, r.id));             /* refused here */
+	web_own_id_set(r.id);
+	CHECK(!web_chip_visible(&r, 700, false, NULL));             /* the screen's own install */
+	web_own_id_set("");
 }
 
 int main(void)
@@ -1044,6 +1177,9 @@ int main(void)
 	test_web_view();
 	test_web_later_and_awake();
 	test_web_own_accept();
+	test_own_arm();
+	test_web_pace();
+	test_web_chip();
 	test_media_row();
 	test_settings();
 	test_lockout();

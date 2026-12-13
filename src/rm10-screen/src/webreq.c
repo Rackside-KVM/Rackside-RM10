@@ -121,6 +121,39 @@ bool webreq_code_of(const char *id, double armed_at, const char *sha256, long lo
 	return true;
 }
 
+#ifndef WEB_STATUS_FILE
+#define WEB_STATUS_FILE "/run/rm10-approval-status/status.json"
+#endif
+
+/* Root's status (0644, no code): true when the request of this id ended as used. */
+bool webreq_used(const char *id)
+{
+	char text[WEB_FILE_MAX];
+	json_t *root;
+	const char *state, *got;
+	ssize_t n;
+	bool used;
+	int fd = open(WEB_STATUS_FILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+
+	if (fd < 0)
+		return false;
+	n = read(fd, text, sizeof(text) - 1);
+	close(fd);
+	if (n <= 0 || n >= (ssize_t)sizeof(text) - 1)
+		return false;
+	text[n] = '\0';
+	root = json_loads(text, 0, NULL);
+	if (!json_is_object(root)) {
+		json_decref(root);
+		return false;
+	}
+	state = str(root, "state");
+	got = str(root, "id");
+	used = state && got && !strcmp(state, "done") && !strcmp(got, id);
+	json_decref(root);
+	return used;
+}
+
 /* Off the UI thread: sudo can take a moment. Only this one command is allowed to the app's user (sudoers). */
 static void *refuse_thread(void *arg)
 {

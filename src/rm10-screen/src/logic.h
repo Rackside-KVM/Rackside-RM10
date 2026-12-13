@@ -304,9 +304,9 @@ int web_left(const struct web_request *r, double now);
 void format_left(char *buf, size_t len, int seconds);
 /* "527 064" from "527064" */
 void format_code(char *buf, size_t len, const char *code);
-/* What the person is asked to approve, as two short lines under the title: the key's fingerprint cut in the
- * middle (or the image's sha256 start and size), then the key's own comment in quotes ("" when there is none,
- * and for an image). */
+/* What the person is asked to approve, as two short lines under the title. Line 1: the key's fingerprint cut in
+ * the middle, or "sha256 " and the image's first 16 hex digits. Line 2: the key's own comment in quotes ("" when
+ * there is none), or the image's size ("54.7 MB", no quotes). */
 void web_subject(char *buf, size_t len, const struct web_request *r);
 void web_comment(char *buf, size_t len, const struct web_request *r);
 /* A request this screen made itself (the screen's own install) is not "a web request": its id is set here
@@ -319,10 +319,44 @@ bool web_is_own(const char *id);
 void web_own_expect(double until);
 /* The screen reads the code of its own install, and only then: a hold on Install (armed_at, boot seconds) asks for
  * one request, made after the hold (its life began at expires_at - WEB_LIFETIME), for the image the job says (sha256
- * and size, both known), within WEB_ARM_S of the hold. Anything else is not the screen's own. */
+ * and size, both known), within WEB_ARM_MAX_S of the hold. Anything else is not the screen's own. */
 #define WEB_LIFETIME 300
 #define WEB_ARM_S 60
+#define WEB_ARM_MAX_S 600
 bool web_own_accept(const struct web_request *r, double armed_at, double now, const char *sha256, long long size);
+/* The hold on Install of an image that is not signed, as netsetup.c keeps it. The 60 s (WEB_ARM_S) to read the
+ * code count from the moment the job first shows copying or approving after the hold (a download and a copy of a
+ * big image take minutes), and never past WEB_ARM_MAX_S since the hold. */
+struct own_arm {
+	bool armed;
+	double at, started;     /* boot seconds: the hold; the job's first copying or approving (0: not yet) */
+};
+void own_arm_hold(struct own_arm *a, double now);
+void own_arm_disarm(struct own_arm *a);
+void own_arm_job(struct own_arm *a, const char *job_state, double now);
+bool own_arm_ok(const struct own_arm *a, double now);
+/* How much the web may ask of the screen. After Later or Refuse a new request neither comes forward nor lights
+ * the panel for WEB_BACKOFF_MIN, which doubles at each dismissal up to WEB_BACKOFF_MAX; a used code or a tap on
+ * the chip start over. Whatever the backoff, at most WEB_PULLS_PER_HOUR pull-forwards and WEB_LIT_PER_HOUR
+ * seconds lit per hour (boot seconds; the lit hour starts at its first lit second). */
+#define WEB_BACKOFF_MIN 600
+#define WEB_BACKOFF_MAX 3600
+#define WEB_PULLS_PER_HOUR 4
+#define WEB_LIT_PER_HOUR 300
+struct web_pace {
+	double quiet_until, backoff;
+	double pulls[WEB_PULLS_PER_HOUR];
+	int n_pulls;
+	double lit_from, lit_used;
+};
+void web_pace_dismiss(struct web_pace *p, double now);
+void web_pace_reset(struct web_pace *p);   /* the backoff only: the hourly caps stay */
+bool web_pace_pull_ok(const struct web_pace *p, double now);
+void web_pace_pulled(struct web_pace *p, double now);
+bool web_pace_lit_ok(const struct web_pace *p, double now);
+void web_pace_lit(struct web_pace *p, double now, double seconds);
+/* The small amber "web request" chip on the home screen: a request that is live and readable but is not in front. */
+bool web_chip_visible(const struct web_request *r, double now, bool locked, const char *refused_id);
 /* The first WEB_AWAKE_S seconds a request is known keep the panel lit; after that it sleeps as usual. */
 #define WEB_AWAKE_S 120
 bool web_keeps_awake(double first_seen, double now);

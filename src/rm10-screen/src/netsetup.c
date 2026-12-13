@@ -25,11 +25,9 @@
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static struct wifi_view view;
-/* The hold on Install of an image that is not signed (boot seconds), until its one request is read or WEB_ARM_S pass. */
-static struct {
-	bool armed;
-	double at;
-} own;
+/* The hold on Install of an image that is not signed (boot seconds), until its one request is read. The WEB_ARM_S
+ * to read it count from the job's copying or approving (logic.c own_arm). */
+static struct own_arm own;
 static struct {
 	bool scan, connect, join, serial, serial_on, media, media_on, ssh, ssh_on, zones, tz, phone, phone_on;
 	bool up_check, up_apply, up_unsigned, up_cancel;
@@ -294,22 +292,27 @@ static void approve_own(struct wifi_view *v)
 {
 	char code[7], req[64];
 	bool armed;
-	double at;
+	double at, now = boot_seconds();
 
+	pthread_mutex_lock(&lock);
+	own_arm_job(&own, v->update.job, now);   /* the 60 s start when the job first shows copying or approving */
+	pthread_mutex_unlock(&lock);
 	if (strcmp(v->update.job, "approving") || !v->update.job_id[0])
 		return;
 	/* A job that says "approving" is not enough (the extras service could say it): the person must have held
 	 * Install a moment ago, once, and the request must be the one that hold made, for the image the job names. */
 	pthread_mutex_lock(&lock);
-	armed = own.armed;
+	armed = own_arm_ok(&own, now);
 	at = own.at;
-	own.armed = false;
+	own_arm_disarm(&own);
 	pthread_mutex_unlock(&lock);
 	if (!armed)
 		return;
 	if (webreq_code_of(v->update.job_id, at, v->update.job_sha, v->update.job_size, code)) {
 		snprintf(req, sizeof(req), "{\"id\":\"%s\",\"code\":\"%s\"}", v->update.job_id, code);
-		http_unix(SOCK, "POST", UPDATE_PATH "/approve", req, body, sizeof(body));
+		/* A refusal (a wrong code, an id gone) leaves the job at approving: cancel it, as without a code. */
+		if (http_unix(SOCK, "POST", UPDATE_PATH "/approve", req, body, sizeof(body)) != 200)
+			http_unix(SOCK, "POST", UPDATE_PATH "/cancel", "{}", body, sizeof(body));
 	} else {
 		http_unix(SOCK, "POST", UPDATE_PATH "/cancel", "{}", body, sizeof(body));
 	}
@@ -693,8 +696,10 @@ void netsetup_serial(bool on)
 static void want_update(bool check, bool apply, bool unsigned_ok, bool cancel)
 {
 	pthread_mutex_lock(&lock);
-	own.armed = apply && unsigned_ok;
-	own.at = boot_seconds();
+	if (apply && unsigned_ok)
+		own_arm_hold(&own, boot_seconds());
+	else
+		own_arm_disarm(&own);
 	want.up_check = check;
 	want.up_apply = apply;
 	want.up_unsigned = unsigned_ok;

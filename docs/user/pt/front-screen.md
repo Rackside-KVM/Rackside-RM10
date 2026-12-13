@@ -63,7 +63,11 @@ e o tempo que resta (5 minutos).
 - Se foi você que pediu: digite o código na página web, e só nela. Compare a impressão digital ou a soma de
   verificação com a que a página mostra.
 - **Depois** esconde o código na tela sem recusar: o pedido mantém o prazo. A tela vem para a frente uma vez
-  para cada pedido, e fica acesa só nos 2 primeiros minutos.
+  para cada pedido, e fica acesa só nos 2 primeiros minutos. Depois de Depois ou de Recusar, novos pedidos
+  não vêm para a frente nem acendem a tela por 10 minutos (20, 40 e no máximo 1 hora se você continuar
+  dispensando), e nunca mais de 4 vezes e 5 minutos acesa por hora. Enquanto um pedido espera e não está na
+  frente, uma etiqueta âmbar **PEDIDO DA WEB** aparece ao lado do nome na tela inicial: toque nela para ver o
+  código. Um código usado, ou um toque na etiqueta, encerra a pausa.
 - Se não foi você: toque em **Recusar**. Ninguém precisa ver o código, e você nunca deve dizê-lo a ninguém,
   não importa como peçam. Um pedido sem resposta termina sozinho em 5 minutos.
 - Com PIN, o código não aparece com a tela bloqueada: o teclado avisa que há um pedido da web. Digite o PIN

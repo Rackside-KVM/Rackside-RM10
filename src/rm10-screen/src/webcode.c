@@ -22,13 +22,20 @@ static char later[17];              /* "Later" here: its code is hidden, the req
 static char shown[17];              /* the request whose code screen has been in front once: it does not come again */
 static char known[17];              /* the request WEB_AWAKE_S counts from */
 static double known_since;
+static struct web_pace pace;        /* what the web may ask of the screen: backoff and hourly caps */
+static char prev[17];               /* the last request seen, to learn how it ended */
+static char ended[17];              /* a request that vanished: looked for as "done" in root's status for a while */
+static double ended_until;
+static double lit_last;             /* the last second charged to the lit cap */
+#define ENDED_WAIT_S 10             /* root removes the request, then writes "done": a moment between the two */
 
 /* Screens where a PIN or a Wi-Fi password is typed (or a join runs): a request waits until they are left. */
 static bool entering(void)
 {
 	enum screen_id cur = ui_current();
 
-	return cur == SCR_KEYBOARD || cur == SCR_JOINING || (cur == SCR_LOCK && !ui_locked());
+	return cur == SCR_KEYBOARD || cur == SCR_JOINING || (cur == SCR_LOCK && !ui_locked()) ||
+	       (cur == SCR_UPDATE && update_holding());   /* a hold on Install is never cut by a pull-forward */
 }
 
 /* Screens that show before anyone could read a code, or that nothing may cover. */
@@ -43,12 +50,19 @@ enum web_view webcode_view(void)
 }
 
 /* Lit for the first minutes of a request, not for as long as it lives: a web page could otherwise keep the panel
- * on by asking again and again. Later, the screen sleeps as usual; the lock still says a request waits. */
+ * on by asking again and again. Later, the screen sleeps as usual; the lock still says a request waits. After Later
+ * or Refuse a new request does not light it for a backoff, and never more than WEB_LIT_PER_HOUR seconds an hour. */
 bool webcode_active(void)
 {
 	enum web_view v = webcode_view();
+	double now = boot_seconds();
 
-	return (v == WEB_VIEW_CODE || v == WEB_VIEW_NOTE) && web_keeps_awake(known_since, boot_seconds());
+	if (!((v == WEB_VIEW_CODE || v == WEB_VIEW_NOTE) && web_keeps_awake(known_since, now) &&
+	      web_pace_lit_ok(&pace, now)))
+		return false;
+	web_pace_lit(&pace, now, lit_last > 0 && now - lit_last < 3 ? now - lit_last : 1);
+	lit_last = now;
+	return true;
 }
 
 /* The title is one line in the frame. "Instalar sem verificação?" does not fit at 22 px next to the code, so it
@@ -106,15 +120,39 @@ static void tick_left(void)
 	lv_label_set_text(wc.left, buf);
 }
 
+/* A request that vanished was used when root's status says "done" for it; refused, expired or replaced is not. */
+static void learn_end(const struct web_request *now_req)
+{
+	double now = boot_seconds();
+
+	if (now_req->kind != WEB_NONE) {
+		snprintf(prev, sizeof(prev), "%s", now_req->id);
+		ended[0] = '\0';
+	} else if (prev[0]) {
+		if (!web_is_own(prev) && strcmp(prev, refused)) {
+			snprintf(ended, sizeof(ended), "%s", prev);
+			ended_until = now + ENDED_WAIT_S;
+		}
+		prev[0] = '\0';
+	}
+	if (ended[0] && (now > ended_until || (ui_web_ops.used && ui_web_ops.used(ended)))) {
+		if (now <= ended_until)
+			web_pace_reset(&pace);   /* A used code starts the backoff over */
+		ended[0] = '\0';
+	}
+}
+
 void webcode_update(const struct wifi_view *v)
 {
 	enum web_view view;
 	enum screen_id cur = ui_current();
+	double now = boot_seconds();
 	bool changed = req.kind != v->web.kind || strcmp(req.id, v->web.id) || strcmp(req.code, v->web.code) ||
 		       strcmp(req.fingerprint, v->web.fingerprint) || strcmp(req.comment, v->web.comment) ||
 		       strcmp(req.sha256, v->web.sha256) || req.size != v->web.size;
 
 	req = v->web;
+	learn_end(&req);
 	if (req.kind != WEB_NONE && strcmp(known, req.id)) {
 		snprintf(known, sizeof(known), "%s", req.id);
 		known_since = boot_seconds();
@@ -129,19 +167,44 @@ void webcode_update(const struct wifi_view *v)
 		wipe();
 	tick_left();
 	lock_web_note(view == WEB_VIEW_NOTE);
-	/* In front, but never over a PIN, a password or the screens before the first look. */
-	if (view == WEB_VIEW_CODE && cur != SCR_WEB_CODE && !covered(cur) && strcmp(shown, req.id))
+	/* In front, but never over a PIN, a password or the screens before the first look, and not while the backoff
+	 * or the hourly cap says no (the chip on the home screen tells the person a request waits). */
+	if (view == WEB_VIEW_CODE && cur != SCR_WEB_CODE && !covered(cur) && strcmp(shown, req.id) &&
+	    web_pace_pull_ok(&pace, now))
 		ui_show(SCR_WEB_CODE);  /* Once per request: the person may leave it, and it does not come back */
 	else if (view != WEB_VIEW_CODE && cur == SCR_WEB_CODE)
 		ui_show(ui_home());
-	if (ui_current() == SCR_WEB_CODE)
+	if (ui_current() == SCR_WEB_CODE && strcmp(shown, req.id)) {
+		web_pace_pulled(&pace, now);
 		snprintf(shown, sizeof(shown), "%s", req.id);
+	}
+	main_web_chip(ui_current() != SCR_WEB_CODE && web_chip_visible(&req, now, ui_locked(), refused));
+}
+
+void webcode_pace_forget(void)
+{
+	memset(&pace, 0, sizeof(pace));
+	shown[0] = later[0] = refused[0] = '\0';
+}
+
+/* The chip's tap: the code of the request that waits, as the person asked for it. It is not a pull, so it does
+ * not count against the hourly cap, and it starts the backoff over. */
+void webcode_open(void)
+{
+	if (!web_chip_visible(&req, boot_seconds(), ui_locked(), refused))
+		return;
+	later[0] = '\0';
+	web_pace_reset(&pace);
+	snprintf(shown, sizeof(shown), "%s", req.id);
+	filled = false;
+	fill();
+	ui_show(SCR_WEB_CODE);
 }
 
 /* Setup.c's ui_home: the code while a request waits that has not been in front yet, and the screen is unlocked. */
 bool webcode_home(void)
 {
-	bool show = webcode_view() == WEB_VIEW_CODE && strcmp(shown, req.id);
+	bool show = webcode_view() == WEB_VIEW_CODE && strcmp(shown, req.id) && web_pace_pull_ok(&pace, boot_seconds());
 
 	/* Just unlocked: the screen loads before the next update, so it has its text already. */
 	if (show)
@@ -153,6 +216,7 @@ static void refuse(lv_event_t *e)
 {
 	/* Hidden at once, even if the helper is slow: the page shows the end when root has dropped it. */
 	snprintf(refused, sizeof(refused), "%s", req.id);
+	web_pace_dismiss(&pace, boot_seconds());
 	if (ui_web_ops.refuse)
 		ui_web_ops.refuse(req.id);
 	ui_show(ui_home());
@@ -162,6 +226,7 @@ static void refuse(lv_event_t *e)
 static void postpone(lv_event_t *e)
 {
 	snprintf(later, sizeof(later), "%s", req.id);
+	web_pace_dismiss(&pace, boot_seconds());
 	wipe();
 	ui_show(ui_home());
 }

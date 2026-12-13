@@ -190,6 +190,8 @@ void setup_code_address(const char *address);
  * helper, on a thread of its own). Locked, the code is not shown: the PIN pad gets one line (lock_web_note). */
 struct ui_web_ops {
 	void (*refuse)(const char *id);
+	/* The request of this id was used: root's status file says "done" (a used code starts the backoff over). */
+	bool (*used)(const char *id);
 };
 extern struct ui_web_ops ui_web_ops;
 void webcode_build(void);
@@ -199,6 +201,12 @@ enum web_view webcode_view(void);
 bool webcode_active(void);
 /* ui_home: the code while a request waits and the screen is unlocked. */
 bool webcode_home(void);
+/* The amber chip on the home screen (screens.c): a request is live but not in front. A tap opens its code screen
+ * (webcode_open), and starts the backoff over. */
+void main_web_chip(bool on);
+void webcode_open(void);
+/* The simulator draws many requests in a row: forget the caps and the backoff between pictures. */
+void webcode_pace_forget(void);
 void lock_web_note(bool on);
 /* Factory reset (reset.c): the countdown while the reset button is held, over everything, the PIN pad
  * included. held_ms 10 s and more: erasing. */
@@ -233,6 +241,8 @@ void update_build(void);
 void update_refresh(const struct wifi_view *v);
 void panel_update_led(bool on);
 void device_update_mark(bool on);
+/* A hold on Install or Cancel is in progress: nothing may come in front of it. */
+bool update_holding(void);
 
 /* The setup screens (setup.c), built and updated with the others. */
 void setup_build(void);

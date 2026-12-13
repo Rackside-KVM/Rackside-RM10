@@ -216,6 +216,7 @@ int main(void)
 	ui_access_ops.set_ssh = netsetup_ssh;
 	ui_phone_ops.set = netsetup_phone;
 	ui_web_ops.refuse = webreq_refuse;
+	ui_web_ops.used = webreq_used;
 	ui_update_ops.check = netsetup_update_check;
 	ui_update_ops.apply = netsetup_update_apply;
 	ui_update_ops.cancel = netsetup_update_cancel;

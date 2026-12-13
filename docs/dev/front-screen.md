@@ -196,16 +196,31 @@ screen reads it itself, so the extras service never has the code.
   id the screen shows (16 hex digits, checked first) and hides that id at once; the helper refuses another id than the
   live request's. A failure only logs "refuse failed". **Later** ("Depois") hides the code of that id on this screen
   only (`later`): the request keeps its time, the page can still use it, the lock screen keeps its note, and the
-  panel is no longer kept awake for it. A web session can still make a new request every 10 s, which brings the
-  screen forward once for each new id: a nuisance (the person can leave it with Later, or Refuse, which also
-  pauses the next request for 30 s), never an approval.
+  panel is no longer kept awake for it.
+- **Pacing** (`struct web_pace` in `logic.c`, held by `webcode.c`, tested): a web login can make a new request every
+  10 s, so the web cannot pin the screen. Later and Refuse start a backoff of `WEB_BACKOFF_MIN` (10 min) in which a
+  new request neither comes to the front nor lights the panel (`webcode_active`); each further dismissal doubles
+  it up to `WEB_BACKOFF_MAX` (1 h). A used code starts it over: when the request vanishes (and was not refused
+  here), the screen reads root's `/run/rm10-approval-status/status.json` (0644, `webreq_used`) for up to 10 s,
+  and `state` `done` for that id resets it (refused, expired and replaced do not). A tap on the chip resets it too.
+  Whatever the backoff, at most `WEB_PULLS_PER_HOUR` (4) pull-forwards (sliding hour) and `WEB_LIT_PER_HOUR`
+  (300 s, a fixed hour from the first lit second) lit per hour, both on `CLOCK_BOOTTIME`. A hold on Install
+  (`update_holding`) counts as typing: nothing comes in front of it.
+- **The chip**: a small amber tag (`T_WEB_CHIP`, the WebCode frame's tag: amber, radius 3, label font) in the home
+  screen's header row, after the brand, shown (`web_chip_visible`) while a request is live, unlocked and not
+  refused or the screen's own, and its code screen is not in front: after Later, in a backoff, over a cap, or
+  after the person left it. A tap (`webcode_open`) opens the code screen, clears Later and resets the backoff;
+  it does not count as a pull. The lock screen's note stays as it was.
 - **The screen's own requests**: `web_own_id_set(id)` marks a request the screen itself made (the unsigned install
   from the Update screen); it is not shown as a web request. The screen reads that request's code only when a hold on
-  Install armed it (`own` in `netsetup.c`), once, within 60 s, for a request made after the hold (`expires_at - 300`),
-  and for the image (sha256 and size) the job names (`web_own_accept`); see "Install flow" in system.md.
+  Install armed it (`own` in `netsetup.c`, `own_arm` in `logic.c`), once, within 60 s counted from the moment the
+  job first shows copying or approving after the hold (a download and the copy of a 512 MB image take minutes) and
+  never more than 10 min after the hold, for a request made after the hold (`expires_at - 300`), and for the image
+  (sha256 and size) the job names (`web_own_accept`); see "Install flow" in system.md. If the approve post does
+  not answer 200, the screen posts `/cancel`.
 - **Subject lines**: the fingerprint is cut as `SHA256:` + first 8 + `…` + last 6 of the digest (an image:
-  `sha256` + first 16 hex + size in MB), then the key's comment in quotes on a second line (cut with an ellipsis
-  if long: a stranger writes it). The web dialog must show the same fingerprint start and end, and the same
+  `sha256` + first 16 hex), then on a second line the key's comment in quotes (cut with an ellipsis if long: a
+  stranger writes it) or the image's size ("54.7 MB", no quotes). The web dialog must show the same fingerprint start and end, and the same
   short sha256.
 - **Deviations from the frame**: the subject takes two lines (the frame has one, cut with an ellipsis) so the
   comment is readable and labelled by its quotes; the small text is the safety line (type it only on the page

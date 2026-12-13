@@ -712,9 +712,7 @@ void web_subject(char *buf, size_t len, const struct web_request *r)
 
 		snprintf(buf, len, "SHA256:%.8s\u2026%s", digest, digest + 37);
 	} else if (r->kind == WEB_INSTALL) {
-		long long tenth = (r->size * 10 + 500000) / 1000000;
-
-		snprintf(buf, len, "sha256 %.16s \u00b7 %lld.%lld MB", r->sha256, tenth / 10, tenth % 10);
+		snprintf(buf, len, "sha256 %.16s", r->sha256);
 	} else if (len) {
 		buf[0] = '\0';
 	}
@@ -722,9 +720,13 @@ void web_subject(char *buf, size_t len, const struct web_request *r)
 
 void web_comment(char *buf, size_t len, const struct web_request *r)
 {
-	if (r->kind == WEB_SSH_KEY && r->comment[0])
+	if (r->kind == WEB_SSH_KEY && r->comment[0]) {
 		snprintf(buf, len, "\"%s\"", r->comment);
-	else if (len)
+	} else if (r->kind == WEB_INSTALL) {
+		long long tenth = (r->size * 10 + 500000) / 1000000;
+
+		snprintf(buf, len, "%lld.%lld MB", tenth / 10, tenth % 10);
+	} else if (len)
 		buf[0] = '\0';
 }
 
@@ -744,7 +746,7 @@ bool web_own_accept(const struct web_request *r, double armed_at, double now, co
 {
 	if (!r || r->kind != WEB_INSTALL || !sha256 || !sha256[0] || size < 1)
 		return false;
-	if (!(now >= armed_at && now - armed_at <= WEB_ARM_S))
+	if (!(now >= armed_at && now - armed_at <= WEB_ARM_MAX_S))
 		return false;
 	if (!(r->expires_at - WEB_LIFETIME >= armed_at - 1))   /* made after the hold (a second of slack) */
 		return false;
@@ -781,4 +783,89 @@ enum web_view web_view_of(const struct web_request *r, double now, bool locked, 
 	if (locked)
 		return WEB_VIEW_NOTE;
 	return entering ? WEB_VIEW_WAIT : WEB_VIEW_CODE;
+}
+
+void own_arm_hold(struct own_arm *a, double now)
+{
+	a->armed = true;
+	a->at = now;
+	a->started = 0;
+}
+
+void own_arm_disarm(struct own_arm *a)
+{
+	a->armed = false;
+	a->started = 0;
+}
+
+void own_arm_job(struct own_arm *a, const char *job_state, double now)
+{
+	if (a->armed && !a->started && job_state && (!strcmp(job_state, "copying") || !strcmp(job_state, "approving")))
+		a->started = now;
+}
+
+bool own_arm_ok(const struct own_arm *a, double now)
+{
+	if (!a->armed || !(now >= a->at && now - a->at <= WEB_ARM_MAX_S))
+		return false;
+	return !a->started || (now >= a->started && now - a->started <= WEB_ARM_S);
+}
+
+void web_pace_dismiss(struct web_pace *p, double now)
+{
+	p->backoff = p->backoff > 0 ? p->backoff * 2 : WEB_BACKOFF_MIN;
+	if (p->backoff > WEB_BACKOFF_MAX)
+		p->backoff = WEB_BACKOFF_MAX;
+	p->quiet_until = now + p->backoff;
+}
+
+void web_pace_reset(struct web_pace *p)
+{
+	p->backoff = 0;
+	p->quiet_until = 0;
+}
+
+static int pulls_in_hour(const struct web_pace *p, double now)
+{
+	int i, n = 0;
+
+	for (i = 0; i < p->n_pulls; i++)
+		if (now - p->pulls[i] < 3600)
+			n++;
+	return n;
+}
+
+bool web_pace_pull_ok(const struct web_pace *p, double now)
+{
+	return now >= p->quiet_until && pulls_in_hour(p, now) < WEB_PULLS_PER_HOUR;
+}
+
+void web_pace_pulled(struct web_pace *p, double now)
+{
+	if (p->n_pulls == WEB_PULLS_PER_HOUR) {
+		memmove(p->pulls, p->pulls + 1, sizeof(p->pulls[0]) * (WEB_PULLS_PER_HOUR - 1));
+		p->n_pulls--;
+	}
+	p->pulls[p->n_pulls++] = now;
+}
+
+bool web_pace_lit_ok(const struct web_pace *p, double now)
+{
+	if (p->lit_used <= 0 || now < p->lit_from || now - p->lit_from >= 3600)
+		return now >= p->quiet_until;
+	return now >= p->quiet_until && p->lit_used < WEB_LIT_PER_HOUR;
+}
+
+void web_pace_lit(struct web_pace *p, double now, double seconds)
+{
+	if (p->lit_used <= 0 || now < p->lit_from || now - p->lit_from >= 3600) {
+		p->lit_from = now;
+		p->lit_used = 0;
+	}
+	p->lit_used += seconds;
+}
+
+bool web_chip_visible(const struct web_request *r, double now, bool locked, const char *refused_id)
+{
+	return web_view_of(r, now, locked, false, refused_id) == WEB_VIEW_CODE;
 }

@@ -197,6 +197,11 @@ static void fill_width(void *obj, int32_t v)
 	lv_obj_set_width(obj, v);
 }
 
+bool update_holding(void)
+{
+	return up.fill && lv_anim_get(up.fill, fill_width) != NULL;
+}
+
 static void held(lv_anim_t *a)
 {
 	up.held = true;

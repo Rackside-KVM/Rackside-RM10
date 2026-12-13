@@ -239,6 +239,7 @@ int main(int argc, char **argv)
 		for (i = 0; i < SCR_COUNT; i++) {
 			st.net = NET_WIFI;
 			ui_update(&st);
+			webcode_pace_forget();
 			wv.web = i == SCR_WEB_CODE ? sim_web(false, "laptop@home.lan", 300) : (struct web_request){ 0 };
 			ui_show((enum screen_id)i);
 			/* After the show: the Wi-Fi list resets to Searching when it opens. */
@@ -268,6 +269,7 @@ int main(int argc, char **argv)
 			size_t k;
 
 			for (k = 0; k < sizeof(webs) / sizeof(webs[0]); k++) {
+				webcode_pace_forget();
 				ui_lock(webs[k].locked);
 				ui_show(SCR_MAIN);
 				wv.web = sim_web(webs[k].install, webs[k].comment, webs[k].left);
@@ -281,6 +283,18 @@ int main(int argc, char **argv)
 				write_bmp(path);
 				ui_lock(false);
 			}
+			webcode_pace_forget();
+			/* A request that is live and not in front (after Later, or in a backoff): the chip on the home screen. */
+			ui_show(SCR_MAIN);
+			wv.web = sim_web(false, "laptop@home.lan", 300);
+			ui_wifi_update(&wv);                 /* comes forward once ... */
+			ui_show(SCR_MAIN);                   /* ... and the person leaves it */
+			ui_wifi_update(&wv);
+			settle();
+			snprintf(path, sizeof(path), "%s/HomeWebChip-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
+			wv.web = (struct web_request){ 0 };
+			ui_wifi_update(&wv);
 			/* Refused here, or expired: back to the clock. */
 			wv.web = sim_web(false, "laptop@home.lan", 300);
 			ui_wifi_update(&wv);

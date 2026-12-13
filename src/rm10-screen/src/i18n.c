@@ -236,6 +236,7 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 	[T_SETUP_CODE_TEXT] = { "Type it on the web page to create the admin password.",
 				"Digite na página web para criar a senha." },
 	[T_WEB_REQUEST] = { "WEB REQUEST", "PEDIDO DA WEB" },
+	[T_WEB_CHIP] = { "WEB REQUEST", "PEDIDO DA WEB" },
 	[T_WEB_ADD_KEY] = { "Add SSH key?", "Adicionar chave?" },
 	[T_WEB_INSTALL] = { "Install unverified?", "Instalar sem verificação?" },
 	[T_WEB_CODE_TEXT] = { "Type it only on the page that asked. Never read it out.",
