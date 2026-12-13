@@ -113,8 +113,10 @@ black around; `--preview-fps`, at most 15 by default; `--preview-sink-mode`, 066
   counts as a client for the stream, so the capture runs at full rate; without one the preview thread only
   lets the frames go.
 - Each output pixel is the mean of 4x4 luma samples and 2x2 chroma samples of its block of the source
-  (about 1.4 M byte reads for a 4K frame, 1 in 6 of the Y plane), with the colours of the CPU encoder's NV12
-  (libjpeg's JFIF), so text does not shimmer and the colours are the web's.
+  (24 byte samples, read as 6 copies of 16 bytes, 346 k loads for a 4K frame: the capture buffer is probably
+  uncached memory, where each load is slow), with the colours of the CPU encoder's NV12 (libjpeg's JFIF), so
+  text does not shimmer and the colours are the web's. The picture is made in a private buffer and copied
+  into the file inside the seqlock.
 - The "NO LIVE VIDEO" frame is written too, with `online` = 0. The app falls back to `/snapshot` when the
   file or its frames are missing for 5 s (an older ustreamer).
 - Not a memsink: its own small format, so the app does not need ustreamer's headers.
