@@ -869,3 +869,173 @@ bool reset_incomplete_due(bool marker, uint32_t since_start_ms)
 {
 	return marker && since_start_ms < RESET_INCOMPLETE_MS;
 }
+
+enum web_reset_result web_reset_result_of(const char *text)
+{
+	if (!text)
+		return WRR_NONE;
+	if (!strcmp(text, "running"))
+		return WRR_RUNNING;
+	if (!strcmp(text, "ok"))
+		return WRR_OK;
+	if (!strcmp(text, "failed"))
+		return WRR_FAILED;
+	return WRR_NONE;
+}
+
+enum web_reset_state web_reset_end_of(const char *step)
+{
+	static const char *const unchanged[] = { "stop-web", "totp" };
+	static const char *const partial[] = { "approval", "passwords", "flag", "restart-kvmd", "restart-others" };
+	size_t i;
+
+	if (!step)
+		return WR_FAILED;
+	for (i = 0; i < sizeof(unchanged) / sizeof(unchanged[0]); i++)
+		if (!strcmp(step, unchanged[i]))
+			return WR_UNCHANGED;
+	for (i = 0; i < sizeof(partial) / sizeof(partial[0]); i++)
+		if (!strcmp(step, partial[i]))
+			return WR_PARTIAL;
+	if (!strcmp(step, "os-commit"))
+		return WR_DONE;
+	return WR_FAILED;
+}
+
+int web_reset_hold_pct(uint32_t held_ms)
+{
+	return held_ms >= WEB_RESET_HOLD_MS ? 100 : (int)(held_ms * 100 / WEB_RESET_HOLD_MS);
+}
+
+bool web_reset_hold_done(uint32_t held_ms)
+{
+	return held_ms >= WEB_RESET_HOLD_MS;
+}
+
+void web_reset_press(struct web_reset *w)
+{
+	if (w->state == WR_IDLE)
+		w->state = WR_HOLDING;
+}
+
+void web_reset_release(struct web_reset *w)
+{
+	if (w->state == WR_HOLDING)
+		w->state = WR_IDLE;
+}
+
+void web_reset_launch(struct web_reset *w, double now, bool launched)
+{
+	if (w->state != WR_HOLDING)
+		return;
+	w->started_at = now;
+	w->saw_own = false;
+	w->saw_foreign = false;
+	w->state = launched ? WR_WORKING : WR_UNCHANGED;
+	if (!launched)
+		w->ended_at = now;
+}
+
+void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now)
+{
+	/* "started" counts whole seconds, rounded down, and the start was read before the command ran: a record of this
+	 * run has started >= the whole second of the start; a run before it has less. */
+	bool fresh, joined;
+	enum web_reset_state next = WR_WORKING;
+
+	if (w->state != WR_WORKING)
+		return;
+	fresh = v->result != WRR_NONE && v->started >= (double)(long long)w->started_at;
+	if (fresh)
+		w->saw_own = true;
+	else if (v->result == WRR_RUNNING && v->started < (double)(long long)w->started_at)
+		w->saw_foreign = true;
+	/* A run that was already going when the hold ended: its running record was read after the hold, and now its end,
+	 * with no record of ours in between. Without that sight, an old run that ended in the hold's second would pass for
+	 * ours while our own record is a few seconds away. */
+	joined = !fresh && !w->saw_own && w->saw_foreign && (v->result == WRR_OK || v->result == WRR_FAILED) &&
+		 v->at >= (double)(long long)w->started_at && now - w->started_at >= WEB_RESET_JOIN_S;
+	if ((fresh || joined) && v->result == WRR_OK)
+		next = WR_DONE;
+	else if ((fresh || joined) && v->result == WRR_FAILED)
+		next = web_reset_end_of(v->step);
+	else if (now - w->started_at > WEB_RESET_GIVE_UP_S)
+		next = WR_FAILED;
+	if (next != WR_WORKING) {
+		w->state = next;
+		w->ended_at = now;
+	}
+}
+
+bool web_reset_busy(const struct web_reset *w, double now)
+{
+	if (w->state == WR_HOLDING || w->state == WR_WORKING)
+		return true;
+	return w->state >= WR_DONE && now - w->ended_at < WEB_RESET_RESULT_S;
+}
+
+/* Reads digits only (no sign, no fraction), at most 10 of them, up to the next character. */
+static bool read_seconds(const char **p, double *out)
+{
+	const char *q = *p;
+	unsigned long long n = 0;
+
+	while (*q >= '0' && *q <= '9' && q - *p <= 10)
+		n = n * 10 + (unsigned)(*q++ - '0');
+	if (q == *p || q - *p > 10)
+		return false;
+	*p = q;
+	*out = (double)n;
+	return true;
+}
+
+/* Reads [a-z0-9-]{1,max-1}, up to a closing quote (which is left). */
+static bool read_word(const char **p, char *out, size_t max)
+{
+	size_t n = 0;
+
+	while ((**p >= 'a' && **p <= 'z') || (**p >= '0' && **p <= '9') || **p == '-') {
+		if (n + 1 >= max)
+			return false;
+		out[n++] = *(*p)++;
+	}
+	out[n] = '\0';
+	return n > 0;
+}
+
+static bool skip_text(const char **p, const char *lit)
+{
+	size_t n = strlen(lit);
+
+	if (strncmp(*p, lit, n))
+		return false;
+	*p += n;
+	return true;
+}
+
+bool web_reset_parse(const char *text, struct web_reset_view *out)
+{
+	char result[16], step[sizeof(out->step)];
+	double started, at;
+	const char *p = text;
+
+	out->result = WRR_NONE;
+	if (!skip_text(&p, "{\"result\":\"") || !read_word(&p, result, sizeof(result)) ||
+	    !skip_text(&p, "\",\"step\":\"") || !read_word(&p, step, sizeof(step)) ||
+	    !skip_text(&p, "\",\"started\":") || !read_seconds(&p, &started) || !skip_text(&p, ",\"at\":") ||
+	    !read_seconds(&p, &at) || !skip_text(&p, "}") || (*p == '\n' && p[1]) || (*p && *p != '\n'))
+		return false;
+	out->result = web_reset_result_of(result);
+	if (out->result == WRR_NONE)
+		return false;
+	out->started = started;
+	out->at = at;
+	snprintf(out->step, sizeof(out->step), "%s", step);
+	return true;
+}
+
+void web_reset_ack(struct web_reset *w)
+{
+	if (w->state >= WR_DONE)
+		w->state = WR_IDLE;
+}

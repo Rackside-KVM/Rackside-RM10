@@ -237,6 +237,371 @@ static void test_texts(void)
 	i18n_set(LANG_EN);
 }
 
+/* The Web access reset: hold 2 s, follow root's status, never show an earlier run's result. */
+static struct web_reset_view wrv(enum web_reset_result r, double started)
+{
+	struct web_reset_view v = { .result = r, .started = started, .at = started };
+
+	return v;
+}
+
+static void test_web_reset_hold(void)
+{
+	struct web_reset w = { 0 };
+
+	CHECK(web_reset_hold_pct(0) == 0);
+	CHECK(web_reset_hold_pct(1000) == 50);
+	CHECK(web_reset_hold_pct(1999) == 99);
+	CHECK(web_reset_hold_pct(2000) == 100);
+	CHECK(web_reset_hold_pct(60000) == 100);
+	CHECK(!web_reset_hold_done(1999));
+	CHECK(web_reset_hold_done(2000));
+	/* A finger that leaves before 2 s cancels; nothing starts */
+	web_reset_press(&w);
+	CHECK(w.state == WR_HOLDING);
+	web_reset_release(&w);
+	CHECK(w.state == WR_IDLE);
+	/* A release outside the hold changes nothing */
+	web_reset_release(&w);
+	CHECK(w.state == WR_IDLE);
+}
+
+static void test_web_reset_status(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	CHECK(web_reset_result_of("running") == WRR_RUNNING);
+	CHECK(web_reset_result_of("ok") == WRR_OK);
+	CHECK(web_reset_result_of("failed") == WRR_FAILED);
+	CHECK(web_reset_result_of("OK") == WRR_NONE);
+	CHECK(web_reset_result_of("") == WRR_NONE);
+	CHECK(web_reset_result_of(NULL) == WRR_NONE);
+
+	/* Pressed at boot second 1000.4, held to 1002.4: running, then ok */
+	web_reset_press(&w);
+	web_reset_launch(&w, 1002.4, true);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_NONE, 0);
+	web_reset_poll(&w, &v, 1003);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_RUNNING, 1002);
+	web_reset_poll(&w, &v, 1004);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_OK, 1020);
+	web_reset_poll(&w, &v, 1021);
+	CHECK(w.state == WR_DONE);
+	/* Done stays until OK, whatever the file says later */
+	v = wrv(WRR_FAILED, 1030);
+	web_reset_poll(&w, &v, 1031);
+	CHECK(w.state == WR_DONE);
+	web_reset_ack(&w);
+	CHECK(w.state == WR_IDLE);
+
+	/* The failure of this run */
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000.9, true);
+	v = wrv(WRR_FAILED, 2010);
+	web_reset_poll(&w, &v, 2011);
+	CHECK(w.state == WR_FAILED);
+	web_reset_ack(&w);
+	CHECK(w.state == WR_IDLE);
+	web_reset_ack(&w);
+	CHECK(w.state == WR_IDLE);
+}
+
+static void test_web_reset_stale(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	/* The file of an earlier run (ok, failed or even running) is not this run's result */
+	web_reset_press(&w);
+	web_reset_launch(&w, 5000.5, true);
+	v = wrv(WRR_OK, 4000);
+	web_reset_poll(&w, &v, 5001);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_FAILED, 4999);
+	web_reset_poll(&w, &v, 5002);
+	CHECK(w.state == WR_WORKING);
+	/* A run that started before ours and ended in the second of the hold (one root started from SSH) is not ours */
+	v = wrv(WRR_OK, 4990);
+	v.at = 5000;
+	web_reset_poll(&w, &v, 5003);
+	CHECK(w.state == WR_WORKING);
+	/* The file counts whole seconds: a run that started in the second of the press is not older than the press */
+	v = wrv(WRR_OK, 5000);
+	v.at = 5003;
+	web_reset_poll(&w, &v, 5003);
+	CHECK(w.state == WR_DONE);
+	/* A device that restarted since: seconds since boot start over, so an old "at" is always below */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 30, true);
+	v = wrv(WRR_OK, 12);
+	web_reset_poll(&w, &v, 31);
+	CHECK(w.state == WR_WORKING);
+}
+
+/* A failed run is told apart by its step, the first one that failed (web-reset keeps the first). */
+static void test_web_reset_end(void)
+{
+	static const struct {
+		const char *step;
+		enum web_reset_state end;
+	} ends[] = {
+		{ "stop-web", WR_UNCHANGED }, { "totp", WR_UNCHANGED },
+		{ "approval", WR_PARTIAL }, { "passwords", WR_PARTIAL }, { "flag", WR_PARTIAL },
+		{ "restart-kvmd", WR_PARTIAL }, { "restart-others", WR_PARTIAL },
+		{ "start-sockets", WR_FAILED }, { "restart-extras", WR_FAILED }, { "start-web", WR_FAILED },
+		{ "killed", WR_FAILED }, { "start", WR_FAILED }, { "", WR_FAILED }, { "something-new", WR_FAILED },
+		{ "os-commit", WR_DONE },       /* the web is back and every file is cleared: only the last step failed */
+	};
+	size_t i;
+	struct web_reset w;
+	struct web_reset_view v;
+
+	CHECK(web_reset_end_of(NULL) == WR_FAILED);
+	for (i = 0; i < sizeof(ends) / sizeof(ends[0]); i++) {
+		memset(&w, 0, sizeof(w));
+		memset(&v, 0, sizeof(v));
+		web_reset_press(&w);
+		web_reset_launch(&w, 100, true);
+		v.result = WRR_FAILED;
+		v.started = 100;
+		v.at = 105;
+		snprintf(v.step, sizeof(v.step), "%s", ends[i].step);
+		web_reset_poll(&w, &v, 106);
+		CHECK(w.state == ends[i].end);
+		/* every end goes back to idle on OK */
+		if (w.state != WR_DONE) {
+			web_reset_ack(&w);
+			CHECK(w.state == WR_IDLE);
+		}
+	}
+	/* A stale failed file never decides the end */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 500, true);
+	v.started = 400;
+	v.at = 450;
+	snprintf(v.step, sizeof(v.step), "totp");
+	web_reset_poll(&w, &v, 501);
+	CHECK(w.state == WR_WORKING);
+}
+
+/* The screen stays on a result for a while: going home or to sleep in the tick after it would hide it. */
+static void test_web_reset_busy(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	CHECK(!web_reset_busy(&w, 100));
+	web_reset_press(&w);
+	CHECK(web_reset_busy(&w, 100));
+	web_reset_launch(&w, 100, true);
+	/* A long run, the give-up at 330 s included: still busy while it runs */
+	CHECK(web_reset_busy(&w, 100 + WEB_RESET_GIVE_UP_S));
+	v = wrv(WRR_RUNNING, 100);
+	web_reset_poll(&w, &v, 100 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+	/* The result is counted from when it came, not from the last touch */
+	CHECK(web_reset_busy(&w, 100 + WEB_RESET_GIVE_UP_S + 1));
+	CHECK(web_reset_busy(&w, 100 + WEB_RESET_GIVE_UP_S + 1 + WEB_RESET_RESULT_S - 1));
+	CHECK(!web_reset_busy(&w, 100 + WEB_RESET_GIVE_UP_S + 1 + WEB_RESET_RESULT_S));
+	/* The same for a done and for a start that failed at once */
+	web_reset_ack(&w);
+	CHECK(!web_reset_busy(&w, 1000));
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000, true);
+	v = wrv(WRR_OK, 2000);
+	web_reset_poll(&w, &v, 2040);
+	CHECK(w.state == WR_DONE);
+	CHECK(web_reset_busy(&w, 2040 + WEB_RESET_RESULT_S - 1));
+	CHECK(!web_reset_busy(&w, 2040 + WEB_RESET_RESULT_S));
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 3000, false);
+	CHECK(web_reset_busy(&w, 3001));
+	CHECK(!web_reset_busy(&w, 3000 + WEB_RESET_RESULT_S));
+	web_reset_ack(&w);
+	CHECK(!web_reset_busy(&w, 3001));
+}
+
+/* The status file, as the strict reader takes it: the output of web-reset or nothing. */
+static void test_web_reset_parse(void)
+{
+	static const char *const bad[] = {
+		"", "{", "{\"result\":\"ok\"", "{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":30",       /* cut short */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":-30}\n",   /* negative */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":30.5}\n",  /* fractional */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":1e2,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":-1,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":1.5,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"Os-Commit\",\"started\":12,\"at\":30}\n",       /* uppercase */
+		"{\"result\":\"ok\",\"step\":\"os\\\"commit\",\"started\":12,\"at\":30}\n",       /* a quote */
+		"{\"result\":\"ok\",\"step\":\"os commit\",\"started\":12,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":12345678901}\n",   /* 11 digits */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12345678901,\"at\":30}\n",  /* 11 digits */
+		"{\"result\":\"done\",\"step\":\"os-commit\",\"started\":12,\"at\":30}\n",   /* unknown result */
+		"{\"result\":\"OK\",\"step\":\"os-commit\",\"started\":12,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"at\":30}\n",                    /* no started */
+		"{\"result\":\"ok\",\"started\":12,\"at\":30}\n",                            /* no step */
+		"{\"step\":\"os-commit\",\"started\":12,\"at\":30}\n",                       /* no result */
+		"{\"result\":\"ok\",\"step\":\"\",\"started\":12,\"at\":30}\n",             /* empty step */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":30}\nx",   /* trailing text */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":30} ",
+		"{\"result\":\"ok\",\"step\":\"abcdefghijklmnopqrstuvwxyz\",\"started\":12,\"at\":30}\n",
+	};
+	struct web_reset_view v;
+	size_t i;
+
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		memset(&v, 0, sizeof(v));
+		v.no_password = true;
+		CHECK(!web_reset_parse(bad[i], &v));
+		CHECK(v.result == WRR_NONE);
+		CHECK(v.no_password);           /* not this function's */
+	}
+	/* What web-reset writes: running at the start, then the final record with the same "started" */
+	memset(&v, 0, sizeof(v));
+	CHECK(web_reset_parse("{\"result\":\"running\",\"step\":\"start\",\"started\":812,\"at\":812}\n", &v));
+	CHECK(v.result == WRR_RUNNING && v.started == 812 && v.at == 812);
+	CHECK_STR(v.step, "start");
+	CHECK(web_reset_parse("{\"result\":\"failed\",\"step\":\"restart-kvmd\",\"started\":812,\"at\":833}\n", &v));
+	CHECK(v.result == WRR_FAILED && v.started == 812 && v.at == 833);
+	CHECK_STR(v.step, "restart-kvmd");
+	CHECK(web_reset_parse("{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":0,\"at\":4294967295}", &v));
+	CHECK(v.result == WRR_OK && v.started == 0 && v.at == 4294967295.0);
+	/* ten digits are the limit */
+	CHECK(web_reset_parse("{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":9999999999,\"at\":9999999999}\n", &v));
+	CHECK(v.started == 9999999999.0 && v.at == 9999999999.0);
+	/* the end of a killed run keeps the start */
+	CHECK(web_reset_parse("{\"result\":\"failed\",\"step\":\"killed\",\"started\":812,\"at\":1140}\n", &v));
+	CHECK(web_reset_end_of(v.step) == WR_FAILED);
+}
+
+/* A hold while a run is already going joins it: no record of ours ever appears, and its end after the hold counts. */
+static void test_web_reset_joined_run(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	web_reset_press(&w);
+	web_reset_launch(&w, 1000.5, true);
+	/* The older run is still going: its running record, started long before, is read after the hold */
+	v = wrv(WRR_RUNNING, 940);
+	web_reset_poll(&w, &v, 1002);
+	CHECK(w.state == WR_WORKING);
+	/* It ends after the hold. Not at once: a run of our own might still write its record over this one */
+	v = wrv(WRR_OK, 940);
+	v.at = 1003;
+	web_reset_poll(&w, &v, 1003);
+	CHECK(w.state == WR_WORKING);
+	web_reset_poll(&w, &v, 1000.5 + WEB_RESET_JOIN_S);
+	CHECK(w.state == WR_DONE);
+	/* Its failure is read by step as any */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000.5, true);
+	v = wrv(WRR_RUNNING, 1950);
+	web_reset_poll(&w, &v, 2001);
+	v = wrv(WRR_FAILED, 1950);
+	v.at = 2020;
+	snprintf(v.step, sizeof(v.step), "totp");
+	web_reset_poll(&w, &v, 2021);
+	CHECK(w.state == WR_UNCHANGED);
+	/* An old run that ended in the hold's second, and no foreign running record seen after the hold: not ours, however
+	 * long our own record takes (the script writes it at once, but a slow start must not be mistaken) */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 2500.5, true);
+	v = wrv(WRR_OK, 2400);
+	v.at = 2500;
+	web_reset_poll(&w, &v, 2501);
+	web_reset_poll(&w, &v, 2510);
+	CHECK(w.state == WR_WORKING);
+	/* then our own record arrives and ends */
+	v = wrv(WRR_RUNNING, 2511);
+	web_reset_poll(&w, &v, 2512);
+	v = wrv(WRR_OK, 2511);
+	v.at = 2530;
+	web_reset_poll(&w, &v, 2531);
+	CHECK(w.state == WR_DONE);
+	/* Or nothing ever comes: the give-up ends it */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 2600.5, true);
+	v = wrv(WRR_OK, 2400);
+	v.at = 2600;
+	web_reset_poll(&w, &v, 2600.5 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+	/* An end from before the hold is never taken, even with a foreign run seen */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 3000.5, true);
+	v = wrv(WRR_RUNNING, 2900);
+	web_reset_poll(&w, &v, 3001);
+	v = wrv(WRR_OK, 2900);
+	v.at = 2999;
+	web_reset_poll(&w, &v, 3100);
+	CHECK(w.state == WR_WORKING);
+	/* Once a record of our own was seen, an older one does not count (it cannot come back, but must not decide) */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 4000.5, true);
+	v = wrv(WRR_RUNNING, 4001);
+	web_reset_poll(&w, &v, 4002);
+	v = wrv(WRR_OK, 3900);
+	v.at = 4010;
+	web_reset_poll(&w, &v, 4020);
+	CHECK(w.state == WR_WORKING);
+}
+
+static void test_web_reset_give_up(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v = wrv(WRR_RUNNING, 100);
+
+	web_reset_press(&w);
+	web_reset_launch(&w, 100, true);
+	web_reset_poll(&w, &v, 100 + WEB_RESET_GIVE_UP_S);
+	CHECK(w.state == WR_WORKING);
+	web_reset_poll(&w, &v, 100 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+	CHECK(WEB_RESET_GIVE_UP_S > 300);       /* the unit's own timeout (5 min) comes first */
+
+	/* No status file at all for as long: failed too */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 1000, true);
+	v = wrv(WRR_NONE, 0);
+	web_reset_poll(&w, &v, 1000 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+
+	/* A result that comes in the same second as the limit wins over the clock */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000, true);
+	v = wrv(WRR_OK, 2300);
+	web_reset_poll(&w, &v, 2000 + WEB_RESET_GIVE_UP_S + 5);
+	CHECK(w.state == WR_DONE);
+
+	/* The start command failed (sudo refused): nothing changed, without waiting */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 3000, false);
+	CHECK(w.state == WR_UNCHANGED);
+	/* Poll and launch do nothing outside their state */
+	v = wrv(WRR_OK, 3001);
+	web_reset_poll(&w, &v, 3002);
+	CHECK(w.state == WR_UNCHANGED);
+	web_reset_ack(&w);
+	web_reset_launch(&w, 3100, true);
+	CHECK(w.state == WR_IDLE);
+}
+
 /* The reset that never restarts: "Erasing" for a minute at most. */
 static void test_reset_gave_up(void)
 {
@@ -1177,6 +1542,14 @@ int main(void)
 	test_formats();
 	test_update_status();
 	test_reset_gave_up();
+	test_web_reset_hold();
+	test_web_reset_status();
+	test_web_reset_stale();
+	test_web_reset_end();
+	test_web_reset_joined_run();
+	test_web_reset_busy();
+	test_web_reset_parse();
+	test_web_reset_give_up();
 	test_pv_step();
 	test_pvshm_same_file();
 	test_pvshm_file();

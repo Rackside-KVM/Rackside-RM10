@@ -35,7 +35,7 @@ Toque no relógio para abrir o menu. Toda tela tem uma faixa **Voltar** na borda
 | **Entrada HDMI** | O sinal, a resolução (com uma etiqueta **HDR** enquanto o computador manda HDR), quem está assistindo e a **Prévia**: a tela do computador, ao vivo, no aparelho. Sem sinal, o **Acordar** mexe o mouse e aperta Shift para acordar o computador. |
 | **Acesso** | Liga ou desliga o SSH, o console serial e a mídia virtual (os drives no cabo USB), para quem administra o próprio aparelho. Pede um PIN; o SSH também precisa de uma chave adicionada na página web. Ligar ou desligar a mídia virtual ou o console serial reconecta o USB: o teclado e o mouse caem por alguns segundos, e um drive conectado é desconectado. |
 | **Tela** | Luz, quando apaga, idioma, fuso horário e **Bloquear com PIN**. |
-| **Aparelho** | A versão, o número de série e o endereço web. Toque em **Sistema** (a versão) para a **Atualização**, e em **Créditos** para as partes de código aberto. |
+| **Aparelho** | A versão, o número de série e o endereço web. Toque em **Sistema** (a versão) para a **Atualização**, e em **Créditos** para as partes de código aberto. Toque na linha **WEB** para o **Acesso web**, onde segurar **SEGURE PARA APAGAR** por 2 segundos apaga a senha da web e a chave de dois fatores ([Recuperação](recovery.md)). |
 | **Bloquear** | Bloqueia a tela agora (ou cria um PIN). |
 
 ## Bloquear com PIN

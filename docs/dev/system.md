@@ -617,24 +617,43 @@ Order, and why:
    600 s, and os-health needs its 60 s hold after the restart. The data and the first setup survive. The script does not
    refuse during a trial: that would block the owner's recovery for up to 10 minutes.
 
-`/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","at":<seconds since boot>}`.
+`/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","started":<seconds since boot>,"at":<seconds since boot>}`; `started` is the second of the run's own `running` record, the same in every record of the run.
 It says `running` (step `start`) before the first step, so the screen reads progress and not the last run's result.
-`step` is the last step on success (`os-commit`) and the first one that failed otherwise: `stop-web`, `approval`, `totp`,
+`step` is the last step on success (`os-commit`) and the first one that failed otherwise (a failed `start-sockets`, `restart-extras` or `start-web` wins over an earlier one): `stop-web`, `approval`, `totp`,
 `passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-sockets`, `restart-extras`, `start-web` or `os-commit`; `killed` is written by `--after`. The script exits 1 when it is `failed`.
 The unit has `TimeoutStartSec=5min`, and two `ExecStopPost` lines: `web-reset --after` rewrites a status that still says
 `running` (the run died: the timeout, a hung `systemctl`, a stop from outside) as `failed`, step `killed`, and leaves an
 `ok` or `failed` one alone; then `systemctl --no-block start` of the sockets, extras and nginx, so the web never stays
 down with the script.
 
-**For the callers (the screen and the button, next):** start the unit with `systemctl start --no-block rm10-web-reset.service`,
-and never from inside `rm10-extras`' cgroup (the reset stops that service, and what runs in its cgroup goes with it).
+**Callers.** The front screen is one: on Web access (Device, the WEB row) the owner holds a button for 2 seconds, and the
+app runs `sudo -n /usr/bin/systemctl --no-block start rm10-web-reset.service`. The line in `os/package/rm10-screen/sudoers`
+names exactly those arguments, no wildcard. `--no-block` returns at once, and the app is its own service, not in
+`rm10-extras`' cgroup (the reset stops that service, and what runs in its cgroup goes with it); the reset button is the
+next caller. The screen then reads `/run/rm10/web-reset.json` once a second: the screen is Resetting from the hold until a result of this run comes (`running` is not a result), then
+`ok` is Done and `failed` is one of three ends by `step`: the first step that failed, except that a web that did not come back wins (the
+first of `start-sockets`, `restart-extras`, `start-web` that failed names the record, over any earlier failure, so
+"try again" is never said with the web down). `stop-web` or `totp` (password not changed), `approval`, `passwords`, `flag`, `restart-kvmd` or `restart-others` (part may remain, hold again),
+`start-sockets`, `restart-extras`, `start-web`, `killed` or an unknown step (the web did not come back). A failed
+`os-commit` alone is shown as Done: the web is back and every file is cleared. The start command failing is
+"password not changed". A file from an earlier run is not this run's result. Every record carries `started` (the boot second of the run's own
+`running` record, kept by the final one and by the `--after` one). The screen reads the boot second just before it runs
+the command, and a record is this run's when its `started` is at least the whole second of that read. So a run that
+ended in the hold's second, or before it, is ignored. A hold while a run is already going (root started it over SSH)
+joins it: systemd writes no new running record, so the screen takes that run's end (an `at` from the hold's second on)
+only after it read a `running` record with an older `started` since the hold, and 5 s without a record of its own.
+Without that sight it waits for its own record, or gives up. A result stays on the screen
+for 30 s before it may go home or to sleep (counted from when it came), only while that screen is the one shown. After 330 s (the unit's 5 min and a margin) with no result
+of this run, the screen says Failed. While the extras' sockets are gone (tens of seconds) the screen keeps working: its
+calls to them fail and it shows what it last knew. It knows whether the web has a password from the flag
+`/run/rm10/web-setup` (a stat); it cannot know whether two-factor is on (`totp.secret` is kvmd's and is a secret), so
+the idle line says only `PASSWORD SET` or `NO PASSWORD YET`.
 
 **Not reachable from the web.** No line of `os/package/rm10-extras/sudoers` names the script or the unit (a test
 checks it). Starting a system unit as `rm10-extras` would go through systemd's D-Bus interface, where a non-root
 caller needs polkit to be let in. `rm10_defconfig` and the packages do not enable polkit and no D-Bus rule or sudoers
 line gives that user the right (read from the build files, not yet checked on a built image: try
-`systemctl start rm10-web-reset.service` as `rm10-extras` on a device). The
-screen's sudoers line comes with the screen action.
+`systemctl start rm10-web-reset.service` as `rm10-extras` on a device).
 
 ## How to build
 

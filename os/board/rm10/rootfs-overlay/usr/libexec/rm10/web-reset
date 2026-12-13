@@ -12,7 +12,7 @@
 # file has changed; the web starts again at the end, whatever failed (it never stays down); extras starts after htpasswd
 # is empty, because it remembers that a password exists; os-commit goes last, so os-health does not watch a restart.
 #   web-reset --after   (the unit's ExecStopPost) a run that died while the status says running becomes failed, step killed
-#   web-reset      (RESET_ROOT: another tree, for a test; WEB_RESET_SYSTEMCTL, WEB_RESET_AUTH_APPLY and
+#   web-reset      (RESET_ROOT: another tree, its proc/uptime too, for a test; WEB_RESET_SYSTEMCTL, WEB_RESET_AUTH_APPLY and
 #                  WEB_RESET_APPROVAL: other commands, for a test)
 set -u
 umask 022
@@ -25,13 +25,18 @@ APPROVAL="${WEB_RESET_APPROVAL:-/usr/libexec/rm10-extras/approval}"
 
 STEP=start
 FAILED=
-# step <name> <command...>: the first step that fails is the one the status file names; the log gets the others too.
+WEB_DOWN=  # the first of the steps that leave the web down: it names the result over any earlier failure
+STARTED=0  # the boot second of this run's own "running" record: every record carries it, the final one too
+# step <name> <command...>: the first step that fails is the one the status file names, except that a step that leaves
+# the web down (start-sockets, restart-extras, start-web) wins over an earlier one: the screen must say the web did not
+# come back, not that nothing changed. The log gets all of them.
 step() {
 	STEP="$1"
 	shift
 	"$@" || {
 		echo "web-reset: step $STEP failed" >&2
 		[ -n "$FAILED" ] || FAILED="$STEP"
+		case "$STEP" in start-sockets | restart-extras | start-web) [ -n "$WEB_DOWN" ] || WEB_DOWN="$STEP" ;; esac
 		return 1
 	}
 }
@@ -51,14 +56,15 @@ flag() {
 status() {
 	# result: running, ok or failed. Seconds since boot (CLOCK_BOOTTIME), as the other helpers keep time; no secret in it.
 	up=0
-	{ read -r up _ < /proc/uptime; } 2> /dev/null || up=0
+	{ read -r up _ < "$ROOT/proc/uptime"; } 2> /dev/null || up=0
 	result="${1:-ok}"
+	[ "$result" != running ] || STARTED="${up%%.*}"
 	if [ "$result" != running ]; then
 		result=ok
-		[ -z "$FAILED" ] || { result=failed; STEP="$FAILED"; }
+		[ -z "$FAILED" ] || { result=failed; STEP="${WEB_DOWN:-$FAILED}"; }
 	fi
 	mkdir -p "$RUN" || return 1
-	printf '{"result":"%s","step":"%s","at":%s}\n' "$result" "$STEP" "${up%%.*}" > "$RUN/web-reset.json.new" &&
+	printf '{"result":"%s","step":"%s","started":%s,"at":%s}\n' "$result" "$STEP" "$STARTED" "${up%%.*}" > "$RUN/web-reset.json.new" &&
 		chmod 0644 "$RUN/web-reset.json.new" && mv -f "$RUN/web-reset.json.new" "$RUN/web-reset.json"
 }
 
@@ -68,6 +74,9 @@ if [ "${1:-}" = --after ]; then
 	[ "${SERVICE_RESULT:-}" != success ] || exit 0
 	grep -q '"result":"running"' "$RUN/web-reset.json" 2> /dev/null || exit 0
 	FAILED=killed
+	# The record of the run that died says when it started: the killed one keeps it.
+	STARTED="$(sed -n 's/.*"started":\([0-9][0-9]*\).*/\1/p' "$RUN/web-reset.json" 2> /dev/null)"
+	STARTED="${STARTED:-0}"
 	status || echo "web-reset: the status file could not be written" >&2
 	exit 0
 fi
