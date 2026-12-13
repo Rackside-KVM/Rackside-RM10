@@ -558,6 +558,48 @@ new ids come; the lock screen's note stays while a request waits. A web session 
 spend a request) also delays the screen's own unsigned install, because the waits (60 s doubling to 1 h, 24 h from
 10 burns in a row) are shared by every request: the person waits it out or runs `approval reset` over SSH.
 
+## Hardening (needs the device)
+
+Written without the device in hand and not yet tried on it: the checklist is "Hardening (needs the device)" in
+[device-tests.md](device-tests.md). What each part guards against:
+
+- **Kernel options** (`patches/kernel/rm10.config`, each checked with `olddefconfig` against the tree). Heap:
+  `SLAB_FREELIST_HARDENED`, `SLAB_FREELIST_RANDOM`, `SHUFFLE_PAGE_ALLOCATOR`, `INIT_ON_ALLOC_DEFAULT_ON` (a heap
+  overflow has no known neighbour, and old contents are not leaked). Stack: `STACKPROTECTOR_STRONG`,
+  `SCHED_STACK_END_CHECK`. Kernel and user memory: `ARM64_SW_TTBR0_PAN` (the cores, Cortex-A53, have no hardware
+  PAN), `HARDENED_USERCOPY`, `FORTIFY_SOURCE`, `RANDOMIZE_BASE` (random address of the kernel image).
+  `STRICT_DEVMEM` and `IO_STRICT_DEVMEM`: `/dev/mem` does not reach RAM or memory a driver owns.
+  `SECURITY` and `SECURITY_YAMA`: the ptrace limit below. `DEBUG_FS_ALLOW_NONE`: no debugfs. Off:
+  `COMPAT` (the userland is 64-bit only), `LDISC_AUTOLOAD` (no module load by opening a tty) and
+  `WL_ROCKCHIP` (the vendor Broadcom Wi-Fi drivers; the board has the AIC8800, and the rfkill power sequencing
+  it uses is in `net/rfkill`, not under this option).
+- **Sysctls** (`/usr/lib/sysctl.d/70-hardening.conf`): `kernel.dmesg_restrict=1` (the kernel log is for root),
+  `kernel.kptr_restrict=2` (no kernel addresses, root included), `kernel.yama.ptrace_scope=1` (a process can trace
+  only its own children, so a bug in one service cannot read another's memory). Nothing in the image reads
+  `dmesg` as a user: the log bundle of `sys-apply` runs as root.
+- **Device nodes and groups** (`99-kvmd.rules`, the users tables of the `kvmd` and `rm10-screen` packages). The web
+  server is in the group `kvmd` (it needs kvmd's and the streamer's sockets), so what is `0660 kvmd` is
+  readable and writable by a bug in a web worker. `hidg0..2` (the keyboard and mouse sent to the target) and the
+  capture node are now owned by `kvmd`, `0600`. The capture chip's subdevice and the video memory sinks (JPEG
+  and H.264, made by ustreamer) are in the new group `kvmd-media-read`: `kvmd`, `kvmd-janus` (reads the H.264
+  sink), `kvmd-media` (H.264), `kvmd-vnc` (JPEG and H.264, an opt-in service), and the front screen (the
+  subdevice). `lt86102d` opens the subdevice as root. `patches/ustreamer/0008` adds `--sink-group` so the
+  sinks are made in that group.
+- **Unit limits** (`<unit>.service.d/*-sandbox.conf`) for `kvmd-nginx`, `kvmd-janus`, `kvmd-media`, `lt86102d`,
+  `wpa_supplicant@` and `rm10-ap`: capabilities cut to what each needs, `NoNewPrivileges`, system call filter
+  (not for Janus), address families, no realtime, no setuid files, no personality change. Only options that
+  need no namespace: `CONFIG_NAMESPACES` is off, so `PrivateNetwork`, `PrivateUsers`, `ProtectHostname` and
+  the like would fail with 226/NAMESPACE. The mount namespace is a different case (see below). Not on `kvmd`,
+  `rm10-extras` and `rm10-screen`, which run `sudo`.
+  Note: the own Wi-Fi runs `wpa_supplicant` in AP mode, not hostapd.
+- **Mount namespace.** `CONFIG_NAMESPACES` gates the user, net, pid, uts and ipc namespaces; the mount namespace
+  (`kernel/nsproxy.c`, `CLONE_NEWNS`) is always built, and the image's units already use it (`PrivateDevices`
+  in `kvmd-nginx`, `PrivateTmp` in `rm10-extras` and `rm10-screen`, `ProtectSystem` in `rm10-ap-dns`). The
+  drop-ins still do not use `ProtectSystem` and the like: the rootfs is already read-only, and a wrong
+  `ReadWritePaths` would only show on the device.
+- **Left to the owner:** `dr_mode` in the device tree (whether the target port needs host mode) and the FIQ
+  debugger.
+
 ## How to build
 
 Needs `podman`, and nothing from the vendor image:

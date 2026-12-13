@@ -203,6 +203,41 @@ code in a log: after the tests, `journalctl -b | grep -c <the code you saw>` mus
 - [ ] **Cable** (#2, #23): plug in the cable with Wi-Fi active; the cable becomes the preferred route and
   the device stays at `rackside.local`.
 
+## Hardening (needs the device)
+
+The image with the kernel options, sysctls, node groups and unit limits of "Hardening" in
+[system.md](system.md). None of it has run on a device yet. Each unit limit can stop its service from starting
+(226, 218/CAPABILITIES, or a crash on a filtered system call): if one does, `journalctl -u <unit> -b` and the
+last line of `dmesg` say which, and its drop-in is the one file to relax.
+
+- [ ] **Boot test, 4K30 H.264:** HDMI source at 3840x2160 30 Hz, Chromium (the Mac) on the KVM page with H.264
+  (Janus). Picture arrives, then type and move the mouse on the target (the HID gadget is `0600 kvmd` now). Run
+  it for 10 minutes: the stream does not stall (`INIT_ON_ALLOC` and the kernel checks cost CPU: compare
+  the encoder's CPU with the earlier build).
+- [ ] **Wi-Fi AP and msd:** from the front screen start the own Wi-Fi (`rm10-ap`): the phone joins, opens the
+  setup page and the page loads. Then, in the KVM page, mount an image as virtual media on the target and
+  read it there. `wlan0` (station) still comes up at boot and reconnects (`wpa_supplicant@wlan0`).
+- [ ] **Nodes:** `ls -lL /dev/hidg* /dev/kvmd-video /dev/kvmd-video-subdev /dev/shm/kvmd::*`: `hidg*` and the
+  video node are `crw------- kvmd kvmd`; the subdevice `crw-rw---- root kvmd-media-read`; the sinks
+  `-rw-rw---- kvmd kvmd-media-read`. `su -s /bin/sh kvmd-nginx -c 'head -c1 /dev/hidg0'` is refused, and so are
+  the same for the subdevice and the sinks.
+- [ ] **Groups:** `id kvmd-nginx` has no `kvmd-media-read`; `id kvmd kvmd-janus kvmd-media rm10-screen` have it.
+- [ ] **Listeners:** `ss -lntup`: the same as before (80, 443, ssh, the extras' sockets, Janus's), nothing new.
+- [ ] **Each service running:** `systemctl --failed` is empty, and `systemctl is-active kvmd kvmd-nginx kvmd-janus
+  kvmd-media lt86102d wpa_supplicant@wlan0 rm10-extras rm10-screen` all say `active`. After a stop and start of
+  the web server, `ps -o user,cmd -C nginx` shows the root master and `kvmd-nginx` workers. (`debugfs` is off:
+  `sys-kernel-debug.mount` must not be in the failed list.)
+- [ ] **Unit limits applied:** `systemd-analyze security kvmd-nginx kvmd-janus kvmd-media lt86102d
+  wpa_supplicant@wlan0 rm10-ap` (write down the exposure of each), and `grep Cap /proc/$(pidof -s nginx)/status`
+  against the capability list of its drop-in.
+- [ ] **Splitter:** change the HDMI source's resolution: `lt86102d` still rewrites the EDID and the privacy
+  modes still follow the stream (it sends a uevent with `CAP_NET_ADMIN` only).
+- [ ] **dmesg as a user:** `su -s /bin/sh kvmd-media -c dmesg` says `Operation not permitted` (and `dmesg` as
+  root works); `sysctl kernel.dmesg_restrict kernel.kptr_restrict kernel.yama.ptrace_scope` says 1, 2, 1;
+  `head /proc/kallsyms` as root shows zero addresses.
+- [ ] **Kernel:** `zcat /proc/config.gz | grep -E 'COMPAT|FREELIST|STACKPROTECTOR_STRONG|SW_TTBR0|RANDOMIZE_BASE'`
+  (or the `.config` of the build); `ls /sys/kernel/debug` is empty; the Wi-Fi (AIC8800) module loads.
+
 ## To close in the tracker
 
 Items that are ready and only wait for their sim: nginx from nginx.org, brand coming from
