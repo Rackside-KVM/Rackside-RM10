@@ -75,6 +75,38 @@ class NetApplyTest(unittest.TestCase):
         with self.assertRaises(net_apply.Refused):
             net_apply.ap(["on"])
 
+    def test_ap_refused_when_the_lan_uses_its_network(self) -> None:
+        lan = "2: eth0    inet 10.42.0.77/24 brd 10.42.0.255 scope global eth0\\       valid_lft forever\n"
+        for text in (
+            lan,
+            "3: wlan0    inet 10.42.0.5/16 brd 10.42.255.255 scope global wlan0\n",
+            "2: eth0    inet 192.168.1.5/24 scope global eth0\n3: wlan0    inet 10.42.0.9/24 scope global wlan0\n",
+            "2: eth0    inet 10.0.0.5/8 scope global eth0\n",  # A wider network that holds it
+            "2: eth0    inet 10.42.0.200/25 scope global eth0\n",
+        ):
+            self.assertTrue(net_apply.ap_clash(text), text)
+        for text in (
+            "",
+            "2: eth0    inet 192.168.1.5/24 scope global eth0\n",
+            "2: eth0    inet 10.42.1.5/24 scope global eth0\n",
+            "4: ap0    inet 10.42.0.1/24 scope global ap0\n",  # Its own, when it is already up
+            "1: lo    inet 127.0.0.1/8 scope host lo\n",
+        ):
+            self.assertFalse(net_apply.ap_clash(text), text)
+
+    def test_ap_start_refuses_before_it_touches_anything(self) -> None:
+        run = mock.Mock(return_value=mock.Mock(returncode=0, stdout="2: eth0    inet 10.42.0.77/24 scope global eth0\n"))
+        with mock.patch.object(net_apply.subprocess, "run", run), \
+                mock.patch.object(net_apply.os, "makedirs") as makedirs:
+            with self.assertRaisesRegex(net_apply.Refused, "already uses"):
+                net_apply.ap(["start"])
+        makedirs.assert_not_called()
+        self.assertEqual(run.call_count, 1)  # Only `ip`: no unit restarted
+        run.return_value = mock.Mock(returncode=1, stdout="")
+        with mock.patch.object(net_apply.subprocess, "run", run):
+            with self.assertRaises(net_apply.Refused):
+                net_apply.ap(["start"])
+
     def test_ntp(self) -> None:
         good = ["a.st1.ntp.br", "200.160.7.186", "2001:12ff::8", "ntp"]
         self.assertEqual(net_apply.ntp_servers(good), good)
