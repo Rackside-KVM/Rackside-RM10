@@ -8,8 +8,10 @@
 #include "icons.h"
 #include "ui.h"
 
-#define QR_BOX 132
-#define QR_SIZE 116
+/* The Wi-Fi code is version 4 (33 modules) with the 14-character password: 132 px keeps each module at 4 px.
+ * The box adds 8 px of margin on each side, and fits the 156 px the screen leaves (180 minus 12 + 12). */
+#define QR_BOX 148
+#define QR_SIZE 132
 
 struct ui_phone_ops ui_phone_ops;
 
