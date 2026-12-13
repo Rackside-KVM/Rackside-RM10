@@ -486,7 +486,7 @@ enum update_status update_status(const struct update_view *u)
 		return UPS_RESTARTING;
 	if (!strcmp(u->job, "downloading"))
 		return UPS_DOWNLOADING;
-	if (!strcmp(u->job, "verifying"))
+	if (!strcmp(u->job, "verifying") || !strcmp(u->job, "approving"))
 		return UPS_VERIFYING;
 	if (!strcmp(u->job, "installed"))
 		return UPS_INSTALLED;
@@ -513,7 +513,7 @@ bool update_pending(const struct update_view *u)
 bool update_busy(const struct update_view *u)
 {
 	return u->known && (u->checking || !strcmp(u->job, "downloading") || !strcmp(u->job, "uploading") ||
-			    !strcmp(u->job, "verifying") || !strcmp(u->job, "installing"));
+			    !strcmp(u->job, "verifying") || !strcmp(u->job, "approving") || !strcmp(u->job, "installing"));
 }
 
 enum media_line media_line(bool known, bool busy, bool failed, bool on, bool pin)
@@ -595,4 +595,267 @@ bool hdr_badge_update(struct hdr_badge *b, enum color_word word, uint32_t now)
 		}
 	}
 	return b->on;
+}
+
+static bool all_in(const char *s, size_t min, size_t max, bool (*ok)(char))
+{
+	size_t n;
+
+	if (!s)
+		return false;
+	for (n = 0; s[n]; n++)
+		if (n >= max || !ok(s[n]))
+			return false;
+	return n >= min;
+}
+
+static bool is_digit(char c)
+{
+	return c >= '0' && c <= '9';
+}
+
+static bool is_hex(char c)
+{
+	return is_digit(c) || (c >= 'a' && c <= 'f');
+}
+
+static bool is_b64(char c)
+{
+	return is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '+' || c == '/';
+}
+
+static bool is_comment(char c)
+{
+	return is_b64(c) ? c != '+' && c != '/' : c == '@' || c == '.' || c == '_' || c == ' ' || c == '-' || c == '?';
+}
+
+bool web_request_parse(const struct web_fields *f, struct web_request *out)
+{
+	struct web_request r;
+	size_t len;
+
+	memset(&r, 0, sizeof(r));
+	if (!f || !f->kind || !f->has_expires)
+		return false;
+	if (!strcmp(f->kind, "ssh-key"))
+		r.kind = WEB_SSH_KEY;
+	else if (!strcmp(f->kind, "install"))
+		r.kind = WEB_INSTALL;
+	else
+		return false;
+	if (!all_in(f->id, 16, 16, is_hex) || !all_in(f->code, 6, 6, is_digit))
+		return false;
+	if (!(f->expires_at > 0 && f->expires_at < 1e12))     /* also false for NaN */
+		return false;
+	if (r.kind == WEB_SSH_KEY) {
+		len = f->fingerprint ? strlen(f->fingerprint) : 0;
+		if (len != 50 || strncmp(f->fingerprint, "SHA256:", 7) || !all_in(f->fingerprint + 7, 43, 43, is_b64))
+			return false;
+		if (!all_in(f->comment, 0, 64, is_comment))
+			return false;
+		snprintf(r.fingerprint, sizeof(r.fingerprint), "%s", f->fingerprint);
+		snprintf(r.comment, sizeof(r.comment), "%s", f->comment);
+	} else {
+		if (!all_in(f->sha256, 64, 64, is_hex) || !f->has_size || f->size < 1 || f->size > 999999999999LL)
+			return false;
+		snprintf(r.sha256, sizeof(r.sha256), "%s", f->sha256);
+		r.size = f->size;
+	}
+	snprintf(r.id, sizeof(r.id), "%s", f->id);
+	snprintf(r.code, sizeof(r.code), "%s", f->code);
+	r.expires_at = f->expires_at;
+	*out = r;
+	return true;
+}
+
+double boot_seconds(void)
+{
+	struct timespec ts;
+
+	/* Only Linux has CLOCK_BOOTTIME; a desktop (the simulator, the tests) counts from its own start. */
+#ifdef CLOCK_BOOTTIME
+	clock_gettime(CLOCK_BOOTTIME, &ts);
+#else
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
+	return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+int web_left(const struct web_request *r, double now)
+{
+	double left = r->expires_at - now;
+
+	if (!(left > 0))
+		return 0;
+	return left > 86400 ? 86400 : (int)(left + 0.999999);
+}
+
+void format_left(char *buf, size_t len, int seconds)
+{
+	if (seconds >= 60)
+		snprintf(buf, len, "%d min", (seconds + 59) / 60);
+	else
+		snprintf(buf, len, "%d s", seconds > 0 ? seconds : 0);
+}
+
+void format_code(char *buf, size_t len, const char *code)
+{
+	snprintf(buf, len, "%.3s %.3s", code, strlen(code) > 3 ? code + 3 : "");
+}
+
+void web_subject(char *buf, size_t len, const struct web_request *r)
+{
+	if (r->kind == WEB_SSH_KEY) {
+		/* "SHA256:" then the first 8 and the last 6 of the digest: enough to tell two keys apart, short
+		 * enough for one line next to the button. */
+		const char *digest = r->fingerprint + 7;
+
+		snprintf(buf, len, "SHA256:%.8s\u2026%s", digest, digest + 37);
+	} else if (r->kind == WEB_INSTALL) {
+		snprintf(buf, len, "sha256 %.16s", r->sha256);
+	} else if (len) {
+		buf[0] = '\0';
+	}
+}
+
+void web_comment(char *buf, size_t len, const struct web_request *r)
+{
+	if (r->kind == WEB_SSH_KEY && r->comment[0]) {
+		snprintf(buf, len, "\"%s\"", r->comment);
+	} else if (r->kind == WEB_INSTALL) {
+		long long tenth = (r->size * 10 + 500000) / 1000000;
+
+		snprintf(buf, len, "%lld.%lld MB", tenth / 10, tenth % 10);
+	} else if (len)
+		buf[0] = '\0';
+}
+
+static char own_id[17];
+
+void web_own_id_set(const char *id)
+{
+	snprintf(own_id, sizeof(own_id), "%s", id ? id : "");
+}
+
+bool web_is_own(const char *id)
+{
+	return own_id[0] && !strcmp(id, own_id);
+}
+
+bool web_own_accept(const struct web_request *r, double armed_at, double now, const char *sha256, long long size)
+{
+	if (!r || r->kind != WEB_INSTALL || !sha256 || !sha256[0] || size < 1)
+		return false;
+	if (!(now >= armed_at && now - armed_at <= WEB_ARM_MAX_S))
+		return false;
+	if (!(r->expires_at - WEB_LIFETIME >= armed_at - 1))   /* made after the hold (a second of slack) */
+		return false;
+	return !strcmp(r->sha256, sha256) && r->size == size;
+}
+
+bool web_keeps_awake(double first_seen, double now)
+{
+	return now - first_seen < WEB_AWAKE_S;
+}
+
+enum web_view web_view_hide(enum web_view v, const struct web_request *r, const char *later_id)
+{
+	if ((v == WEB_VIEW_CODE || v == WEB_VIEW_WAIT) && r && later_id && later_id[0] && !strcmp(r->id, later_id))
+		return WEB_VIEW_NONE;
+	return v;
+}
+
+static double own_until;
+
+void web_own_expect(double until)
+{
+	own_until = until;
+}
+
+enum web_view web_view_of(const struct web_request *r, double now, bool locked, bool entering, const char *refused_id)
+{
+	if (!r || r->kind == WEB_NONE || !web_left(r, now) || web_is_own(r->id))
+		return WEB_VIEW_NONE;
+	if (r->kind == WEB_INSTALL && now < own_until)
+		return WEB_VIEW_NONE;
+	if (refused_id && !strcmp(r->id, refused_id))
+		return WEB_VIEW_NONE;
+	if (locked)
+		return WEB_VIEW_NOTE;
+	return entering ? WEB_VIEW_WAIT : WEB_VIEW_CODE;
+}
+
+void own_arm_hold(struct own_arm *a, double now)
+{
+	a->armed = true;
+	a->at = now;
+}
+
+void own_arm_disarm(struct own_arm *a)
+{
+	a->armed = false;
+}
+
+bool own_arm_ok(const struct own_arm *a, double now)
+{
+	return a->armed && now >= a->at && now - a->at <= WEB_ARM_MAX_S;
+}
+
+void web_pace_dismiss(struct web_pace *p, double now)
+{
+	p->backoff = p->backoff > 0 ? p->backoff * 2 : WEB_BACKOFF_MIN;
+	if (p->backoff > WEB_BACKOFF_MAX)
+		p->backoff = WEB_BACKOFF_MAX;
+	p->quiet_until = now + p->backoff;
+}
+
+void web_pace_reset(struct web_pace *p)
+{
+	p->backoff = 0;
+	p->quiet_until = 0;
+}
+
+static int pulls_in_hour(const struct web_pace *p, double now)
+{
+	int i, n = 0;
+
+	for (i = 0; i < p->n_pulls; i++)
+		if (now - p->pulls[i] < 3600)
+			n++;
+	return n;
+}
+
+bool web_pace_pull_ok(const struct web_pace *p, double now)
+{
+	return now >= p->quiet_until && pulls_in_hour(p, now) < WEB_PULLS_PER_HOUR;
+}
+
+void web_pace_pulled(struct web_pace *p, double now)
+{
+	if (p->n_pulls == WEB_PULLS_PER_HOUR) {
+		memmove(p->pulls, p->pulls + 1, sizeof(p->pulls[0]) * (WEB_PULLS_PER_HOUR - 1));
+		p->n_pulls--;
+	}
+	p->pulls[p->n_pulls++] = now;
+}
+
+bool web_pace_lit_ok(const struct web_pace *p, double now)
+{
+	if (p->lit_used <= 0 || now < p->lit_from || now - p->lit_from >= 3600)
+		return now >= p->quiet_until;
+	return now >= p->quiet_until && p->lit_used < WEB_LIT_PER_HOUR;
+}
+
+void web_pace_lit(struct web_pace *p, double now, double seconds)
+{
+	if (p->lit_used <= 0 || now < p->lit_from || now - p->lit_from >= 3600) {
+		p->lit_from = now;
+		p->lit_used = 0;
+	}
+	p->lit_used += seconds;
+}
+
+bool web_chip_visible(const struct web_request *r, double now, bool locked, const char *refused_id)
+{
+	return web_view_of(r, now, locked, false, refused_id) == WEB_VIEW_CODE;
 }

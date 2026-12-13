@@ -9,7 +9,8 @@ import os
 
 from aiohttp import web
 
-from .errors import BadRequest, HelperError, run_helper
+from . import approval
+from .errors import BadRequest, HelperError, run_helper, run_helper_out
 from .network import body_of
 
 HELPER = "/usr/libexec/rm10-extras/port-apply"
@@ -226,17 +227,42 @@ def setup(app: web.Application) -> None:
 
     _access_routes(routes, base)
 
-    # Web only: a key is pasted, which the screen cannot do. One field: add a key, or remove one by its
-    # fingerprint.
+    # Web only: a key is pasted, which the screen cannot do. Adding takes two steps: "request" makes the front
+    # screen show a code (root makes it, this service never sees it), then "add" with the request's id and the
+    # code the person typed. Or remove a key by its fingerprint.
     @routes.post(f"{base}/ssh/keys")
     async def post_ssh_keys(request: web.Request) -> web.Response:
         body = await body_of(request)
+        if isinstance(body.get("request"), str):
+            out = await run_helper_out(HELPER, "ssh", "request", body["request"])
+            return web.json_response(approval.asked(out))
         if isinstance(body.get("add"), str):
-            await run_helper(HELPER, "ssh", "add", body["add"])
+            (req_id, code) = (body.get("id"), body.get("code"))
+            if not (isinstance(req_id, str) and approval.ID.fullmatch(req_id)):
+                raise BadRequest("The request id is missing or not valid: ask again")
+            if not (isinstance(code, str) and approval.CODE.fullmatch(code)):
+                raise BadRequest("The code is six digits")
+            # The code goes in stdin: arguments land in sudo's log and the process list
+            await run_helper_out(HELPER, "ssh", "add", body["add"], "--id", req_id, "--code", "-", stdin=code + "\n")
         elif isinstance(body.get("remove"), str):
             await run_helper(HELPER, "ssh", "remove", body["remove"])
         else:
-            raise BadRequest('Send {"add": "<public key>"} or {"remove": "<fingerprint>"}')
+            raise BadRequest('Send {"request": "<public key>"}, {"add": "<public key>", "id": ..., "code": ...} '
+                             'or {"remove": "<fingerprint>"}')
         return web.json_response(await _ssh())
+
+    # The page's Cancel: the request ends at once (and the screen lets go of its code) instead of at its expiry
+    @routes.post(f"{base}/ssh/cancel")
+    async def post_ssh_cancel(request: web.Request) -> web.Response:
+        req_id = (await body_of(request)).get("id")
+        if not (isinstance(req_id, str) and approval.ID.fullmatch(req_id)):
+            raise BadRequest("The request id is missing or not valid")
+        await run_helper(HELPER, "ssh", "cancel", req_id)
+        return web.json_response({})
+
+    # What the page shows while it waits for the person: no code in it, and no sudo to read it
+    @routes.get(f"{base}/ssh/approval")
+    async def get_ssh_approval(_: web.Request) -> web.Response:
+        return web.json_response(approval.status())
 
     app.add_routes(routes)

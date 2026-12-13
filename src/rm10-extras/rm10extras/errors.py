@@ -12,6 +12,10 @@ class BadRequest(Exception):
     pass
 
 
+class Conflict(Exception):
+    """The state the page acted on is not the state now (another session changed it): answered 409."""
+
+
 class HelperError(Exception):
     pass
 
@@ -59,15 +63,23 @@ def host_refused(path: str, headers: Mapping[str, str], hostname: str) -> bool:
     return path.startswith(OPEN_PATHS) and not own_host(headers.get("X-Extras-Host"), hostname)
 
 
-async def run_helper(path: str, *args: str) -> None:
-    """A helper exits 2 with one line when it refuses a value; that line goes back to the page."""
+async def run_helper_out(path: str, *args: str, stdin: (str | None) = None) -> str:
+    """run_helper that returns what the helper printed. A secret goes in stdin, not in the arguments: sudo's
+    log and the process list keep the arguments."""
     proc = await asyncio.create_subprocess_exec(
         "sudo", "-n", path, *args,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
-    (_, err) = await proc.communicate()
+    (out, err) = await proc.communicate(stdin.encode() if stdin is not None else None)
     text = err.decode("utf-8", "replace").strip().splitlines()
     if proc.returncode == 2:
         raise BadRequest(text[-1] if text else "Refused")
     if proc.returncode != 0:
         raise HelperError(text[-1] if text else f"The helper failed ({proc.returncode})")
+    return out.decode("utf-8", "replace")
+
+
+async def run_helper(path: str, *args: str) -> None:
+    """A helper exits 2 with one line when it refuses a value; that line goes back to the page."""
+    await run_helper_out(path, *args)

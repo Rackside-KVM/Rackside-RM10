@@ -56,8 +56,27 @@
 				</div>
 				<div class="sy-unsigned" id="up-unsigned" hidden>
 					<div class="sy-warn"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg><span><b id="up-unsigned-what"></b> <span id="up-unsigned-why"></span> Nobody vouches for what is in it. It still installs as a trial: if it does not start, the device goes back to this version.</span></div>
+					<div class="net-small sy-mono" id="up-unsigned-hash"></div>
 					<label class="sy-check"><input type="checkbox" id="up-trust"> <span>I trust where this file came from</span></label>
 					<div class="sy-buttons sy-end"><button type="button" class="up-discard">Cancel</button><button type="button" class="primary" id="up-install-anyway" disabled>Install anyway</button></div>
+				</div>
+				<div class="sy-unsigned" id="up-approve" role="dialog" aria-labelledby="ia-title" hidden>
+					<div class="ap-title" id="ia-title">Allow installing an image that is not verified</div>
+					<div class="ap-what" id="ia-what"></div>
+					<div class="ap-comment net-small" id="ia-size"></div>
+					<div class="net-small" id="ia-match" role="status"></div>
+					<div class="net-small" id="ia-why"></div>
+					<div class="ap-text">The device's front screen now shows a code. Type it here, only on this page; whoever is at the device can also refuse it there. Never read the code to anyone. Check that the start of the hash on the screen is the one above: if it is not, this is not your image, so refuse it on the screen.</div>
+					<form class="ap-form" id="ia-form">
+						<label class="net-small" for="ia-code">Code</label>
+						<input type="text" id="ia-code" class="tf-code ap-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000">
+						<span class="ap-gap"></span>
+						<button type="button" id="ia-cancel">Cancel</button>
+						<button type="button" id="ia-close" hidden>Close</button>
+						<button type="submit" class="primary" id="ia-confirm">Confirm</button>
+					</form>
+					<div class="net-small" id="ia-left" role="status"></div>
+					<div class="tf-wrong" id="ia-error" role="alert" hidden></div>
 				</div>
 				<div class="sy-row" id="up-ready" hidden>
 					<div><div class="net-strong"><span id="up-ready-text"></span> <span class="sy-badge ok">&#10003; Signed</span></div><div class="net-small">Installed in the other copy once you confirm; it starts at the next restart, once as a trial.</div></div>

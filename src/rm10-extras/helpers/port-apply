@@ -12,13 +12,21 @@ every value itself.
   port-apply screen-pin off    removes the front screen's PIN (the screen app rereads its settings)
   port-apply ssh status        prints JSON: on, forced (development image) and the keys that can log in
   port-apply ssh on|off        SSH over the network; on needs a key, and the server takes keys only
-  port-apply ssh add <key>     adds one public key (one line: type, key, optional comment)
+  port-apply ssh request <key> asks for the code on the front screen for this key; prints JSON (id, kind, what,
+                               expires_in), never the code
+  port-apply ssh add <key> --id <id> --code -
+                               adds one public key once the code shown on the front screen is right for this
+                               request; the code is read from stdin, so it never lands in a process list or the
+                               sudo log (an argument is refused unless root types it, not through sudo). Root over
+                               SSH or the console adds without a code.
+  port-apply ssh cancel <id>   ends the request of that id (the page's Cancel); no pause follows
   port-apply ssh remove <fp>   removes the key with that SHA256 fingerprint; the last one turns SSH off
 """
 
 import base64
 import glob
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -50,6 +58,18 @@ _TEXT = re.compile(r"[ -~]+")  # Printable ASCII: what the comment of an SSH key
 
 class Refused(Exception):
     pass
+
+
+def _approval():  # type: ignore[no-untyped-def]
+    """The shared approval module, which sits beside this file. -I keeps the folder off sys.path, so it is loaded
+    by its path (the same way as the approval helper does)."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "approval_core.py")
+    spec = importlib.util.spec_from_file_location("approval_core", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def privacy(args: list[str]) -> None:
@@ -387,6 +407,64 @@ def ssh_status() -> dict:
             "keys": [{k: key[k] for k in ("type", "comment", "fp")} for key in keys]}
 
 
+def _new_key(line: str) -> dict:
+    """The key to add, once it is known to be a good one that is not there yet and has room."""
+    key = parse_key(line)
+    keys = read_keys()
+    if any(k["fp"] == key["fp"] for k in keys):
+        raise Refused("This key is already there")
+    if len(keys) >= SSH_MAX_KEYS:
+        raise Refused(f"At most {SSH_MAX_KEYS} keys: remove one first")
+    return key
+
+
+def _subject(key: dict) -> dict:
+    return {"fingerprint": key["fp"], "comment": key["comment"]}
+
+
+def _ssh_request(line: str) -> None:
+    """Asks the person at the device. Everything that would be refused anyway is refused first, so nobody is
+    bothered for nothing."""
+    key = _new_key(line)
+    core = _approval()
+    try:
+        out = core.request("ssh-key", _subject(key))
+    except core.Refused as ex:
+        raise Refused(str(ex)) from ex
+    print(json.dumps(out))
+
+
+def _code_from(core, value: str) -> str:  # type: ignore[no-untyped-def]
+    """The code from stdin (-): sudo's log and the process list keep arguments, not what is piped in. Root typing
+    it at a console may give it as an argument."""
+    if value == "-":
+        return sys.stdin.readline(64).strip()
+    if not core.is_root_direct():
+        raise Refused("The code goes on stdin: --code -")
+    return value
+
+
+def _ssh_add(line: str, rest: list[str]) -> None:
+    core = _approval()
+    if not rest and core.is_root_direct():
+        key = _new_key(line)  # Root at a console or over SSH: no code to ask for
+    else:
+        if len(rest) != 4 or rest[0] != "--id" or rest[2] != "--code":
+            raise Refused("A key is added with the code from the front screen: ssh add <key> --id <id> --code <code>")
+        key = _new_key(line)
+        try:
+            core.confirm("ssh-key", _subject(key), rest[1], _code_from(core, rest[3]))  # Spent, whatever happens next
+        except core.Refused as ex:
+            raise Refused(str(ex)) from ex
+    new = " ".join(x for x in (key["type"], key["key"], key["comment"]) if x)
+    try:
+        with open(SSH_KEYS) as file:
+            old = file.read().splitlines()
+    except FileNotFoundError:
+        old = []
+    _write_keys(old + [new])
+
+
 def ssh(args: list[str]) -> None:
     if args == ["status"]:
         print(json.dumps(ssh_status()))
@@ -396,20 +474,16 @@ def ssh(args: list[str]) -> None:
         if args == ["on"] and not read_keys():
             raise Refused("Add a key first: SSH takes keys only")
         _ssh_server(args == ["on"])
-    elif len(args) == 2 and args[0] == "add":
-        key = parse_key(args[1])
-        keys = read_keys()
-        if any(k["fp"] == key["fp"] for k in keys):
-            raise Refused("This key is already there")
-        if len(keys) >= SSH_MAX_KEYS:
-            raise Refused(f"At most {SSH_MAX_KEYS} keys: remove one first")
-        line = " ".join(x for x in (key["type"], key["key"], key["comment"]) if x)
+    elif len(args) == 2 and args[0] == "request":
+        _ssh_request(args[1])
+    elif len(args) == 2 and args[0] == "cancel":
+        core = _approval()  # The page's Cancel: ends its own request, no pause
         try:
-            with open(SSH_KEYS) as file:
-                old = file.read().splitlines()
-        except FileNotFoundError:
-            old = []
-        _write_keys(old + [line])
+            core.cancel("ssh-key", args[1])
+        except core.Refused as ex:
+            raise Refused(str(ex)) from ex
+    elif len(args) >= 2 and args[0] == "add":
+        _ssh_add(args[1], args[2:])
     elif len(args) == 2 and args[0] == "remove":
         keys = read_keys()
         gone = [k for k in keys if k["fp"] == args[1]]
@@ -421,7 +495,7 @@ def ssh(args: list[str]) -> None:
         if not read_keys() and not os.path.exists(SSH_DEV):
             _ssh_server(False)
     else:
-        raise Refused("usage: port-apply ssh status | on | off | add <key> | remove <fingerprint>")
+        raise Refused("usage: port-apply ssh status | on | off | request <key> | add <key> --id <id> --code - | cancel <id> | remove <fingerprint>")
 
 
 def main() -> None:

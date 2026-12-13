@@ -9,7 +9,7 @@ order in [docs/dev/phase4.md](../../docs/dev/phase4.md).
 | `rm10extras/` | `/usr/lib/rm10-extras` |
 | `extras/<page>/` | `/usr/share/kvmd/extras/<page>`: the menu entry (`manifest.yaml`) and the nginx locations |
 | `web/<page>/` | `/usr/share/kvmd/web/<page>`: the page, on PiKVM's own stylesheets |
-| `helpers/` | `/usr/libexec/rm10-extras`: root helpers, one sudo rule each |
+| `helpers/` | `/usr/libexec/rm10-extras`: root helpers, one sudo rule each (`net-apply`, `port-apply`, `auth-apply`, `sys-apply`, `approval`; `approval_core.py` is a module they load, not a command) |
 | `test/` | run on the build machine by the Buildroot package |
 
 The service runs as `rm10-extras`. systemd makes its socket (`rm10-extras.socket`,
@@ -50,6 +50,18 @@ other one (`os-slot try`, then a restart: it stays only if it starts). Time serv
 boot. The logs are a .tar.gz packed by the helper (this boot's journal, the kernel log, the logs saved in
 `/userdata/system/logs`, the system's state). Restart and factory reset run the same scripts as the reset
 button.
+
+Updates are installed by root, which checks them itself: `sys-apply` copies the staged image (never a link) into
+its own folder while hashing it, takes `manifest.json` and `manifest.json.sig` the service staged beside it,
+verifies the ML-DSA-65 signature, the sha256 and size, the version (newer than the running one) and the
+`ACCESS_POLICY`, and installs without a code only a signed image that passes. Anything else needs the front
+screen's code (`sys-apply install-request`, then `install-update --id <id> --code -`). A copy waiting for a code
+is swept when its request ends, at every `sys-apply` call and at each service start. `update.py` drives it
+(job `copying`, then `approving` with the request's id; the page's dialog sends the id and the code, the code on
+stdin; Discard runs `sys-apply install-cancel`), and the front screen's own unsigned install reads the code itself
+(it alone can) and posts it to `update/screen/approve`. The status the pages poll is `rm10extras/approval.py`
+(shared with the SSH keys). See
+[docs/dev/system.md](../../docs/dev/system.md).
 
 ## Setup by phone
 
@@ -111,7 +123,7 @@ network.
   `pyotp`.
 - **SSH**: the keys that can log in (`/userdata/system/ssh/authorized_keys`, root's) and the switch, through
   `helpers/port-apply ssh`. A key is checked field by field (type, sizes; no options such as `command=`)
-  before it is written; on needs a key, and removing the last key turns SSH off. `sshd` starts only while
+  before it is written, and only after the one-time code of the front screen is right for that key (`ssh request`, then `ssh add --id --code -` with the code on stdin; root over SSH adds without one); on needs a key, and removing the last key turns SSH off. `sshd` starts only while
   `/userdata/system/ssh/enabled` exists (`sshd.service.d/10-rm10.conf`); the development image clears that
   condition (`overlay-dev`, `90-dev.conf`) and keeps SSH on.
 - **Serial console** (shown read only on the web page; changed on the front screen or over SSH): kvmd-otg's serial port with a root login prompt, through `helpers/port-apply`. It turns

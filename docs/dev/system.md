@@ -71,10 +71,12 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
 
 - **Turning two-factor login off**: `auth-apply totp-off` run through sudo (the web page, user
   `rm10-extras`) reads the current code from stdin and checks it against the key with `totp_matches`
-  before it empties the file, so the page's own toggle no longer works for a session alone. That is not a
-  full lock yet: a web session can still add an SSH key (`ports.py` ssh/keys) and turn SSH on, or install an
-  unsigned image, and either gives root, which can run `totp-off` with no code and enrol its own key. A later change (PR #23, open)
-  makes those two need a code on the front screen; until it lands, the gap is open. Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
+  before it empties the file, so the page's own toggle no longer works for a session alone. A web session cannot
+  reach root to run it without a code either: adding an SSH key and installing an image that is not signed both
+  need the code on the front screen (see "Approval of root actions from the web"), so the second factor holds
+  against a web session alone. A factory reset from the web does erase the key, but also the web password and the
+  sessions: the next login needs a new password, which asks for a code from the front screen. What a session can
+  still do is listed in "Threat model and known limits". Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
   when the phone is lost (SSH, or a factory reset, see the user's Recovery page). Wrong codes are counted by root, in
   `kvmd/totp.wrong` (root's, 0600, in a directory `kvmd-state` makes root's at every boot, across restarts and reboots, erased by the factory reset): 5 free, then
   waits of 30 s doubling to 300 s, measured with CLOCK_BOOTTIME and the boot id, so a reboot restarts a wait
@@ -231,8 +233,14 @@ to what they were and the helper says so; the web page and the screen also read 
 repeats the switch at boot; a factory reset erases the flag. Root's `/etc/kvmd/override.yaml` loads after
 `override.d`, so a `kvmd.msd.type: otg` there silently overrides the switch.
 
-**Access policy level and going back.** `os-release` carries `ACCESS_POLICY` (set by `os/board/rm10/post-build.sh`,
-1 for "no USB identity or serial switch on the web"). The web's rollback (`sys-apply rollback`) refuses an image
+**Access policy level and going back.** `os-release` carries `ACCESS_POLICY` (set by `os/board/rm10/post-build.sh`):
+
+| Level | The web cannot |
+| :--- | :--- |
+| 1 | change the USB identity or the serial console |
+| 2 | add an SSH key, or install an image that is not signed, without the code shown on the front screen |
+
+ The web's rollback (`sys-apply rollback`) refuses an image
 whose level is lower than the running one's, or missing, or unreadable (it fails closed), so going back from the
 web cannot land on an image that still has the old web pages; the System page shows why instead of the button.
 Root over SSH can still run `os-slot try` directly.
@@ -314,6 +322,241 @@ and 26 ms of encoding (measured with `ustreamer-dump --verbose`).
 until reboot. In four attempts to repeat it (Mac waking 19 s and 50 s after boot, `ustreamer` or
 `v4l2-ctl` opening the capture first, signal cut and restored by the splitter with `ustreamer` running)
 the capture recovered by itself. Tracker #31.
+
+## Approval of root actions from the web
+
+`helpers/approval` (plus `approval_core.py`, which the helpers load by absolute path because they run as
+`python3 -I`). A web login must not turn into root without someone at the device: adding an SSH key and
+installing an image that is not signed will ask for a 6 digit code shown on the front screen. The helpers that
+do the action call `approval_core.confirm`; `port-apply ssh add` and `sys-apply install-update` do (below). Root makes, stores and checks the
+code, so the extras service never sees it: it asks, shows the answer and relays what the person typed.
+
+| Command | Who | What |
+| :--- | :--- | :--- |
+| `approval status` | `rm10-extras` (sudo) | JSON without the code; the pages may also read `status.json` |
+| `approval refuse <id>` | `rm10-screen` (sudo, `refuse [0-9a-f]*`: a sudoers wildcard also matches spaces, so the helper checks one 16 hex id and that it is the live request's) | drops that request; the next one waits 30 s |
+| `approval reset` | root over SSH or console only | forgets wrong codes and waits; refused when `SUDO_UID` is set |
+
+There is no confirm command. The module's `confirm(kind, subject, id, code)` checks kind, subject and id
+exactly, takes the lock (`flock`), compares with `hmac.compare_digest`, and spends the request before it
+returns True, so a code works once. A wrong code costs one of 3 tries; the third burns the request.
+
+Files: `/run/rm10-approval/request.json` (0640 root:rm10-screen: the code, for the screen),
+`/run/rm10-approval-status/status.json` (0644, no code: id, kind, what, subject, state, tries_left,
+expires_in, previous) and, kept across reboots, `/userdata/system/approval/` (0700 root: `budget.json`, `lock`).
+Both `/run` folders come from `rm10-approval.tmpfiles`. Times are `CLOCK_BOOTTIME`, so the wall clock (NTP,
+the time zone page) moves nothing. A request lives 5 minutes; a new one replaces the old (state `replaced`).
+
+Budget, across requests, expiry and restarts (a right code clears the count): a request has 3 tries minus the
+wrong codes since the last right one, modulo 3. Each burn makes the next request wait 60 s, 120 s, 240 s and so
+on up to 1 h. From 10 burns in a row the wait is 24 h. Other waits: 10 s between two requests, 30 s after a
+Refuse. A reboot never clears a wait: it starts again, whole, from the first look after boot. Root clears it
+with `approval reset`. The code never goes to stdout, stderr, logs or status (tested).
+
+How the owner gets out of a 24 h lock: root over SSH (or the console) runs `approval reset`, or a factory reset
+(web, button) erases `/userdata/system/approval` (`factory-reset`, listed in its `--dry-run`); that also ends
+the web logins, so the one who caused the lock loses the session. A damaged `budget.json` counts as a lock,
+not as a clean slate.
+
+Known limit: the waits stop guessing, not nuisance. A web session can keep replacing the owner's request
+every 10 s (the minimum interval), so the screen's code changes under the owner. Only the owner at the screen
+can approve, so this can annoy but never approve.
+
+### SSH key from the web
+
+1. `POST privacy/ssh/keys {"request": key}` runs `port-apply ssh request <key>`: it parses the key and refuses
+   before bothering anyone (not a key, already there, 32 keys), then calls `approval_core.request("ssh-key", ...)`
+   with the fingerprint and the comment. The answer is id, kind, what, expires_in; the code is never in it.
+2. The front screen shows the code, the fingerprint start and end and the comment. The page shows the same two
+   and polls `GET privacy/ssh/approval` every 2 s while its dialog is open (it reads `status.json` directly, no
+   sudo; the time left comes from the boot clock).
+3. `POST privacy/ssh/keys {"add": key, "id": id, "code": code}` validates the id (16 hex) and the code (6 digits)
+   and runs `port-apply ssh add <key> --id <id> --code -`: **the code goes on stdin**, because arguments end in
+   sudo's log and the process list. `port-apply` checks the key again, then `approval_core.confirm` spends the
+   request, and only then is `authorized_keys` written. If the write fails the code is gone: the person asks
+   again. Root typing `port-apply ssh add <key>` over SSH or the console (`is_root_direct`: euid 0 and no
+   `SUDO_UID`) adds without a code. Removing keys and turning SSH on or off need no code.
+
+A key's comment may be any printable ASCII `port-apply` takes (up to 100). The request binds the whole comment
+(by its sha256, which `confirm` compares), and the screen and the page show a cleaned one: only `A-Za-z0-9@._ -`,
+every other character as `?`, cut to 64 characters with `...`. Two comments that clean to the same text are still two
+different subjects. There is no `approval request` command: `port-apply` and `sys-apply` check what is asked and
+call the core themselves (a request made with a bare `approval` would have a subject nobody checked). The code is
+accepted only on stdin (`--code -`) from sudo; root typing at a console may give it as an argument. The page's
+Cancel runs `port-apply ssh cancel <id>`. Keys added
+from the web before this version were not approved by anyone at the device: review the list.
+
+### Image install in root
+
+`sys-apply` (root) decides about an image itself. The extras service stages `image.squashfs`, and the
+`manifest.json` and `manifest.json.sig` it got with the release, in `/userdata/system/update` (0700
+`rm10-extras`); `update.py` writes the pair beside the image when it stages one (and not at all when the release
+has no signature). Root never trusts the service's own verdict:
+
+- **Copy, not link.** `take_update` opens the staged file `O_RDONLY|O_NOFOLLOW`, requires a regular file owned
+  by `rm10-extras`, and copies it through that descriptor into a new file (`O_CREAT|O_EXCL|O_NOFOLLOW`, 0600) in
+  the root-owned `/userdata/system/os`, hashing sha256 while copying, then `fsync`. The service may keep
+  a descriptor open and write after any check, so a link (which is the same inode) would not freeze anything; the
+  copy is a different inode with `st_nlink == 1` (tested, with a write through a descriptor opened before the
+  take). Then the source is removed. The manifest (64 KiB limit) and the signature (16 KiB) are taken the same
+  way into memory; missing, not the service's, or over the limit counts as unsigned.
+- **Verification by root.** The ML-DSA-65 signature of `manifest.json` against `/usr/share/rm10/release-key.pub.pem`
+  with the same `openssl pkeyutl -verify -pubin -inkey ... -rawin -in ... -sigfile ...` as `update.py:verify`;
+  the manifest's sha256 and size must equal the copy's; the signed version must be newer than the running
+  `VERSION_ID`, by the same `parse_version` as `update.py` (the helper runs `python3 -I` and cannot import it:
+  a test compares the two on a list of versions).
+- **Access policy.** Only after the signature verified, the copy's `ACCESS_POLICY` is read with `_release_of`
+  (`mount -o ro,loop,nodev,nosuid,noexec`); lower or unreadable counts as lower. An image that is not signed is
+  never mounted before the person approves it.
+- `sys-apply install-update` without arguments installs only an image that passes all of that, with no code.
+  Anything else is refused and the staged files stay. Root over SSH or the console (`is_root_direct`) installs
+  without checks or code, as with keys.
+- `sys-apply install-request` is for the rest (unsigned, bad signature, not newer, lower policy). It refuses
+  before bothering the person when nothing is staged or when the image would install without a code, makes the
+  copy (hashing it), calls `approval_core.request("install", {sha256, size})` and prints id, kind, what and
+  expires_in (never the code). The copy stays as `/userdata/system/os/incoming.squashfs` with
+  `incoming.json` (id, sha256, size): one at a time, a new request replaces the earlier copy.
+- `sys-apply install-update --id <id> --code -` (the code on **stdin**) rehashes the copy, calls
+  `approval_core.confirm("install", {sha256, size}, id, code)` (which spends the request) and installs THAT copy
+  with `os-slot install`. The copy must be a regular file of root's with one link. A wrong code leaves the copy
+  for the remaining tries; if the install itself fails after the code, the copy goes and the person asks again.
+- **Sweep.** At the start of every `sys-apply` call (without waiting for a copy in progress), and at each start of
+  `rm10-extras.service` (`ExecStartPre=-+ sys-apply sweep`), a pending copy goes unless its request is still
+  `waiting` for that id: expired, refused, burnt, replaced, done, or leftovers with no request (a copy without
+  `incoming.json`, `incoming.new`, `.release` caches). The approval helper does not sweep, so a copy of an
+  expired request stays until the next `sys-apply` call (the System page makes one) or the next start.
+- **Space.** The service's `_room_for` reserves twice the image size (the staged file and root's copy exist
+  together while root works) plus the spare, so a download or upload that would leave `/userdata` almost full is
+  refused. The copy is removed when copying fails (full disk).
+
+- `sys-apply install-cancel` drops the pending copy and ends its request (`approval_core.cancel`: state
+  `cancelled`, the code file goes, no pause as after a Refuse). The page's Cancel and Discard call it; it only
+  ends the request whose id `incoming.json` holds, so it cannot end a key's request.
+
+### Install flow from the web and the screen
+
+`update.py` keeps one job. After the image is staged (`ready`), the paths are:
+
+- **Signed** (`signed: true` from the check made here): `POST update/install {"unsigned": ...}` runs
+  `sys-apply install-update` with **no arguments**, and root checks everything again. If root finds more than the
+  check made here did (a lower access policy, say) it answers "it needs the code from the screen": the job goes back to
+  `ready`, not signed, with root's reason in `why`, and the page offers the next path.
+- **Not signed** (and the person ticked "I trust where this file came from" and pressed Install anyway, which
+  sends `unsigned: true`; an uploaded file goes the same way): `install` runs `sys-apply install-request`
+  through `run_helper_out` (which keeps stdout) while the job is `copying` (root copies the image: a busy state,
+  the bar at 100%), then the job is `approving` with `id`, `kind`, `what` (`sha256 <16 hex>, <bytes> bytes`) and
+  `expires_in`. The staged files are gone by then (root took the copy), so a request that ends without an
+  install ends the job too (`error`: "Nothing was installed. Download or send the image again."). `state()` makes that
+  turn by reading root's `status.json` (`_reconcile`): expired, refused, cancelled, burnt, replaced, done. A
+  status file that cannot be read ends the job too: `approval.status()` returns none on an `OSError`, and `_reconcile`
+  ends the job on none (a missing file is the same as a request that is gone).
+- `POST update/install {"id": ..., "code": ...}` validates 16 hex and 6 digits first, then runs
+  `sys-apply install-update --id <id> --code -` with the code on **stdin**. Root's one-line refusals map to the job
+  by `approval.reason_of`: `wrong` keeps the request (the dialog shows the tries left), `burnt`, `expired`,
+  `refused`, `replaced`, `none` (no image waits) end it, `wait` is a request made too soon (an error, the image
+  stays `ready`), and anything else after the code was spent is an install failure (the running version stays).
+- `GET update/approval` is `ports.py`'s status for the SSH key, moved to `rm10extras/approval.py` and shared: the
+  page reads root's `status.json` (no sudo, no code, the time left from the boot clock) every 2 s only while its
+  dialog is open.
+- **Discard** (and starting a download or upload while a request waits) runs `install-cancel`, so root's copy
+  does not outlive the page's Cancel. When root cannot be reached the discard still happens; the copy then goes with
+  its request (expiry, the next `sys-apply` call's sweep, or the next start).
+
+**From the front screen** (Update, hold Install): a signed release installs as before and restarts. For one that is
+not signed the screen already shows the "not signed" warning, and the second hold on it is the person's yes
+(the screen has no separate "Install without verification?" dialog: that warning page is it). The screen route
+`screen/apply {"unsigned": true}` asks root for the code like the web does (job `approving`, `by: "screen"`). The
+web must not show a code to the person who just asked at the device, and the extras service cannot read the code,
+so the screen does both halves itself: it reads `/run/rm10-approval/request.json` (group `rm10-screen`, 0640) for
+the code of the id the job gave, and posts `{id, code}` to `screen/approve`, which runs the same
+`install-update --id --code -` and restarts. The hold on the "not signed" warning is the person's yes, and the
+screen reads the code only because of it: `approve_own` acts only while a hold armed it (one-shot, at most 10 min, cleared at
+first use; see below for the new download), only for a request made after the hold (`expires_at - 300 >= hold - 1`) and only when the request's
+sha256 and size are those the job names (`web_own_accept`; the extras computes them from the image it staged). Without
+that rule a compromised extras service could serve `job: approving` with a request id of its own and have the code
+posted back to it. The limit that remains: a compromised extras can still swap the staged image at the moment of a
+genuine hold: the request then names the swapped image's hash, the job names the same one, and the person is not
+shown a hash for an install the screen started itself. The screen
+marks that id as its own (`web_own_id_set`), so no "WEB REQUEST" screen shows for it; from the moment of the
+hold until the id arrives (at most 60 s, ended as soon as the id, an error or a restart shows) install requests are
+not shown either, because root copies the image before the id exists. If the code cannot be read (the request was
+replaced or expired) the screen posts `screen/cancel`, which discards the job. A request the web made is not the
+screen's: `screen_state` shows it as an image that is ready, not verified (no id), and the screen's own hold makes a
+new request that replaces it. The screen's own hold also works through a new download: the hold arms the
+screen for one request, read at most 10 min after the hold. Past that the hold is spent: the screen cancels that
+install, and the person holds again.
+
+**Who can read the panel.** `kvmd` is in group `video` (`kvmd.mk`: it needs `video` for `/dev/mpp_service` and
+`dma_heap`, which `99-kvmd.rules` gives to that group). The kernel has `CONFIG_FB=y` and
+`CONFIG_DRM_FBDEV_EMULATION=y`, and `50-udev-default.rules` gives `fb0` and the DRM `card*` nodes to group `video`
+with mode 0660, and `/sys/class/backlight/*/bl_power` and `brightness` were set to `video` by the screen's rule. So
+kvmd, and anything that runs as it, could read the code off the panel, draw a fake screen over it, or turn the
+backlight off. `os/package/rm10-screen/61-rm10-screen.rules` (it runs after the default rules) now gives
+`/dev/fb[0-9]*` and `/dev/dri/card[0-9]*` to group `rm10-screen`, mode 0660, and the backlight files to
+`rm10-screen`. The screen app opens only `/dev/fb0`, `/dev/input/*` and the capture chip's subdevice (group `kvmd`),
+so it no longer needs `video`, and `rm10-screen.mk` does not put it there. kvmd keeps `video` for `mpp_service` and
+`dma_heap`. Nothing else in kvmd's code (the built `site-packages/kvmd` has only `edidconf` naming a backlight-like
+string, unrelated) or in ustreamer's source (`libs/drm`, the DRM output of the original, which this build does not
+use for the panel; it opens `/dev/video*` and the subdevice) opens the framebuffer or `/dev/dri/card*`. The DRM render
+nodes (`renderD*`, mode 0666 by default) draw nothing on the panel and are left alone. To check on the device, see
+[device-tests.md](device-tests.md).
+
+### Threat model and known limits
+
+In scope: a **web login** (any user of the web password, or a stolen session) must not reach root without someone
+at the device. Root makes, stores and checks the code, checks kind, subject and id again, and the screen reads it
+through its own group, so the unprivileged service never has it at rest. Two ways to root are closed for a web
+session by that code: adding an SSH key, and installing an image that is not signed by the project (or that root
+finds lower in access policy).
+
+Out of scope, and said plainly: the `rm10-extras` process itself. If code runs in it, it can do more than the web
+page:
+
+- it holds `sudo` to the helpers with any arguments, and relays what the person types, so it can show the person a
+  different key than the one it asks root for (the screen shows root's, so the fingerprint on the screen is the
+  truth: compare it);
+- it reaches the Wi-Fi supplicant's control socket (group `netdev`). The earlier worry was loading code into root
+  through it. An audit of this build found `wpa_supplicant` 2.11 has no `dlopen`, no OpenSSL engine support and no
+  EAP compiled in, so `SET pkcs11_module_path`, `SET opensc_engine_path` and `SET load_dynamic_eap` load nothing.
+  What remains is a file-system effect: `SET ctrl_interface DIR=<dir> GROUP=netdev`, `SAVE_CONFIG`,
+  `SET ctrl_interface <original>`, `RECONFIGURE` can make root `chown` or `chmod` a directory of its choosing to the
+  group. That is a step toward root only with a directory whose ownership matters, and it is the reason the socket stays
+  in the "out of scope" list rather than the closed ones;
+- it can read and write the framebuffer only if the panel's group is wrong: the udev rule of the screen gives
+  `fb0`, the DRM card and the backlight to `rm10-screen` alone, so a compromised extras or kvmd cannot read the code
+  off the panel or draw a fake one (see "Who can read the panel" above; check it on the device);
+- it serves the pages, so it decides what the page shows;
+- it writes the staged image and manifest, so it can swap them for others before root copies them; the person is
+  shown root's hash, which is what to compare;
+- a rollback to an older signed image of the same access level is allowed.
+
+What a web login can still do, with no code from the front screen (read from the routes of `ports.py`,
+`network.py`, `system.py`, `twofa.py`, `update.py` and the helpers behind them):
+
+- turn SSH on or off, and remove keys, with keys already present (a key someone approved earlier, or one added
+  before this version: review the list). Adding one needs the code;
+- take a **signed** update from the project's release (downloaded here, checked by root against the project key,
+  newer, same or higher access policy), restart, go back to the other image of the same or higher access policy,
+  and factory reset (which also erases the screen PIN, the two-factor key and the keys);
+- remove the front screen's PIN, which is what makes the code appear on a locked screen only after the PIN: a web
+  login can remove the PIN, then ask. Whoever must be at the device is still at the device (the screen wakes and
+  shows the code), but the PIN is not a second barrier against the web;
+- turn two-factor login off, set the time servers and the time zone, change the HDMI privacy mode, join, forget and
+  reorder Wi-Fi networks and set the cable and the device name (the network and the clock steer where updates come
+  from and whether codes of the two-factor login match);
+- save or remove the GitHub token, turn the daily check on or off, discard an image.
+
+What it cannot do from the web: the serial console and the virtual media switch (front screen, behind its PIN),
+the first password of a factory-fresh device (a code from the screen) and, since this change, add a key or install
+an unsigned image without the code on the front screen.
+
+Owner nuisance, never an approval: a web session can replace the owner's request every 10 s (the minimum
+interval), so the code changes under them and the screen comes to the front once for each new id. The person can
+leave it with **Later** (the code is hidden for that id; the request keeps its time) or **Refuse**. The panel is
+kept awake only for the first 2 minutes of each new id, so asking again and again keeps it lit only for as long as
+new ids come; the lock screen's note stays while a request waits. A web session that burns codes (3 wrong codes
+spend a request) also delays the screen's own unsigned install, because the waits (60 s doubling to 1 h, 24 h from
+10 burns in a row) are shared by every request: the person waits it out or runs `approval reset` over SSH.
 
 ## How to build
 

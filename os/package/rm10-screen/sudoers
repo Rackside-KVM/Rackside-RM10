@@ -1,2 +1,5 @@
 # Hold to restart, on the hardware error screen.
 rm10-screen ALL=(root) NOPASSWD: /usr/bin/systemctl reboot
+# Refuse on the screen that shows a web request's code: drops the request it shows (its id), nothing else. A
+# sudoers wildcard also matches spaces, so the helper checks that it is one id of 16 hex digits and the live request's.
+rm10-screen ALL=(root) NOPASSWD: /usr/libexec/rm10-extras/approval refuse [0-9a-f]*

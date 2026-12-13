@@ -40,6 +40,10 @@ from rm10extras import notices, update  # noqa: E402
 from rm10extras.errors import BadRequest  # noqa: E402
 
 
+import hashlib  # noqa: E402
+
+ID = "0123456789abcdef"
+SHA = hashlib.sha256(b"hsqs").hexdigest()  # What _stage writes
 ALG = "ML-DSA-65"  # The project key's algorithm (post-quantum, FIPS 204)
 
 
@@ -135,6 +139,13 @@ class SignatureTest(unittest.TestCase):
         result = update.verify(self.manifest, sig, self.image, self.pub)
         self.assertEqual(result["why"], "The image does not match its signed manifest")
 
+    def test_size_must_be_an_exact_integer(self) -> None:
+        info = json.loads(self.manifest)
+        for size in (float(info["size"]), str(info["size"]), True if info["size"] == 1 else None):
+            m = json.dumps({**info, "size": size}).encode()
+            result = update.verify(m, self.sign(m, self.key), self.image, self.pub)
+            self.assertEqual(result["why"], "The image does not match its signed manifest", repr(size))
+
     def test_no_key(self) -> None:
         result = update.verify(self.manifest, b"x" * 64, self.image, "/nonexistent.pem")
         self.assertFalse(result["signed"])
@@ -159,6 +170,13 @@ class SignatureTest(unittest.TestCase):
     def test_signed_for_this_release(self) -> None:
         job = self._staged("0.3.0", "0.2.0")
         self.assertEqual((job["state"], job["signed"], job["version"]), ("ready", True, "0.3.0"))
+        manifest = json.loads(self.manifest)
+        self.assertEqual((job["sha256"], job["size"]), (manifest["sha256"], manifest["size"]))  # For a code, if root wants one
+        # Root takes the manifest and its signature beside the image and checks them itself
+        with open(os.path.join(self.tmp.name, "manifest.json"), "rb") as file:
+            self.assertEqual(file.read(), self.manifest)
+        with open(os.path.join(self.tmp.name, "manifest.json.sig"), "rb") as file:
+            self.assertEqual(len(file.read()), 3309)  # ML-DSA-65
 
     def test_signed_for_another_release(self) -> None:
         # An old signed image attached to a new tag: refused, nothing staged.
@@ -166,6 +184,16 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(job["state"], "error")
         self.assertIn("for version 0.3.0, not 0.4.0", job["error"])
         self.assertFalse(os.path.exists(self.image))
+        self.assertEqual(sorted(n for n in os.listdir(self.tmp.name) if n.startswith("manifest")), [])
+
+    def test_no_signature_stages_no_manifest(self) -> None:
+        for name in ("manifest.json", "manifest.json.sig"):
+            with open(os.path.join(self.tmp.name, name), "wb") as file:
+                file.write(b"old")
+        up = update.Updates(self.tmp.name)
+        up.release = {"VERSION_ID": "0.2.0"}
+        asyncio.run(up._verify_staged({"version": "0.3.0"}, required=False))
+        self.assertEqual(sorted(n for n in os.listdir(self.tmp.name) if n.startswith("manifest")), [])
 
     def test_signed_but_not_newer(self) -> None:
         job = self._staged("0.3.0", "0.3.0")
@@ -179,6 +207,12 @@ class UpdatesTest(unittest.TestCase):
         self.up = update.Updates(self.tmp.name)
         self.up.release = {"NAME": "Test OS", "VERSION_ID": "0.2.0", "BUILD_ID": "x",
                            "HOME_URL": "https://github.com/o/r"}
+        # Root's status file (the real one is not here): the request waits, unless a test says otherwise
+        from unittest import mock
+        from rm10extras import approval
+        patch = mock.patch.object(approval, "status", lambda: {"state": "waiting", "id": ID})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -206,6 +240,314 @@ class UpdatesTest(unittest.TestCase):
             with self.assertRaises(BadRequest):
                 self.up.save_settings(bad)
 
+    def _helpers(self, out: str = "", fail: (Exception | None) = None) -> list:
+        """The root helpers, recorded: ("run", args) and ("out", args, stdin); the path of the helper is left out."""
+        calls: list = []
+
+        async def run(*args: str) -> None:
+            calls.append(("run", args[1:]))
+            if fail:
+                raise fail
+
+        async def run_out(*args: str, stdin: (str | None) = None) -> str:
+            calls.append(("out", args[1:], stdin))
+            if fail:
+                raise fail
+            return out
+
+        saved = (update.run_helper, update.run_helper_out)
+        (update.run_helper, update.run_helper_out) = (run, run_out)  # type: ignore[assignment]
+        self.addCleanup(lambda: setattr(update, "run_helper", saved[0]))
+        self.addCleanup(lambda: setattr(update, "run_helper_out", saved[1]))
+        return calls
+
+    def _stage(self, signed: bool, source: str = "release") -> None:
+        with open(self.up.path("image.squashfs"), "wb") as file:
+            file.write(b"hsqs")
+        self.up.job = {"state": "ready", "signed": signed, "version": "0.3.0", "source": source, "size": 4,
+                       "sha256": SHA, "why": "" if signed else "The release has no signature"}
+
+    ASKED = json.dumps({"id": ID, "kind": "install", "what": "sha256 9f2c1b7a3d4e5f60, 57400000 bytes",
+                        "expires_in": 300})
+
+    def test_signed_path_is_unchanged(self) -> None:
+        calls = self._helpers()
+        self._stage(True)
+        asyncio.run(self.up.install(False))
+        self.assertEqual(calls, [("run", ("install-update",))])  # No arguments: root decides alone
+        self.assertEqual(self.up.job, {"state": "installed", "version": "0.3.0", "signed": True})
+
+    def test_signed_but_root_wants_the_code(self) -> None:
+        # Root is stricter (a lower access policy): the image goes the way of one that is not signed
+        self._helpers(fail=BadRequest("The image has a lower access policy: it needs the code from the screen (install-request)"))
+        self._stage(True)
+        asyncio.run(self.up.install(False))
+        self.assertEqual((self.up.job["state"], self.up.job["signed"]), ("ready", False))
+        self.assertEqual(self.up.job["why"], "The image has a lower access policy")
+        self.assertEqual(self.up.job["source"], "release")
+        # The page shows the hash it was verified with, and the yes that sends it back goes on to the code
+        self.assertEqual((self.up.job["sha256"], self.up.job["size"]), (SHA, 4))
+        self._helpers(out=self.ASKED)
+        asyncio.run(self.up.install(True, sha256=SHA))
+        self.assertEqual((self.up.job["state"], self.up.job["id"]), ("approving", ID))
+
+    def test_unsigned_asks_root_for_a_code(self) -> None:
+        calls = self._helpers(out=self.ASKED)
+        self._stage(False)
+        with self.assertRaises(BadRequest):  # Not confirmed: nothing asked
+            asyncio.run(self.up.install(False))
+        self.assertEqual(calls, [])
+        asyncio.run(self.up.install(True, sha256=SHA))
+        self.assertEqual(calls, [("out", ("install-request",), None)])
+        job = self.up.job
+        self.assertEqual((job["state"], job["id"], job["kind"], job["expires_in"], job["by"]),
+                         ("approving", ID, "install", 300, "web"))
+        import hashlib
+        self.assertEqual((job["sha256"], job["size"]), (hashlib.sha256(b"hsqs").hexdigest(), 4))  # What the screen compares
+        self.assertEqual(job["what"], "sha256 9f2c1b7a3d4e5f60, 57400000 bytes")
+        self.assertEqual(self.up.state()["job"]["id"], ID)
+
+    def test_the_install_is_bound_to_the_image_the_page_showed(self) -> None:
+        from rm10extras.errors import Conflict
+        calls = self._helpers(out=self.ASKED)
+        self._stage(False)
+        for sha in (None, "", "0" * 64, SHA.upper()):  # Another image went up since: not what the person looked at
+            with self.assertRaises(Conflict, msg=repr(sha)):
+                asyncio.run(self.up.install(True, sha256=sha))
+        self.assertEqual(calls, [])
+        self.assertEqual(self.up.job["state"], "ready")
+        self._stage(True)
+        with self.assertRaises(Conflict):  # A signed one too, when the page names one
+            asyncio.run(self.up.install(False, sha256="0" * 64))
+        asyncio.run(self.up.install(False))  # A signed image without a name is the old path
+        self.assertEqual(calls, [("run", ("install-update",))])
+        self._stage(False)
+        asyncio.run(self.up.install(True, by="screen"))  # The screen's own hold names no hash: it has its own checks
+        self.assertEqual(self.up.job["state"], "approving")
+
+    def test_the_web_does_not_replace_or_drop_the_screens_install(self) -> None:
+        self._helpers()
+        app = _App()
+        update.setup(app, self.up)
+        app.on_startup = []
+        routes = {p: f for (m, p, f) in app.routes if m == "POST"}
+        saved = update.body_of
+
+        async def body_of(_: object) -> dict:
+            return {}
+        update.body_of = body_of  # type: ignore[assignment]
+        self.addCleanup(lambda: setattr(update, "body_of", saved))
+        self._approving(by="screen")
+        for name in ("download", "upload", "discard"):
+            with self.assertRaises(BadRequest, msg=name):
+                asyncio.run(routes[f"/api/extras/update/{name}"](types.SimpleNamespace(content_length=1)))
+        self.assertEqual(self.up.job["state"], "approving")
+
+    def test_request_refused_leaves_the_image_ready(self) -> None:
+        self._helpers(fail=BadRequest("Too many tries or requests: wait 60 seconds"))
+        self._stage(False)
+        with self.assertRaises(BadRequest) as ctx:
+            asyncio.run(self.up.install(True, sha256=SHA))
+        self.assertIn("wait 60", str(ctx.exception))
+        self.assertEqual((self.up.job["state"], self.up.job["signed"]), ("ready", False))
+
+    def _approving(self, by: str = "web") -> None:
+        self.up.job = {"state": "approving", "id": ID, "kind": "install", "what": "sha256 x", "expires_in": 300,
+                       "version": "0.3.0", "signed": False, "by": by}
+
+    def test_code_goes_in_stdin_never_in_the_arguments(self) -> None:
+        calls = self._helpers()
+        self._approving()
+        asyncio.run(self.up.approve(ID, "482915"))
+        self.assertEqual(calls, [("out", ("install-update", "--id", ID, "--code", "-"), "482915\n")])
+        self.assertNotIn("482915", json.dumps(calls[0][1]))
+        self.assertNotIn("482915", json.dumps(self.up.state()))
+        self.assertEqual(self.up.job["state"], "installed")
+
+    def test_approve_validates_before_asking_root(self) -> None:
+        calls = self._helpers()
+        self._approving()
+        for (req_id, code) in ((ID, "12345"), (ID, "1234567"), (ID, "12345a"), (ID, 123456), (ID, None),
+                               ("0123456789ABCDEF", "123456"), ("short", "123456"), ("f" * 16, "123456")):
+            with self.assertRaises(BadRequest):
+                asyncio.run(self.up.approve(req_id, code))  # type: ignore[arg-type]
+        self.assertEqual(calls, [])
+        self.assertEqual(self.up.job["state"], "approving")  # Nothing changed
+        with self.assertRaises(BadRequest):  # The screen's request is not the web's to approve
+            asyncio.run(self.up.approve(ID, "123456", by="screen"))
+        self.up.job = {"state": "ready", "signed": False}
+        with self.assertRaises(BadRequest):
+            asyncio.run(self.up.approve(ID, "123456"))
+        self.assertEqual(calls, [])
+
+    def test_wrong_code_keeps_the_request(self) -> None:
+        self._helpers(fail=BadRequest("Wrong code: 2 tries left"))
+        self._approving()
+        with self.assertRaises(BadRequest) as ctx:
+            asyncio.run(self.up.approve(ID, "000000"))
+        self.assertIn("2 tries left", str(ctx.exception))
+        self.assertEqual((self.up.job["state"], self.up.job["id"]), ("approving", ID))
+
+    def test_ended_requests_end_the_job(self) -> None:
+        for message in ("Wrong code: no tries left, this request is spent", "The request expired: ask again",
+                        "The request was refused on the screen", "A newer request replaced this one",
+                        "There is no such request: ask again", "There is no image waiting for this approval: ask again",
+                        "The request is spent after wrong codes: wait, then ask again"):
+            self._helpers(fail=BadRequest(message))
+            self._approving()
+            with self.assertRaises(BadRequest):
+                asyncio.run(self.up.approve(ID, "000000"))
+            self.assertEqual(self.up.job["state"], "error", message)
+            self.assertIn("Nothing was installed. Download or send the image again.", self.up.job["error"])
+
+    def test_install_failing_after_the_code_is_an_install_error(self) -> None:
+        self._helpers(fail=BadRequest("Could not install the image"))
+        self._approving()
+        with self.assertRaises(BadRequest):
+            asyncio.run(self.up.approve(ID, "123456"))
+        self.assertEqual(self.up.job["error"], "The install failed; the running version stays")
+
+    def test_reasons_of_the_helpers_words(self) -> None:
+        from rm10extras import approval
+        for (text, reason) in (("Wrong code: 1 tries left", "wrong"), ("Wrong code: no tries left, this request is spent", "burnt"),
+                               ("Wrong code, and the state could not be saved: this request is closed", "burnt"),
+                               ("The count could not be saved, so the code was not checked: this request is closed", "burnt"),
+                               ("The request expired: ask again", "expired"), ("The request was refused on the screen", "refused"),
+                               ("A newer request replaced this one", "replaced"), ("Too many tries or requests: wait 9 seconds", "wait"),
+                               ("The request is spent after wrong codes: wait, then ask again", "burnt"),
+                               ("There is no such request: ask again", "none"), ("Disk full", "other")):
+            self.assertEqual(approval.reason_of(text), reason, text)
+
+    def test_the_status_file_ends_a_waiting_job(self) -> None:
+        from unittest import mock
+        from rm10extras import approval
+        self._approving()
+        with mock.patch.object(approval, "status", lambda: {"state": "waiting", "id": ID}):
+            self.assertEqual(self.up.state()["job"]["state"], "approving")
+        with mock.patch.object(approval, "status", lambda: {"state": "none"}):  # No status at all: it is over
+            job = self.up.state()["job"]
+            self.assertEqual(job["state"], "error")
+            self.assertIn("The request is gone", job["error"])
+        self._approving()
+        for state in ("expired", "refused", "burnt", "cancelled"):
+            self._approving()
+            with mock.patch.object(approval, "status", lambda: {"state": state, "id": ID}):
+                job = self.up.state()["job"]
+            self.assertEqual(job["state"], "error", state)
+            self.assertIn(update.ENDED[state], job["error"])
+        self._approving()
+        with mock.patch.object(approval, "status", lambda: {"state": "waiting", "id": "fedcba9876543210"}):
+            self.assertIn("A newer request replaced it", self.up.state()["job"]["error"])
+
+    def test_discard_drops_roots_copy(self) -> None:
+        calls = self._helpers()
+        self._approving()
+        asyncio.run(self.up.discard())
+        self.assertEqual((self.up.job, calls), ({"state": "idle"}, [("run", ("install-cancel",))]))
+        self.up.job = {"state": "copying"}  # A step runs: wait
+        with self.assertRaises(BadRequest):
+            asyncio.run(self.up.discard())
+        # Root unreachable: the discard still happens
+        self._helpers(fail=RuntimeError("no sudo"))
+        self._approving()
+        asyncio.run(self.up.discard())
+        self.assertEqual(self.up.job, {"state": "idle"})
+
+    def test_install_route_asks_then_approves(self) -> None:
+        calls = self._helpers(out=self.ASKED)
+        app = _App()
+        update.setup(app, self.up)
+        post = [f for (m, p, f) in app.routes if p == "/api/extras/update/install"][0]
+        bodies = iter([{"unsigned": True, "sha256": SHA}, {"id": ID, "code": "482915"}, {"id": ID, "code": "bad"}])
+
+        async def body_of(_: object) -> dict:
+            return next(bodies)
+        saved = update.body_of
+        update.body_of = body_of  # type: ignore[assignment]
+        self.addCleanup(lambda: setattr(update, "body_of", saved))
+        self._stage(False)
+        self.assertEqual(asyncio.run(post(None))["data"]["job"]["id"], ID)
+        self.assertEqual(asyncio.run(post(None))["data"]["job"]["state"], "installed")
+        self.assertEqual([c[1][0] for c in calls], ["install-request", "install-update"])
+        self._approving()
+        with self.assertRaises(BadRequest):
+            asyncio.run(post(None))
+        self.assertEqual(len(calls), 2)  # The bad code never reached root
+
+    def test_screen_approve_route_checks_the_request(self) -> None:
+        calls = self._helpers()
+        app = _App()
+        update.setup_screen(app, self.up)
+        post = [f for (m, p, f) in app.routes if p.endswith("/screen/approve")][0]
+        bodies = iter([{"id": ID, "code": "12345"}, {"id": ID, "code": "123456"}, {"id": ID, "code": "123456"}])
+
+        async def body_of(_: object) -> dict:
+            return next(bodies)
+        saved = update.body_of
+        update.body_of = body_of  # type: ignore[assignment]
+        self.addCleanup(lambda: setattr(update, "body_of", saved))
+
+        async def run() -> None:
+            with self.assertRaises(BadRequest):
+                await post(None)  # Not six digits
+            self._approving(by="web")
+            with self.assertRaises(BadRequest):
+                await post(None)  # The web's request is not the screen's to finish
+            self._approving(by="screen")
+            await post(None)
+            await asyncio.sleep(0.05)
+        asyncio.run(run())
+        self.assertEqual([c[1][0] for c in calls], ["install-update", "restart"])
+
+    def test_the_web_sees_the_screens_install_as_busy(self) -> None:
+        self._approving(by="screen")
+        job = self.up.state()["job"]
+        self.assertEqual((job["state"], job["by"]), ("installing", "screen"))
+        self.assertNotIn("id", job)
+        self.assertNotIn("what", job)
+        self.assertNotIn(ID, json.dumps(self.up.state()))
+        with self.assertRaises(BadRequest):  # Not the web's to approve
+            asyncio.run(self.up.approve(ID, "123456"))
+        self._approving(by="web")
+        self.assertEqual(self.up.state()["job"]["id"], ID)
+
+    def test_screen_knows_what_it_installs(self) -> None:
+        self._approving(by="screen")
+        self.up.job.update({"sha256": "ab" * 32, "size": 57400000})
+        job = self.up.screen_state()["job"]
+        self.assertEqual((job["sha256"], job["size"]), ("ab" * 32, 57400000))
+
+    def test_part_files_are_new_and_not_followed(self) -> None:
+        part = self.up.path("image.part")
+        os.symlink("/nonexistent/elsewhere", part)  # Something in the way: replaced, not written through
+        with self.up._open_part() as file:
+            file.write(b"x")
+        self.assertFalse(os.path.islink(part))
+        self.assertEqual(os.stat(part).st_mode & 0o777, 0o600)
+
+    def test_screen_sees_only_its_own_request(self) -> None:
+        self._approving(by="web")
+        job = self.up.screen_state()["job"]
+        self.assertEqual((job["state"], job["signed"]), ("ready", False))  # It can ask again, which replaces it
+        self.assertNotIn("id", job)
+        self._approving(by="screen")
+        job = self.up.screen_state()["job"]
+        self.assertEqual((job["state"], job["id"]), ("approving", ID))
+        self.assertNotIn("what", job)
+        self.up.job = {"state": "copying", "id": ID}
+        self.assertEqual(self.up.screen_state()["job"], {"state": "verifying"})
+
+    def test_screen_approve_installs_and_restarts(self) -> None:
+        calls = self._helpers()
+        self._approving(by="screen")
+        asyncio.run(self.up.approve_screen(ID, "482915"))
+        self.assertEqual(calls, [("out", ("install-update", "--id", ID, "--code", "-"), "482915\n"), ("run", ("restart",))])
+        self.assertEqual(self.up.job["state"], "restarting")
+        calls = self._helpers(fail=BadRequest("Wrong code: 2 tries left"))
+        self._approving(by="screen")
+        asyncio.run(self.up.approve_screen(ID, "000000"))  # No restart after a refusal, no exception either
+        self.assertEqual(len(calls), 1)
+
     def test_install_needs_confirmation(self) -> None:
         with open(self.up.path("image.squashfs"), "wb") as file:
             file.write(b"hsqs")
@@ -215,17 +557,20 @@ class UpdatesTest(unittest.TestCase):
         self.up.job = {"state": "idle"}
         with self.assertRaises(BadRequest):
             asyncio.run(self.up.install(True))
-        self.up.discard()
+        self.up.job = {"state": "ready", "signed": False}
+        calls = self._helpers()
+        asyncio.run(self.up.discard())
         self.assertFalse(os.path.exists(self.up.path("image.squashfs")))
+        self.assertEqual(calls, [("run", ("install-cancel",))])  # Root drops a copy it may hold
 
     def test_no_room(self) -> None:
         saved = update.shutil.disk_usage
         update.shutil.disk_usage = lambda _: types.SimpleNamespace(free=100 << 20)  # type: ignore[assignment]
         try:
-            self.up._room_for(10 << 20)
+            self.up._room_for(10 << 20)  # The file and root's copy of it: 20 + 64 of 100
             with self.assertRaises(BadRequest) as ctx:
-                self.up._room_for(60 << 20)
-            self.assertIn("free 24 MB more", str(ctx.exception))
+                self.up._room_for(20 << 20)
+            self.assertIn("free 4 MB more", str(ctx.exception))
         finally:
             update.shutil.disk_usage = saved
 
@@ -243,7 +588,7 @@ class UpdatesTest(unittest.TestCase):
             ("GET", "/api/extras/update/state"), ("POST", "/api/extras/update/check"),
             ("POST", "/api/extras/update/download"), ("POST", "/api/extras/update/upload"),
             ("POST", "/api/extras/update/install"), ("POST", "/api/extras/update/discard"),
-            ("POST", "/api/extras/update/settings"),
+            ("POST", "/api/extras/update/settings"), ("GET", "/api/extras/update/approval"),
             ("GET", "/api/extras/notices"), ("POST", "/api/extras/notices/dismiss"),
             ("POST", "/api/extras/notices/clear"),
         })
@@ -269,11 +614,13 @@ class UpdatesTest(unittest.TestCase):
             calls.append("download")
             self.up.job = {"state": "ready", "signed": signed, "version": "0.3.0", "source": "release"}
 
-        async def install(unsigned_ok: bool) -> None:
-            calls.append(("install", unsigned_ok))
+        async def install(unsigned_ok: bool, by: str = "web") -> None:
+            calls.append(("install", unsigned_ok, by))
             if install_fails:
                 self.up.job = {"state": "error", "error": "The install failed; the running version stays"}
                 raise RuntimeError("helper")
+            self.up.job = ({"state": "installed", "version": "0.3.0"} if signed
+                           else {"state": "approving", "id": ID, "by": by, "version": "0.3.0"})
 
         async def helper(*args: str) -> None:
             calls.append(args[1:])
@@ -288,17 +635,19 @@ class UpdatesTest(unittest.TestCase):
         return calls
 
     def test_apply_signed_restarts(self) -> None:
-        self.assertEqual(self._apply(True, False), ["download", ("install", False), ("restart",)])
+        self.assertEqual(self._apply(True, False), ["download", ("install", False, "screen"), ("restart",)])
         self.assertEqual(self.up.job["state"], "restarting")
 
     def test_apply_unsigned_waits_for_a_second_yes(self) -> None:
         self.assertEqual(self._apply(False, False), ["download"])
         self.assertEqual((self.up.job["state"], self.up.job["signed"]), ("ready", False))
         # The second hold: the image is ready, so no download again.
-        self.assertEqual(self._apply(False, True), [("install", True), ("restart",)])
+        # The second hold asks root for the code and stops: the screen reads the code and finishes (approve_screen)
+        self.assertEqual(self._apply(False, True), [("install", True, "screen")])
+        self.assertEqual((self.up.job["state"], self.up.job["by"]), ("approving", "screen"))
 
     def test_apply_install_failure_does_not_restart(self) -> None:
-        self.assertEqual(self._apply(True, False, install_fails=True), ["download", ("install", False)])
+        self.assertEqual(self._apply(True, False, install_fails=True), ["download", ("install", False, "screen")])
         self.assertEqual(self.up.job["state"], "error")
 
     def test_apply_ignores_a_file_sent_on_the_web(self) -> None:
@@ -311,6 +660,7 @@ class UpdatesTest(unittest.TestCase):
         self.assertEqual({(m, p) for (m, p, _) in app.routes}, {
             ("GET", "/api/extras/update/screen/state"), ("POST", "/api/extras/update/screen/check"),
             ("POST", "/api/extras/update/screen/apply"), ("POST", "/api/extras/update/screen/cancel"),
+            ("POST", "/api/extras/update/screen/approve"),
         })
         self.assertEqual(app.on_startup, [])  # The daily check runs once, from the web's setup
 

@@ -11,9 +11,11 @@ RM10_SCREEN_LICENSE = LicenseRef-PolyForm-Shield-1.0.0
 RM10_SCREEN_LICENSE_FILES = LICENSE.md
 RM10_SCREEN_DEPENDENCIES = lvgl jansson jpeg font-space-grotesk font-jetbrains-mono font-inter
 
-# Its own user: framebuffer (video), touch (input), the capture chip and kvmd's socket (kvmd, kvmd-selfauth).
+# Its own user: touch (input), the capture chip and kvmd's socket (kvmd, kvmd-selfauth). Not group video: the
+# framebuffer, the DRM card and the backlight are its own through 61-rm10-screen.rules, so kvmd (in video)
+# cannot read the code off the panel or draw over it.
 define RM10_SCREEN_USERS
-	rm10-screen -1 rm10-screen -1 * - - video,input,kvmd,kvmd-selfauth Front screen
+	rm10-screen -1 rm10-screen -1 * - - input,kvmd,kvmd-selfauth Front screen
 endef
 
 # The unit tests run on the build machine first.

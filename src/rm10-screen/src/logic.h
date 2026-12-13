@@ -81,10 +81,13 @@ struct update_view {
 	char available[32];     /* a newer release's version, "" when none */
 	bool avail_signed, avail_image;
 	long avail_size;        /* bytes */
-	char job[16];           /* idle, downloading, verifying, ready, installing, installed, restarting, error */
+	char job[16];           /* idle, downloading, verifying, ready, approving, installing, installed, restarting, error */
 	int pct;
 	bool job_signed, job_release;  /* job_release: the image is the release's, not a file sent on the web */
 	char job_version[32];
+	char job_id[17];        /* approving: the id of the request this screen made itself, else "" */
+	char job_sha[65];       /* that request's image: its sha256 (hex) and size, as the extras staged it */
+	long long job_size;
 	bool asked;             /* an action was sent and its answer has not come yet */
 };
 
@@ -98,6 +101,28 @@ enum update_status update_status(const struct update_view *u);
 bool update_pending(const struct update_view *u);
 /* A check or an update step is running: the screen reads the state every second, so the bar moves. */
 bool update_busy(const struct update_view *u);
+
+/* A request from the web for a change that gives root: adding an SSH key, or installing an image that is not
+ * verified. The root helper `approval` writes it to /run/rm10-approval/request.json, with the code the person
+ * must type on the web page (never shown anywhere but the screen). */
+enum web_kind { WEB_NONE, WEB_SSH_KEY, WEB_INSTALL };
+struct web_request {
+	enum web_kind kind;
+	char id[17];            /* 16 hex digits, not secret */
+	char code[7];           /* 6 digits */
+	char fingerprint[52];   /* ssh key: "SHA256:" and 43 base64 characters */
+	char comment[65];       /* ssh key: the key's own comment, may be empty */
+	char sha256[65];        /* install: 64 hex digits */
+	long long size;         /* install: bytes */
+	double expires_at;      /* CLOCK_BOOTTIME seconds */
+};
+/* The fields as read from the file; a string is NULL when the field is missing or is not a string. */
+struct web_fields {
+	const char *kind, *id, *code, *fingerprint, *comment, *sha256;
+	bool has_size, has_expires;
+	long long size;
+	double expires_at;
+};
 
 struct wifi_view {
 	bool scanning, scanned, scan_failed;
@@ -140,6 +165,8 @@ struct wifi_view {
 		int phones, left;
 	} phone;
 	struct update_view update;
+	/* The web request waiting for its code, kind WEB_NONE without one (read from the file, not the extras). */
+	struct web_request web;
 };
 
 /* Touch point (panel axes, 0..max) to screen point. */
@@ -265,3 +292,77 @@ const char *lang_code(enum lang lang);
 bool lang_parse(const char *code, enum lang *lang);
 /* A clock before 2025 was not set by the network yet. */
 bool clock_is_set(time_t now);
+
+/* Checks every field strictly (the file is written by root, but the screen trusts nothing it reads): false,
+ * and out untouched, when anything is wrong. */
+bool web_request_parse(const struct web_fields *f, struct web_request *out);
+/* Seconds since boot, the clock the helper counts the request's lifetime in (CLOCK_BOOTTIME). */
+double boot_seconds(void);
+/* Whole seconds left, rounded up; 0 once it expired. */
+int web_left(const struct web_request *r, double now);
+/* "5 min" from 5 minutes down to the last one, then "45 s" */
+void format_left(char *buf, size_t len, int seconds);
+/* "527 064" from "527064" */
+void format_code(char *buf, size_t len, const char *code);
+/* What the person is asked to approve, as two short lines under the title. Line 1: the key's fingerprint cut in
+ * the middle, or "sha256 " and the image's first 16 hex digits. Line 2: the key's own comment in quotes ("" when
+ * there is none), or the image's size ("54.7 MB", no quotes). */
+void web_subject(char *buf, size_t len, const struct web_request *r);
+void web_comment(char *buf, size_t len, const struct web_request *r);
+/* A request this screen made itself (the screen's own install) is not "a web request": its id is set here
+ * by that flow, and the web screen skips it. "" clears. */
+void web_own_id_set(const char *id);
+bool web_is_own(const char *id);
+/* Between the screen's install being asked for and root's answer (its id) there is a moment in which the request
+ * exists and its id is not known: install requests are not shown until `until` (boot seconds), or until this
+ * is called with 0 (the id arrived, or the install failed). */
+void web_own_expect(double until);
+/* The screen reads the code of its own install, and only then: a hold on Install (armed_at, boot seconds) asks for
+ * one request, made after the hold (its life began at expires_at - WEB_LIFETIME), for the image the job says (sha256
+ * and size, both known), within WEB_ARM_MAX_S of the hold. Anything else is not the screen's own. */
+#define WEB_LIFETIME 300
+#define WEB_ARM_MAX_S 600
+bool web_own_accept(const struct web_request *r, double armed_at, double now, const char *sha256, long long size);
+/* The hold on Install of an image that is not signed, as netsetup.c keeps it: one request, read at most
+ * WEB_ARM_MAX_S after the hold (a download and the copy of a big image take minutes). What binds it to the hold
+ * is web_own_accept: made after the hold, for the image the job names. */
+struct own_arm {
+	bool armed;
+	double at;              /* boot seconds: the hold */
+};
+void own_arm_hold(struct own_arm *a, double now);
+void own_arm_disarm(struct own_arm *a);
+bool own_arm_ok(const struct own_arm *a, double now);
+/* How much the web may ask of the screen. After Later or Refuse a new request neither comes forward nor lights
+ * the panel for WEB_BACKOFF_MIN, which doubles at each dismissal up to WEB_BACKOFF_MAX; a used code or a tap on
+ * the chip start over. Whatever the backoff, at most WEB_PULLS_PER_HOUR pull-forwards and WEB_LIT_PER_HOUR
+ * seconds lit per hour (boot seconds; the lit hour starts at its first lit second). */
+#define WEB_BACKOFF_MIN 600
+#define WEB_BACKOFF_MAX 3600
+#define WEB_PULLS_PER_HOUR 4
+#define WEB_LIT_PER_HOUR 300
+struct web_pace {
+	double quiet_until, backoff;
+	double pulls[WEB_PULLS_PER_HOUR];
+	int n_pulls;
+	double lit_from, lit_used;
+};
+void web_pace_dismiss(struct web_pace *p, double now);
+void web_pace_reset(struct web_pace *p);   /* the backoff only: the hourly caps stay */
+bool web_pace_pull_ok(const struct web_pace *p, double now);
+void web_pace_pulled(struct web_pace *p, double now);
+bool web_pace_lit_ok(const struct web_pace *p, double now);
+void web_pace_lit(struct web_pace *p, double now, double seconds);
+/* The small amber "web request" chip on the home screen: a request that is live and readable but is not in front. */
+bool web_chip_visible(const struct web_request *r, double now, bool locked, const char *refused_id);
+/* The first WEB_AWAKE_S seconds a request is known keep the panel lit; after that it sleeps as usual. */
+#define WEB_AWAKE_S 120
+bool web_keeps_awake(double first_seen, double now);
+/* "Later" hides the code of that id, not the note on the lock screen, and does not end the request. */
+enum web_view web_view_hide(enum web_view v, const struct web_request *r, const char *later_id);
+/* What a request asks of the screen:
+ * WEB_VIEW_CODE shows the code; WEB_VIEW_NOTE: one line on the PIN pad (locked, the code stays hidden);
+ * WEB_VIEW_WAIT: it would show, but a PIN or a Wi-Fi password is being typed; NONE: nothing (no request,
+ * expired, the screen's own, or refused here). */
+enum web_view { WEB_VIEW_NONE, WEB_VIEW_CODE, WEB_VIEW_NOTE, WEB_VIEW_WAIT };
+enum web_view web_view_of(const struct web_request *r, double now, bool locked, bool entering, const char *refused_id);

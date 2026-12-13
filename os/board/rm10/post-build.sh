@@ -17,8 +17,10 @@ ID_LIKE=buildroot
 HOME_URL="$BRAND_URL"
 BUILD_ID=${OS_BUILD:-unknown}
 # Access policy level, for sys-apply rollback: the web does not go back to an image with a lower (or no) level.
-# 1: no USB identity or serial console switch on the web. Raise it when a later change tightens the web.
-ACCESS_POLICY=1
+# 1: no USB identity or serial console switch on the web.
+# 2: adding an SSH key, or installing an image that is not signed, from the web needs the code on the front screen.
+#    Raise it when a later change tightens the web.
+ACCESS_POLICY=2
 ${OS_VARIANT:+VARIANT_ID=$OS_VARIANT}
 OS
 ln -sf ../usr/lib/os-release "$TARGET/etc/os-release"

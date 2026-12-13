@@ -50,6 +50,31 @@ outro computador.
 - Esqueceu? Entre na web e use **Remove PIN** na página **Privacy and ports**. Remover o PIN, ou criar
   um novo, zera a contagem de PINs errados.
 
+## Um pedido da web
+
+Algumas mudanças feitas na página web dão controle total do aparelho a quem as faz: adicionar uma chave SSH
+ou instalar uma imagem que não foi verificada. Para elas, a página pede um código que só a tela frontal
+mostra, então é preciso haver alguém junto ao aparelho.
+
+Quando um pedido chega, a tela acende e mostra **PEDIDO DA WEB**: o que está sendo aprovado (a impressão
+digital da chave e o comentário dela, ou a soma de verificação e o tamanho da imagem), um código de 6 dígitos
+e o tempo que resta (5 minutos).
+
+- Se foi você que pediu: digite o código na página web, e só nela. Compare a impressão digital ou a soma de
+  verificação com a que a página mostra.
+- **Depois** esconde o código na tela sem recusar: o pedido mantém o prazo. A tela vem para a frente uma vez
+  para cada pedido, e fica acesa só nos 2 primeiros minutos. Depois de Depois ou de Recusar, novos pedidos
+  não vêm para a frente nem acendem a tela por 10 minutos (20, 40 e no máximo 1 hora se você continuar
+  dispensando), e nunca mais de 4 vezes e 5 minutos acesa por hora. Enquanto um pedido espera e não está na
+  frente, uma etiqueta âmbar **PEDIDO DA WEB** aparece ao lado do nome na tela inicial: toque nela para ver o
+  código. Um código usado, ou um toque na etiqueta, encerra a pausa.
+- Se não foi você: toque em **Recusar**. Ninguém precisa ver o código, e você nunca deve dizê-lo a ninguém,
+  não importa como peçam. Um pedido sem resposta termina sozinho em 5 minutos.
+- Com PIN, o código não aparece com a tela bloqueada: o teclado avisa que há um pedido da web. Digite o PIN
+  e o código aparece.
+- Quem está digitando um PIN ou uma senha de Wi-Fi não é interrompido: o código aparece quando você sai
+  dessa tela.
+
 ## O botão de reset
 
 O furinho no aparelho também é um botão.

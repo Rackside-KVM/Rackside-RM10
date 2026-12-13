@@ -16,9 +16,10 @@ in the KVM top bar and the System page say it happened, and the boot log is in *
 
 Erases the settings and keeps the firmware: the web password and two-factor key, Wi-Fi networks and
 network settings, device name and time zone, the front screen PIN, HDMI output
-privacy, SSH and its keys, the serial console, the virtual media switch, and the update settings and GitHub token. The device's own
-SSH host keys and its HTTPS key and certificate go too, so whoever had access before cannot pass for the
-device. The logs and both system copies stay.
+privacy, SSH and its keys, the serial console, the virtual media switch, the update settings and GitHub token,
+and the count of wrong approval codes (and any wait it caused). The device's own SSH host keys and its HTTPS
+key and certificate go too, so whoever had access before cannot pass for the device. The logs and both system
+copies stay.
 
 - **From the web**: System, **Factory reset**.
 - **With the button**: hold the reset button for 10 seconds. The front screen counts down; letting go

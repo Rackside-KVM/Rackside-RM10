@@ -119,6 +119,25 @@ static void sim_set_tz(const char *zone)
 {
 }
 
+/* A web request as root's file holds it, with seconds left. */
+static struct web_request sim_web(bool install, const char *comment, int left)
+{
+	struct web_fields f = {
+		.kind = install ? "install" : "ssh-key", .id = "0123456789abcdef", .code = "527064",
+		.fingerprint = "SHA256:7nC2Qk3xAbCdEfGhIjKlMnOpQrStUvWxYz0123456pQ", .comment = comment,
+		.sha256 = "9f2c1b7a3d4e5f609f2c1b7a3d4e5f609f2c1b7a3d4e5f609f2c1b7a3d4e5f60",
+		.has_size = true, .size = 54700000, .has_expires = true, .expires_at = boot_seconds() + left - 0.5,
+	};
+	struct web_request r = { 0 };
+	static unsigned n;
+
+	if (!web_request_parse(&f, &r))
+		fprintf(stderr, "sim: bad web request\n");
+	/* Each request is a new one: the screen comes forward for an id once */
+	snprintf(r.id, sizeof(r.id), "%016x", ++n);
+	return r;
+}
+
 static void settle(void)
 {
 	int i;
@@ -139,7 +158,7 @@ int main(int argc, char **argv)
 		[SCR_KEYBOARD] = "Keyboard", [SCR_JOINING] = "Joining", [SCR_JOINED] = "SetupDone",
 		[SCR_JOIN_FAILED] = "JoinFailed", [SCR_HDMI] = "Hdmi", [SCR_HDMI_PREVIEW] = "HdmiPreview",
 		[SCR_CREDITS] = "Credits", [SCR_DISPLAY] = "Display", [SCR_NETWORK] = "Network", [SCR_LOCK] = "Lock", [SCR_ACCESS] = "Serial",
-		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold", [SCR_PHONE] = "PhoneStep1", [SCR_UPDATE] = "Update",
+		[SCR_TIMEZONE] = "TimeZone", [SCR_SETUP_CODE] = "SetupCode", [SCR_RESET] = "ResetHold", [SCR_PHONE] = "PhoneStep1", [SCR_UPDATE] = "Update", [SCR_WEB_CODE] = "WebCode",
 	};
 	static struct wifi_view wv = {
 		.scanned = true, .count = 4, .first_saved = "Home 5G", .job_ssid = "Home 5G",
@@ -220,6 +239,8 @@ int main(int argc, char **argv)
 		for (i = 0; i < SCR_COUNT; i++) {
 			st.net = NET_WIFI;
 			ui_update(&st);
+			webcode_pace_forget();
+			wv.web = i == SCR_WEB_CODE ? sim_web(false, "laptop@home.lan", 300) : (struct web_request){ 0 };
 			ui_show((enum screen_id)i);
 			/* After the show: the Wi-Fi list resets to Searching when it opens. */
 			setup_choose(&wv.nets[0], "minhasenha");
@@ -229,6 +250,61 @@ int main(int argc, char **argv)
 			write_bmp(path);
 			/* Showing Lock locks: the screens after it still draw. */
 			ui_lock(false);
+		}
+		wv.web = (struct web_request){ 0 };
+		ui_wifi_update(&wv);
+		/* A web request for root: an image that is not verified, a key with the longest comment, the last
+		 * seconds, and the PIN pad's line while locked (the code stays hidden). WebCode is the key above. */
+		{
+			static const struct {
+				const char *name, *comment;
+				bool install, locked;
+				int left;
+			} webs[] = {
+				{ "WebCodeInstall", "", true, false, 120 },
+				{ "WebCodeLongComment", "0123456789012345678901234567890123456789012345678901234567890123", false, false, 45 },
+				{ "WebCodeNoComment", "", false, false, 61 },
+				{ "LockWebNote", "laptop@home.lan", false, true, 200 },
+			};
+			size_t k;
+
+			for (k = 0; k < sizeof(webs) / sizeof(webs[0]); k++) {
+				webcode_pace_forget();
+				ui_lock(webs[k].locked);
+				ui_show(SCR_MAIN);
+				wv.web = sim_web(webs[k].install, webs[k].comment, webs[k].left);
+				ui_wifi_update(&wv);
+				if (webs[k].locked)
+					ui_show(SCR_LOCK);
+				settle();
+				if (ui_current() != (webs[k].locked ? SCR_LOCK : SCR_WEB_CODE))
+					fprintf(stderr, "sim: %s is not on the screen\n", webs[k].name);
+				snprintf(path, sizeof(path), "%s/%s-%s.bmp", argv[2], webs[k].name, lang_code((enum lang)lang));
+				write_bmp(path);
+				ui_lock(false);
+			}
+			webcode_pace_forget();
+			/* A request that is live and not in front (after Later, or in a backoff): the chip on the home screen. */
+			ui_show(SCR_MAIN);
+			wv.web = sim_web(false, "laptop@home.lan", 300);
+			ui_wifi_update(&wv);                 /* comes forward once ... */
+			ui_show(SCR_MAIN);                   /* ... and the person leaves it */
+			ui_wifi_update(&wv);
+			settle();
+			snprintf(path, sizeof(path), "%s/HomeWebChip-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
+			wv.web = (struct web_request){ 0 };
+			ui_wifi_update(&wv);
+			/* Refused here, or expired: back to the clock. */
+			wv.web = sim_web(false, "laptop@home.lan", 300);
+			ui_wifi_update(&wv);
+			wv.web.expires_at = boot_seconds() - 1;
+			ui_wifi_update(&wv);
+			if (ui_current() == SCR_WEB_CODE)
+				fprintf(stderr, "sim: an expired request stays on the screen\n");
+			wv.web = (struct web_request){ 0 };
+			ui_wifi_update(&wv);
+			ui_show(SCR_MAIN);
 		}
 		ui_show(SCR_MAIN);
 		for (i = 1; i < (int)(sizeof(homes) / sizeof(homes[0])); i++) {

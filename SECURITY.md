@@ -36,12 +36,17 @@ manifest and is not covered by the signature.
 
 **What the signature protects.** The device installs an update through `rm10-extras`, the service behind
 the web pages and the front screen, and a root helper (`sys-apply install-update`) moves the image into the
-other slot. Since an unsigned image also installs after the owner confirms, whoever controls
-`rm10-extras` (or the web login) can install any system: treat that service as root, not as a limited
-user. The helpers still validate every argument and take files without following links.
+other slot. Root copies the staged image itself and checks the signature, the version and the access policy,
+so a web login cannot install anything but a signed update: an image that is not signed (or that is lower in
+access policy) installs only with a one-time code that root shows on the device's front screen and the
+person at the device types on the web page. Whoever controls the `rm10-extras` process itself is out of that
+protection (it can ask root for anything its helpers allow and relay what is typed): treat that process as
+close to root. A compromised `rm10-extras` can also swap the staged image at the moment the person at the screen holds Install on
+an image that is not signed (the screen then reads the code of the request root made for the swapped image). The
+limits are in [docs/dev/system.md](docs/dev/system.md#threat-model-and-known-limits).
 
 **Signatures are for trust, not lock-in.** An image that is not signed by the project key still installs,
-after a warning and the owner's confirmation. A download from a signed release that does not verify is
+after a warning and the owner's confirmation at the device (the code on its front screen). A download from a signed release that does not verify is
 refused, since it was damaged or altered on the way.
 
 ## What the device exposes

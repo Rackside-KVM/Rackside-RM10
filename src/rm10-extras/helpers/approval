@@ -1,0 +1,52 @@
+#!/usr/bin/python3 -I
+"""Root helper that holds the one-time code for root actions asked from the web (see approval_core.py).
+
+  approval status                                    prints JSON without the code
+  approval refuse <id>                               drops the request the screen shows (its Refuse button)
+  approval reset                                     forgets wrong codes and waits; root over SSH only
+
+There is no request or confirm command: port-apply and sys-apply check what is asked and what is approved, and
+call approval_core.request and confirm themselves. A request made here would have a subject nobody checked.
+The code is never printed: the front screen reads it from a file only its group can read.
+"""
+
+import importlib.util
+import json
+import os
+import sys
+
+
+def _core():  # type: ignore[no-untyped-def]
+    sys.dont_write_bytecode = True
+    # -I keeps this folder off sys.path: load the module that sits beside this file, by its path.
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "approval_core.py")
+    spec = importlib.util.spec_from_file_location("approval_core", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def main() -> None:
+    core = _core()
+    args = sys.argv[1:]
+    try:
+        if any(ch in arg for arg in sys.argv[1:] for ch in "\n\r\0"):
+            raise core.Refused("An argument has a line break or a NUL")
+        if args == ["status"]:
+            out = core.status()
+        elif len(args) == 2 and args[0] == "refuse":
+            out = core.refuse(args[1])
+        elif args == ["reset"]:
+            core.reset()
+            out = {"state": "none"}
+        else:
+            raise core.Refused("usage: approval status | refuse <id> | reset")
+        print(json.dumps(out))
+    except core.Refused as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

@@ -168,6 +168,65 @@ the padlock becomes a back arrow (the Lock canvas only draws the unlock).
 PIN; the front screen rereads the file within 3 s and, if it was on the PIN keyboard, goes back to home.
 Without the web password too, the way out is the factory reset with the button.
 
+## Web request for root
+
+`webcode.c` draws the canvas frame WebCode (`SCR_WEB_CODE`) for a request that root's `approval` helper keeps
+in `/run/rm10-approval/request.json` (0640 root:rm10-screen; see Approval of root actions in `system.md`). The
+screen reads it itself, so the extras service never has the code.
+
+- **Reading** (`webreq.c`, from the 1 s `fast` timer, not from the extras worker: a request must show within a
+  second and the worker polls every 5 s): `stat` each pass, and the file is opened (`O_NOFOLLOW`, 4 KiB at most)
+  and parsed with jansson only when inode, mtime or size changed. The fields go to `web_request_parse`
+  (`logic.c`, tested without jansson): kind `ssh-key` or `install`; id 16 lowercase hex; code exactly 6
+  digits; `subject.fingerprint` `SHA256:` plus 43 base64 characters and `subject.comment` of `[A-Za-z0-9@._ -]`,
+  up to 64 (key); `subject.sha256` 64 lowercase hex and `subject.size` an integer from 1 to 999999999999
+  (image); `expires_at` a finite positive number. Anything else is no request, with no log. The code is never
+  printed, logged or kept in a label longer than the screen shows it.
+- **Time**: `expires_at` is `CLOCK_BOOTTIME` seconds, as in the helper; the screen counts `web_left` against
+  `boot_seconds()` each second, so an expired file nobody swept yet is ignored.
+- **When it shows** (`web_view_of`): unlocked, a valid unexpired request is `SCR_WEB_CODE` (the panel wakes and
+  does not sleep for the first `WEB_AWAKE_S` (120 s) after it is first seen, like the setup code, then sleeps as
+  usual; the code screen comes to the front **once per request id** (`shown`), and `ui_home` returns it only for an id
+  that has not been in front yet, so the person may leave it and it does not come back; setup code first, if both
+  exist). Locked, the code is not shown and not even kept on a label (it is wiped
+  and filled again when the screen is unlocked): the PIN pad gets one amber line (`lock_web_note`), and unlocking goes to `ui_home`. While the PIN is
+  typed (new PIN, with the screen unlocked), a Wi-Fi password is typed or a join runs, it waits and shows when
+  that screen is left (within a second). A request that ends, expires or is refused here returns to home.
+- **Refuse** runs `sudo -n /usr/libexec/rm10-extras/approval refuse <id> >/dev/null 2>&1` on a detached thread, with the
+  id the screen shows (16 hex digits, checked first) and hides that id at once; the helper refuses another id than the
+  live request's. A failure only logs "refuse failed". **Later** ("Depois") hides the code of that id on this screen
+  only (`later`): the request keeps its time, the page can still use it, the lock screen keeps its note, and the
+  panel is no longer kept awake for it.
+- **Pacing** (`struct web_pace` in `logic.c`, held by `webcode.c`, tested): a web login can make a new request every
+  10 s, so the web cannot pin the screen. Later and Refuse start a backoff of `WEB_BACKOFF_MIN` (10 min) in which a
+  new request neither comes to the front nor lights the panel (`webcode_active`); each further dismissal doubles
+  it up to `WEB_BACKOFF_MAX` (1 h). A used code starts it over: when the request vanishes (and was not refused
+  here), the screen reads root's `/run/rm10-approval-status/status.json` (0644, `webreq_used`) for up to 10 s,
+  and `state` `done` for that id resets it (refused, expired and replaced do not). A tap on the chip resets it too.
+  Whatever the backoff, at most `WEB_PULLS_PER_HOUR` (4) pull-forwards (sliding hour) and `WEB_LIT_PER_HOUR`
+  (300 s, a fixed hour from the first lit second) lit per hour, both on `CLOCK_BOOTTIME`. A hold on Install
+  (`update_holding`) counts as typing: nothing comes in front of it.
+- **The chip**: a small amber tag (`T_WEB_CHIP`, the WebCode frame's tag: amber, radius 3, label font) in the home
+  screen's header row, after the brand, shown (`web_chip_visible`) while a request is live, unlocked and not
+  refused or the screen's own, and its code screen is not in front: after Later, in a backoff, over a cap, or
+  after the person left it. A tap (`webcode_open`) opens the code screen, clears Later and resets the backoff;
+  it does not count as a pull. The lock screen's note stays as it was.
+- **The screen's own requests**: `web_own_id_set(id)` marks a request the screen itself made (the unsigned install
+  from the Update screen); it is not shown as a web request. The screen reads that request's code only when a hold on
+  Install armed it (`own` in `netsetup.c`, `own_arm` in `logic.c`), once, at most 10 min after the hold (a download
+  and the copy of a 512 MB image take minutes), for a request made after the hold (`expires_at - 300`), and for the
+  image (sha256 and size) the job names (`web_own_accept`); see "Install flow" in system.md. Without an armed hold,
+  or if the approve post does not answer 200, the screen posts `/cancel` (again each cycle until the extras service
+  answers, then never for that request).
+- **Subject lines**: the fingerprint is cut as `SHA256:` + first 8 + `…` + last 6 of the digest (an image:
+  `sha256` + first 16 hex), then on a second line the key's comment in quotes (cut with an ellipsis if long: a
+  stranger writes it) or the image's size ("54.7 MB", no quotes). The web dialog must show the same fingerprint start and end, and the same
+  short sha256.
+- **Deviations from the frame**: the subject takes two lines (the frame has one, cut with an ellipsis) so the
+  comment is readable and labelled by its quotes; the small text is the safety line (type it only on the page
+  that asked, never read it out) in place of "Type this code on the web page to allow it"; the Portuguese
+  title "Instalar sem verificação?" does not fit at 22 px next to the code, so it steps down to 19 or 17 px.
+
 ## Factory reset
 
 Holding the reset button (the `gpio-keys` "keys", `KEY_RESTART`) for 10 s with the device on erases the
@@ -248,7 +307,8 @@ and with no network), to check that the Portuguese fits.
 
 Own user, `rm10-screen`, in the groups `video` (framebuffer and backlight, through a udev rule), `input`
 (touch), `kvmd` (HDMI chip) and `kvmd-selfauth` (kvmd accepts members of this group on the unix socket
-without a password). `sudo` allows only `systemctl reboot`, for the error screen.
+without a password). `sudo` allows only `systemctl reboot`, for the error screen, and `approval refuse <id>`, for the
+Web request screen. The group also reads `/run/rm10-approval/request.json`.
 
 To configure Wi-Fi, the front screen talks to the extras through a socket of its own,
 `/run/rm10-extras/screen.sock` (group `rm10-screen`), which serves only the network routes (with the time

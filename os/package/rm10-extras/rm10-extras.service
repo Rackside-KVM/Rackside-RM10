@@ -10,6 +10,11 @@ Group=rm10-extras
 Environment=PYTHONPATH=/usr/lib/rm10-extras PYTHONDONTWRITEBYTECODE=1
 # Updates: the check, the downloaded or uploaded image, the token (root runs this line).
 ExecStartPre=+/usr/bin/install -d -m 0700 -o rm10-extras -g rm10-extras /userdata/system/update
+# A copy of an image that waits for the person's code is dropped when its request is over: after a reboot every
+# request is (they lived in /run). After a restart of this service alone the request may still wait with its copy,
+# for a page that no longer knows it: install-cancel ends it. "-" so a failure never keeps the pages from starting.
+ExecStartPre=-+/usr/libexec/rm10-extras/sys-apply sweep
+ExecStartPre=-+/usr/libexec/rm10-extras/sys-apply install-cancel
 ExecStart=/usr/bin/python3 -m rm10extras
 # Client sockets for wpa_supplicant's replies (the netdev group may talk to it).
 RuntimeDirectory=rm10-extras/wpa

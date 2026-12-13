@@ -85,6 +85,8 @@ enum screen_id ui_home(void)
 {
 	if (wv.setup_code[0])
 		return SCR_SETUP_CODE;
+	if (webcode_home())
+		return SCR_WEB_CODE;
 	return last.address[0] ? SCR_MAIN : SCR_OFFLINE;
 }
 
@@ -769,6 +771,7 @@ void ui_wifi_update(const struct wifi_view *v)
 
 	wv = *v;
 	setup_code_update(v);
+	webcode_update(v);
 	/* A code comes up in front (behind the PIN pad when locked); gone, the screen goes home. */
 	if (v->setup_code[0] && !had_code)
 		ui_show(SCR_SETUP_CODE);

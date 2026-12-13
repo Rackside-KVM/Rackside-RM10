@@ -95,6 +95,109 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 - [ ] **The real word sequence when HDR is turned off** on the Mac: write down the words the file goes
   through (bt2020, unknown, which word after) and how long, to check that Auto's 2 s and the screen's 3 s fit.
 
+## Codes from the front screen (web actions that give root)
+
+Needs the web page and the front screen at hand, with a PIN set on the screen and one unlocked unit. Use a
+throwaway SSH key (`ssh-keygen -t ed25519 -f /tmp/rm10test`) and an image that is not signed (a build of your own, or
+a release image with one byte changed to be sure it is refused as a different image). Nothing here may print the
+code in a log: after the tests, `journalctl -b | grep -c <the code you saw>` must find no line.
+
+- [ ] **An SSH key with the code**: Privacy and ports, paste the public key, **Add key**. The front screen wakes
+  and shows "WEB REQUEST" with the code, the key's fingerprint start and end, and its comment; the page shows the
+  same fingerprint. Type the code on the page: the key is listed, `ssh -i /tmp/rm10test root@<device>` works after
+  turning SSH on. The screen goes back to where it was.
+- [ ] **A wrong code three times**: ask again, type a wrong code: the page says "2 tries left", then "1 try left";
+  the third wrong code ends the request ("Too many wrong codes"), the screen drops it, and asking again at once is
+  refused with "wait 60 seconds". After the wait the next request works; two burns in a row wait 120 s.
+- [ ] **Refuse on the screen**: ask for a key, tap **Refuse**. The page (within 2 s) says "Refused on the device" and
+  the code no longer works. Asking again at once waits 30 s.
+- [ ] **Expiry**: ask and wait 5 minutes without typing. The screen drops the code, the page says "The code
+  expired". The time left on the page agrees with the screen within a second, also after changing the time zone or
+  the clock.
+- [ ] **A locked screen**: with the PIN on and the screen locked, ask for a key. The screen shows only "Web request:
+  unlock to see the code" on the PIN pad, never the code; after the PIN it shows the code. A PIN or a Wi-Fi password
+  being typed is not interrupted.
+- [ ] **An unsigned install with the code**: System, **Install from a file** with the unsigned image, tick the box,
+  **Install anyway**. The page shows "Copying the image", then the dialog "Allow installing an image that is not
+  verified" with `sha256 <16 hex> · <size> MB`; the screen shows the same line and the code. Type it: the image
+  installs in the other copy, **Restart now** starts it as a trial. The wrong code and Refuse behave as above, and
+  after either the page says to send the image again (the copy is gone: `ls /userdata/system/os` has no
+  `incoming.*`).
+- [ ] **Cancel on the page**: ask for the install, press Cancel. The screen drops the code at once and
+  `/userdata/system/os` has no `incoming.*`.
+- [ ] **A signed install without a code**: download a signed release from System (or send its image). **Download and
+  install** installs it with no code and no screen change.
+- [ ] **A lower-policy signed install**: a signed image whose `ACCESS_POLICY` is lower than the running one. The
+  page shows it as "not signed by the project" with the reason, and it installs only with the code.
+- [ ] **A screen-initiated unsigned install**: Update on the front screen with a release the device sees as not
+  signed (or sent from the web and taken over), hold Install twice. No "WEB REQUEST" screen shows at any moment,
+  the screen goes on by itself (no code to type), the device installs and restarts. Afterwards
+  `journalctl -b -u rm10-extras` and the screen's log have no code.
+- [ ] **The sweep after a reboot**: ask for the install, restart the device from SSH before typing. After the boot
+  `/userdata/system/os` has no `incoming.*` and the page shows nothing waiting.
+- [ ] **ACCESS_POLICY=2 rollback refusal**: with this version running as the trial or the confirmed image, the
+  System page shows "cannot go back here" on an image of access policy 1 (or one with no policy), and
+  `sudo sys-apply rollback` run as root over SSH on that device is refused too (`os-slot try` directly still
+  works for root). The same image sent from a file is a "lower policy" install, which needs the code (above).
+- [ ] **The journal and the process list**: after the tests above, `journalctl -b | grep -E "port-apply|sys-apply"`
+  shows `--code -` and never six digits; `ps` while a confirm runs shows no digits either.
+- [ ] **A code as an argument through sudo is refused**: `sudo -u rm10-extras sudo /usr/libexec/rm10-extras/sys-apply
+  install-update --id <id> --code 123456` and the same for `port-apply ssh add <key> --id <id> --code 123456` answer
+  "The code goes on stdin" and spend no try.
+- [ ] **`approval reset` through sudo is refused**: `sudo -u rm10-extras sudo /usr/libexec/rm10-extras/approval reset`
+  fails; as root typed at the console or over SSH it works. `approval request ...` is not a command.
+- [ ] **Refuse needs the id**: as `rm10-screen`, `sudo -n approval refuse` (no id) and `refuse 0000000000000000`
+  are refused, and `refuse <the id on the screen>` works. Another user cannot run it at all.
+- [ ] **Modes and owners**: `stat -c '%a %U:%G %n'` gives `750 root:rm10-screen /run/rm10-approval`,
+  `640 root:rm10-screen /run/rm10-approval/request.json` (while a request waits), `755`-readable and `644 root:root
+  /run/rm10-approval-status/status.json`, `700 root:root /userdata/system/os` with `600 root:root
+  incoming.squashfs` (one link: `stat -c %h`) and `700 root:root /userdata/system/approval` with its files `600`.
+- [ ] **Group membership**: `id rm10-screen` has `rm10-screen`; `id rm10-extras` and `id kvmd` do not, so only the
+  screen reads `request.json`.
+- [ ] **`fs.protected_hardlinks`**: `sysctl fs.protected_hardlinks fs.protected_symlinks` are 1 (a link to the staged
+  image from another account must not work).
+- [ ] **Who can read the panel**: `ls -l /dev/fb0 /dev/dri/* /sys/class/backlight/*/bl_power` gives `rm10-screen`
+  as the group of `fb0`, of `card*` (mode 0660) and of `bl_power` (and `brightness`), and no longer `video`
+  (`renderD*` stays as it was). `id rm10-screen` has no `video`. The panel still draws (the screen comes up after a
+  `systemctl restart rm10-screen`, touch works, the backlight changes). kvmd cannot open it:
+  `sudo -u kvmd sh -c ': </dev/fb0'` and `... : >/sys/class/backlight/backlight/bl_power` are refused, while the
+  stream and the encoder keep working (kvmd still has `video` for `mpp_service` and `dma_heap`). Rule file:
+  `udevadm test /sys/class/graphics/fb0` shows `61-rm10-screen.rules` setting the group.
+- [ ] **nginx covers the new routes**: logged out, `curl -k https://<device>/api/extras/update/approval` and
+  `.../privacy/ssh/approval` and `POST .../privacy/ssh/cancel` answer 401, not the status.
+- [ ] **The copy fits the own window**: send a 512 MB image, hold Install on the screen's unsigned install and time
+  from the hold to the screen going on by itself: it must be well under 10 min (the hold's window, `WEB_ARM_MAX_S`),
+  or the install is cancelled. Note the time; a web request that comes in meanwhile stays hidden only for the first
+  60 s (`OWN_WAIT`).
+- [ ] **Pinning and the backlight**: from a PC, ask for a key every 10 s for 5 minutes. The screen comes to the front
+  once per request (leave it with **Later**: it does not come back for that request), the panel is lit for the first
+  2 minutes of each new one, and with no touch it sleeps after the usual time once new requests stop; **Later** keeps
+  the request valid (typing the code on the page still works until it expires). The lock screen's note stays.
+- [ ] **A guess that cannot be counted**: fill `/userdata` (or make `/userdata/system/approval` read-only) and try a
+  code: the request is closed and nothing is accepted, even the right code.
+- [ ] **The orphan after a restart**: ask for the install, then `systemctl restart rm10-extras` before typing. The
+  screen drops the code at start (`install-cancel`), `/userdata/system/os` has no `incoming.*`, and the page that was open says
+  the request is gone.
+- [ ] **os-slot `same_kernel` on `incoming.squashfs`**: install an approved image that has the same kernel as the
+  running one and one that has another; check that `os-slot install` takes the copy by its path (`incoming.squashfs`)
+  and decides the kernel restart as it does for a staged file (the second boot after a kernel change).
+- [ ] **Key comments**: add a key whose comment has `;`, `:` and 90 characters. The screen and the page show the same
+  cleaned text (`?` for the others, 64 characters with `...`), and `authorized_keys` has the whole comment.
+- [ ] **A killed sudo spends the try**: during a confirm, `kill -TERM` the `sudo` pid that runs
+  `install-update --code -` (or `port-apply ssh confirm`): the request counts that code as spent (tries left go
+  down by one) and a retry does not give the same guess a second chance.
+- [ ] **The pinning test, again**: from a PC, a loop of ssh-key requests every 10 s (`while :; do curl ...; sleep 10;
+  done`) for 5 minutes. The panel sleeps after the usual time once nobody touches it, the "request" chip shows on the
+  screen, and a hold on Install in the middle of the loop is not cut by the new requests.
+- [ ] **Two sessions upload at once**: two logged-in browsers send an image together: the second answers 409 and the
+  first one's upload goes on and is the one staged.
+- [ ] **How many comment characters show on the panel**: add a key with a 90 character comment of `m`s and count what
+  the screen shows (about 25 on one line, ending in `...`). Note the number for `docs/user/privacy.md`.
+- [ ] **The unit file**: `systemd-analyze verify rm10-extras.service` prints nothing (no unknown key, no missing
+  path), and the same for `rm10-screen.service`.
+- [ ] **Root over SSH**: `port-apply ssh add <key>` and `sys-apply install-update` typed by root over SSH need no
+  code; through `sudo -u rm10-extras sudo ...` they do.
+
 ## Network
 
 - [ ] **Cable** (#2, #23): plug in the cable with Wi-Fi active; the cable becomes the preferred route and

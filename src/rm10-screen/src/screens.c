@@ -8,7 +8,7 @@
 /* ---- Main: a rack unit with the clock, the network, the processor and the video ---- */
 
 static struct {
-	lv_obj_t *brand, *date, *time;
+	lv_obj_t *brand, *web_chip, *date, *time;
 	lv_obj_t *net_key, *net_value, *bars, *bar[4], *cable, *net_led, *temp, *up;
 	lv_obj_t *strip_on, *ip, *hdmi_led, *hdmi, *watch, *watching;
 	lv_obj_t *strip_off, *hdmi_led_off, *hdmi_off;
@@ -65,6 +65,17 @@ static void tap_home(lv_event_t *e)
 	ui_show(ui_home() == SCR_MAIN ? SCR_PANEL : SCR_OFFLINE);
 }
 
+static void open_web_chip(lv_event_t *e)
+{
+	webcode_open();
+}
+
+void main_web_chip(bool on)
+{
+	if (m.web_chip)
+		lv_obj_set_hidden(m.web_chip, !on);
+}
+
 static void build_main(void)
 {
 	static int32_t cols[] = { LV_GRID_CONTENT, LV_GRID_FR(1), LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
@@ -95,6 +106,18 @@ static void build_main(void)
 	m.brand = ui_tape(head, fonts.label, "");
 	lv_obj_set_style_bg_color(m.brand, lv_color_hex(C_AMBER), 0);
 	lv_obj_set_style_text_color(m.brand, lv_color_hex(C_ON_AMBER), 0);
+	/* A request for root that is live and not in front: the WebCode frame's amber tag, a tap away from its code. */
+	/* Outlined, like the HDR badge: a filled amber tag beside the brand would read as one strip. */
+	m.web_chip = ui_label(head, fonts.label, C_AMBER, 2, tx(T_WEB_CHIP));
+	lv_obj_set_style_border_color(m.web_chip, lv_color_hex(C_AMBER), 0);
+	lv_obj_set_style_border_width(m.web_chip, 1, 0);
+	lv_obj_set_style_radius(m.web_chip, 6, 0);
+	lv_obj_set_style_pad_ver(m.web_chip, 1, 0);
+	lv_obj_set_style_pad_hor(m.web_chip, 8, 0);
+	lv_obj_set_ext_click_area(m.web_chip, 8);
+	lv_obj_set_clickable(m.web_chip, true);
+	lv_obj_add_event_cb(m.web_chip, open_web_chip, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_hidden(m.web_chip, true);
 	lv_obj_set_flex_grow(ui_box(head), 1);
 	m.date = ui_label(head, fonts.mono13, C_MUTED, 1, "");
 
@@ -709,6 +732,7 @@ void ui_init(enum screen_id first)
 	access_build();
 	timezone_build();
 	setup_code_build();
+	webcode_build();
 	reset_build();
 	phone_build();
 	update_build();
