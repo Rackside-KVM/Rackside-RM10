@@ -619,7 +619,7 @@ Order, and why:
 
 `/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","started":<seconds since boot>,"at":<seconds since boot>}`; `started` is the second of the run's own `running` record, the same in every record of the run.
 It says `running` (step `start`) before the first step, so the screen reads progress and not the last run's result.
-`step` is the last step on success (`os-commit`) and the first one that failed otherwise: `stop-web`, `approval`, `totp`,
+`step` is the last step on success (`os-commit`) and the first one that failed otherwise (a failed `start-sockets`, `restart-extras` or `start-web` wins over an earlier one): `stop-web`, `approval`, `totp`,
 `passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-sockets`, `restart-extras`, `start-web` or `os-commit`; `killed` is written by `--after`. The script exits 1 when it is `failed`.
 The unit has `TimeoutStartSec=5min`, and two `ExecStopPost` lines: `web-reset --after` rewrites a status that still says
 `running` (the run died: the timeout, a hung `systemctl`, a stop from outside) as `failed`, step `killed`, and leaves an
@@ -631,14 +631,16 @@ app runs `sudo -n /usr/bin/systemctl --no-block start rm10-web-reset.service`. T
 names exactly those arguments, no wildcard. `--no-block` returns at once, and the app is its own service, not in
 `rm10-extras`' cgroup (the reset stops that service, and what runs in its cgroup goes with it); the reset button is the
 next caller. The screen then reads `/run/rm10/web-reset.json` once a second: the screen is Resetting from the hold until a result of this run comes (`running` is not a result), then
-`ok` is Done and `failed` is one of three ends by `step` (the first step that failed): `stop-web` or `totp` (nothing was
-changed), `approval`, `passwords`, `flag`, `restart-kvmd` or `restart-others` (part may remain, hold again),
+`ok` is Done and `failed` is one of three ends by `step`: the first step that failed, except that a web that did not come back wins (the
+first of `start-sockets`, `restart-extras`, `start-web` that failed names the record, over any earlier failure, so
+"try again" is never said with the web down). `stop-web` or `totp` (password not changed), `approval`, `passwords`, `flag`, `restart-kvmd` or `restart-others` (part may remain, hold again),
 `start-sockets`, `restart-extras`, `start-web`, `killed` or an unknown step (the web did not come back). A failed
 `os-commit` alone is shown as Done: the web is back and every file is cleared. The start command failing is
-"nothing was changed". A file from an earlier run is not this run's result: every record carries `started` (the boot second of the run's own
+"password not changed". A hold while a run is already going (root started it over SSH) joins it: systemd writes no
+new running record, so after 5 s without a record of the screen's own, an end with `at` after the hold counts. A file from an earlier run is not this run's result: every record carries `started` (the boot second of the run's own
 `running` record, kept by the final one and by the `--after` one), the screen reads the boot second just before it runs
 the command, and a record counts only when its `started` is at least that second (whole seconds). A run that root
-started by hand and ends in the second of the hold has an earlier `started` and is ignored. A result stays on the screen
+started by hand and ended before the hold has an earlier `started` and an earlier `at`, and is ignored. A result stays on the screen
 for 30 s before it may go home or to sleep (counted from when it came), only while that screen is the one shown. After 330 s (the unit's 5 min and a margin) with no result
 of this run, the screen says Failed. While the extras' sockets are gone (tens of seconds) the screen keeps working: its
 calls to them fail and it shows what it last knew. It knows whether the web has a password from the flag

@@ -47,9 +47,9 @@ de novo), os ajustes e o PIN da tela frontal, as duas cópias do sistema e a ide
 Só começa no aparelho, nunca pela web. Na tela frontal: toque no relógio, depois em **Aparelho** e na linha **WEB** (o
 endereço), e segure **SEGURE PARA APAGAR** por 2 segundos. A tela mostra **APAGANDO** por cerca de 20 segundos e
 depois **ACESSO WEB APAGADO**: abra o endereço, e a web pede uma senha nova com um código mostrado na tela
-frontal. Soltar antes de 2 segundos cancela. Se não terminar, a tela diz o motivo: **NADA FOI ALTERADO** (não deu para começar;
-toque em **OK** e tente de novo), **NÃO TERMINOU** (parte do acesso web pode ter ficado; segure de novo para
-terminar) ou **A WEB NÃO VOLTOU** (reinicie o aparelho). A ação pelo botão de reset chega em uma versão futura.
+frontal. Soltar antes de 2 segundos cancela. Se não terminar, a tela diz o motivo: **SENHA NÃO ALTERADA** (não deu para começar ou parou
+cedo; a senha e o 2FA ficaram; toque em **OK** e tente de novo, e se repetir, reinicie o aparelho), **NÃO TERMINOU** (parte do acesso web pode ter ficado; toque em **OK** e segure de
+novo) ou **A WEB NÃO VOLTOU** (reinicie o aparelho). A ação pelo botão de reset chega em uma versão futura.
 
 Se terminar com **NÃO TERMINOU** (por exemplo no passo da senha), o dois fatores já está desligado e a senha antiga
 pode ainda funcionar: segure o botão de novo para terminar.

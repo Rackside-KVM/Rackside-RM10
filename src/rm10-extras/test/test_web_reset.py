@@ -50,7 +50,10 @@ else:
 FAKE_SYSTEMCTL = '''#!/bin/sh
 echo "systemctl $* | status=$(cat "$SHIM_STATUS" 2>/dev/null | tr -d ' ') htpasswd=$(wc -c < "$SHIM_KVMD/htpasswd" | tr -d ' ') ipmipasswd=$(wc -c < "$SHIM_KVMD/ipmipasswd" | tr -d ' ') totp=$(wc -c < "$SHIM_KVMD/totp.secret" | tr -d ' ') flag=$([ -e "$SHIM_FLAG" ] && echo 1 || echo 0)" >> "$SHIM_TRACE"
 [ "$*" = "start rm10-ap.service" ] && [ -n "${FAKE_AP_FAIL:-}" ] && exit 1
+[ -n "${FAKE_FAIL_CMD:-}" ] && [ "$*" = "$FAKE_FAIL_CMD" ] && exit 1
 for a; do [ "$a" = "${FAKE_FAIL:-}" ] && exit 1; done
+# Time passes while the units stop: the final record's "at" is later than the running one's
+[ "$1" = stop ] && echo "900.5 1.0" > "$SHIM_UPTIME"
 if [ "$1" = is-active ]; then
 	case "$*" in *rm10-ap.service*) [ -n "${FAKE_AP_ACTIVE:-}" ]; exit;; esac
 	[ -n "${FAKE_ACTIVE:-}" ]; exit
@@ -102,6 +105,7 @@ class WebResetTest(unittest.TestCase):
         for name, body in (("systemctl", FAKE_SYSTEMCTL), ("auth-apply", FAKE_AUTH), ("approval", FAKE_APPROVAL)):
             put(f"{self.bin}/{name}", body, 0o755)
         put(f"{self.bin}/shim.py", SHIM)
+        put(f"{t}/proc/uptime", "812.34 100.00\n")
         # What is cleared
         put(f"{self.kvmd}/htpasswd", "admin:$apr1$x\n", 0o600)
         put(f"{self.kvmd}/ipmipasswd", "admin:secret\n", 0o640)
@@ -146,7 +150,7 @@ class WebResetTest(unittest.TestCase):
             "PATH": os.environ["PATH"], "RESET_ROOT": self.tmp,
             "WEB_RESET_SYSTEMCTL": f"{self.bin}/systemctl", "WEB_RESET_AUTH_APPLY": f"{self.bin}/auth-apply",
             "WEB_RESET_APPROVAL": f"{self.bin}/approval", "SHIM_KVMD": self.kvmd, "SHIM_FLAG": self.flag,
-            "SHIM_TRACE": self.trace, "SHIM_STATUS": self.status_file, "SHIM_PY": f"{self.bin}/shim.py", "SHIM_HELPERS": HELPERS,
+            "SHIM_TRACE": self.trace, "SHIM_UPTIME": f"{self.tmp}/proc/uptime", "SHIM_STATUS": self.status_file, "SHIM_PY": f"{self.bin}/shim.py", "SHIM_HELPERS": HELPERS,
             "PYTHONDONTWRITEBYTECODE": "1", **self.env_approval, **extra,
         }
         args = [env.pop("WEB_RESET_ARGS")] if "WEB_RESET_ARGS" in env else []
@@ -214,6 +218,21 @@ class WebResetTest(unittest.TestCase):
         for secret in ("secret", "admin", "A" * 32):
             self.assertNotIn(secret, text)
 
+    def test_started_is_the_second_of_the_running_record_in_the_final_one(self) -> None:
+        self.assertEqual(0, self.run_script().returncode)
+        # The running record, as the fake systemctl saw it while the web was cut (spaces removed by the trace)
+        running = json.loads(re.search(r"status=(\{.*?\}) htpasswd", self.lines()[1]).group(1))
+        self.assertEqual(("running", 812, 812), (running["result"], running["started"], running["at"]))
+        doc = self.status()
+        self.assertEqual(("ok", 812, 900), (doc["result"], doc["started"], doc["at"]))
+        # A run that stops half way and the killed one keep it too
+        self.assertEqual(0, self.run_script().returncode)
+        put(f"{self.tmp}/proc/uptime", "1000.0 1.0\n")
+        res = self.run_script(FAKE_FAIL="kvmd.service")
+        self.assertEqual(1, res.returncode)
+        doc = self.status()
+        self.assertEqual(("failed", "restart-kvmd", 1000), (doc["result"], doc["step"], doc["started"]))
+
     STOP = "systemctl stop kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service"
     CUT = "systemctl is-active -q kvmd-nginx.service rm10-extras.socket rm10-extras-screen.socket rm10-extras.service"
     AP = "systemctl is-active -q rm10-ap.service"
@@ -265,6 +284,32 @@ class WebResetTest(unittest.TestCase):
         self.assertEqual(self.ORDER, [ln.split(" |")[0] for ln in self.lines()])  # The rest still runs
         self.assertTrue(os.path.exists(self.flag))
         self.assertEqual(0, os.stat(f"{self.kvmd}/htpasswd").st_size)
+
+    def down_result(self, **env: str) -> tuple[str, str]:
+        self.assertEqual(1, self.run_script(**env).returncode)
+        doc = self.status()
+        return doc["result"], doc["step"]
+
+    def test_a_web_that_does_not_come_back_is_named_over_an_earlier_failure(self) -> None:
+        start_web = "start kvmd-nginx.service"
+        # totp failed, then the web did not start: the web is what the owner must know
+        self.assertEqual(("failed", "start-web"), self.down_result(FAKE_FAIL="auth-apply", FAKE_FAIL_CMD=start_web))
+        # kvmd-nginx fails both its stop and its start
+        self.assertEqual(("failed", "start-web"), self.down_result(FAKE_FAIL="kvmd-nginx.service"))
+        # passwords failed, then the web did not start
+        os.unlink(f"{self.kvmd}/htpasswd")
+        os.mkdir(f"{self.kvmd}/htpasswd")
+        self.assertEqual(("failed", "start-web"), self.down_result(FAKE_FAIL_CMD=start_web))
+        os.rmdir(f"{self.kvmd}/htpasswd")
+        put(f"{self.kvmd}/htpasswd", "admin:x\n", 0o600)
+        # the extras that do not restart, after a totp that failed; and the sockets before both
+        self.assertEqual(("failed", "restart-extras"),
+                         self.down_result(FAKE_FAIL="auth-apply", FAKE_FAIL_CMD="restart rm10-extras.service"))
+        self.assertEqual(("failed", "start-sockets"),
+                         self.down_result(FAKE_FAIL="auth-apply",
+                                          FAKE_FAIL_CMD="start rm10-extras.socket rm10-extras-screen.socket"))
+        # Without a web step failing, the first failure still names the result
+        self.assertEqual(("failed", "totp"), self.down_result(FAKE_FAIL="auth-apply"))
 
     def test_a_file_that_cannot_be_emptied_is_named_and_the_rest_runs(self) -> None:
         # A directory where htpasswd should be: the redirection fails for root too. A POSIX shell (dash) would end the

@@ -437,6 +437,12 @@ static void test_web_reset_parse(void)
 		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":-30}\n",   /* negative */
 		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":30.5}\n",  /* fractional */
 		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":1e2,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":-1,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":1.5,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"Os-Commit\",\"started\":12,\"at\":30}\n",       /* uppercase */
+		"{\"result\":\"ok\",\"step\":\"os\\\"commit\",\"started\":12,\"at\":30}\n",       /* a quote */
+		"{\"result\":\"ok\",\"step\":\"os commit\",\"started\":12,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":12345678901}\n",   /* 11 digits */
 		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12345678901,\"at\":30}\n",  /* 11 digits */
 		"{\"result\":\"done\",\"step\":\"os-commit\",\"started\":12,\"at\":30}\n",   /* unknown result */
 		"{\"result\":\"OK\",\"step\":\"os-commit\",\"started\":12,\"at\":30}\n",
@@ -468,9 +474,60 @@ static void test_web_reset_parse(void)
 	CHECK_STR(v.step, "restart-kvmd");
 	CHECK(web_reset_parse("{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":0,\"at\":4294967295}", &v));
 	CHECK(v.result == WRR_OK && v.started == 0 && v.at == 4294967295.0);
+	/* ten digits are the limit */
+	CHECK(web_reset_parse("{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":9999999999,\"at\":9999999999}\n", &v));
+	CHECK(v.started == 9999999999.0 && v.at == 9999999999.0);
 	/* the end of a killed run keeps the start */
 	CHECK(web_reset_parse("{\"result\":\"failed\",\"step\":\"killed\",\"started\":812,\"at\":1140}\n", &v));
 	CHECK(web_reset_end_of(v.step) == WR_FAILED);
+}
+
+/* A hold while a run is already going joins it: no record of ours ever appears, and its end after the hold counts. */
+static void test_web_reset_joined_run(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	web_reset_press(&w);
+	web_reset_launch(&w, 1000.5, true);
+	/* The older run is still going (its running record, started long before): nothing yet */
+	v = wrv(WRR_RUNNING, 940);
+	web_reset_poll(&w, &v, 1002);
+	CHECK(w.state == WR_WORKING);
+	/* It ends after the hold. Not at once: a run of our own might still write its record over this one */
+	v = wrv(WRR_OK, 940);
+	v.at = 1003;
+	web_reset_poll(&w, &v, 1003);
+	CHECK(w.state == WR_WORKING);
+	web_reset_poll(&w, &v, 1000.5 + WEB_RESET_JOIN_S);
+	CHECK(w.state == WR_DONE);
+	/* Its failure is read by step as any */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000.5, true);
+	v = wrv(WRR_FAILED, 1950);
+	v.at = 2020;
+	snprintf(v.step, sizeof(v.step), "totp");
+	web_reset_poll(&w, &v, 2021);
+	CHECK(w.state == WR_UNCHANGED);
+	/* An end from before the hold is never taken, however long the wait */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 3000.5, true);
+	v = wrv(WRR_OK, 2900);
+	v.at = 2999;
+	web_reset_poll(&w, &v, 3100);
+	CHECK(w.state == WR_WORKING);
+	/* Once a record of our own was seen, an older one does not count (it cannot come back, but must not decide) */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 4000.5, true);
+	v = wrv(WRR_RUNNING, 4001);
+	web_reset_poll(&w, &v, 4002);
+	v = wrv(WRR_OK, 3900);
+	v.at = 4010;
+	web_reset_poll(&w, &v, 4020);
+	CHECK(w.state == WR_WORKING);
 }
 
 static void test_web_reset_give_up(void)
@@ -1460,6 +1517,7 @@ int main(void)
 	test_web_reset_status();
 	test_web_reset_stale();
 	test_web_reset_end();
+	test_web_reset_joined_run();
 	test_web_reset_busy();
 	test_web_reset_parse();
 	test_web_reset_give_up();

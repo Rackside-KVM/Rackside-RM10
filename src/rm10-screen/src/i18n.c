@@ -268,11 +268,12 @@ static const char *const texts[T_COUNT][LANG_COUNT] = {
 			     "Abra o endereço acima. Ele pede uma senha nova e esta tela mostra o código." },
 	[T_WA_FAILED] = { "THE WEB DID NOT COME BACK", "A WEB NÃO VOLTOU" },
 	[T_WA_FAILED_NOTE] = { "Restart the device to bring it back.", "Reinicie o aparelho para ela voltar." },
-	[T_WA_UNCHANGED] = { "NOTHING WAS CHANGED", "NADA FOI ALTERADO" },
-	[T_WA_UNCHANGED_NOTE] = { "The reset could not start. Try again.", "Não deu para começar. Tente de novo." },
+	[T_WA_UNCHANGED] = { "PASSWORD NOT CHANGED", "SENHA NÃO ALTERADA" },
+	[T_WA_UNCHANGED_NOTE] = { "The password and 2FA stay. Try again; if it repeats, restart the device.",
+				  "A senha e o 2FA ficaram. Tente de novo; se repetir, reinicie o aparelho." },
 	[T_WA_PARTIAL] = { "DID NOT FINISH", "NÃO TERMINOU" },
-	[T_WA_PARTIAL_NOTE] = { "Part of the web access may remain. Hold again to finish.",
-				"Parte do acesso web pode ter ficado. Segure de novo para terminar." },
+	[T_WA_PARTIAL_NOTE] = { "Part of the web access may remain. Tap OK and hold again.",
+				"Parte do acesso web pode ter ficado. Toque OK e segure de novo." },
 	[T_WA_OK] = { "OK", "OK" },
 };
 

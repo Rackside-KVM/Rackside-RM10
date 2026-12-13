@@ -369,6 +369,9 @@ bool reset_gave_up(uint32_t erasing_ms);
 #define WEB_RESET_HOLD_MS 2000
 /* The unit gives up after 5 minutes (TimeoutStartSec) and a margin more: after that the screen says failed. */
 #define WEB_RESET_GIVE_UP_S 330
+/* A hold while a run is already going (root started it over SSH, say) joins that job: systemd writes no new running
+ * record. After this many seconds without a record of its own, an end that came after the hold is taken as the result. */
+#define WEB_RESET_JOIN_S 5
 enum web_reset_result { WRR_NONE, WRR_RUNNING, WRR_OK, WRR_FAILED };
 /* The three ends that are not Done, by what the run left behind: UNCHANGED (nothing was touched), PARTIAL (some of
  * the web access may remain) and FAILED (the web did not come back). */
@@ -386,6 +389,7 @@ struct web_reset {
 	enum web_reset_state state;
 	double started_at;      /* boot seconds, read just before the start was asked */
 	double ended_at;        /* boot seconds, when the state became a result */
+	bool saw_own;           /* a record of this run's own was seen */
 };
 enum web_reset_result web_reset_result_of(const char *text);
 /* The end a failed run is, from the step web-reset names (the first step that failed): stop-web and totp stop before

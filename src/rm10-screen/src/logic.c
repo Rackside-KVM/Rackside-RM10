@@ -929,6 +929,7 @@ void web_reset_launch(struct web_reset *w, double now, bool launched)
 	if (w->state != WR_HOLDING)
 		return;
 	w->started_at = now;
+	w->saw_own = false;
 	w->state = launched ? WR_WORKING : WR_UNCHANGED;
 	if (!launched)
 		w->ended_at = now;
@@ -938,15 +939,21 @@ void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double 
 {
 	/* "started" counts whole seconds, rounded down, and the start was read before the command ran: a record of this
 	 * run has started >= the whole second of the start; a run before it has less. */
-	bool fresh;
+	bool fresh, joined;
 	enum web_reset_state next = WR_WORKING;
 
 	if (w->state != WR_WORKING)
 		return;
 	fresh = v->result != WRR_NONE && v->started >= (double)(long long)w->started_at;
-	if (fresh && v->result == WRR_OK)
+	if (fresh)
+		w->saw_own = true;
+	/* A run that was already going when the hold ended: its end, after the hold, with no record of ours in between.
+	 * The wait leaves room for the record of a run of our own to replace an old one that ended in the hold's second. */
+	joined = !fresh && !w->saw_own && (v->result == WRR_OK || v->result == WRR_FAILED) &&
+		 v->at >= (double)(long long)w->started_at && now - w->started_at >= WEB_RESET_JOIN_S;
+	if ((fresh || joined) && v->result == WRR_OK)
 		next = WR_DONE;
-	else if (fresh && v->result == WRR_FAILED)
+	else if ((fresh || joined) && v->result == WRR_FAILED)
 		next = web_reset_end_of(v->step);
 	else if (now - w->started_at > WEB_RESET_GIVE_UP_S)
 		next = WR_FAILED;

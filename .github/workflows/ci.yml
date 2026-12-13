@@ -41,12 +41,14 @@ jobs:
           # One syntax error in a sudoers file makes sudo refuse every rule, extras' auth-apply included, which would
           # lock the web setup: check each file before it ships. With classic sudo, in a container: the runner's own
           # visudo may be sudo-rs, which forbids the wildcard arguments the files use. The image's sudo is Buildroot's
-          # (2026.02.3, BR2_PACKAGE_SUDO), 1.9.17p2 on the device; Debian trixie's is the nearest in a container.
-          docker run --rm -v "$PWD":/w:ro -w /w debian:trixie-slim sh -c '
+          # (2026.02.3, BR2_PACKAGE_SUDO), 1.9.17p2 on the device; Debian trixie's is the nearest in a
+          # container (pinned by digest; the check below fails if it is not classic sudo).
+          docker run --rm -v "$PWD":/w:ro -w /w debian:trixie-slim@sha256:65d15c0ac2dd6639a130a05ffaf36b9d60697ef8d07125d79aecaaa9871bc97b sh -c '
             set -eu
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends sudo > /dev/null
             sudo -V | head -1
+            sudo -V | head -1 | grep -q "^Sudo version 1\.9\."
             n=0
             for f in os/package/*/sudoers; do
               visudo -cf "$f"
