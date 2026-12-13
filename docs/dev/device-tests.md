@@ -220,23 +220,41 @@ last line of `dmesg` say which, and its drop-in is the one file to relax.
 - [ ] **Nodes:** `ls -lL /dev/hidg* /dev/kvmd-video /dev/kvmd-video-subdev /dev/shm/kvmd::*`: `hidg*` and the
   video node are `crw------- kvmd kvmd`; the subdevice `crw-rw---- root kvmd-media-read`; the sinks
   `-rw-rw---- kvmd kvmd-media-read`. `su -s /bin/sh kvmd-nginx -c 'head -c1 /dev/hidg0'` is refused, and so are
-  the same for the subdevice and the sinks.
+  the same for the subdevice and the sinks (a worker can no longer type on the target, write fake frames or
+  change the EDID).
+- [ ] **Known allowed path:** the web server still reaches the picture through the sockets of the group `kvmd`:
+  `su -s /bin/sh kvmd-nginx -c 'curl --unix-socket /run/kvmd/ustreamer.sock http://x/snapshot -o /dev/null -w %{http_code}'`
+  answers 200 (0660 kvmd, no authentication of its own; `janus-ws.sock` and `media.sock` the same). This is how
+  nginx proxies the stream, so it is not closed by this work: say so, and do not read the hardening as "nginx
+  cannot see the screen".
 - [ ] **Groups:** `id kvmd-nginx` has no `kvmd-media-read`; `id kvmd kvmd-janus kvmd-media rm10-screen` have it.
 - [ ] **Listeners:** `ss -lntup`: the same as before (80, 443, ssh, the extras' sockets, Janus's), nothing new.
 - [ ] **Each service running:** `systemctl --failed` is empty, and `systemctl is-active kvmd kvmd-nginx kvmd-janus
   kvmd-media lt86102d wpa_supplicant@wlan0 rm10-extras rm10-screen` all say `active`. After a stop and start of
-  the web server, `ps -o user,cmd -C nginx` shows the root master and `kvmd-nginx` workers. (`debugfs` is off:
-  `sys-kernel-debug.mount` must not be in the failed list.)
+  the web server, `ps -o user,cmd -C nginx` shows the root master and `kvmd-nginx` workers. (debugfs is off: `/sys/kernel/debug` does not exist, and `sys-kernel-debug.mount` is skipped by its condition, so it must not be in the failed list.)
 - [ ] **Unit limits applied:** `systemd-analyze security kvmd-nginx kvmd-janus kvmd-media lt86102d
   wpa_supplicant@wlan0 rm10-ap` (write down the exposure of each), and `grep Cap /proc/$(pidof -s nginx)/status`
   against the capability list of its drop-in.
+- [ ] **The filters are live:** `systemd` is built with libseccomp now (`BR2_PACKAGE_LIBSECCOMP=y`; the build
+  cleans it when that changes). `journalctl -b | grep -i "compile time"` shows nothing (a build without seccomp
+  logs that the directives are ignored), `systemd-analyze security <unit>` for each unit lists the system call
+  filter, the address families and the rest as set (not "ignored"), and each unit starts: `systemctl is-active`,
+  and `systemctl show -p Result,ExecMainStatus <unit>` has no 31 (SIGSYS) or 218, 226. A unit killed by a filtered
+  system call shows as `signal=SYS` or `Operation not permitted` in `journalctl -u <unit>`: relax that drop-in.
 - [ ] **Splitter:** change the HDMI source's resolution: `lt86102d` still rewrites the EDID and the privacy
   modes still follow the stream (it sends a uevent with `CAP_NET_ADMIN` only).
 - [ ] **dmesg as a user:** `su -s /bin/sh kvmd-media -c dmesg` says `Operation not permitted` (and `dmesg` as
   root works); `sysctl kernel.dmesg_restrict kernel.kptr_restrict kernel.yama.ptrace_scope` says 1, 2, 1;
   `head /proc/kallsyms` as root shows zero addresses.
 - [ ] **Kernel:** `zcat /proc/config.gz | grep -E 'COMPAT|FREELIST|STACKPROTECTOR_STRONG|SW_TTBR0|RANDOMIZE_BASE'`
-  (or the `.config` of the build); `ls /sys/kernel/debug` is empty; the Wi-Fi (AIC8800) module loads.
+  (or the `.config` of the build); `/sys/kernel/debug` does not exist (debugfs is off, not empty); the Wi-Fi
+  (AIC8800) module loads.
+- [ ] **Page shuffle:** `cat /proc/cmdline` has `page_alloc.shuffle=1` (the bootloader may replace the
+  device tree's `bootargs`: if it is not there, the option does nothing and the line must go to the bootloader).
+- [ ] **KASLR:** `dmesg | grep -i kaslr` (it says whether the offset was randomized: the kernel needs a random
+  seed from the bootloader, or `kaslr-seed`, and says "KASLR disabled" or "no seed" otherwise). Compare two boots:
+  as root, `echo 1 > /proc/sys/kernel/kptr_restrict` (temporarily), `grep ' _text$' /proc/kallsyms`, reboot, the
+  same: the addresses differ. Put `kptr_restrict` back to 2 (`sysctl -p /usr/lib/sysctl.d/70-hardening.conf`).
 
 ## To close in the tracker
 

@@ -89,20 +89,55 @@ class SandboxTest(unittest.TestCase):
                 for key in options(path):
                     self.assertNotIn(key, NAMESPACE_OPTIONS + MOUNT_OPTIONS)
 
+    def test_the_drop_ins_are_for_real_units(self) -> None:
+        # The units come from packages (kvmd's, Buildroot's wpa_supplicant) or from the repository. A drop-in on a
+        # name that is not a unit does nothing, so each name is checked: the repository's units by their file, the
+        # others by the preset that enables them (os/.../system-preset/20-rm10.preset).
+        preset = read(SYSTEMD, "..", "system-preset", "20-rm10.preset")
+        in_repo = {
+            "lt86102d": os.path.join(ROOT, "os", "package", "lt86102d", "lt86102d.service"),
+            "rm10-ap": os.path.join(SYSTEMD, "rm10-ap.service"),
+        }
+        for unit, (path, _caps) in DROP_INS.items():
+            with self.subTest(unit=unit):
+                self.assertEqual(path.split("/")[0], unit + ".service.d")
+                if unit in in_repo:
+                    self.assertTrue(os.path.isfile(in_repo[unit]), in_repo[unit])
+                else:
+                    self.assertRegex(preset, r"(?m)^enable %s\.service\b" % re.escape(unit))
+                self.assertTrue(os.path.isfile(os.path.join(SYSTEMD, path)))
+        # Nothing else in the folders of the units: no stray drop-in on a name that is not in the list.
+        mine = {path.split("/")[0] for path, _caps in DROP_INS.values()}
+        for name in os.listdir(SYSTEMD):
+            if name.endswith(".service.d") and os.path.isfile(os.path.join(SYSTEMD, name, "10-sandbox.conf")):
+                self.assertIn(name, mine)
+
     def test_nothing_that_uses_sudo_gets_no_new_privileges(self) -> None:
+        # kvmd, the extras and the front screen run sudo (setuid): NoNewPrivileges would stop it.
         for name in SUDO_UNITS + ("kvmd.service",):
             self.assertFalse(os.path.exists(os.path.join(SYSTEMD, name + ".d")), name)
         for name in SUDO_UNITS:
-            path = os.path.join(SYSTEMD, name)
-            if os.path.exists(path):
-                self.assertNotIn("NoNewPrivileges", read(path))
-        # The units with a drop-in do not run sudo themselves (the ones whose file is in the image).
-        for unit in DROP_INS:
-            path = os.path.join(SYSTEMD, unit + ".service")
-            if os.path.exists(path):
-                self.assertNotIn("sudo", read(path))
-        for helper in ("ap-iface",):
-            self.assertNotIn("sudo", read(OVERLAY, "usr", "libexec", "rm10", helper))
+            for path in (os.path.join(ROOT, "os", "package", "rm10-extras", name),
+                         os.path.join(ROOT, "os", "package", "rm10-screen", name)):
+                if os.path.isfile(path):
+                    self.assertNotIn("NoNewPrivileges", read(path))
+        # The units with a drop-in whose file is in the repository, and the helper they run, do not use sudo.
+        for path in (os.path.join(ROOT, "os", "package", "lt86102d", "lt86102d.service"),
+                     os.path.join(SYSTEMD, "rm10-ap.service"),
+                     os.path.join(OVERLAY, "usr", "libexec", "rm10", "ap-iface")):
+            self.assertNotIn("sudo", read(path), path)
+
+    def test_the_filters_are_in_the_image(self) -> None:
+        # systemd ignores these directives when it is built without libseccomp (and says so in the journal at
+        # a compile time warning): the defconfig must have the package whenever a drop-in uses one.
+        keys = ("SystemCallFilter", "SystemCallArchitectures", "SystemCallErrorNumber", "RestrictAddressFamilies",
+                "LockPersonality", "RestrictRealtime", "RestrictSUIDSGID", "MemoryDenyWriteExecute")
+        used = {key for path, _caps in DROP_INS.values() for key in options(path) if key in keys}
+        self.assertTrue(used)
+        defconfig = directives(read(ROOT, "os", "configs", "rm10_defconfig"))
+        self.assertIn("BR2_PACKAGE_LIBSECCOMP=y", defconfig, "unit directives that need seccomp: %s" % sorted(used))
+        # and the build cleans systemd when that changes, since Buildroot does not
+        self.assertIn("systemd-dirclean", read(ROOT, "scripts", "build-os.sh"))
 
     def test_janus_has_no_system_call_filter(self) -> None:
         # Left out until it has been tried on the device (plugins, libnice).
@@ -136,6 +171,18 @@ class DeviceNodesTest(unittest.TestCase):
         self.assertIn('GROUP="%s"' % GROUP, rule)
         self.assertIn('MODE="0660"', rule)
 
+    def test_the_group_has_a_fixed_gid_so_no_other_group_moves(self) -> None:
+        # A group line with an automatic gid takes a number in table order and shifts every group after it; files
+        # owned by group number (the TLS key on /userdata) would then belong to another group.
+        text = read(ROOT, "os", "package", "kvmd", "kvmd.mk")
+        self.assertRegex(text, r"(?m)^\t- - %s [1-9][0-9]* - - - - -$" % GROUP)
+
+    def test_the_tls_key_is_given_to_its_group_by_name_at_boot(self) -> None:
+        text = read(OVERLAY, "usr", "libexec", "rm10", "kvmd-state")
+        self.assertIn('chown "root:kvmd-nginx"', text)
+        self.assertIn("tls server.key 0440", text)
+        self.assertIn("tls server.crt 0444", text)
+
     def test_the_group_has_the_readers_and_not_the_web_server(self) -> None:
         kvmd = users_table("os/package/kvmd/kvmd.mk")
         screen = users_table("os/package/rm10-screen/rm10-screen.mk")
@@ -153,10 +200,12 @@ class DeviceNodesTest(unittest.TestCase):
     def test_the_sinks_are_made_in_that_group(self) -> None:
         yaml = read(OVERLAY, "usr", "lib", "kvmd", "main.yaml")
         self.assertIn('"--sink-group=%s"' % GROUP, yaml)
-        # before the first sink, which is made when the options are read
-        self.assertLess(yaml.index("--sink-group"), yaml.index("--jpeg-sink="))
         patch = read(ROOT, "patches", "ustreamer", "0008-memsink-sink-group.patch")
         self.assertIn("fchown(sink->fd", patch)
+        # made 0600, given the group, and only then the configured mode; a failure stops the start
+        self.assertIn("(regroup ? 0600 : mode)", patch)
+        self.assertLess(patch.index("fchown(sink->fd"), patch.index("fchmod(sink->fd, mode)"))
+        self.assertIn("exit(1)", patch)
 
 
 class KernelAndSysctlTest(unittest.TestCase):
@@ -164,6 +213,11 @@ class KernelAndSysctlTest(unittest.TestCase):
         lines = directives(read(OVERLAY, "usr", "lib", "sysctl.d", "70-hardening.conf"))
         self.assertEqual(sorted(re.sub(r"\s+", "", line) for line in lines), [
             "kernel.dmesg_restrict=1", "kernel.kptr_restrict=2", "kernel.yama.ptrace_scope=1"])
+
+    def test_page_shuffle_is_turned_on_at_boot(self) -> None:
+        # CONFIG_SHUFFLE_PAGE_ALLOCATOR does nothing until page_alloc.shuffle=1 is on the command line.
+        patch = read(ROOT, "patches", "kernel", "0001-rm10-board.patch")
+        self.assertRegex(patch, r'bootargs = "[^"]*\bpage_alloc\.shuffle=1[^"]*";')
 
     def test_kernel_options(self) -> None:
         lines = set(directives(read(ROOT, "patches", "kernel", "rm10.config"))) | {
