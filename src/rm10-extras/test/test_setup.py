@@ -29,8 +29,10 @@ class _Proc:
     async def wait(self) -> int:
         return self.returncode
 
+    out = b""
+
     async def communicate(self, _: bytes = b"") -> tuple[bytes, bytes]:
-        return (b"", b"")
+        return (self.out, b"")
 
 
 async def _helper(*_: object, **__: object) -> _Proc:
@@ -40,7 +42,8 @@ async def _helper(*_: object, **__: object) -> _Proc:
 class _Answers:
     """create_subprocess_exec stand-in: `auth-apply has` answers with the next exit code."""
 
-    def __init__(self, *codes: int) -> None:
+    def __init__(self, *codes: int, out: (bytes | None) = None) -> None:
+        self.out = out  # What it prints; None: "none" with exit 1, "set" with exit 0, as the helper does
         self.codes = list(codes)
         self.calls = 0
 
@@ -48,6 +51,7 @@ class _Answers:
         self.calls += 1
         proc = _Proc()
         proc.returncode = self.codes.pop(0) if self.codes else self.codes_last
+        proc.out = self.out if self.out is not None else (b"none\n" if proc.returncode == 1 else b"set\n")
         return proc
 
     codes_last = 0
@@ -69,6 +73,14 @@ class NeededTest(unittest.TestCase):
             self.assertFalse(asyncio.run(s.needed()))  # A password appeared over SSH
             self.assertFalse(asyncio.run(s.needed()))  # And it stays so without asking again
         self.assertEqual(answers.calls, 3)
+
+    def test_exit_one_without_none_is_a_crash_not_a_missing_password(self) -> None:
+        for out in (b"", b"Traceback", b"set\n"):
+            answers = _Answers(1, out=out)
+            with mock.patch("asyncio.create_subprocess_exec", answers):
+                s = setup.Setup(None)
+                with self.assertRaises(setup.HelperError):
+                    asyncio.run(s.needed())  # no setup page, and nothing cached: the next ask asks again
 
     def test_a_failing_helper_is_an_error(self) -> None:
         with mock.patch("asyncio.create_subprocess_exec", _Answers(5)):

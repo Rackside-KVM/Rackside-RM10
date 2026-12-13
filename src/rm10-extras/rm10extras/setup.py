@@ -141,10 +141,13 @@ class Setup:
     async def __ask_has(self) -> None:
         try:
             proc = await asyncio.create_subprocess_exec(
-                "sudo", "-n", HELPER, "has", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                "sudo", "-n", HELPER, "has", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             )
-            code = await proc.wait()
-            if code not in (0, 1):
+            (out, _) = await proc.communicate()
+            code = proc.returncode
+            # Python also exits 1 when the helper crashes: "no password" is exit 1 together with "none", and an
+            # exit 1 without it is an error (not cached), so a crash never shows the setup page.
+            if code not in (0, 1) or (code == 1 and out.strip() != b"none"):
                 raise HelperError("Could not read whether the web has a password")
             self.__needed = (code == 1)
             self.__asked = time.monotonic()

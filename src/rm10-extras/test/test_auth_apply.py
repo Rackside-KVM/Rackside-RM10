@@ -45,7 +45,10 @@ class AuthApplyTest(unittest.TestCase):
                         self.assertEqual(auth_apply.has(), 0)
                     self.assertEqual("set\n", out.getvalue())
                     self.assertFalse(os.path.exists(flag))
-                    self.assertEqual(auth_apply.has(), 0)  # No flag left is fine
+                    out = io.StringIO()
+                    with mock.patch.object(auth_apply.sys, "stdout", out):
+                        self.assertEqual(auth_apply.has(), 0)  # No flag left is fine
+                    self.assertEqual("set\n", out.getvalue())
 
     def test_password(self) -> None:
         auth_apply.check_password("correct horse")

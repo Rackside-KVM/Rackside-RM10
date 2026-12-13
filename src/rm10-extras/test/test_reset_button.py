@@ -583,6 +583,8 @@ class GestureTest(unittest.TestCase):
         self.reset = {"result": "failed", "step": "passwords", "started": began - 30, "at": began + 2}
         self.advance(1.0)
         self.assertFalse(self.g.wants_password_check(self.reset))  # not yet: 5 s have not passed
+        self.g.refresh(self.now, began + 5.0)  # still following, 5 s after the gesture
+        self.assertTrue(self.g.wants_password_check(self.reset))  # the shell asks `auth-apply has` for a joined run too
         self.has_password = True
         self.acts.clear()
         self.advance(4.0)
@@ -950,6 +952,21 @@ class ShellTest(unittest.TestCase):
                 self.assertEqual(window, os.path.exists(f"{self.run_dir}/presence.json"))
                 self.assertIn("auth-apply has", self.trace_lines())
 
+    def test_a_joined_run_that_failed_asks_for_the_password_too(self) -> None:
+        put(f"{self.run_dir}/web-setup", "")
+        self.gesture()
+        began = int(self.boot)
+        put(f"{self.run_dir}/web-reset.json", json.dumps({"result": "running", "step": "restart-kvmd",
+                                                          "started": began - 30, "at": began - 5}))
+        self.cycle(advance=1.0)
+        put(f"{self.run_dir}/web-reset.json", json.dumps({"result": "failed", "step": "passwords",
+                                                          "started": began - 30, "at": began + 1}))
+        with mock.patch.dict(os.environ, {"HAS_EXIT": "0", "HAS_OUT": "set"}):
+            self.cycle(advance=6.0)
+            self.cycle(advance=1.0)
+        self.assertIn("auth-apply has", self.trace_lines())
+        self.assertFalse(os.path.exists(f"{self.run_dir}/presence.json"))
+
     def test_events_read_together_are_all_counted(self) -> None:
         t = self.now
         events = []
@@ -1002,7 +1019,7 @@ class ShellTest(unittest.TestCase):
         # Pressed before the step, released after it, both read together with the offset of after the step
         data = rb.EVENT.pack(1_000_100, 0, EV_KEY, KEY, 1) + rb.EVENT.pack(1_001_100, 200000, EV_KEY, KEY, 0)
         events = rb.decode(data, False, 100.3, 1_001_000.0, 99.0)
-        self.assertEqual(99.0, events[0][3])
+        self.assertEqual(100.3, events[0][3])  # maps to before the previous read: a step, taken as of this read
         self.assertAlmostEqual(100.2, events[1][3], places=3)
         g = rb.Gesture()
         g.observe(rb.Seen(now=100.3, boot=5000.0))
@@ -1011,6 +1028,22 @@ class ShellTest(unittest.TestCase):
             actions += g.event(*e)
         actions += g.tick(100.3)
         self.assertNotIn(("factory_reset",), actions)
+
+    def test_a_press_read_after_a_long_quiet_and_a_wall_step_is_not_stretched_back(self) -> None:
+        rb = self.rb
+        # The last read was at 100. Then the wall clock stepped +1 h; a short press stamped before the step is read at
+        # 3700 with the offset of after it. It must not be placed back at the old read (a 3600 s press).
+        data = rb.EVENT.pack(1_000_100, 0, EV_KEY, KEY, 1) + rb.EVENT.pack(1_000_100, 200000, EV_KEY, KEY, 0)
+        events = rb.decode(data, False, 3700.0, 1_003_600.0, 100.0)
+        self.assertEqual([3700.0, 3700.0], [e[3] for e in events])
+        g = rb.Gesture()
+        g.observe(rb.Seen(now=3700.0, boot=5000.0))
+        actions = []
+        for e in events:
+            actions += g.event(*e)
+        actions += g.tick(3700.0)
+        self.assertNotIn(("factory_reset",), actions)
+        self.assertEqual(1, g.count)
 
     def test_the_key_state_is_read_with_the_images_ioctl(self) -> None:
         rb = self.rb

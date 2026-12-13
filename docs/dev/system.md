@@ -662,8 +662,8 @@ The daemon is a class with no I/O (`Gesture`: events and ticks in, actions out) 
 - Durations come from the events' timestamps, with the event clock set to `CLOCK_MONOTONIC` (`EVIOCSCLOCKID`), so a
   change of the wall clock cannot distort a press; timers are monotonic, and the window is `CLOCK_BOOTTIME`.
   If the ioctl fails, the kernel's wall-clock stamps are mapped to monotonic with the offset between the two
-  clocks taken at each read, between the previous read and this one (so a step of the wall clock cannot stretch a
-  press into a hold). The button is handled before the files are looked at, and
+  clocks taken at each read, never later than the read. A stamp that maps to before the previous read proves a
+  step of the wall clock and is taken as of this read, so a press cannot stretch back to an old read into a hold. The button is handled before the files are looked at, and
   the looking is its own step, so a failed look cannot lose a release or stop a hold. On `SYN_DROPPED` the events up
   to the next `SYN_REPORT` are dropped and the key is read with `EVIOCGKEY`: if it is up, the press and the burst
   are cleared without acting. While events are dropped no hold fires: the key state decides.

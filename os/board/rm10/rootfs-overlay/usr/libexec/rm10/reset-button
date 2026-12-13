@@ -357,12 +357,16 @@ def atomic_write(path: str, text: str, mode: int = 0o644) -> None:
 def decode(data: bytes, monotonic: bool, read_at: float, wall_offset: float, previous_read: float = 0.0) -> list[tuple]:
     """struct input_event records to (type, code, value, timestamp on the monotonic clock). When the event clock
     could not be set the kernel stamps wall time: wall_offset (time.time() minus time.monotonic(), taken at the
-    read) maps it over, between the previous read and this one: a step of the wall clock cannot stretch a press."""
+    read) maps it over, never later than this read. A stamp that maps to before the previous read proves a step of
+    the wall clock, and is taken as of this read, so a press can never stretch back to an old read."""
     events = []
     for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
         (sec, usec, kind, code, value) = EVENT.unpack_from(data, i)
         stamp = sec + usec / 1e6
-        events.append((kind, code, value, stamp if monotonic else max(previous_read, min(read_at, stamp - wall_offset))))
+        mapped = stamp - wall_offset
+        if mapped < previous_read:
+            mapped = read_at  # Earlier than the last read it cannot be: the wall clock stepped, so it is of this read
+        events.append((kind, code, value, stamp if monotonic else min(read_at, mapped)))
     return events
 
 
