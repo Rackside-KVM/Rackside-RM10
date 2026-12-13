@@ -22,12 +22,48 @@ from rm10extras.errors import BadRequest  # noqa: E402
 class _Proc:
     returncode = 0
 
+    async def wait(self) -> int:
+        return self.returncode
+
     async def communicate(self, _: bytes = b"") -> tuple[bytes, bytes]:
         return (b"", b"")
 
 
 async def _helper(*_: object, **__: object) -> _Proc:
     return _Proc()
+
+
+class _Answers:
+    """create_subprocess_exec stand-in: `auth-apply has` answers with the next exit code."""
+
+    def __init__(self, *codes: int) -> None:
+        self.codes = list(codes)
+        self.calls = 0
+
+    async def __call__(self, *_: object, **__: object) -> "_Proc":
+        self.calls += 1
+        proc = _Proc()
+        proc.returncode = self.codes.pop(0) if self.codes else self.codes_last
+        return proc
+
+    codes_last = 0
+
+
+class NeededTest(unittest.TestCase):
+    def test_a_password_set_another_way_ends_the_setup(self) -> None:
+        answers = _Answers(1, 1, 0)
+        with mock.patch("asyncio.create_subprocess_exec", answers):
+            s = setup.Setup(None)
+            self.assertTrue(asyncio.run(s.needed()))
+            self.assertTrue(asyncio.run(s.needed()))  # Asked again, not cached
+            self.assertFalse(asyncio.run(s.needed()))  # A password appeared over SSH
+            self.assertFalse(asyncio.run(s.needed()))  # And it stays so without asking again
+        self.assertEqual(answers.calls, 3)
+
+    def test_a_failing_helper_is_an_error(self) -> None:
+        with mock.patch("asyncio.create_subprocess_exec", _Answers(5)):
+            with self.assertRaises(setup.HelperError):
+                asyncio.run(setup.Setup(None).needed())
 
 
 class SetupCodeTest(unittest.TestCase):

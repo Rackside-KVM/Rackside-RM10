@@ -87,7 +87,9 @@ class Setup:
         self.__next_code = 0.0
 
     async def needed(self) -> bool:
-        if self.__needed is None:
+        # Once there is a password it stays; while the cache says there is none, ask again each time: the
+        # owner may have set one over SSH (kvmd-htpasswd), and then the page must not send them to /setup/.
+        if self.__needed is not False:
             proc = await asyncio.create_subprocess_exec(
                 "sudo", "-n", HELPER, "has", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
             )

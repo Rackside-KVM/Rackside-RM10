@@ -27,6 +27,19 @@ class AuthApplyTest(unittest.TestCase):
                     file.write(text)
                 self.assertEqual(auth_apply.has_password(path), has, repr(text))
 
+    def test_has_removes_the_setup_flag_once_there_is_a_password(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            flag = os.path.join(tmp, "web-setup")
+            with mock.patch.object(auth_apply, "FLAG", flag):
+                open(flag, "w").close()
+                with mock.patch.object(auth_apply, "has_password", lambda: False):
+                    self.assertEqual(auth_apply.has(), 1)
+                self.assertTrue(os.path.exists(flag))  # Still no password: the setup page stays
+                with mock.patch.object(auth_apply, "has_password", lambda: True):
+                    self.assertEqual(auth_apply.has(), 0)
+                    self.assertFalse(os.path.exists(flag))
+                    self.assertEqual(auth_apply.has(), 0)  # No flag left is fine
+
     def test_password(self) -> None:
         auth_apply.check_password("correct horse")
         auth_apply.check_password("x" * 128)

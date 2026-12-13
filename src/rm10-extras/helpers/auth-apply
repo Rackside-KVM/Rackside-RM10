@@ -3,7 +3,8 @@
 default password; until one is set, the setup page (with a code from the front screen) can create it once.
 Checks every value itself.
 
-  auth-apply has             exit 0 when the web has a password, 1 when not
+  auth-apply has             exit 0 when the web has a password, 1 when not; with one, it also removes the
+                             setup flag (a password set over SSH leaves it behind)
   auth-apply first admin     sets the first password, read from stdin; refused once there is one
   auth-apply totp-has        exit 0 when two-factor login is on (the secret file is not empty), 3 when off;
                              any other exit is an error
@@ -53,6 +54,20 @@ def has_password(path: str = HTPASSWD) -> bool:
         return False
 
 
+def remove_flag() -> None:
+    try:
+        os.unlink(FLAG)
+    except FileNotFoundError:
+        pass
+
+
+def has() -> int:
+    if has_password():
+        remove_flag()  # Set another way (kvmd-htpasswd over SSH): /login/ must stop sending to /setup/
+        return 0
+    return 1
+
+
 def check_password(password: str) -> None:
     # kvmd takes printable ASCII (validators.auth.valid_passwd).
     if not re.fullmatch(r"[\x20-\x7e]*", password):
@@ -78,10 +93,7 @@ def first(args: list[str]) -> None:
         lines = proc.stderr.strip().splitlines()
         print(lines[-1] if lines else "kvmd-htpasswd failed", file=sys.stderr)
         sys.exit(1)
-    try:
-        os.unlink(FLAG)
-    except FileNotFoundError:
-        pass
+    remove_flag()
 
 
 # RFC 6238: HMAC-SHA1, 30 s steps, 6 digits, as pyotp (what kvmd checks with); the previous and the next
@@ -182,7 +194,7 @@ def main() -> None:
         if any(ch in arg for arg in sys.argv[1:] for ch in "\n\r\0"):
             raise Refused("An argument has a line break or a NUL")  # Nothing here may reach a line-based file
         if cmd == "has" and not args:
-            sys.exit(0 if has_password() else 1)
+            sys.exit(has())
         elif cmd == "first":
             first(args)
         elif cmd == "totp-has" and not args:
