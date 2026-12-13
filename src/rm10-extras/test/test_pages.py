@@ -33,7 +33,7 @@ web = types.SimpleNamespace(
 )
 sys.modules["aiohttp"] = types.SimpleNamespace(web=web)  # type: ignore[assignment]
 
-from rm10extras import network, phone, ports, setup, system  # noqa: E402
+from rm10extras import approval, network, phone, ports, setup, system  # noqa: E402
 from rm10extras.errors import BadRequest  # noqa: E402
 
 
@@ -192,6 +192,26 @@ class PagesTest(unittest.TestCase):
         with self.assertRaises(BadRequest):
             self._call_keys({"code": "123456"})
 
+    def test_update_approval_route_is_the_same_status(self) -> None:
+        import json
+        import tempfile
+        from unittest import mock
+        from rm10extras import update
+        app = _App()
+        app.on_startup = []  # type: ignore[attr-defined]
+        update.setup(app, update.Updates(tempfile.mkdtemp()))
+        get = [f for (m, p, f) in app.routes if m == "GET" and p == "/api/extras/update/approval"][0]
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "status.json")
+            with mock.patch.object(approval, "APPROVAL_STATUS", path):
+                self.assertEqual(asyncio.run(get(None))["data"], {"state": "none"})
+                with open(path, "w") as file:
+                    json.dump({"id": "0123456789abcdef", "kind": "install", "what": "sha256 x", "state": "burnt",
+                               "tries_left": 0, "code": "482915", "subject": {"sha256": "x"}}, file)
+                data = asyncio.run(get(None))["data"]
+                self.assertEqual((data["state"], data["kind"]), ("burnt", "install"))
+                self.assertNotIn("482915", json.dumps(data))
+
     def test_approval_status_is_read_without_sudo_and_without_a_code(self) -> None:
         import json
         import tempfile
@@ -204,8 +224,8 @@ class PagesTest(unittest.TestCase):
             doc = {"id": "0123456789abcdef", "kind": "ssh-key", "what": "SHA256:x y", "subject": {"fingerprint": "x"},
                    "state": "waiting", "tries_left": 2, "expires_in": 300, "expires_at": 1300.0, "boot_id": "b1",
                    "previous": {"id": "fedcba9876543210", "state": "replaced"}, "wait": 12, "code": "482915"}
-            with mock.patch.object(ports, "APPROVAL_STATUS", path), mock.patch.object(ports, "_boot_id", lambda: "b1"), \
-                    mock.patch.object(ports, "_boottime", lambda: 1250.2):
+            with mock.patch.object(approval, "APPROVAL_STATUS", path), mock.patch.object(approval, "boot_id", lambda: "b1"), \
+                    mock.patch.object(approval, "boottime", lambda: 1250.2):
                 self.assertEqual(asyncio.run(get(None))["data"], {"state": "none"})  # No file yet
                 with open(path, "w") as file:
                     json.dump(doc, file)
@@ -217,7 +237,7 @@ class PagesTest(unittest.TestCase):
                 self.assertNotIn("code", data)
                 self.assertNotIn("subject", data)
                 self.assertNotIn("482915", json.dumps(data))
-                with mock.patch.object(ports, "_boottime", lambda: 1400.0):  # Past its time, root not yet looked
+                with mock.patch.object(approval, "boottime", lambda: 1400.0):  # Past its time, root not yet looked
                     data = asyncio.run(get(None))["data"]
                     self.assertEqual((data["state"], data["expires_in"], data["tries_left"]), ("expired", 0, 0))
                 with open(path, "w") as file:

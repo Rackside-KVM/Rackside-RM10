@@ -1,25 +1,38 @@
 """Updates: check the project's releases on GitHub, download the latest image or take one uploaded from a
-file, check its signature, and install it in the other slot (sys-apply install-update) as a trial.
+file, and install it in the other slot (sys-apply install-update) as a trial.
 
-The signature is for trust, not lock-in: the firmware is unofficial, so an image without a valid signature
-still installs, after the page warns and the person confirms. A release carries the image, manifest.json
-(name, version, build, sha256, size, image) and manifest.json.sig, an ML-DSA-65 signature (post-quantum,
-FIPS 204) of the manifest by the project key (scripts/release-image.sh); the public key is in the image.
+Root decides what installs, not this service: it copies the staged image, checks the manifest's ML-DSA-65
+signature (post-quantum, FIPS 204) by the project key, the version and the access policy itself. A signed,
+valid image installs with no code. An image that is not signed (or that root finds lower in policy) installs
+only with the one-time code root shows on the front screen: the page asks (install-request, which makes root
+copy the image and the screen show the code), and the person types the code on the page, which sends it with
+the request's id (install-update --id --code, the code on stdin). This service never sees the code except as
+what the person typed. A release carries the image, manifest.json (name, version, build, sha256, size, image)
+and manifest.json.sig (scripts/release-image.sh); the public key is in the image. The check made here only
+decides what the page offers.
 
 Web socket only (behind the web login):
   GET  /api/extras/update/state
+  GET  /api/extras/update/approval  the state of the request on the front screen (no code)
   POST /api/extras/update/check     {}
   POST /api/extras/update/download  {}                  the newest release image
   POST /api/extras/update/upload    the image's bytes (application/octet-stream)
-  POST /api/extras/update/install   {"unsigned": bool}  true is needed for an image that is not verified
-  POST /api/extras/update/discard   {}
+  POST /api/extras/update/install   {"unsigned": bool}  signed: installs. Not signed: unsigned true asks for the
+                                                        code (job approving, with the request's id and what)
+  POST /api/extras/update/install   {"id": "...", "code": "123456"}  installs what that request holds
+  POST /api/extras/update/discard   {}                  also drops root's copy and ends its request
   POST /api/extras/update/settings  {"auto": bool} and/or {"token": "..."} ("" removes the token)
 
 Screen socket (the front screen, which keeps Install behind its PIN when it has one):
   GET  /api/extras/update/screen/state   what the screen shows (no token, no notes)
   POST /api/extras/update/screen/check   {}                 starts a check; state says checking
-  POST /api/extras/update/screen/apply   {"unsigned": bool} download, verify, install and restart
-  POST /api/extras/update/screen/cancel  {}                 stops a download
+  POST /api/extras/update/screen/apply   {"unsigned": bool} download, verify, install and restart; an image
+                                                            that is not signed stops at approving (see below)
+  POST /api/extras/update/screen/approve {"id", "code"}     the screen read the code itself (it is in the group
+                                                            that can read root's request file; this service is
+                                                            not) after the person held Install on the warning:
+                                                            installs and restarts
+  POST /api/extras/update/screen/cancel  {}                 stops a download, or an install that waits for a code
 """
 
 import asyncio
@@ -34,7 +47,8 @@ import time
 
 from aiohttp import web
 
-from .errors import BadRequest, run_helper
+from . import approval
+from .errors import BadRequest, run_helper, run_helper_out
 from .network import body_of
 
 BASE = "/api/extras/update"
@@ -42,6 +56,12 @@ DIR = "/userdata/system/update"
 SYS = "/usr/libexec/rm10-extras/sys-apply"
 KEY = "/usr/share/rm10/release-key.pub.pem"
 OS_RELEASE = "/usr/lib/os-release"
+BUSY = ("downloading", "uploading", "verifying", "installing", "copying")  # A step runs: no other action starts
+NEEDS_CODE = ": it needs the code from the screen"  # What root says about a signed image it will not take alone
+ENDED = {  # How a request that is not waiting any more ended, for the job's error
+    "expired": "The code expired", "refused": "It was refused on the device", "cancelled": "It was cancelled",
+    "burnt": "Too many wrong codes", "replaced": "A newer request replaced it", "done": "The request was used",
+}
 IMAGE_MAX = 512 * 1024 * 1024
 ROOM_SPARE = 64 * 1024 * 1024  # Left free on /userdata after a download, for the state and the logs
 CHECK_EVERY = 24 * 3600
@@ -206,6 +226,7 @@ class Updates:
         return None
 
     def state(self) -> dict:
+        self._reconcile()
         check = self.check_result()
         return {
             "current": self.current(),
@@ -422,37 +443,98 @@ class Updates:
                         "version": latest.get("version", "") if required else "",
                         "source": self.job.get("source", "")}
 
-    async def install(self, unsigned: bool) -> None:
-        if self.job.get("state") != "ready" or not os.path.exists(self.path("image.squashfs")):
+    async def install(self, unsigned: bool, by: str = "web") -> None:
+        """A signed image installs (root checks it again). One that is not asks for the code: the job turns to
+        approving, with the request's id, and approve() finishes it. unsigned is the person's yes to that."""
+        state = self.job.get("state")
+        if state not in ("ready", "approving") or (state == "ready" and not os.path.exists(self.path("image.squashfs"))):
             raise BadRequest("There is no image ready to install")
         if not self.job.get("signed") and not unsigned:
             raise BadRequest("This image is not verified: confirm to install it anyway")
         version = self.job.get("version", "")
         signed = self.job.get("signed", False)
+        if not signed:
+            await self._request(by)
+            return
+        before = self.job
         self.job = {"state": "installing", "version": version, "signed": signed}
         try:
             await run_helper(SYS, "install-update")
+        except BadRequest as ex:
+            if NEEDS_CODE in str(ex):
+                # Root is stricter than the check here (the access policy, say): the image goes the way of one
+                # that is not signed, with the reason, and the code.
+                self.job = {"state": "ready", "signed": False, "why": str(ex).split(NEEDS_CODE)[0], "version": version,
+                            "size": before.get("size", 0), "source": before.get("source", "")}
+                return
+            self.job = {"state": "error", "error": "The install failed; the running version stays", "version": version}
+            raise
         except BaseException:
             self.job = {"state": "error", "error": "The install failed; the running version stays",
                         "version": version}
             raise
         self.job = {"state": "installed", "version": version, "signed": signed}
 
-    async def apply(self, unsigned: bool) -> None:
-        """The front screen's single step: the latest release is downloaded and verified (unless its image
-        is already ready), installed when it is signed or unsigned is confirmed, and the device restarts.
-        An image that is not signed stops at ready, for a second confirmation; an image sent by hand on the
-        web is not the screen's to install."""
-        if not (self.job.get("state") == "ready" and self.job.get("source") == "release"):
-            await self.download()
-            if self.job.get("state") != "ready":
-                return
-        if not self.job.get("signed") and not unsigned:
-            return
+    async def _request(self, by: str) -> None:
+        """Root copies the staged image and shows the code on the front screen; the staged files are gone after."""
+        before = self.job
+        self.job = {"state": "copying", "version": before.get("version", ""), "signed": False,
+                    "source": before.get("source", "")}
         try:
-            await self.install(unsigned)
-        except Exception:  # noqa: BLE001: install() leaves the error in the job
+            asked = approval.asked(await run_helper_out(SYS, "install-request"))
+        except BaseException:
+            self.job = before
+            raise
+        self.job = {"state": "approving", **asked, "version": before.get("version", ""), "signed": False,
+                    "why": before.get("why", ""), "size": before.get("size", 0), "source": before.get("source", ""),
+                    "by": by}
+
+    async def approve(self, req_id: str, code: str, by: str = "web") -> None:
+        """The code the person typed (the front screen showed it): root checks it against its own request and
+        installs the copy it holds. The code goes in stdin, never in the arguments."""
+        job = self.job
+        if job.get("state") != "approving" or job.get("id") != req_id or job.get("by") != by:
+            raise BadRequest("There is no install waiting for this code: ask again")
+        if not (approval.ID.fullmatch(req_id) and isinstance(code, str) and approval.CODE.fullmatch(code)):
+            raise BadRequest("The code is six digits")
+        version = job.get("version", "")
+        self.job = {"state": "installing", "version": version, "signed": False}
+        try:
+            await run_helper_out(SYS, "install-update", "--id", req_id, "--code", "-", stdin=code + "\n")
+        except BadRequest as ex:
+            reason = approval.reason_of(str(ex))
+            if reason == "wrong":
+                self.job = job  # The request lives on, with fewer tries
+            elif reason == "other":
+                self.job = {"state": "error", "error": "The install failed; the running version stays",
+                            "version": version}
+            else:
+                self.job = self._ended_job(job, str(ex))
+            raise
+        except BaseException:
+            self.job = {"state": "error", "error": "The install failed; the running version stays", "version": version}
+            raise
+        self.job = {"state": "installed", "version": version, "signed": False}
+
+    def _ended_job(self, job: dict, why: str) -> dict:
+        """The request ended without installing: the staged image went to root's copy, so it has to be sent
+        again. The text is the helper's, or the state's when it comes from root's status file."""
+        return {"state": "error", "version": job.get("version", ""),
+                "error": f"{why}. Nothing was installed. Download or send the image again."}
+
+    def _reconcile(self) -> None:
+        """A job that waits for a code whose request ended (expired, refused on the screen, replaced) is over:
+        root's status file says so. An unreadable file says nothing."""
+        job = self.job
+        if job.get("state") != "approving":
             return
+        doc = approval.status()
+        if doc.get("state") in ENDED and doc.get("id") == job.get("id"):
+            self.job = self._ended_job(job, ENDED[doc["state"]])
+        elif doc.get("id") and doc.get("id") != job.get("id") and doc.get("state") != "none":
+            self.job = self._ended_job(job, ENDED["replaced"])
+
+    async def _restart(self) -> None:
         version = self.job.get("version", "")
         self.job = {"state": "restarting", "version": version}
         try:
@@ -460,6 +542,33 @@ class Updates:
         except Exception:  # noqa: BLE001
             self.job = {"state": "error", "version": version,
                         "error": "Installed, but the restart failed; restart it from the web"}
+
+    async def apply(self, unsigned: bool) -> None:
+        """The front screen's single step: the latest release is downloaded and verified (unless its image
+        is already ready), installed when it is signed or unsigned is confirmed, and the device restarts.
+        An image that is not signed stops at ready, for a second confirmation (the held Install on the
+        warning); that one asks root for the code and stops at approving, where the screen, which alone can
+        read the code, finishes with approve_screen(). An image sent by hand on the web is not the screen's
+        to install."""
+        if not (self.job.get("state") == "ready" and self.job.get("source") == "release"):
+            await self.download()
+            if self.job.get("state") != "ready":
+                return
+        if not self.job.get("signed") and not unsigned:
+            return
+        try:
+            await self.install(unsigned, by="screen")
+        except Exception:  # noqa: BLE001: install() leaves the error in the job
+            return
+        if self.job.get("state") == "installed":
+            await self._restart()
+
+    async def approve_screen(self, req_id: str, code: str) -> None:
+        try:
+            await self.approve(req_id, code, by="screen")
+        except Exception:  # noqa: BLE001: approve() leaves the error in the job
+            return
+        await self._restart()
 
     def screen_state(self) -> dict:
         check = self.check_result()
@@ -474,14 +583,35 @@ class Updates:
             "needs_token": error.startswith("No release found") and not self.token(),
             "available": ({"version": latest.get("version", ""), "signed": bool(latest.get("signed")),
                            "image": bool(image), "size": image.get("size", 0)} if latest else None),
-            "job": {k: self.job[k] for k in ("state", "pct", "version", "signed", "error", "source") if k in self.job},
+            "job": self._screen_job(),
         }
 
-    def discard(self) -> None:
-        if self.job.get("state") in ("downloading", "uploading", "verifying", "installing"):
+    def _screen_job(self) -> dict:
+        """What the screen needs of the job. The id of a request is for the screen that made it: a request the
+        web made is shown as an image that is ready, not verified, which the screen can ask for again."""
+        self._reconcile()
+        job = dict(self.job)
+        if job.get("state") == "approving" and job.get("by") != "screen":
+            job = {"state": "ready", "signed": False, "version": job.get("version", ""), "source": job.get("source", "")}
+        elif job.get("state") == "copying":
+            job["state"] = "verifying"
+        keys = ("state", "pct", "version", "signed", "error", "source") + (("id",) if job.get("by") == "screen" else ())
+        return {k: job[k] for k in keys if k in job}
+
+    async def _drop_root_copy(self) -> None:
+        """Root keeps its own copy of an image that waits for a code: it drops it and ends the request. Best
+        effort: its sweep drops the copy of a request that ended, and a request ends by itself in minutes."""
+        try:
+            await run_helper(SYS, "install-cancel")
+        except Exception:  # noqa: BLE001
+            logging.warning("Could not ask root to drop the waiting image")
+
+    async def discard(self) -> None:
+        if self.job.get("state") in BUSY:
             raise BadRequest("Wait for the current step to end")
         self._clear()
         self.job = {"state": "idle"}
+        await self._drop_root_copy()
 
     def save_settings(self, body: dict) -> None:
         if "auto" in body:
@@ -530,11 +660,21 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
         task.add_done_callback(tasks.discard)
 
     def _busy() -> bool:
-        return up.job.get("state") in ("downloading", "uploading", "verifying", "installing")
+        return up.job.get("state") in BUSY
+
+    async def _replacing() -> None:
+        """A new image replaces one that waits for a code: root's copy and its request go first."""
+        if up.job.get("state") == "approving":
+            await up._drop_root_copy()
 
     @routes.get(f"{BASE}/state")
     async def get_state(_: web.Request) -> web.Response:
         return web.json_response(up.state())
+
+    # What the page shows while it waits for the person: no code in it, and no sudo to read it
+    @routes.get(f"{BASE}/approval")
+    async def get_approval(_: web.Request) -> web.Response:
+        return web.json_response(approval.status())
 
     @routes.post(f"{BASE}/check")
     async def post_check(request: web.Request) -> web.Response:
@@ -551,6 +691,7 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
         latest = up.available()
         if not latest or not latest.get("image"):
             raise BadRequest("There is no newer release with an image")
+        await _replacing()
         # Busy from now, before the task starts: a second request in between must not start another.
         up.job = {"state": "downloading", "pct": 0, "version": latest["version"], "source": "release"}
         _background(up.download())
@@ -560,19 +701,24 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
     async def post_upload(request: web.Request) -> web.Response:
         if _busy():
             raise BadRequest("Wait for the current step to end")
+        await _replacing()
         await up.upload(request)
         return web.json_response(up.state())
 
     @routes.post(f"{BASE}/install")
     async def post_install(request: web.Request) -> web.Response:
         body = await body_of(request)
-        await up.install(body.get("unsigned") is True)
+        if "code" in body or "id" in body:
+            # The code goes in stdin: arguments land in sudo's log and the process list
+            await up.approve(body.get("id"), body.get("code"))  # type: ignore[arg-type]
+        else:
+            await up.install(body.get("unsigned") is True)
         return web.json_response(up.state())
 
     @routes.post(f"{BASE}/discard")
     async def post_discard(request: web.Request) -> web.Response:
         await body_of(request)
-        up.discard()
+        await up.discard()
         return web.json_response(up.state())
 
     @routes.post(f"{BASE}/settings")
@@ -616,9 +762,25 @@ def setup_screen(app: web.Application, up: Updates) -> None:
     @routes.post(f"{BASE}/screen/apply")
     async def post_apply(request: web.Request) -> web.Response:
         body = await body_of(request)
-        if _running("apply") or up.job.get("state") in ("downloading", "uploading", "verifying", "installing"):
+        if _running("apply") or up.job.get("state") in BUSY:
             raise BadRequest("Wait for the current step to end")
         running["apply"] = asyncio.ensure_future(up.apply(body.get("unsigned") is True))
+        await asyncio.sleep(0)
+        return web.json_response(up.screen_state())
+
+    @routes.post(f"{BASE}/screen/approve")
+    async def post_approve(request: web.Request) -> web.Response:
+        """The screen read the code from root's request file, which only its group can read, and sends it back
+        for root to check. The person held Install on the warning: that is the yes."""
+        body = await body_of(request)
+        (req_id, code) = (body.get("id"), body.get("code"))
+        if not (isinstance(req_id, str) and approval.ID.fullmatch(req_id)
+                and isinstance(code, str) and approval.CODE.fullmatch(code)):
+            raise BadRequest("The id is 16 hex digits and the code six digits")
+        if (_running("apply") or up.job.get("state") != "approving" or up.job.get("id") != req_id
+                or up.job.get("by") != "screen"):
+            raise BadRequest("There is no install waiting for this code")
+        running["apply"] = asyncio.ensure_future(up.approve_screen(req_id, code))
         await asyncio.sleep(0)
         return web.json_response(up.screen_state())
 
@@ -631,6 +793,8 @@ def setup_screen(app: web.Application, up: Updates) -> None:
                 await running["apply"]
             except asyncio.CancelledError:
                 pass
+        elif up.job.get("state") == "approving" and up.job.get("by") == "screen":
+            await up.discard()  # The screen could not take the code: nothing waits for it any more
         return web.json_response(up.screen_state())
 
     app.add_routes(routes)

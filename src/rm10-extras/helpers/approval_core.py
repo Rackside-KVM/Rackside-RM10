@@ -296,7 +296,7 @@ def _sweep() -> dict[str, Any] | None:
 
 
 def status() -> dict[str, Any]:
-    """The pages' view: no code. state is waiting, expired, refused, replaced, burnt, done or none."""
+    """The pages' view: no code. state is waiting, expired, refused, cancelled, replaced, burnt, done or none."""
     with _Lock():
         req = _sweep()
         doc = _read(os.path.join(status_dir(), "status.json")) or {"state": "none"}
@@ -343,6 +343,17 @@ def refuse() -> dict[str, Any]:
             _save_budget(budget)
             _end(req, "refused")
     return {"state": "refused", "id": req["id"]} if req else {"state": "none"}
+
+
+def cancel(kind: str, req_id: str) -> bool:
+    """The page that asked drops its own request (its Cancel button). Nobody refused, so no pause follows.
+    False when that request is not the live one (it ended, or another replaced it)."""
+    with _Lock():
+        req = _sweep()
+        if req is None or req["id"] != req_id or req["kind"] != kind:
+            return False
+        _end(req, "cancelled")
+    return True
 
 
 def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:

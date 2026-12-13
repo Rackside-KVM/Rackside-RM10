@@ -11,6 +11,7 @@
 #include "ui.h"
 
 #define HOLD_MS 2000
+#define OWN_WAIT 60             /* seconds: root copies the image before it shows the code */
 
 struct ui_update_ops ui_update_ops;
 
@@ -204,6 +205,10 @@ static void held(lv_anim_t *a)
 		if (ui_update_ops.cancel)
 			ui_update_ops.cancel();
 	} else if (up.shown == UPS_AVAILABLE || up.shown == UPS_UNSIGNED) {
+		/* The install of an image that is not signed makes root show a code for it: it is this screen's own, and
+		 * is not shown as a web request (the id comes with the job, a moment later). */
+		if (up.shown == UPS_UNSIGNED)
+			web_own_expect(boot_seconds() + OWN_WAIT);
 		if (ui_update_ops.apply)
 			ui_update_ops.apply(up.shown == UPS_UNSIGNED);
 	} else {
@@ -328,6 +333,12 @@ void update_refresh(const struct wifi_view *v)
 	bool pending = update_pending(&v->update);
 
 	up.u = v->update;
+	/* Only a request this screen made carries its id here; that one is not a web request. Once the id is known
+	 * or the install is over, the wait for it is too. */
+	web_own_id_set(up.u.job_id);
+	if (up.u.job_id[0] || !strcmp(up.u.job, "error") || !strcmp(up.u.job, "idle") ||
+	    !strcmp(up.u.job, "installing") || !strcmp(up.u.job, "installed") || !strcmp(up.u.job, "restarting"))
+		web_own_expect(0);
 	refresh();
 	panel_update_led(pending);
 	device_update_mark(pending);

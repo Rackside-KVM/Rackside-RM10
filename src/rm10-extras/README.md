@@ -56,7 +56,11 @@ its own folder while hashing it, takes `manifest.json` and `manifest.json.sig` t
 verifies the ML-DSA-65 signature, the sha256 and size, the version (newer than the running one) and the
 `ACCESS_POLICY`, and installs without a code only a signed image that passes. Anything else needs the front
 screen's code (`sys-apply install-request`, then `install-update --id <id> --code -`). A copy waiting for a code
-is swept when its request ends, at every `sys-apply` call and at each service start. See
+is swept when its request ends, at every `sys-apply` call and at each service start. `update.py` drives it
+(job `copying`, then `approving` with the request's id; the page's dialog sends the id and the code, the code on
+stdin; Discard runs `sys-apply install-cancel`), and the front screen's own unsigned install reads the code itself
+(it alone can) and posts it to `update/screen/approve`. The status the pages poll is `rm10extras/approval.py`
+(shared with the SSH keys). See
 [docs/dev/system.md](../../docs/dev/system.md).
 
 ## Setup by phone

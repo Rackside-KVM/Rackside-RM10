@@ -95,7 +95,8 @@
 - **Update from the front screen** (Device, then the System cell): the same engine, through the extras'
   screen socket (`/api/extras/update/screen/*`, no token or notes on that side). Install is held 2 s and
   does it all in one step: download, signature and SHA-256, install in the other copy, restart. An image
-  that is not signed stops before installing and needs a second hold. While a newer release is known, the
+  that is not signed stops before installing and needs a second hold (that hold is the yes; the screen then reads
+  the install's code itself and goes on). While a newer release is known, the
   Menu's Device tile and Device's System cell show it in amber. The token is never typed on the screen.
 - **Notifications**: the bell at the top of the KVM page (kvmd patch 0006) lists a new version, a version
   that did not boot and a clock that is not set. Dismissing a notice lasts until something else happens.

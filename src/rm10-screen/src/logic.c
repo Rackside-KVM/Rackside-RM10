@@ -486,7 +486,7 @@ enum update_status update_status(const struct update_view *u)
 		return UPS_RESTARTING;
 	if (!strcmp(u->job, "downloading"))
 		return UPS_DOWNLOADING;
-	if (!strcmp(u->job, "verifying"))
+	if (!strcmp(u->job, "verifying") || !strcmp(u->job, "approving"))
 		return UPS_VERIFYING;
 	if (!strcmp(u->job, "installed"))
 		return UPS_INSTALLED;
@@ -513,7 +513,7 @@ bool update_pending(const struct update_view *u)
 bool update_busy(const struct update_view *u)
 {
 	return u->known && (u->checking || !strcmp(u->job, "downloading") || !strcmp(u->job, "uploading") ||
-			    !strcmp(u->job, "verifying") || !strcmp(u->job, "installing"));
+			    !strcmp(u->job, "verifying") || !strcmp(u->job, "approving") || !strcmp(u->job, "installing"));
 }
 
 enum media_line media_line(bool known, bool busy, bool failed, bool on, bool pin)
@@ -740,9 +740,18 @@ bool web_is_own(const char *id)
 	return own_id[0] && !strcmp(id, own_id);
 }
 
+static double own_until;
+
+void web_own_expect(double until)
+{
+	own_until = until;
+}
+
 enum web_view web_view_of(const struct web_request *r, double now, bool locked, bool entering, const char *refused_id)
 {
 	if (!r || r->kind == WEB_NONE || !web_left(r, now) || web_is_own(r->id))
+		return WEB_VIEW_NONE;
+	if (r->kind == WEB_INSTALL && now < own_until)
 		return WEB_VIEW_NONE;
 	if (refused_id && !strcmp(r->id, refused_id))
 		return WEB_VIEW_NONE;

@@ -465,6 +465,9 @@ static void test_update_status(void)
 	strcpy(u.job, "verifying");
 	CHECK(update_status(&u) == UPS_VERIFYING);
 	CHECK(update_busy(&u));
+	strcpy(u.job, "approving");                  /* the screen's own install, waiting for its code */
+	CHECK(update_status(&u) == UPS_VERIFYING);
+	CHECK(update_busy(&u));
 	strcpy(u.job, "ready");
 	u.job_release = true;
 	CHECK(update_status(&u) == UPS_UNSIGNED);
@@ -956,6 +959,19 @@ static void test_web_view(void)
 	CHECK(web_view_of(&r, 700, false, false, NULL) == WEB_VIEW_CODE);
 	web_own_id_set("");
 	CHECK(!web_is_own(r.id) && !web_is_own(""));
+	/* The screen's install was asked for and its id is not known yet: an install request is not shown, a key's is. */
+	web_own_expect(900);
+	{
+		struct web_request key = r;
+
+		key.kind = WEB_INSTALL;
+		CHECK(web_view_of(&key, 700, false, false, NULL) == WEB_VIEW_NONE);
+		CHECK(web_view_of(&key, 700, true, false, NULL) == WEB_VIEW_NONE);
+		CHECK(web_view_of(&r, 700, false, false, NULL) == WEB_VIEW_CODE);   /* r is an SSH key */
+		CHECK(web_view_of(&key, 900, false, false, NULL) == WEB_VIEW_CODE); /* the wait ran out */
+		web_own_expect(0);
+		CHECK(web_view_of(&key, 700, false, false, NULL) == WEB_VIEW_CODE);
+	}
 	/* Nothing to show for the empty kind. */
 	memset(&r, 0, sizeof(r));
 	CHECK(web_view_of(&r, 0, false, false, NULL) == WEB_VIEW_NONE);

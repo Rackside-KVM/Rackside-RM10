@@ -538,6 +538,31 @@ class SweepTest(InstallBase):
         sys_apply.sweep()
         self.assertEqual(self.incoming(), [])
 
+    def test_install_cancel_drops_the_copy_and_ends_the_request(self) -> None:
+        self.stage()
+        req = self.request()
+        self.t += 20
+        self.assertEqual(self.run_main("install-cancel")[0], 0)
+        self.assertEqual(self.incoming(), [])
+        self.assertEqual(self.core.status()["state"], "cancelled")
+        self.assertFalse(os.path.exists(os.path.join(self.env["RM10_APPROVAL_RUN"], "request.json")))  # The screen lets go
+        # Nobody refused: no pause for the next request, only the minimum interval
+        self.t += 10
+        self.stage()
+        self.request()
+        self.assertEqual(self.run_main("install-cancel")[0], 0)
+        self.assertEqual(self.run_main("install-cancel")[0], 0)  # Nothing to drop is not an error
+        (rc, _, _) = self.run_main("install-update", "--id", req["id"], "--code", "-", stdin="000000\n")
+        self.assertEqual(rc, 2)
+
+    def test_install_cancel_leaves_another_kind_of_request(self) -> None:
+        self.stage()
+        self.request()
+        self.t += 20
+        self.core.request("ssh-key", {"fingerprint": "SHA256:" + "A" * 43, "comment": ""})  # Replaces it
+        self.run_main("install-cancel")
+        self.assertEqual(self.core.status()["state"], "waiting")  # The key's request is not the install's to end
+
     def test_a_new_request_replaces_the_old_copy(self) -> None:
         self.stage(b"hsqs-one")
         self.request()
@@ -725,6 +750,10 @@ class SmokeTest(InstallBase):
                                env=env, input=self.wrong_code() + "\n", capture_output=True, text=True, check=False)
         self.assertEqual(wrong.returncode, 2)
         self.assertIn("Wrong code", wrong.stderr)
+        cancel = subprocess.run([sys.executable, "-I", "-c", script, _HELPER, "install-cancel"], env=env,
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(cancel.returncode, 0, cancel.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.os_dir, "incoming.squashfs")))
 
 
 if __name__ == "__main__":

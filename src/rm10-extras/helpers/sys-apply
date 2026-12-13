@@ -15,6 +15,7 @@
                            at the device for a code (approval); prints id, kind, what, expires_in
   sys-apply install-update --id <id> --code <code|->
                            installs the copy that request holds when the code is right (- reads it from stdin)
+  sys-apply install-cancel drops the pending copy and ends its request (the web page's Cancel)
   sys-apply sweep          drops a pending copy whose request is over (also done at the start of every call)
   sys-apply logs           a .tar.gz of this boot's journal, the kernel log, the logs saved from earlier
                            boots and the system's state, on stdout
@@ -569,6 +570,19 @@ def install_update(rest: list[str]) -> None:
             install_signed()
 
 
+def install_cancel() -> None:
+    """The page that asked drops its request and the copy it holds. Nothing to do when there is none."""
+    core = _approval()
+    with _Lock():
+        req_id = _read_info().get("id")
+        if isinstance(req_id, str):
+            try:
+                core.cancel("install", req_id)
+            except (OSError, core.Refused):
+                pass  # The copy goes either way; an unreadable approval state expires by itself
+        _forget_pending()
+
+
 def logs() -> bytes:
     stamp = time.strftime("%Y%m%d-%H%M")
     top = f"logs-{stamp}"
@@ -639,12 +653,14 @@ def main() -> None:
             install_update(args[1:])
         elif args == ["install-request"]:
             print(json.dumps(install_request()))
+        elif args == ["install-cancel"]:
+            install_cancel()
         elif args == ["sweep"]:
             pass  # Done above
         elif args == ["logs"]:
             sys.stdout.buffer.write(logs())
         else:
-            raise Refused("usage: sys-apply firmware|rollback|restart|factory-reset|install-update|install-request|sweep|logs")
+            raise Refused("usage: sys-apply firmware|rollback|restart|factory-reset|install-update|install-request|install-cancel|sweep|logs")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

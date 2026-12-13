@@ -81,10 +81,11 @@ struct update_view {
 	char available[32];     /* a newer release's version, "" when none */
 	bool avail_signed, avail_image;
 	long avail_size;        /* bytes */
-	char job[16];           /* idle, downloading, verifying, ready, installing, installed, restarting, error */
+	char job[16];           /* idle, downloading, verifying, ready, approving, installing, installed, restarting, error */
 	int pct;
 	bool job_signed, job_release;  /* job_release: the image is the release's, not a file sent on the web */
 	char job_version[32];
+	char job_id[17];        /* approving: the id of the request this screen made itself, else "" */
 	bool asked;             /* an action was sent and its answer has not come yet */
 };
 
@@ -310,6 +311,10 @@ void web_comment(char *buf, size_t len, const struct web_request *r);
  * by that flow, and the web screen skips it. "" clears. */
 void web_own_id_set(const char *id);
 bool web_is_own(const char *id);
+/* Between the screen's install being asked for and root's answer (its id) there is a moment in which the request
+ * exists and its id is not known: install requests are not shown until `until` (boot seconds), or until this
+ * is called with 0 (the id arrived, or the install failed). */
+void web_own_expect(double until);
 /* What a request asks of the screen:
  * WEB_VIEW_CODE shows the code; WEB_VIEW_NOTE: one line on the PIN pad (locked, the code stays hidden);
  * WEB_VIEW_WAIT: it would show, but a PIN or a Wi-Fi password is being typed; NONE: nothing (no request,
