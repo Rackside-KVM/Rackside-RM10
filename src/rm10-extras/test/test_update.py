@@ -514,10 +514,17 @@ class UpdatesTest(unittest.TestCase):
 
     def test_screen_state_says_which_unit_kept_the_last_image_from_starting(self) -> None:
         path = os.path.join(self.tmp.name, "health-failed")
-        with mock.patch.object(update, "HEALTH_FAILED", path):
+        state = os.path.join(self.tmp.name, "state")
+        with mock.patch.object(update, "HEALTH_FAILED", path), mock.patch.object(update, "OS_STATE", state):
             self.assertEqual(self.up.screen_state()["trial_failed"], "")
             with open(path, "w") as file:
                 file.write("sshd.service 41\n")
+            # The file alone is not enough: os-slot must still count the image as failed
+            with open(state, "w") as file:
+                file.write("active=a\n")
+            self.assertEqual(self.up.screen_state()["trial_failed"], "")
+            with open(state, "w") as file:
+                file.write("active=a\nfailed=b\n")
             self.assertEqual(self.up.screen_state()["trial_failed"], "sshd.service")
             with open(path, "w") as file:
                 file.write("$(reboot) 1\n")

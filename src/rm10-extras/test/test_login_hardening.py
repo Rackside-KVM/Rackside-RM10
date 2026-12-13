@@ -85,8 +85,8 @@ class FactoryResetTest(unittest.TestCase):
         return (system, bin_dir, env)
 
     def test_an_emptied_step_that_fails_does_not_end_the_script_in_any_shell(self) -> None:
-        # A redirection that fails on a special builtin (: > file) ends a POSIX shell: dash does, bash in sh
-        # mode does not. The script must reach the restart in both.
+        # A redirection that fails on a special builtin (: > file) ends a POSIX shell: dash does, and so does
+        # bash in POSIX mode (macOS sh; the device's /bin/sh is bash). The script must reach the restart in all.
         if os.geteuid() == 0:
             self.skipTest("root writes to a read-only file")
         shells = [s for s in ("sh", "dash", "bash") if shutil.which(s)]

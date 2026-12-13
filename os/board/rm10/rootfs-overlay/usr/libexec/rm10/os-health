@@ -10,7 +10,7 @@
 set -u
 HOLD=${OS_HEALTH_HOLD:-60}
 POLL=${OS_HEALTH_POLL:-5}
-TRIES=${OS_HEALTH_TRIES:-60}
+WAIT=${OS_HEALTH_WAIT:-300}  # seconds
 SSH_ENABLED=${OS_HEALTH_SSH_ENABLED:-/userdata/system/ssh/enabled}
 SSH_DEV=${OS_HEALTH_SSH_DEV:-/usr/lib/systemd/system/sshd.service.d/90-dev.conf}
 KVMD_SOCK=${OS_HEALTH_KVMD_SOCK:-/run/kvmd/kvmd.sock}
@@ -80,24 +80,37 @@ healthy() {
 		[ -d "/lib/modules/$(uname -r)" ] || [ -d "/usr/lib/modules/$(uname -r)" ] || {
 			WHY=modules; echo "os-health: no modules for kernel $(uname -r)" >&2; return 1; }
 	fi
+	# WHY names what is being looked at, so a kill in the middle of a slow check still says which
 	for u in $UNITS; do
-		systemctl is-active -q "$u" || { WHY=$u; echo "os-health: $u is not active" >&2; return 1; }
+		WHY=$u
+		systemctl is-active -q "$u" || { echo "os-health: $u is not active" >&2; return 1; }
 	done
-	answers "$KVMD_SOCK" /info || { WHY=kvmd.service; echo "os-health: kvmd does not answer" >&2; return 1; }
-	answers "$EXTRAS_SOCK" /api/extras/update/state || { WHY=rm10-extras.service; echo "os-health: the extras do not answer" >&2; return 1; }
+	WHY=kvmd.service
+	answers "$KVMD_SOCK" /info || { echo "os-health: kvmd does not answer" >&2; return 1; }
+	WHY=rm10-extras.service
+	answers "$EXTRAS_SOCK" /api/extras/update/state || { echo "os-health: the extras do not answer" >&2; return 1; }
+	WHY=
 }
 
 [ -n "${OS_HEALTH_CHECK_MODULES:-}" ] && CHECK_MODULES=$OS_HEALTH_CHECK_MODULES || { CHECK_MODULES=1; own_kernel || CHECK_MODULES=0; }
 
-# Up to 5 minutes for everything to come up (the guard reboots at 10).
-tries=0
+# Up to WAIT seconds (5 minutes) for everything to come up, by the clock and not by a count of tries: a
+# socket that accepts and never answers makes each try take 10 s or more. os-commit gives up at 8 minutes and
+# the guard reboots at 10, so a kill still records what was being waited for (TERM).
+now() { cut -d. -f1 /proc/uptime 2>/dev/null || date +%s; }
+trap 'WHY=${WHY:-os-health}; fail 1' TERM
+deadline=$(($(now) + WAIT))
 UNITS=$(units)
 until healthy 2>/dev/null; do
-	tries=$((tries + 1))
-	[ "$tries" -lt "$TRIES" ] || { healthy; fail 1; }
+	# The deadline is over: one last look, and a pass of it counts.
+	if [ "$(now)" -ge "$deadline" ]; then
+		healthy || fail 1
+		break
+	fi
 	sleep "$POLL"
 	UNITS=$(units)
 done
+WHY=
 # From here the list is fixed: the same units are read before and after the hold. If SSH was switched on or
 # off during the hold, sshd is left out of both (the owner's own change is not the image's fault).
 before=$(restarts)

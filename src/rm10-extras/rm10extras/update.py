@@ -56,6 +56,7 @@ DIR = "/userdata/system/update"
 SYS = "/usr/libexec/rm10-extras/sys-apply"
 KEY = "/usr/share/rm10/release-key.pub.pem"
 OS_RELEASE = "/usr/lib/os-release"
+OS_STATE = "/userdata/system/os/state"  # os-slot's state: failed= is set while the last new image counts as failed
 HEALTH_FAILED = "/userdata/system/os/health-failed"  # os-health: the unit that kept an image from being confirmed
 BUSY = ("downloading", "uploading", "verifying", "installing", "copying")  # A step runs: no other action starts
 NEEDS_CODE = ": it needs the code from the screen"  # What root says about a signed image it will not take alone
@@ -626,8 +627,12 @@ class Updates:
         }
 
     def _trial_failed(self) -> str:
-        """The unit os-health recorded when the last new image did not come up and the device went back."""
+        """The unit os-health recorded when the last new image did not come up and the device went back; only
+        while os-slot still counts that image as failed (a confirmation by hand clears both)."""
         try:
+            with open(OS_STATE) as file:
+                if not re.search(r"^failed=[ab]$", file.read(2000), re.M):
+                    return ""
             with open(HEALTH_FAILED) as file:
                 word = file.read(200).split()[:1]
         except OSError:

@@ -149,7 +149,7 @@ static bool watch_incomplete(void)
 		if (!shown)
 			ui_show(SCR_RESET);
 	} else if (shown) {
-		ui_show(ui_home());
+		ui_show(booted ? ui_home() : SCR_BOOTING);
 	}
 	shown = due;
 	return due;

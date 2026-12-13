@@ -10,6 +10,7 @@ import threading
 import unittest
 
 HERE = os.path.dirname(__file__)
+OS_SLOT = os.path.join(HERE, "..", "..", "..", "os", "board", "rm10", "rootfs-overlay", "usr", "libexec", "rm10", "os-slot")
 OS_HEALTH = os.path.join(HERE, "..", "..", "..", "os", "board", "rm10", "rootfs-overlay", "usr", "libexec", "rm10", "os-health")
 ALWAYS = ["kvmd.service", "kvmd-nginx.service", "rm10-extras.service", "rm10-screen.service", "reset-button.service"]
 
@@ -23,11 +24,12 @@ esac
 """
 
 
-def serve(path: str, stop: threading.Event) -> threading.Thread:
+def serve(path: str, stop: threading.Event, answer: bool = True) -> threading.Thread:
     server = socket.socket(socket.AF_UNIX)
     server.bind(path)
     server.listen(8)
     server.settimeout(0.1)
+    held: list = []
 
     def loop() -> None:
         while not stop.is_set():
@@ -36,8 +38,11 @@ def serve(path: str, stop: threading.Event) -> threading.Thread:
             except OSError:
                 continue
             conn.recv(100)
-            conn.sendall(b"HTTP/1.0 401 Unauthorized\r\n\r\n")
-            conn.close()
+            if answer:
+                conn.sendall(b"HTTP/1.0 401 Unauthorized\r\n\r\n")
+                conn.close()
+            else:
+                held.append(conn)  # accepts, never answers
         server.close()
 
     thread = threading.Thread(target=loop, daemon=True)
@@ -65,13 +70,14 @@ class OsHealthTest(unittest.TestCase):
         self.addCleanup(lambda: [os.unlink(os.path.join(self.socks, n)) for n in os.listdir(self.socks)] and os.rmdir(self.socks))
         self.kvmd = os.path.join(self.socks, "k")
         self.extras = os.path.join(self.socks, "e")
+        self.stop = stop
         serve(self.kvmd, stop)
         serve(self.extras, stop)
         self.ssh_enabled = os.path.join(root, "ssh-enabled")
         self.osdir = os.path.join(root, "os")
         self.health_failed = os.path.join(self.osdir, "health-failed")
         self.env = {**os.environ, "PATH": bin_dir + ":" + os.environ["PATH"], "FAKE_STATE": self.state,
-                    "OS_HEALTH_HOLD": "0.2", "OS_HEALTH_POLL": "0", "OS_HEALTH_TRIES": "2", "OS_HEALTH_CHECK_MODULES": "0",
+                    "OS_HEALTH_HOLD": "0.2", "OS_HEALTH_POLL": "0.1", "OS_HEALTH_WAIT": "1", "OS_HEALTH_CHECK_MODULES": "0",
                     "OS_HEALTH_SSH_ENABLED": self.ssh_enabled, "OS_HEALTH_SSH_DEV": os.path.join(root, "no-dev-conf"),
                     "OS_HEALTH_KVMD_SOCK": self.kvmd, "OS_HEALTH_EXTRAS_SOCK": self.extras,
                     "OS_HEALTH_DIR": self.osdir}
@@ -148,6 +154,17 @@ x) :"""))
         self.assertEqual(self.run_health().returncode, 0)
         self.assertEqual(self.recorded(), "")
 
+    def test_a_kill_while_waiting_still_records_the_unit(self) -> None:
+        # systemd stops os-health at 8 minutes: a socket that accepts and never answers must not make that silent
+        os.unlink(self.kvmd)
+        serve(self.kvmd, self.stop, answer=False)
+        self.env["OS_HEALTH_WAIT"] = "300"
+        proc = subprocess.Popen(["sh", OS_HEALTH], env=self.env, stderr=subprocess.DEVNULL)
+        time.sleep(1)
+        proc.terminate()
+        self.assertEqual(proc.wait(timeout=30), 1)
+        self.assertEqual(self.recorded(), "kvmd.service")
+
     def test_the_development_image_requires_sshd_always(self) -> None:
         dev = self.env["OS_HEALTH_SSH_DEV"]
         with open(dev, "w"):
@@ -177,6 +194,50 @@ x) :"""))
         os.unlink(self.ssh_enabled)
         self.mark("sshd.service", "dead")
         self.assertEqual(proc.wait(timeout=60), 0, proc.stderr.read())
+
+
+class OsSlotHealthFileTest(unittest.TestCase):
+    """os/health-failed says why the last trial was rolled back; every way of moving on from that clears it."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = os.path.join(self.tmp.name, "userdata", "system", "os")
+        os.makedirs(self.dir)
+        self.marker = os.path.join(self.dir, "health-failed")
+
+    def slot(self, booted: str, state: str, *args: str) -> subprocess.CompletedProcess:
+        with open(os.path.join(self.dir, "state"), "w") as file:
+            file.write(state)
+        with open(self.marker, "w") as file:
+            file.write("sshd.service 41\n")
+        env = {**os.environ, "OS_ROOT": self.tmp.name, "OS_SLOT_BOOTED": booted}
+        return subprocess.run(["sh", OS_SLOT, *args], env=env, capture_output=True, text=True, check=False)
+
+    def test_install_clears_it(self) -> None:
+        image = os.path.join(self.tmp.name, "new.squashfs")
+        with open(image, "wb") as file:
+            file.write(b"hsqs" + bytes(100))
+        run = self.slot("a", "active=a\nfailed=b\n", "install", image)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_a_manual_commit_clears_it(self) -> None:
+        run = self.slot("b", "active=a\ntrial=b\ntried=1\nfailed=b\n", "commit")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("confirmed", run.stdout)
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_try_clears_it(self) -> None:
+        with open(os.path.join(self.dir, "b.squashfs"), "wb") as file:
+            file.write(b"hsqs" + bytes(100))
+        run = self.slot("a", "active=a\nfailed=b\n", "try")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_status_alone_keeps_it(self) -> None:
+        self.slot("a", "active=a\nfailed=b\n", "status")
+        self.assertTrue(os.path.exists(self.marker))
 
 
 if __name__ == "__main__":

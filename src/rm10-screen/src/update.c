@@ -58,11 +58,18 @@ static void button_style(bool primary, enum text label)
 	lv_label_set_text(up.label, tx(label));
 }
 
-/* The note under a quiet state: the last new version did not start, and which service it was, else the usual. */
+/* The note under "Up to date": the last new version did not start, and which service it was, else the usual. */
 static void trial_note(char *out, size_t size)
 {
-	if (up.u.trial_failed[0])
-		snprintf(out, size, tx(T_UP_TRIAL_FAILED), up.u.trial_failed);
+	char unit[64];
+	char *dot;
+
+	snprintf(unit, sizeof(unit), "%s", up.u.trial_failed);
+	dot = strstr(unit, ".service");
+	if (dot && !dot[8])
+		*dot = '\0';  /* "rm10-extras", not "rm10-extras.service": a long word must not wrap in the middle */
+	if (unit[0])
+		snprintf(out, size, tx(T_UP_TRIAL_FAILED), unit);
 	else
 		snprintf(out, size, "%s", tx(T_UP_DAILY));
 }
@@ -104,8 +111,6 @@ static void refresh(void)
 		snprintf(detail, sizeof(detail), tx(up.u.avail_signed ? T_UP_SIGNED_SIZE : T_UP_UNSIGNED_SIZE),
 			 mb(up.u.avail_size), up.u.current);
 		snprintf(note, sizeof(note), tx(T_UP_HOLD_NOTE), up.u.available, up.u.current);
-		if (up.u.trial_failed[0])
-			trial_note(note, sizeof(note));
 		button = primary = true;
 		label = T_UP_INSTALL;
 		break;

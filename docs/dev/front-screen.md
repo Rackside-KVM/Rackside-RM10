@@ -248,9 +248,9 @@ When `factory-reset` could not erase a password, key, token or the PIN (it resta
 `reset_incomplete`) for 30 s (`RESET_INCOMPLETE_MS`, `reset_incomplete_due`, unit tested), saying to hold the
 reset button again, until a reset completes and removes the file. `ResetIncomplete-<lang>.bmp`.
 
-The Update screen's note, under "Up to date" and under an available version, names the service that kept the
+The Update screen's note under "Up to date" (not under an available version, which keeps its hold note) names the service that kept the
 last new version from starting (`trial_failed` of the extras' screen state, from `os/health-failed`): "The last
-update did not start: rm10-extras.service failed. Nothing changed." / "A última atualização não iniciou: ...".
+update did not start: rm10-extras failed. Nothing changed." / "A última atualização não iniciou: ...".
 `UpdateTrialFailed-<lang>.bmp` and `UpdateTrialFailedAvail-<lang>.bmp`.
 
 ## Access: SSH, serial console and virtual media
