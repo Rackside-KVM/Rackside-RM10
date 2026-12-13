@@ -24,6 +24,26 @@ def directives(text: str) -> list:
             if line.strip() and not line.strip().startswith("#")]
 
 
+def ap_gate_problems(text: str, is_network: bool) -> list:
+    """What in an extra's nginx server snippet would let 10.42.0.0/24 in: it must have, in the server context
+    (the network extra), `deny 10.42.0.0/24;`, and nowhere an allow or satisfy at that level (or another deny).
+    A block with an allow, deny or satisfy of its own (even on one line) replaces the server's, so none may."""
+    problems = []
+    top = []
+    depth = 0
+    for line in directives(text):
+        if depth == 0 and "{" not in line:
+            top.append(line)
+            if re.match(r"(allow|satisfy)\b", line) or (re.match(r"deny\b", line) and (not is_network or line != "deny " + AP_NET + ";")):
+                problems.append("server level: " + line)
+        elif re.search(r"(^|[{;]\s*)(allow|deny|satisfy)\b", line):
+            problems.append("block: " + line)
+        depth += line.count("{") - line.count("}")
+    if is_network and "deny " + AP_NET + ";" not in top:
+        problems.append("no deny " + AP_NET)
+    return problems
+
+
 class ApAccessTest(unittest.TestCase):
     def test_ap_network_is_the_one_ap0_serves(self) -> None:
         self.assertIn("Address=10.42.0.1/24", read(OVERLAY, "usr", "lib", "systemd", "network", "30-ap0.network"))
@@ -31,21 +51,29 @@ class ApAccessTest(unittest.TestCase):
     def test_nginx_login_server_refuses_the_ap_network(self) -> None:
         # In the server context: it covers the login web's servers that include the extras' ctx-server (the
         # :443 one of every address; with HTTPS on, the :80 server only redirects and has none of it).
-        # A location with an allow, deny or satisfy of its own replaces the server's, so none may have one.
         files = sorted(glob.glob(os.path.join(HERE, "..", "extras", "*", "nginx.ctx-server.conf")))
         self.assertGreaterEqual(len(files), 3)
         for path in files:
-            depth = 0
-            top = []
-            for line in directives(read(path)):
-                if depth == 0:
-                    top.append(line)
-                elif re.match(r"(allow|deny|satisfy)\b", line):
-                    self.fail(f"{os.path.basename(os.path.dirname(path))}: a block with its own `{line}`")
-                depth += line.count("{") - line.count("}")
-            if path.startswith(EXTRAS):
-                self.assertIn("deny " + AP_NET + ";", top)
-                self.assertNotIn("allow all;", top)
+            problems = ap_gate_problems(read(path), path.startswith(EXTRAS))
+            self.assertEqual(problems, [], os.path.basename(os.path.dirname(path)))
+
+    def test_the_nginx_check_catches_what_lets_ap0_back_in(self) -> None:
+        deny = "deny 10.42.0.0/24;\n"
+        self.assertEqual(ap_gate_problems(deny + "location /x {\n\tproxy_pass http://u;\n}\n", True), [])
+        # What is wrong, each one alone.
+        for text, is_network in (
+            (deny + "allow all;\n", True),                            # server level, the network extra
+            ("allow all;\n", False),                                  # server level, another extra
+            ("satisfy any;\n", False),
+            ("deny 1.2.3.4;\n", False),                               # a deny of its own is not the ap's
+            ("location /y {\n\tallow all;\n}\n", False),             # a location of its own
+            ("location /y {\n\tsatisfy any;\n}\n", False),
+            ("location /y { allow all; }\n", False),                  # on one line
+            ("location /y { proxy_pass http://u; satisfy any; }\n", False),
+            ("location /y {\n\tif ($a) { deny all; }\n}\n", False),  # in a block of a block
+            ("location /x {\n}\n", True),                            # the network extra without the deny
+        ):
+            self.assertNotEqual(ap_gate_problems(text, is_network), [], text)
 
     def test_nginx_phone_server_takes_only_the_ap_network(self) -> None:
         lines = directives(read(EXTRAS, "nginx.ctx-http.conf"))
