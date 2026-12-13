@@ -1,6 +1,11 @@
 # Modes applied by Buildroot at the end of the build (BR2_ROOTFS_DEVICE_TABLE, makedevs format:
 # name type mode uid gid major minor start inc count).
-# util-linux's own install makes mount and umount setuid, but that bit was lost when the build ran in
-# rootless podman (GitHub's runner) and kept with rootful podman: set here, every build has it.
-/usr/bin/mount	f	4755	0	0	-	-	-	-	-
-/usr/bin/umount	f	4755	0	0	-	-	-	-	-
+# These files are made without the setuid bit that their packages install, and the same in every build:
+# the bit was lost when the build ran in rootless podman (GitHub's runner) and kept with rootful podman,
+# so leaving it to the packages gave images that differed.
+# mount and umount: nothing on the system mounts as a user (fstab has no "user" entry, and the root
+# helpers kvmd runs through sudo, such as kvmd-helper-otgmsd-remount, mount as root).
+/usr/bin/mount	f	0755	0	0	-	-	-	-	-
+/usr/bin/umount	f	0755	0	0	-	-	-	-	-
+# ssh-keysign only serves host-based authentication by the ssh client, which is not used here.
+/usr/libexec/ssh-keysign	f	0711	0	0	-	-	-	-	-
