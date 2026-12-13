@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pwd.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -24,7 +25,9 @@
 #define KVMD_SOCK "/run/kvmd/kvmd.sock"
 #define STREAMER_SOCK "/run/kvmd/ustreamer.sock"
 #define PERIOD_MS 500           /* the snapshot fallback: about 2 frames a second */
-#define PREVIEW_FILE "/dev/shm/rm10-preview"  /* the small frame the streamer writes (--preview-sink) */
+#define PREVIEW_FILE "/run/kvmd/rm10-preview"  /* the small frame the streamer writes (--preview-sink) */
+#define CLIENT_FILE "/run/rm10-screen/preview-client"  /* our time, which the streamer reads (--preview-client-file) */
+#define STREAMER_USER "kvmd"   /* whose the picture file must be */
 #define SHM_PERIOD_MS 66        /* about 15 frames a second */
 #define SHM_STALE_MS 2000       /* no fresh frame for this long: open the file again */
 #define SHM_FALLBACK_MS 5000    /* no frame at all for this long: the streamer has no preview file, use /snapshot */
@@ -305,41 +308,76 @@ static bool still_wanted(void)
 /* ---- the streamer's small frame: its file mapped, read with the seqlock ---- */
 
 struct shm {
-	void *map;
+	const void *map;        /* read only: nothing the streamer's group can do reaches what we write */
 	size_t size;
 };
 
 static void shm_close(struct shm *shm)
 {
 	if (shm->map)
-		munmap(shm->map, shm->size);
+		munmap((void *)shm->map, shm->size);
 	shm->map = NULL;
 }
 
-/* Maps the file read-write (the client_ts is ours to write); false until the streamer made a good one. */
+/* The user the streamer runs as, looked up once. */
+static bool streamer_uid(uid_t *uid)
+{
+	static bool known;
+	static uid_t cached;
+
+	if (!known) {
+		const struct passwd *pw = getpwnam(STREAMER_USER);
+
+		if (!pw)
+			return false;
+		cached = pw->pw_uid;
+		known = true;
+	}
+	*uid = cached;
+	return true;
+}
+
+/* Maps the picture file, read only and no more than the frame; false until the streamer made a good one. */
 static bool shm_open_file(struct shm *shm)
 {
+	const size_t need = PVSHM_HEADER + (size_t)PREVIEW_W * PREVIEW_H * 4;
 	struct stat st;
+	uid_t uid;
 	void *map;
-	int fd = open(PREVIEW_FILE, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+	int fd;
 
+	if (!streamer_uid(&uid))
+		return false;
+	fd = open(PREVIEW_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
 	if (fd < 0)
 		return false;
-	if (fstat(fd, &st) < 0 || st.st_size < (off_t)(PVSHM_HEADER + PREVIEW_W * PREVIEW_H * 4)) {
+	if (fstat(fd, &st) < 0 || !pvshm_file_ok(&st, uid, need)) {
 		close(fd);
 		return false;
 	}
-	map = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	map = mmap(NULL, need, PROT_READ, MAP_SHARED, fd, 0);
 	close(fd);
 	if (map == MAP_FAILED)
 		return false;
-	if (!pvshm_valid(map, (size_t)st.st_size, PREVIEW_W, PREVIEW_H)) {
-		munmap(map, (size_t)st.st_size);
+	if (!pvshm_valid(map, need, PREVIEW_W, PREVIEW_H)) {
+		munmap(map, need);
 		return false;
 	}
 	shm->map = map;
-	shm->size = (size_t)st.st_size;
+	shm->size = need;
 	return true;
+}
+
+/* Tells the streamer someone watches (it makes frames for 2 s after this). The file is ours, in a folder
+ * of ours; the streamer reads it with pread, and only if it is a regular file of ours. */
+static void client_touch(int *fd, uint64_t now)
+{
+	if (*fd < 0)
+		*fd = open(CLIENT_FILE, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+	if (*fd >= 0 && pwrite(*fd, &now, sizeof(now), 0) != (ssize_t)sizeof(now)) {
+		close(*fd);
+		*fd = -1;
+	}
 }
 
 static void publish(void)
@@ -365,6 +403,7 @@ static void *worker(void *arg)
 {
 	struct ws ws = { .fd = -1 };
 	struct shm shm = { 0 };
+	int client = -1;
 	uint64_t session, last_new, opened = 0;
 	uint32_t last_seq;
 
@@ -387,10 +426,10 @@ static void *worker(void *arg)
 			uint32_t seq;
 			int period = SHM_PERIOD_MS;
 
+			client_touch(&client, start);
 			if (!shm.map && shm_open_file(&shm))
 				opened = start;
 			if (shm.map) {
-				pvshm_touch(shm.map, start);
 				/* The picture only when the streamer made a new one: a still screen is still a frame a
 				 * second at least, so the live rate is the streamer's. */
 				if (pvshm_read(shm.map, PREVIEW_W, PREVIEW_H, work, session, &seq, NULL) && seq != last_seq) {

@@ -20,9 +20,25 @@ bool pvshm_valid(const void *map, size_t size, uint32_t w, uint32_t h)
 	return hd->width == w && hd->height == h && size >= PVSHM_HEADER + (size_t)w * h * 4;
 }
 
-void pvshm_touch(void *map, uint64_t now_ms)
+bool pvshm_file_ok(const struct stat *st, uid_t owner, size_t need)
 {
-	__atomic_store_n(&((struct pvshm_header *)map)->client_ts, now_ms, __ATOMIC_RELAXED);
+	return S_ISREG(st->st_mode) && st->st_nlink == 1 && st->st_uid == owner &&
+	       st->st_size >= 0 && (size_t)st->st_size >= need;
+}
+
+void (*pvshm_between_hook)(void *map);
+
+uint32_t pvshm_seq_begin(const void *map)
+{
+	uint32_t seq = __atomic_load_n(&hdr(map)->seq, __ATOMIC_ACQUIRE);
+
+	return (seq & 1) ? 0 : seq;
+}
+
+bool pvshm_seq_same(const void *map, uint32_t seq)
+{
+	__atomic_thread_fence(__ATOMIC_ACQUIRE);
+	return __atomic_load_n(&hdr(map)->seq, __ATOMIC_RELAXED) == seq;
 }
 
 bool pvshm_read(const void *map, uint32_t w, uint32_t h, uint32_t *dst, uint64_t min_ts, uint32_t *seq, bool *online)
@@ -33,20 +49,19 @@ bool pvshm_read(const void *map, uint32_t w, uint32_t h, uint32_t *dst, uint64_t
 
 	if (hd->width != w || hd->height != h)
 		return false;
-
 	for (i = 0; i < TRIES; i++) {
-		uint32_t before = __atomic_load_n(&hd->seq, __ATOMIC_ACQUIRE), after;
+		uint32_t before = pvshm_seq_begin(map);
 		uint64_t ts;
 		uint32_t on;
 
-		if (!before || (before & 1))
+		if (!before)
 			continue;
 		ts = __atomic_load_n(&hd->frame_ts, __ATOMIC_RELAXED);
 		on = __atomic_load_n(&hd->online, __ATOMIC_RELAXED);
 		memcpy(dst, (const uint8_t *)map + PVSHM_HEADER, bytes);
-		__atomic_thread_fence(__ATOMIC_ACQUIRE);
-		after = __atomic_load_n(&hd->seq, __ATOMIC_RELAXED);
-		if (after != before)
+		if (pvshm_between_hook)
+			pvshm_between_hook((void *)map);
+		if (!pvshm_seq_same(map, before))
 			continue;
 		if (ts < min_ts)
 			return false;

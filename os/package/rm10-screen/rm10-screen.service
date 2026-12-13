@@ -11,6 +11,9 @@ Restart=always
 RestartSec=2
 ProtectHome=yes
 PrivateTmp=yes
+# The folder of the file where the app says it wants the preview (the streamer, user kvmd, reads it)
+RuntimeDirectory=rm10-screen
+RuntimeDirectoryMode=0755
 
 [Install]
 WantedBy=multi-user.target

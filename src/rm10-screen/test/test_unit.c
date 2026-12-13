@@ -449,6 +449,39 @@ static void *pv_writer(void *arg)
 	return NULL;
 }
 
+/* The streamer starts the next frame while the copy runs: the seq read after the copy tells. */
+static int pv_hook_calls;
+
+static void pv_tear_always(void *map)
+{
+	pv_hook_calls++;
+	((struct pvshm_header *)map)->seq += 2;
+}
+
+static void pv_tear_once(void *map)
+{
+	if (!pv_hook_calls++)
+		((struct pvshm_header *)map)->seq += 2;
+}
+
+static void test_pvshm_file(void)
+{
+	struct stat st = { .st_mode = S_IFREG | 0640, .st_nlink = 1, .st_uid = 996, .st_size = 1000 };
+
+	CHECK(pvshm_file_ok(&st, 996, 1000));
+	CHECK(!pvshm_file_ok(&st, 996, 1001));          /* too short: the mapping would fault */
+	CHECK(!pvshm_file_ok(&st, 1000, 1000));         /* someone else's file */
+	st.st_nlink = 2;
+	CHECK(!pvshm_file_ok(&st, 996, 1000));          /* a hard link */
+	st.st_nlink = 1;
+	st.st_mode = S_IFLNK | 0777;
+	CHECK(!pvshm_file_ok(&st, 996, 1000));
+	st.st_mode = S_IFDIR | 0755;
+	CHECK(!pvshm_file_ok(&st, 996, 1000));
+	st.st_mode = S_IFREG | 0666;                    /* the mode is not ours to judge: the owner and the folder are */
+	CHECK(pvshm_file_ok(&st, 996, 1000));
+}
+
 static void test_pvshm(void)
 {
 	static _Alignas(8) uint8_t map[PV_BYTES];
@@ -473,9 +506,7 @@ static void test_pvshm(void)
 
 	CHECK(!pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online));     /* seq 0: no frame yet */
 
-	pvshm_touch(map, 123456789012ull);
-	CHECK(((struct pvshm_header *)map)->client_ts == 123456789012ull);
-
+	
 	pv_write(map, 2, 0xFF102030u, 500);
 	CHECK(pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online));
 	CHECK(seq == 2 && got[0] == 0xFF102030u && got[PV_W * PV_H - 1] == 0xFF102030u && !online);
@@ -489,7 +520,25 @@ static void test_pvshm(void)
 	((struct pvshm_header *)map)->seq = 6;
 	CHECK(pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online) && online);
 
-	/* The streamer on the other thread, all the time: every frame taken is of one value only. */
+	/* The second read of seq: a frame the streamer began to rewrite during the copy is not taken */
+	pv_write(map, 8, 0xFF0000FFu, 500);
+	pv_hook_calls = 0;
+	pvshm_between_hook = pv_tear_always;
+	CHECK(!pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online));
+	CHECK(pv_hook_calls == 4);                                      /* tried again, then gave up */
+	pv_write(map, 8, 0xFF0000FFu, 500);
+	pv_hook_calls = 0;
+	pvshm_between_hook = pv_tear_once;
+	CHECK(pvshm_read(map, PV_W, PV_H, got, 0, &seq, &online));      /* the second try is whole */
+	CHECK(pv_hook_calls == 2 && seq == 10);
+	pvshm_between_hook = NULL;
+	CHECK(pvshm_seq_begin(map) == 10);
+	((struct pvshm_header *)map)->seq = 11;
+	CHECK(pvshm_seq_begin(map) == 0);
+	((struct pvshm_header *)map)->seq = 10;
+
+	/* The streamer on the other thread, all the time: every frame taken is of one value only (a smoke test:
+	 * the deterministic ones are above). */
 	pthread_create(&t, NULL, pv_writer, &w);
 	for (i = 0; i < 200000; i++) {
 		int k;
@@ -518,6 +567,7 @@ int main(void)
 	test_fb();
 	test_formats();
 	test_update_status();
+	test_pvshm_file();
 	test_pvshm();
 	if (failures) {
 		fprintf(stderr, "%d failed\n", failures);
