@@ -99,6 +99,28 @@ measured on the Comet, between the driver taking the mode and the capture starti
 wait now also asks the subdevice every 100 ms whether it has a signal; the driver answers from what it
 already knows, without touching the chip.
 
+### A small picture for the front screen, with no JPEG (2026-12-13)
+
+`0007-preview-sink.patch`, on top of 0001: the front screen's preview took `/snapshot` twice a second, and
+each one has the CPU encode a 3840x2160 NV12 frame to a JPEG of about 490 kB, then the app decoded it:
+ustreamer used about 180% of a core for 2 frames a second, and a faster rate made it worse. With
+`--preview-sink=PATH` ustreamer writes the picture itself: a file in shared memory in a format of its own
+(`src/ustreamer/preview.h`, the same table is in `docs/dev/front-screen.md`), a 64 byte header with a
+seqlock and the frame in XRGB8888 (`--preview-size`, 320x180 by default, the source's aspect ratio kept,
+black around; `--preview-fps`, at most 15 by default; `--preview-sink-mode`, 0660 by default).
+
+- It is made only while a client has written its time (`client_ts`) in the header in the last 2 s. Then it
+  counts as a client for the stream, so the capture runs at full rate; without one the preview thread only
+  lets the frames go.
+- Each output pixel is the mean of 4x4 luma samples and 2x2 chroma samples of its block of the source
+  (about 1.4 M byte reads for a 4K frame, 1 in 6 of the Y plane), with the colours of the CPU encoder's NV12
+  (libjpeg's JFIF), so text does not shimmer and the colours are the web's.
+- The "NO LIVE VIDEO" frame is written too, with `online` = 0. The app falls back to `/snapshot` when the
+  file or its frames are missing for 5 s (an older ustreamer).
+- Not a memsink: its own small format, so the app does not need ustreamer's headers.
+
+Measured on the device: <to fill>
+
 ## kvmd
 
 On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:

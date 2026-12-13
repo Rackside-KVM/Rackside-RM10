@@ -15,7 +15,7 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 | Device | system and build, serial number, uptime, web address | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | Error | hardware failure, hold 1 s to restart | ready-made text; nothing triggers the screen yet |
 | HDMI input | signal, resolution and Hz, who is watching, HDMI output, Preview (Prévia) button; with no signal, a Wake (Acordar) button | HDMI chip (timings), kvmd, privacy mode in `/userdata/system/kvmd/privacy` |
-| HdmiPreview | the input image at 320x180, about 2 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/snapshot`) |
+| HdmiPreview | the input image at 320x180, up to 15 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/dev/shm/rm10-preview`; `/snapshot` as the fallback) |
 | Credits | the main image packages, with version and license, and the total; points to the /legal page | `/usr/share/rm10-screen/credits.tsv`, generated at build |
 | Display | light, time until it turns off (30 s, 1 min, 5 min, never), language, time zone and PIN | `/userdata/system/screen/settings`; the time zone through the extras |
 | TimeZone | region, then city, with the difference from UTC; the current one highlighted | `network/timezones` of the extras (the system's `zone.tab`) |
@@ -71,10 +71,34 @@ red and the bottom strip invites setting it up. The amber label is the first wor
 ## Live preview
 
 kvmd only turns the video on while someone is watching. With the preview screen open, the app opens the
-kvmd websocket with `stream=1` (the same request as the web page) and takes the frame from the streamer
-through its socket, twice per second. The 4K JPEG (about 770 kB) is read already reduced to 1/8 by
-libjpeg and fitted into 320x180. When leaving the screen, the websocket closes and kvmd turns the video
-off if nobody else is watching.
+kvmd websocket with `stream=1` (the same request as the web page), and the streamer (ustreamer, patch 0007)
+writes a 320x180 picture for it in `/dev/shm/rm10-preview`, 15 times a second at most: no JPEG, the 4K
+NV12 frame is reduced to the small size (4x4 luma and 2x2 chroma samples a pixel, fitted with black bars).
+The app maps the file, writes its time in it every 66 ms (the streamer makes pictures only for 2 s after
+that) and takes each new picture with the seqlock. When leaving the screen, the websocket closes and
+kvmd turns the video off if nobody else is watching. The file is made by the streamer (user kvmd, group
+kvmd, mode 0660; the app's user is in the group kvmd, as for kvmd's socket).
+
+The file, all numbers little endian:
+
+| Offset | Size | Field |
+| :--- | :--- | :--- |
+| 0 | 8 | magic `RM10PRV1` |
+| 8 | 4 | version, 1 |
+| 12 | 4 | header size, 64: where the pixels start |
+| 16 | 4 | seq: odd while the streamer writes, even when the frame is whole; 0 before its first frame |
+| 20, 24 | 4, 4 | width, height of the picture in the file (bars included) |
+| 28 | 4 | online: 1 for the capture, 0 for the "no live video" frame |
+| 32 | 8 | client_ts: milliseconds of CLOCK_MONOTONIC, written by the app |
+| 40 | 8 | frame_ts: the same clock, when the streamer made the frame |
+| 48 | 16 | reserved |
+| 64 | w * h * 4 | XRGB8888 (`0xFFRRGGBB`), row after row |
+
+The app reads seq, copies the pixels, reads seq again and tries again if it changed or was odd; it ignores a
+frame made (frame_ts) before it opened the screen, since the file outlives the streamer. The file never gets
+smaller. Without the file, or without a frame in it for 5 seconds (a streamer without the patch), the app
+goes back to the old way: `/snapshot` through the streamer's socket twice a second, the JPEG decoded at 1/8
+by libjpeg.
 
 The preview counts as someone watching: in privacy mode 3 (close the HDMI output while someone is
 watching), opening the preview closes the output. With no signal, the Preview (Prévia) button is dimmed.
