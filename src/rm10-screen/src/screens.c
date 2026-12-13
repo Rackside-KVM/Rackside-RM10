@@ -107,11 +107,12 @@ static void build_main(void)
 	lv_obj_set_style_bg_color(m.brand, lv_color_hex(C_AMBER), 0);
 	lv_obj_set_style_text_color(m.brand, lv_color_hex(C_ON_AMBER), 0);
 	/* A request for root that is live and not in front: the WebCode frame's amber tag, a tap away from its code. */
-	m.web_chip = ui_label(head, fonts.label, C_ON_AMBER, 2, tx(T_WEB_CHIP));
-	lv_obj_set_style_bg_color(m.web_chip, lv_color_hex(C_AMBER), 0);
-	lv_obj_set_style_bg_opa(m.web_chip, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(m.web_chip, 3, 0);
-	lv_obj_set_style_pad_ver(m.web_chip, 2, 0);
+	/* Outlined, like the HDR badge: a filled amber tag beside the brand would read as one strip. */
+	m.web_chip = ui_label(head, fonts.label, C_AMBER, 2, tx(T_WEB_CHIP));
+	lv_obj_set_style_border_color(m.web_chip, lv_color_hex(C_AMBER), 0);
+	lv_obj_set_style_border_width(m.web_chip, 1, 0);
+	lv_obj_set_style_radius(m.web_chip, 6, 0);
+	lv_obj_set_style_pad_ver(m.web_chip, 1, 0);
 	lv_obj_set_style_pad_hor(m.web_chip, 8, 0);
 	lv_obj_set_ext_click_area(m.web_chip, 8);
 	lv_obj_set_clickable(m.web_chip, true);
