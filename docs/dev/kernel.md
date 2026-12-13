@@ -293,8 +293,9 @@ frame a second; the table has the 16:9 and the 64:27 VICs of these, 720p to 4K a
 1680x720 and 2560x1080 ones) are those of the mode taken. Colours replace the ones kept only after two such
 readings in a row are the same, and a dropped reading keeps what was there when the mode is the same.
 It keeps reading, one second apart, until two in a row agree twice (a new pair that differs from the colours
-kept replaces them), and gives up after 4 readings that did not agree, so one torn reading in the middle
-(good, torn, good) or two wrong ones alike followed by a right one do not leave `unknown` or a wrong word. A
+kept replaces them), and gives up after 4 readings that did not agree (a status that could not be read
+counts as one), so one torn reading in the middle (good, torn, good) or two wrong ones alike followed by a
+right one do not leave `unknown` or a wrong word. A
 new mode starts with `unknown`, so a mode taken off the table, or one that is never read twice alike, shows
 `unknown` and not a wrong word. The log line is written when the colours kept change, which is after the
 mode is taken (about 0.5 s). A change of colours alone is not a source change event, so the capture is not
