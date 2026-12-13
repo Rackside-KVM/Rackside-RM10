@@ -283,18 +283,20 @@ class Updates:
     # ---- the image ----
 
     def _clear(self) -> None:
-        for name in ("image.squashfs", "image.part"):
+        for name in ("image.squashfs", "image.part", "manifest.json", "manifest.json.sig"):
             try:
                 os.unlink(self.path(name))
             except OSError:
                 pass
 
     def _room_for(self, size: int) -> None:
-        """Refuses an image that would leave /userdata, which also holds both system copies, almost full."""
+        """Refuses an image that would leave /userdata, which also holds both system copies, almost full. Root
+        copies the image before it installs it (sys-apply), so the file and its copy exist at the same time."""
         os.makedirs(self.dir, exist_ok=True)
         free = shutil.disk_usage(self.dir).free
-        if size + ROOM_SPARE > free:
-            need = (size + ROOM_SPARE - free + (1 << 20) - 1) >> 20
+        want = 2 * size + ROOM_SPARE
+        if want > free:
+            need = (want - free + (1 << 20) - 1) >> 20
             raise BadRequest(f"Not enough free space for the image: free {need} MB more and try again")
 
     async def download(self) -> None:
@@ -372,10 +374,26 @@ class Updates:
             self.job = {"state": "error", "error": f"The image could not be checked: {ex}. Nothing was installed.",
                         "version": latest.get("version", "")}
 
+    def _stage_signature(self, manifest: bytes, sig: bytes) -> None:
+        """manifest.json and manifest.json.sig beside the image: root takes them with the image and checks the
+        signature itself, so that the answer it acts on is not this service's. Both or neither."""
+        for (name, data) in (("manifest.json", manifest), ("manifest.json.sig", sig)):
+            path = self.path(name)
+            if manifest and sig:
+                with open(path + ".new", "wb") as file:
+                    file.write(data)
+                os.replace(path + ".new", path)
+            else:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+
     async def _verify(self, latest: dict, required: bool) -> None:
         manifest = (latest.get("manifest") or "").encode()
         sig = bytes.fromhex(latest.get("sig") or "")
         image = self.path("image.squashfs")
+        self._stage_signature(manifest, sig)
         if manifest and sig:
             result = await asyncio.to_thread(verify, manifest, sig, image)
         else:
