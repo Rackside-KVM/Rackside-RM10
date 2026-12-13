@@ -1,6 +1,7 @@
 # Merged into Buildroot's busybox configuration (BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES); post-build.sh
 # checks that these arrived.
-# Root's password: SHA-512 ($6$) when passwd or mkpasswd make a hash. The internal implementation does not
+# Root's password: SHA-512 ($6$) when passwd or mkpasswd make a hash (Buildroot sets the method from
+# BR2_TARGET_GENERIC_PASSWD_SHA512 in the defconfig, over this file). The internal implementation does not
 # depend on libcrypt.
 CONFIG_USE_BB_CRYPT=y
 CONFIG_USE_BB_CRYPT_SHA=y
