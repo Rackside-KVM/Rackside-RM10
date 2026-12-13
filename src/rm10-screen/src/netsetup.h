@@ -15,6 +15,8 @@ void netsetup_join_saved(int id, const char *ssid);
 void netsetup_phone(bool on);
 /* Turns the serial console on USB on or off (the caller checks the PIN). */
 void netsetup_serial(bool on);
+/* Turns virtual media (the drives in the USB gadget) on or off (the caller checks the PIN). */
+void netsetup_media(bool on);
 /* Turns SSH on or off (the caller checks the PIN; the extras check it again and need a key for on). */
 void netsetup_ssh(bool on);
 /* Asks for the list of time zones; zones_seq in the view changes when it arrives. */

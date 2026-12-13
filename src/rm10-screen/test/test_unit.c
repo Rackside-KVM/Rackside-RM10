@@ -234,6 +234,15 @@ static void test_texts(void)
 			CHECK(!strcmp(en, other));
 		}
 	}
+	/* The Access screen's third row, in both languages (canvas board Access). */
+	i18n_set(LANG_EN);
+	CHECK(!strcmp(tx(T_MEDIA_ON), "MEDIA · ON") && !strcmp(tx(T_MEDIA_OFF), "MEDIA · OFF"));
+	CHECK(!strcmp(tx(T_MEDIA_ON_HINT), "Drives from the web page"));
+	CHECK(!strcmp(tx(T_MEDIA_OFF_HINT), "No drive on the USB cable"));
+	i18n_set(LANG_PT);
+	CHECK(!strcmp(tx(T_MEDIA_ON), "MÍDIA · LIGADA") && !strcmp(tx(T_MEDIA_OFF), "MÍDIA · DESLIGADA"));
+	CHECK(!strcmp(tx(T_MEDIA_ON_HINT), "Drives da página web"));
+	CHECK(!strcmp(tx(T_MEDIA_OFF_HINT), "Sem drive no cabo USB"));
 	i18n_set(LANG_EN);
 }
 

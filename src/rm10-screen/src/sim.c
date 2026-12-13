@@ -146,6 +146,7 @@ int main(int argc, char **argv)
 		.job_error = "Wrong password", .cable_carrier = true, .cable_ip = "192.168.1.50",
 		.wifi_ip = "192.168.1.187", .wifi_ssid = "Home 5G",
 		.serial = { .known = true, .on = false, .root_password = true },
+		.media = { .known = true, .on = true },
 		.ssh = { .known = true, .on = false, .has_keys = true },
 		.setup_code = "481902", .setup_left = 540,
 		.phone = { .on = true, .ssid = "RACKSIDE-3C5A", .password = "k7m2-q9xf-h3pd", .page = "http://10.42.0.1/",
@@ -372,6 +373,7 @@ int main(int argc, char **argv)
 			ui_show(SCR_ACCESS);
 			w = wv;
 			w.serial.known = false;
+			w.media.known = false;
 			w.ssh.known = false;
 			ui_wifi_update(&w);
 			settle();
@@ -379,6 +381,8 @@ int main(int argc, char **argv)
 			write_bmp(path);
 			w.serial.known = true;
 			w.serial.busy = true;
+			w.media.known = true;
+			w.media.busy = true;
 			w.ssh.known = true;
 			w.ssh.busy = true;
 			ui_wifi_update(&w);

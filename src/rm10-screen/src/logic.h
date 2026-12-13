@@ -109,6 +109,10 @@ struct wifi_view {
 	struct {
 		bool known, on, forced, root_password, busy, failed;
 	} serial;
+	/* Virtual media (drives in the USB gadget), on unless turned off here. */
+	struct {
+		bool known, on, busy, failed;
+	} media;
 	/* SSH over the network: on, forced on (development image), whether a key exists (added on the web). */
 	struct {
 		bool known, on, forced, has_keys, busy, failed;

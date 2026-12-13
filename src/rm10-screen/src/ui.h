@@ -64,6 +64,7 @@ struct fonts {
 	lv_font_t *mono13;
 	lv_font_t *mono14;
 	lv_font_t *mono16;
+	lv_font_t *body13;     /* Inter 13, the Access rows' detail */
 	lv_font_t *body14;     /* Inter 14 */
 	lv_font_t *body15;
 	lv_font_t *body16;     /* Inter 16 medium, tiles */
@@ -159,11 +160,12 @@ void lock_build(void);
 void lock_engage(void);
 /* Asks for a new PIN twice, then goes to back_to. */
 void lock_new_pin(enum screen_id back_to);
-/* Access (access.c): SSH and the serial console; the switches work only with a PIN set (the screen is then
+/* Access (access.c): SSH, the serial console and virtual media; the switches work only with a PIN set (the screen is then
  * locked when away). */
 struct ui_access_ops {
 	void (*set_ssh)(bool on);
 	void (*set_serial)(bool on);
+	void (*set_media)(bool on);
 };
 extern struct ui_access_ops ui_access_ops;
 void access_build(void);
