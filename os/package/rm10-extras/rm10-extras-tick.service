@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the time left of the approval and two-factor waits
+RequiresMountsFor=/userdata
+
+[Service]
+Type=oneshot
+# A look at each budget saves the time left, so a reboot resumes a wait from there and a served wait is cleared.
+# "-" so one failing never keeps the other from running. Root without sudo: the helpers refuse it through sudo.
+ExecStart=-/usr/libexec/rm10-extras/approval tick
+ExecStart=-/usr/libexec/rm10-extras/auth-apply totp-tick

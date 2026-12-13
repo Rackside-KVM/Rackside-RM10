@@ -79,8 +79,10 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   still do is listed in "Threat model and known limits". Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
   when the phone is lost (SSH, or a factory reset, see the user's Recovery page). Wrong codes are counted by root, in
   `kvmd/totp.wrong` (root's, 0600, in a directory `kvmd-state` makes root's at every boot, across restarts and reboots, erased by the factory reset): 5 free, then
-  waits of 30 s doubling to 300 s, measured with CLOCK_BOOTTIME and the boot id, so a reboot restarts a wait
-  whole. A wait compares nothing. Exit 4 is a wrong code and exit 5 a wait; `twofa.py` maps the exit codes.
+  waits of 30 s doubling to 300 s, measured with CLOCK_BOOTTIME and the boot id, so a reboot resumes a running wait from
+  the time left at the last look (never from less), and a wait that was served is cleared at the look and never comes
+  back. The timer `rm10-extras-tick.timer` (2 min after boot, then every 10 min; `auth-apply totp-tick`, root without sudo
+  only) makes that look with no page open. A wait compares nothing. Exit 4 is a wrong code and exit 5 a wait; `twofa.py` maps the exit codes.
 
 ## Boot
 
@@ -350,8 +352,19 @@ the time zone page) moves nothing. A request lives 5 minutes; a new one replaces
 Budget, across requests, expiry and restarts (a right code clears the count): a request has 3 tries minus the
 wrong codes since the last right one, modulo 3. Each burn makes the next request wait 60 s, 120 s, 240 s and so
 on up to 1 h. From 10 burns in a row the wait is 24 h. Other waits: 10 s between two requests, 30 s after a
-Refuse. A reboot never clears a wait: it starts again, whole, from the first look after boot. Root clears it
-with `approval reset`. The code never goes to stdout, stderr, logs or status (tested).
+Refuse. A reboot never clears a wait that is running: a look during a wait saves the time left once a minute at most (each save is an fsync on the eMMC, and a page
+polling would otherwise write every second), and the timer's look always saves; the first look after a reboot
+resumes from it. A wait that was served is cleared at the next look and never comes back at a reboot. Nobody
+needs to look: `rm10-extras-tick.timer` (preset-enabled; 2 min after boot, then every 10 min) runs
+`approval tick` and `auth-apply totp-tick`, which are root's own (refused through sudo, so neither the pages nor the
+screen can call them) and only do the look and save. A reboot then replays at most about 10 minutes of a served wait,
+and never shortens a running one. After a served 24 h wait the burns drop to 8, so the next burn costs 1 h
+(the ninth) and the tenth since then locks for 24 h again. The price is for someone who holds a web session and
+keeps burning codes: the steady state goes from 3 guesses per 24 h to 6 per about 25 h, so over a year about 2,100
+guesses against about 1,100, which is roughly 0.2 % against 0.1 % chance to hit a six digit code. The owner gets
+an hour back after a served day instead of another day, and that was judged worth it. A budget file that cannot be read (EIO) refuses that try
+and writes nothing; only a link in its place or text that does not parse is treated as tampering, and locks for 24 h.
+Root clears it with `approval reset`. The code never goes to stdout, stderr, logs or status (tested).
 
 How the owner gets out of a 24 h lock: root over SSH (or the console) runs `approval reset`, or a factory reset
 (web, button) erases `/userdata/system/approval` (`factory-reset`, listed in its `--dry-run`); that also ends
@@ -556,7 +569,7 @@ leave it with **Later** (the code is hidden for that id; the request keeps its t
 kept awake only for the first 2 minutes of each new id, so asking again and again keeps it lit only for as long as
 new ids come; the lock screen's note stays while a request waits. A web session that burns codes (3 wrong codes
 spend a request) also delays the screen's own unsigned install, because the waits (60 s doubling to 1 h, 24 h from
-10 burns in a row) are shared by every request: the person waits it out or runs `approval reset` over SSH.
+10 burns in a row, and 1 h again for the next burn once a 24 h wait is served) are shared by every request: the person waits it out or runs `approval reset` over SSH.
 
 ## How to build
 
