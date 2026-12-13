@@ -1,0 +1,388 @@
+"""Checks of the approval helper: request, confirm, the budget of wrong codes, files and the -I load."""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+_HELPERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "helpers")
+FP = "SHA256:" + "A" * 43
+SUM = "ab" * 32
+CODE = "482915"
+
+
+def load():  # type: ignore[no-untyped-def]
+    """A fresh module, as a new process would have it."""
+    spec = importlib.util.spec_from_file_location("approval_core", os.path.join(_HELPERS, "approval_core.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Base(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dirs = {
+            "RM10_APPROVAL_RUN": os.path.join(tmp.name, "run"),
+            "RM10_APPROVAL_STATUS": os.path.join(tmp.name, "status"),
+            "RM10_APPROVAL_STATE": os.path.join(tmp.name, "state"),
+        }
+        patch = mock.patch.dict(os.environ, self.dirs)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.t = 1000.0
+        self.boot = "boot-1"
+        self.boot_up()
+
+    def boot_up(self) -> None:
+        """A new module, as after a restart of the process; same files."""
+        self.core = load()
+        self.core._now = lambda: self.t
+        self.core._boot_id = lambda: self.boot
+
+    def ask(self, kind: str = "ssh-key") -> dict:
+        with mock.patch("secrets.randbelow", return_value=int(CODE)):
+            return self.core.request(kind, self.subject(kind))
+
+    def subject(self, kind: str = "ssh-key") -> dict:
+        return {"fingerprint": FP, "comment": "me@host"} if kind == "ssh-key" else {"sha256": SUM, "size": 1234}
+
+    def confirm(self, req: dict, code: str = CODE, kind: str = "ssh-key") -> bool:
+        return self.core.confirm(kind, self.subject(kind), req["id"], code)
+
+    def reason(self, req: dict, code: str = CODE, kind: str = "ssh-key") -> str:
+        with self.assertRaises(self.core.Refused) as cm:
+            self.confirm(req, code, kind)
+        return cm.exception.reason
+
+    def burn(self) -> dict:
+        req = self.ask()
+        for _ in range(3):
+            self.assertIn(self.reason(req, "000000"), ("wrong", "burnt"))
+        return req
+
+    def run_path(self, name: str) -> str:
+        return os.path.join(self.dirs["RM10_APPROVAL_RUN"], name)
+
+
+class RequestConfirmTest(Base):
+    def test_happy_path_ssh_key(self) -> None:
+        req = self.ask()
+        self.assertEqual({"id", "kind", "what", "expires_in"}, set(req))
+        self.assertEqual(("ssh-key", 300, FP + " me@host"), (req["kind"], req["expires_in"], req["what"]))
+        self.assertTrue(self.confirm(req))
+
+    def test_happy_path_install(self) -> None:
+        req = self.ask("install")
+        self.assertEqual("sha256 abababababababab, 1234 bytes", req["what"])
+        self.assertTrue(self.confirm(req, kind="install"))
+
+    def test_single_use(self) -> None:
+        req = self.ask()
+        self.assertTrue(self.confirm(req))
+        self.assertFalse(os.path.exists(self.run_path("request.json")))
+        self.assertEqual("done", self.reason(req))
+
+    def test_wrong_code_counts_tries(self) -> None:
+        req = self.ask()
+        with self.assertRaises(self.core.Refused) as cm:
+            self.confirm(req, "000000")
+        self.assertEqual(("wrong", "Wrong code: 2 tries left"), (cm.exception.reason, str(cm.exception)))
+        self.assertEqual(2, self.core.status()["tries_left"])
+        self.assertTrue(self.confirm(req))
+
+    def test_three_wrong_burn_the_request(self) -> None:
+        req = self.ask()
+        self.assertEqual(["wrong", "wrong", "burnt"], [self.reason(req, "000000") for _ in range(3)])
+        self.assertEqual("burnt", self.reason(req))  # The right code too: it is spent
+        self.assertEqual("burnt", self.core.status()["state"])
+        self.assertFalse(os.path.exists(self.run_path("request.json")))
+
+    def test_expired(self) -> None:
+        req = self.ask()
+        self.t += 299
+        self.assertEqual(1, self.core.status()["expires_in"])
+        self.t += 1
+        self.assertEqual("expired", self.reason(req))
+        self.assertEqual("expired", self.core.status()["state"])
+        self.assertFalse(os.path.exists(self.run_path("request.json")))
+
+    def test_wall_clock_does_not_matter(self) -> None:
+        req = self.ask()
+        with mock.patch("time.time", return_value=10**10):
+            self.assertTrue(self.confirm(req))
+
+    def test_no_request(self) -> None:
+        self.assertEqual("none", self.reason({"id": "0" * 16}))
+
+    def test_replaced(self) -> None:
+        old = self.ask()
+        self.t += 10
+        new = self.ask()
+        self.assertEqual("replaced", self.reason(old))
+        self.assertEqual({"id": old["id"], "state": "replaced"}, self.core.status()["previous"])
+        self.assertTrue(self.confirm(new))
+
+    def test_wrong_kind_subject_id_are_refused_without_a_try(self) -> None:
+        req = self.ask()
+        self.assertEqual("mismatch", self.reason(req, kind="install"))
+        with self.assertRaises(self.core.Refused) as cm:
+            self.core.confirm("ssh-key", {"fingerprint": "SHA256:" + "B" * 43, "comment": "me@host"}, req["id"], CODE)
+        self.assertEqual("mismatch", cm.exception.reason)
+        with self.assertRaises(self.core.Refused) as cm:
+            self.core.confirm("ssh-key", self.subject(), "1" * 16, CODE)
+        self.assertEqual("none", cm.exception.reason)
+        self.assertEqual(3, self.core.status()["tries_left"])
+        self.assertTrue(self.confirm(req))
+
+    def test_malformed_input(self) -> None:
+        req = self.ask()
+        for code in ("12345", "1234567", "12345a", "", " 12345"):
+            self.assertEqual("malformed", self.reason(req, code))
+        with self.assertRaises(self.core.Refused):
+            self.core.confirm("ssh-key", self.subject(), "../x", CODE)
+        self.assertEqual(3, self.core.status()["tries_left"])
+
+    def test_request_validates_the_subject(self) -> None:
+        for kind, info in (
+            ("other", {}),
+            ("ssh-key", {"fingerprint": "SHA256:short", "comment": ""}),
+            ("ssh-key", {"fingerprint": FP, "comment": "x" * 65}),
+            ("ssh-key", {"fingerprint": FP, "comment": "café"}),
+            ("install", {"sha256": "AB" * 32, "size": 1}),
+            ("install", {"sha256": SUM, "size": 0}),
+            ("install", {"sha256": SUM, "size": "12a"}),
+            ("install", {"sha256": SUM, "size": True}),
+        ):
+            with self.assertRaises(self.core.Refused, msg=str((kind, info))):
+                self.core.request(kind, info)
+        self.assertFalse(os.path.exists(self.run_path("request.json")))
+
+    def test_corrupt_request_is_dropped(self) -> None:
+        self.ask()
+        with open(self.run_path("request.json"), "w") as file:
+            file.write("{not json")
+        self.assertEqual("none", self.core.status()["state"])
+        self.assertFalse(os.path.exists(self.run_path("request.json")))
+
+
+class BudgetTest(Base):
+    def test_min_interval(self) -> None:
+        self.ask()
+        self.t += 9
+        with self.assertRaises(self.core.Refused) as cm:
+            self.ask()
+        self.assertEqual("waiting", cm.exception.reason)
+        self.t += 1
+        self.ask()
+
+    def test_wrong_codes_carry_over_to_the_next_request(self) -> None:
+        first = self.ask()
+        self.reason(first, "000000")
+        self.reason(first, "000000")
+        self.t += 20
+        second = self.ask()  # Replaces the first; one try left of the three
+        self.assertEqual(1, self.core.status()["tries_left"])
+        self.assertEqual("burnt", self.reason(second, "000000"))
+
+    def test_wrong_codes_survive_expiry_and_restart(self) -> None:
+        req = self.ask()
+        self.reason(req, "000000")
+        self.t += 400
+        self.core.status()
+        self.boot_up()
+        again = self.ask()
+        self.assertEqual(2, self.core.status()["tries_left"])
+        self.assertEqual("wrong", self.reason(again, "000000"))
+
+    def test_right_code_clears_the_count(self) -> None:
+        req = self.ask()
+        self.reason(req, "000000")
+        self.assertTrue(self.confirm(req))
+        self.t += 20
+        self.ask()
+        self.assertEqual(3, self.core.status()["tries_left"])
+
+    def test_burn_wait_grows_to_an_hour(self) -> None:
+        waits = []
+        for _ in range(8):
+            self.t += 100000  # Past any wait
+            self.burn()
+            waits.append(self.core.status()["wait"])
+        self.assertEqual([60, 120, 240, 480, 960, 1920, 3600, 3600], waits)
+
+    def test_request_refused_while_waiting_after_burn(self) -> None:
+        self.burn()
+        self.t += 59
+        with self.assertRaises(self.core.Refused) as cm:
+            self.ask()
+        self.assertEqual("waiting", cm.exception.reason)
+        self.t += 1
+        self.ask()
+
+    def test_wait_survives_a_restart_and_a_reboot_starts_it_again(self) -> None:
+        self.burn()
+        self.t += 50
+        self.boot_up()
+        with self.assertRaises(self.core.Refused):
+            self.ask()
+        # Reboot: the clock starts from near zero, the wait runs its whole length again
+        self.boot = "boot-2"
+        self.t = 5.0
+        self.boot_up()
+        self.assertEqual(60, self.core.status()["wait"])
+        self.t += 59
+        with self.assertRaises(self.core.Refused):
+            self.ask()
+        self.t += 1
+        self.ask()
+
+    def test_ten_burns_lock_for_a_day_and_root_resets(self) -> None:
+        for _ in range(10):
+            self.t += 100000
+            self.burn()
+        self.assertEqual(86400, self.core.status()["wait"])
+        with mock.patch("os.geteuid", return_value=0), mock.patch.dict(os.environ):
+            os.environ.pop("SUDO_UID", None)
+            with mock.patch.object(self.core, "_mkdir"), mock.patch.object(self.core, "_screen_gid", return_value=None):
+                with mock.patch("os.fchown"):
+                    self.core.reset()
+        self.assertEqual(0, self.core.status()["wait"])
+        self.ask()
+
+    def test_refuse_pauses(self) -> None:
+        req = self.ask()
+        self.t += 20
+        self.assertEqual("refused", self.core.refuse()["state"])
+        self.assertEqual("refused", self.reason(req))
+        self.assertEqual("refused", self.core.status()["state"])
+        self.t += 29
+        with self.assertRaises(self.core.Refused):
+            self.ask()
+        self.t += 1
+        self.ask()
+
+    def test_refuse_without_request_changes_nothing(self) -> None:
+        self.assertEqual("none", self.core.refuse()["state"])
+        self.ask()
+
+
+class RootDirectTest(Base):
+    def test_is_root_direct(self) -> None:
+        env = {k: v for k, v in os.environ.items() if k != "SUDO_UID"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch("os.geteuid", return_value=0):
+                self.assertTrue(self.core.is_root_direct())
+            with mock.patch("os.geteuid", return_value=1000):
+                self.assertFalse(self.core.is_root_direct())
+            with mock.patch("os.geteuid", return_value=0), mock.patch.dict(os.environ, {"SUDO_UID": "1000"}):
+                self.assertFalse(self.core.is_root_direct())
+
+    def test_reset_is_refused_through_sudo_or_unprivileged(self) -> None:
+        with mock.patch("os.geteuid", return_value=1000):
+            with self.assertRaises(self.core.Refused):
+                self.core.reset()
+        with mock.patch("os.geteuid", return_value=0), mock.patch.dict(os.environ, {"SUDO_UID": "1000"}):
+            with self.assertRaises(self.core.Refused):
+                self.core.reset()
+
+
+class FilesTest(Base):
+    def test_modes_and_atomic_names(self) -> None:
+        self.ask()
+        mode = lambda p: stat.S_IMODE(os.stat(p).st_mode)  # noqa: E731
+        self.assertEqual(0o640, mode(self.run_path("request.json")))
+        self.assertEqual(0o750, mode(self.dirs["RM10_APPROVAL_RUN"]))
+        self.assertEqual(0o644, mode(os.path.join(self.dirs["RM10_APPROVAL_STATUS"], "status.json")))
+        self.assertEqual(0o755, mode(self.dirs["RM10_APPROVAL_STATUS"]))
+        self.assertEqual(0o700, mode(self.dirs["RM10_APPROVAL_STATE"]))
+        self.assertEqual(0o600, mode(os.path.join(self.dirs["RM10_APPROVAL_STATE"], "budget.json")))
+        for d in self.dirs.values():
+            self.assertFalse([n for n in os.listdir(d) if n.endswith(".new")])
+
+    def test_a_planted_link_is_not_followed(self) -> None:
+        self.ask()
+        target = os.path.join(self.dirs["RM10_APPROVAL_STATE"], "victim")
+        os.symlink(target, self.run_path("request.json.new"))
+        self.t += 20
+        self.ask()
+        self.assertFalse(os.path.exists(target))
+
+    def test_request_file_holds_the_code_status_does_not(self) -> None:
+        req = self.ask()
+        with open(self.run_path("request.json")) as file:
+            stored = json.load(file)
+        self.assertEqual((CODE, req["id"]), (stored["code"], stored["id"]))
+        with open(os.path.join(self.dirs["RM10_APPROVAL_STATUS"], "status.json")) as file:
+            public = file.read()
+        self.assertNotIn(CODE, public)
+        self.assertNotIn("code", json.loads(public))
+        self.assertNotIn(CODE, json.dumps(self.core.status()))
+
+
+class CodeSecrecyTest(Base):
+    def test_the_code_never_reaches_output_or_messages(self) -> None:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            req = self.ask()
+            self.core.status()
+            seen = []
+            for code in ("000000", "111111", "222222"):
+                try:
+                    self.confirm(req, code)
+                except self.core.Refused as ex:
+                    seen.append(str(ex))
+            seen.append(json.dumps(self.core.status()))
+        self.assertNotIn(CODE, out.getvalue() + err.getvalue() + json.dumps(req) + "".join(seen))
+
+
+class CliTest(Base):
+    def cli(self, *args: str) -> "subprocess.CompletedProcess[str]":
+        env = {**self.dirs, "PATH": os.environ.get("PATH", "")}
+        # -I as on the device: the script's folder is not on sys.path, so the module must load by its path
+        return subprocess.run([sys.executable, "-I", os.path.join(_HELPERS, "approval"), *args],
+                              capture_output=True, text=True, env=env, check=False)
+
+    def test_cli_under_dash_i(self) -> None:
+        res = self.cli("status")
+        self.assertEqual((0, "none"), (res.returncode, json.loads(res.stdout)["state"]))
+        res = self.cli("request", "ssh-key", FP, "me@host")
+        self.assertEqual(0, res.returncode, res.stderr)
+        out = json.loads(res.stdout)
+        self.assertEqual({"id", "kind", "what", "expires_in"}, set(out))
+        with open(self.run_path("request.json")) as file:
+            code = json.load(file)["code"]
+        self.assertNotIn(code, res.stdout + res.stderr)
+        res = self.cli("status")
+        self.assertEqual("waiting", json.loads(res.stdout)["state"])
+        self.assertNotIn(code, res.stdout + res.stderr)
+        res = self.cli("refuse")
+        self.assertEqual(("refused", 0), (json.loads(res.stdout)["state"], res.returncode))
+        self.assertNotIn(code, res.stdout + res.stderr)
+
+    def test_cli_refusals(self) -> None:
+        for args in (("request", "ssh-key", "bad", "c"), ("request", "install", SUM), ("confirm", "x"), ("refuse", "x"), ()):
+            res = self.cli(*args)
+            self.assertEqual((2, ""), (res.returncode, res.stdout), args)
+            self.assertNotEqual("", res.stderr)
+        res = self.cli("reset")  # Not root
+        self.assertEqual(2, res.returncode)
+
+    def test_cli_second_request_waits(self) -> None:
+        self.cli("request", "install", SUM, "1234")
+        res = self.cli("request", "install", SUM, "1234")
+        self.assertEqual(2, res.returncode)
+        self.assertIn("wait", res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,388 @@
+"""One-time approval of root actions asked from the web, shared by the root helpers.
+
+The helpers run as `python3 -I`, which keeps their own folder off sys.path, so they load this file by its
+absolute path (see helpers/approval). It is made, stored and checked by root; the unprivileged extras
+service never sees the code: it asks (request), shows the person's answer from status and relays what was
+typed. The person reads the code on the front screen, which reads request.json through its group.
+
+  /run/rm10-approval/request.json         0640 root:rm10-screen   id, kind, what, subject, code, expires_at, tries
+  /run/rm10-approval-status/status.json   0644 root               the same without the code, for the pages
+  /userdata/system/approval/budget.json   0600 root               wrong codes and waits, across requests and boots
+  /userdata/system/approval/lock          0600 root               flock around every read-modify-write
+
+Times are CLOCK_BOOTTIME seconds, so a changed wall clock (NTP, the web's own time zone page) moves nothing.
+"""
+
+import fcntl
+import grp
+import hmac
+import json
+import math
+import os
+import re
+import secrets
+import time
+from typing import Any
+
+# Test overrides only. The helpers run through sudo, which resets the environment.
+RUN_DIR = "/run/rm10-approval"
+STATUS_DIR = "/run/rm10-approval-status"
+STATE_DIR = "/userdata/system/approval"
+SCREEN_GROUP = "rm10-screen"
+
+KINDS = ("ssh-key", "install")
+LIFETIME = 300  # Seconds a request can be answered
+TRIES = 3  # Wrong codes that burn a request
+MIN_INTERVAL = 10  # Seconds between two requests
+REFUSE_PAUSE = 30  # Seconds after the person refuses on the screen
+BURN_WAIT = 60  # First wait after a burn; doubles with each burn up to BURN_WAIT_MAX
+BURN_WAIT_MAX = 3600
+LOCK_BURNS = 10  # From this many burns in a row (no right code between) every wait is LOCK_WAIT
+LOCK_WAIT = 86400
+
+_FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
+_COMMENT = re.compile(r"[ -~]{0,64}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_SIZE = re.compile(r"[1-9][0-9]{0,11}")
+_CODE = re.compile(r"[0-9]{6}")
+_ID = re.compile(r"[0-9a-f]{16}")
+
+
+class Refused(Exception):
+    """The reason is one of: invalid, waiting, none, expired, refused, replaced, burnt, done, wrong, mismatch, malformed."""
+
+    def __init__(self, message: str, reason: str = "invalid") -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def _path(env: str, default: str) -> str:
+    return os.environ.get(env) or default
+
+
+def run_dir() -> str:
+    return _path("RM10_APPROVAL_RUN", RUN_DIR)
+
+
+def status_dir() -> str:
+    return _path("RM10_APPROVAL_STATUS", STATUS_DIR)
+
+
+def state_dir() -> str:
+    return _path("RM10_APPROVAL_STATE", STATE_DIR)
+
+
+def is_root_direct() -> bool:
+    """Root itself (SSH, console), not root through sudo: sudo sets SUDO_UID for what rm10-extras runs."""
+    return os.geteuid() == 0 and "SUDO_UID" not in os.environ
+
+
+def _now() -> float:
+    return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+
+
+def _boot_id() -> str:
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as file:
+            return file.read().strip()
+    except OSError:
+        return ""
+
+
+def _screen_gid() -> int | None:
+    try:
+        return grp.getgrnam(SCREEN_GROUP).gr_gid
+    except KeyError:
+        if os.geteuid() == 0:
+            raise Refused(f"The group {SCREEN_GROUP} does not exist", "invalid") from None
+        return None  # A test, not root: nothing to hand over
+
+
+# Files and folders
+
+def _mkdir(path: str, mode: int, gid: int | None) -> None:
+    os.makedirs(path, mode=mode, exist_ok=True)
+    if os.geteuid() == 0:
+        os.chown(path, 0, gid if gid is not None else 0)
+    os.chmod(path, mode)
+
+
+def _write(path: str, text: str, mode: int, gid: int | None) -> None:
+    """Whole file or none: a new file made by us (never a link), owner and mode set before the rename."""
+    tmp = path + ".new"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        if os.geteuid() == 0:
+            os.fchown(fd, 0, gid if gid is not None else 0)
+        os.fchmod(fd, mode)
+        os.write(fd, text.encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
+
+
+def _read(path: str) -> dict[str, Any] | None:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd) as file:
+            data = json.loads(file.read(65536))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _remove(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+class _Lock:
+    def __enter__(self) -> "_Lock":
+        gid = _screen_gid()
+        _mkdir(state_dir(), 0o700, None)
+        _mkdir(run_dir(), 0o750, gid)
+        _mkdir(status_dir(), 0o755, None)
+        self._fd = os.open(os.path.join(state_dir(), "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(self._fd, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        os.close(self._fd)  # Closing drops the lock
+
+
+# Budget: what a wrong guess costs, kept across requests, expiry and boots
+
+def _budget() -> dict[str, Any]:
+    data = _read(os.path.join(state_dir(), "budget.json")) or {}
+    out: dict[str, Any] = {"wrong": 0, "burns": 0, "until": 0.0, "span": 0.0, "boot_id": ""}
+    for key in ("wrong", "burns"):
+        if isinstance(data.get(key), int) and 0 <= data[key] < 10**6:
+            out[key] = data[key]
+    for key in ("until", "span"):
+        if isinstance(data.get(key), (int, float)) and 0 <= data[key] < 10**9:
+            out[key] = float(data[key])
+    if isinstance(data.get("boot_id"), str):
+        out["boot_id"] = data["boot_id"]
+    if out["boot_id"] != _boot_id() and out["span"] > 0:
+        # First look after a reboot: the wait starts again from here, whole, and is kept from now on
+        out["until"] = _now() + out["span"]
+        out["boot_id"] = _boot_id()
+        _save_budget(out)
+    return out
+
+
+def _save_budget(budget: dict[str, Any]) -> None:
+    _write(os.path.join(state_dir(), "budget.json"), json.dumps(budget) + "\n", 0o600, None)
+
+
+def _wait_left(budget: dict[str, Any]) -> float:
+    """Seconds still to wait. After a reboot the clock restarted, so the whole span starts again: a reboot
+    never clears a wait."""
+    if budget["boot_id"] == _boot_id():
+        return max(0.0, budget["until"] - _now())
+    return budget["span"]
+
+
+def _block(budget: dict[str, Any], seconds: float) -> None:
+    left = max(_wait_left(budget), float(seconds))
+    budget["until"] = _now() + left
+    budget["span"] = left
+    budget["boot_id"] = _boot_id()
+
+
+def _burn_wait(burns: int) -> int:
+    if burns >= LOCK_BURNS:
+        return LOCK_WAIT
+    return min(BURN_WAIT_MAX, BURN_WAIT * 2 ** (burns - 1))
+
+
+# Subject: what the person is asked to approve, computed by the caller (and again by root at confirm)
+
+def _subject(kind: str, info: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    if kind == "ssh-key":
+        (fp, comment) = (info.get("fingerprint"), info.get("comment", ""))
+        if not (isinstance(fp, str) and _FINGERPRINT.fullmatch(fp)):
+            raise Refused("The fingerprint must be SHA256: and 43 base64 characters")
+        if not (isinstance(comment, str) and _COMMENT.fullmatch(comment)):
+            raise Refused("The comment: up to 64 plain characters")
+        return ({"fingerprint": fp, "comment": comment}, fp + (" " + comment if comment else ""))
+    if kind == "install":
+        (digest, size) = (info.get("sha256"), info.get("size"))
+        if not (isinstance(digest, str) and _SHA256.fullmatch(digest)):
+            raise Refused("The sha256 must be 64 lowercase hex digits")
+        if isinstance(size, int) and not isinstance(size, bool):
+            size = str(size)
+        if not (isinstance(size, str) and _SIZE.fullmatch(size)):
+            raise Refused("The size must be a positive number of bytes")
+        return ({"sha256": digest, "size": int(size)}, f"sha256 {digest[:16]}, {size} bytes")
+    raise Refused("The kind must be ssh-key or install")
+
+
+# Status
+
+def _publish(doc: dict[str, Any]) -> None:
+    _write(os.path.join(status_dir(), "status.json"), json.dumps(doc) + "\n", 0o644, None)
+
+
+def _public(req: dict[str, Any], state: str, previous: dict[str, Any] | None = None) -> dict[str, Any]:
+    left = max(0, math.ceil(req["expires_at"] - _now())) if state == "waiting" else 0
+    doc: dict[str, Any] = {
+        "id": req["id"], "kind": req["kind"], "what": req["what"], "subject": req["subject"],
+        "state": state, "tries_left": req["tries"] if state == "waiting" else 0,
+        "expires_in": left, "expires_at": req["expires_at"], "boot_id": _boot_id(),
+    }
+    if previous:
+        doc["previous"] = previous
+    return doc
+
+
+def _current() -> dict[str, Any] | None:
+    req = _read(os.path.join(run_dir(), "request.json"))
+    if not req:
+        return None
+    ok = (
+        isinstance(req.get("id"), str) and _ID.fullmatch(req["id"])
+        and req.get("kind") in KINDS and isinstance(req.get("what"), str)
+        and isinstance(req.get("subject"), dict) and isinstance(req.get("code"), str)
+        and _CODE.fullmatch(req["code"]) and isinstance(req.get("expires_at"), (int, float))
+        and isinstance(req.get("tries"), int) and req["tries"] > 0
+    )
+    return req if ok else None
+
+
+def _end(req: dict[str, Any], state: str) -> None:
+    """The request is over: the code goes away and the pages are told how it ended."""
+    _remove(os.path.join(run_dir(), "request.json"))
+    _publish(_public(req, state))
+
+
+def _sweep() -> dict[str, Any] | None:
+    """The live request, after dropping one that expired (or a damaged file). Run first in every call."""
+    path = os.path.join(run_dir(), "request.json")
+    req = _current()
+    if req is None:
+        if os.path.lexists(path):
+            _remove(path)
+        if (_read(os.path.join(status_dir(), "status.json")) or {}).get("state") == "waiting":
+            _publish({"state": "none"})  # The file went away under us
+        return None
+    if _now() >= req["expires_at"]:
+        _end(req, "expired")
+        return None
+    return req
+
+
+def status() -> dict[str, Any]:
+    """The pages' view: no code. state is waiting, expired, refused, replaced, burnt, done or none."""
+    with _Lock():
+        req = _sweep()
+        doc = _read(os.path.join(status_dir(), "status.json")) or {"state": "none"}
+        if req and doc.get("id") != req["id"]:
+            doc = _public(req, "waiting")
+        doc.pop("code", None)
+        doc.pop("boot_id", None)
+        if doc.get("state") == "waiting":
+            doc["expires_in"] = max(0, math.ceil(doc["expires_at"] - _now()))
+        doc["wait"] = math.ceil(_wait_left(_budget()))
+        return doc
+
+
+# Operations
+
+def request(kind: str, info: dict[str, Any]) -> dict[str, Any]:
+    (subject, what) = _subject(kind, info)
+    with _Lock():
+        old = _sweep()
+        budget = _budget()
+        left = _wait_left(budget)
+        if left > 0:
+            raise Refused(f"Too many tries or requests: wait {math.ceil(left)} seconds", "waiting")
+        code = f"{secrets.randbelow(10**6):06d}"
+        req = {
+            "id": secrets.token_hex(8), "kind": kind, "what": what, "subject": subject, "code": code,
+            "expires_at": _now() + LIFETIME, "tries": TRIES - budget["wrong"] % TRIES,
+        }
+        previous = {"id": old["id"], "state": "replaced"} if old else None
+        _block(budget, MIN_INTERVAL)
+        _save_budget(budget)
+        _write(os.path.join(run_dir(), "request.json"), json.dumps(req) + "\n", 0o640, _screen_gid())
+        _publish(_public(req, "waiting", previous))
+    return {"id": req["id"], "kind": kind, "what": what, "expires_in": LIFETIME}
+
+
+def refuse() -> dict[str, Any]:
+    """The person says no on the front screen. The next request waits a little."""
+    with _Lock():
+        req = _sweep()
+        if req:
+            budget = _budget()
+            _block(budget, REFUSE_PAUSE)
+            _save_budget(budget)
+            _end(req, "refused")
+    return {"state": "refused", "id": req["id"]} if req else {"state": "none"}
+
+
+def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:
+    """True once, when the code is right for this very request; the request is gone before this returns, so
+    a second call cannot reuse it. Anything else raises Refused with the reason."""
+    (want, _) = _subject(kind, subject)
+    if not (isinstance(req_id, str) and _ID.fullmatch(req_id)):
+        raise Refused("The request id is not valid", "malformed")
+    if not (isinstance(code, str) and _CODE.fullmatch(code)):
+        raise Refused("The code is six digits", "malformed")
+    with _Lock():
+        req = _sweep()
+        if req is None or req["id"] != req_id:
+            doc = _read(os.path.join(status_dir(), "status.json")) or {}
+            reason = "none"
+            if doc.get("id") == req_id and doc.get("state") in ("expired", "refused", "burnt", "done"):
+                reason = doc["state"]
+            elif req_id in ((doc.get("previous") or {}).get("id"),):
+                reason = "replaced"
+            raise Refused({
+                "none": "There is no such request: ask again",
+                "expired": "The request expired: ask again",
+                "refused": "The request was refused on the screen",
+                "burnt": "The request is spent after wrong codes: wait, then ask again",
+                "done": "The request was already used",
+                "replaced": "A newer request replaced this one",
+            }[reason], reason)
+        if req["kind"] != kind or req["subject"] != want:
+            raise Refused("This is not what the screen is showing", "mismatch")
+        budget = _budget()
+        if hmac.compare_digest(code.encode(), req["code"].encode()):
+            budget["wrong"] = 0
+            budget["burns"] = 0
+            _save_budget(budget)
+            _end(req, "done")
+            return True
+        budget["wrong"] += 1
+        req["tries"] -= 1
+        if req["tries"] > 0:
+            _save_budget(budget)
+            _write(os.path.join(run_dir(), "request.json"), json.dumps(req) + "\n", 0o640, _screen_gid())
+            _publish(_public(req, "waiting", (_read(os.path.join(status_dir(), "status.json")) or {}).get("previous")))
+            raise Refused(f"Wrong code: {req['tries']} tries left", "wrong")
+        budget["burns"] += 1
+        _block(budget, _burn_wait(budget["burns"]))
+        _save_budget(budget)
+        _end(req, "burnt")
+        raise Refused("Wrong code: no tries left, this request is spent", "burnt")
+
+
+def reset() -> None:
+    """Forget the wrong codes and every wait. Root typing it (SSH, console) only: never through sudo."""
+    if not is_root_direct():
+        raise Refused("reset is for root, directly", "invalid")
+    with _Lock():
+        _save_budget({"wrong": 0, "burns": 0, "until": 0.0, "span": 0.0, "boot_id": ""})

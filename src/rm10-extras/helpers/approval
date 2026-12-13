@@ -1,0 +1,55 @@
+#!/usr/bin/python3 -I
+"""Root helper that holds the one-time code for root actions asked from the web (see approval_core.py).
+
+  approval request ssh-key <fingerprint> <comment>   asks for a code; prints JSON: id, kind, what, expires_in
+  approval request install <sha256> <size>           the same for an unverified image
+  approval status                                    prints JSON without the code
+  approval refuse                                    drops the request (the front screen's Refuse button)
+  approval reset                                     forgets wrong codes and waits; root over SSH only
+
+There is no confirm command: the helpers that do the action call approval_core.confirm themselves.
+The code is never printed: the front screen reads it from a file only its group can read.
+"""
+
+import importlib.util
+import json
+import os
+import sys
+
+
+def _core():  # type: ignore[no-untyped-def]
+    sys.dont_write_bytecode = True
+    # -I keeps this folder off sys.path: load the module that sits beside this file, by its path.
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "approval_core.py")
+    spec = importlib.util.spec_from_file_location("approval_core", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def main() -> None:
+    core = _core()
+    args = sys.argv[1:]
+    try:
+        if len(args) == 4 and args[:2] == ["request", "ssh-key"]:
+            out = core.request("ssh-key", {"fingerprint": args[2], "comment": args[3]})
+        elif len(args) == 4 and args[:2] == ["request", "install"]:
+            out = core.request("install", {"sha256": args[2], "size": args[3]})
+        elif args == ["status"]:
+            out = core.status()
+        elif args == ["refuse"]:
+            out = core.refuse()
+        elif args == ["reset"]:
+            core.reset()
+            out = {"state": "none"}
+        else:
+            raise core.Refused("usage: approval request ssh-key <fp> <comment> | request install <sha256> <size> | status | refuse | reset")
+        print(json.dumps(out))
+    except core.Refused as ex:
+        print(ex, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

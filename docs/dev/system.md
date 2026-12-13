@@ -315,6 +315,38 @@ until reboot. In four attempts to repeat it (Mac waking 19 s and 50 s after boot
 `v4l2-ctl` opening the capture first, signal cut and restored by the splitter with `ustreamer` running)
 the capture recovered by itself. Tracker #31.
 
+## Approval of root actions from the web
+
+`helpers/approval` (plus `approval_core.py`, which the helpers load by absolute path because they run as
+`python3 -I`). A web login must not turn into root without someone at the device: adding an SSH key and
+installing an image that is not signed will ask for a 6 digit code shown on the front screen. The helpers that
+do the action call `approval_core.confirm`; later changes wire them in. Root makes, stores and checks the
+code, so the extras service never sees it: it asks, shows the answer and relays what the person typed.
+
+| Command | Who | What |
+| :--- | :--- | :--- |
+| `approval request ssh-key <fingerprint> <comment>` | `rm10-extras` (sudo) | new request; prints id, kind, what, expires_in (no code) |
+| `approval request install <sha256> <size>` | `rm10-extras` (sudo) | the same for an unverified image |
+| `approval status` | `rm10-extras` (sudo) | JSON without the code; the pages may also read `status.json` |
+| `approval refuse` | `rm10-screen` (sudo, this exact line) | drops the request; the next one waits 30 s |
+| `approval reset` | root over SSH or console only | forgets wrong codes and waits; refused when `SUDO_UID` is set |
+
+There is no confirm command. The module's `confirm(kind, subject, id, code)` checks kind, subject and id
+exactly, takes the lock (`flock`), compares with `hmac.compare_digest`, and spends the request before it
+returns True, so a code works once. A wrong code costs one of 3 tries; the third burns the request.
+
+Files: `/run/rm10-approval/request.json` (0640 root:rm10-screen: the code, for the screen),
+`/run/rm10-approval-status/status.json` (0644, no code: id, kind, what, subject, state, tries_left,
+expires_in, previous) and, kept across reboots, `/userdata/system/approval/` (0700 root: `budget.json`, `lock`).
+Both `/run` folders come from `rm10-approval.tmpfiles`. Times are `CLOCK_BOOTTIME`, so the wall clock (NTP,
+the time zone page) moves nothing. A request lives 5 minutes; a new one replaces the old (state `replaced`).
+
+Budget, across requests, expiry and restarts (a right code clears the count): a request has 3 tries minus the
+wrong codes since the last right one, modulo 3. Each burn makes the next request wait 60 s, 120 s, 240 s and so
+on up to 1 h. From 10 burns in a row the wait is 24 h. Other waits: 10 s between two requests, 30 s after a
+Refuse. A reboot never clears a wait: it starts again, whole, from the first look after boot. Root clears it
+with `approval reset`. The code never goes to stdout, stderr, logs or status (tested).
+
 ## How to build
 
 Needs `podman`, and nothing from the vendor image:
