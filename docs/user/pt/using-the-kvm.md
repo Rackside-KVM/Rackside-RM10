@@ -54,7 +54,8 @@ Desligue **HDR input** quando o computador parar de mandar HDR, senão a imagem 
   ficar sem imagem, depois de alguns segundos o aparelho faz o computador mandar de novo, e a tela do
   computador apaga uma vez por um instante.
 - Sem monitor na saída HDMI, ou com um que não mostra HDR, o computador não oferece HDR para o aparelho.
-- O aparelho recebe no máximo 4K a 30 Hz com 8 bits por cor em cor cheia. O Mac manda HDR em meia cor
+- O aparelho recebe no máximo 4K a 30 Hz com 8 bits por cor em cor cheia (RGB ou YCbCr
+  4:4:4). O Mac manda HDR em meia cor
   (YCbCr 4:2:2), que leva 10 bits e cabe. Um computador que só oferece HDR com 10 bits em cor cheia pode
   não oferecer HDR para o aparelho. Testado com um Mac a 4K30.
 - A página do KVM e o menu são do PiKVM, em inglês.

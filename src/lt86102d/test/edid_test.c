@@ -92,6 +92,7 @@ int main(int argc, char **argv)
 				cc.b[n].data[5] |= 0x78;
 			}
 		if (cea_build(&cc, cap_dc + 128)) { puts("could not build the deep colour fixture"); fails++; }
+		if (!deep_colour(cap_dc)) { puts("deep colour fixture has no deep colour"); fails++; }
 		for (int k = 0; k < 2; k++)
 			if (build_rx_edid(cap_dc, k == 0, mon, out, &hdr) || deep_colour(out)) {
 				printf("capture chip's deep colour passed (%s)\n", k == 0 ? "4K" : "1080p");
