@@ -156,11 +156,13 @@ code in a log: after the tests, `journalctl -b | grep -c <the code you saw>` mus
   screen reads `request.json`.
 - [ ] **`fs.protected_hardlinks`**: `sysctl fs.protected_hardlinks fs.protected_symlinks` are 1 (a link to the staged
   image from another account must not work).
-- [ ] **Who can read the panel**: `ls -l /dev/fb0 /dev/dri/*` and `getfacl`. The screen's own group is `video`,
-  and **kvmd is also in `video`** (`os/package/kvmd/kvmd.mk`, for `/dev/mpp_service` and `dma_heap`, which
-  `99-kvmd.rules` gives to group `video`). If `/dev/fb0` or a DRM node is `root:video 0660`, kvmd (and anything that runs as it)
-  can read the code off the panel. Report what you find; if it is readable, give the framebuffer its own group
-  (the screen's) by a udev rule and see whether kvmd needs it (it should not: it reads the capture chip, not the panel).
+- [ ] **Who can read the panel**: `ls -l /dev/fb0 /dev/dri/* /sys/class/backlight/*/bl_power` gives `rm10-screen`
+  as the group of `fb0`, of `card*` (mode 0660) and of `bl_power` (and `brightness`), and no longer `video`
+  (`renderD*` stays as it was). `id rm10-screen` has no `video`. The panel still draws (the screen comes up after a
+  `systemctl restart rm10-screen`, touch works, the backlight changes). kvmd cannot open it:
+  `sudo -u kvmd sh -c ': </dev/fb0'` and `... : >/sys/class/backlight/backlight/bl_power` are refused, while the
+  stream and the encoder keep working (kvmd still has `video` for `mpp_service` and `dma_heap`). Rule file:
+  `udevadm test /sys/class/graphics/fb0` shows `61-rm10-screen.rules` setting the group.
 - [ ] **nginx covers the new routes**: logged out, `curl -k https://<device>/api/extras/update/approval` and
   `.../privacy/ssh/approval` and `POST .../privacy/ssh/cancel` answer 401, not the status.
 - [ ] **The copy fits the own window**: send a 512 MB image, hold Install on the screen's unsigned install and time
@@ -180,6 +182,18 @@ code in a log: after the tests, `journalctl -b | grep -c <the code you saw>` mus
   and decides the kernel restart as it does for a staged file (the second boot after a kernel change).
 - [ ] **Key comments**: add a key whose comment has `;`, `:` and 90 characters. The screen and the page show the same
   cleaned text (`?` for the others, 64 characters with `...`), and `authorized_keys` has the whole comment.
+- [ ] **A killed sudo spends the try**: during a confirm, `kill -TERM` the `sudo` pid that runs
+  `install-update --code -` (or `port-apply ssh confirm`): the request counts that code as spent (tries left go
+  down by one) and a retry does not give the same guess a second chance.
+- [ ] **The pinning test, again**: from a PC, a loop of ssh-key requests every 10 s (`while :; do curl ...; sleep 10;
+  done`) for 5 minutes. The panel sleeps after the usual time once nobody touches it, the "request" chip shows on the
+  screen, and a hold on Install in the middle of the loop is not cut by the new requests.
+- [ ] **Two sessions upload at once**: two logged-in browsers send an image together: the second answers 409 and the
+  first one's upload goes on and is the one staged.
+- [ ] **How many comment characters show on the panel**: add a key with a 90 character comment of `m`s and count what
+  the screen shows (about 25 on one line, ending in `...`). Note the number for `docs/user/privacy.md`.
+- [ ] **The unit file**: `systemd-analyze verify rm10-extras.service` prints nothing (no unknown key, no missing
+  path), and the same for `rm10-screen.service`.
 - [ ] **Root over SSH**: `port-apply ssh add <key>` and `sys-apply install-update` typed by root over SSH need no
   code; through `sudo -u rm10-extras sudo ...` they do.
 

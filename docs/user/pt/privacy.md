@@ -77,7 +77,7 @@ aparelho por inteiro, então adicionar uma exige alguém junto ao aparelho:
 
 Digite o código só na página onde você pediu a chave, e nunca o leia para ninguém. O comentário é um rótulo que o
 dono da chave escreveu, não prova de quem ela é: o aparelho mostra um `?` no lugar de qualquer caractere que não
-possa desenhar com segurança, cortado em 64 caracteres, e a chave é adicionada com o comentário inteiro. **Depois**
+possa desenhar com segurança, cortado em 64 caracteres na página (a tela da frente, que tem uma linha de cerca de 25 caracteres para ele, pode cortar mais), e a chave é adicionada com o comentário inteiro. **Depois**
 na tela esconde o código sem recusar o pedido; ele continua valendo pelos 5 minutos. Remover uma chave, ou ligar e desligar o SSH com chaves já
 cadastradas, não pede código. Um administrador logado por SSH como root adiciona chave sem código.
 
