@@ -166,8 +166,9 @@ code in a log: after the tests, `journalctl -b | grep -c <the code you saw>` mus
 - [ ] **nginx covers the new routes**: logged out, `curl -k https://<device>/api/extras/update/approval` and
   `.../privacy/ssh/approval` and `POST .../privacy/ssh/cancel` answer 401, not the status.
 - [ ] **The copy fits the own window**: send a 512 MB image, hold Install on the screen's unsigned install and time
-  from the hold to the screen going on by itself: it must be well under 60 s (the screen's own wait, `WEB_ARM_S`),
-  or the install is cancelled. Note the time.
+  from the hold to the screen going on by itself: it must be well under 10 min (the hold's window, `WEB_ARM_MAX_S`),
+  or the install is cancelled. Note the time; a web request that comes in meanwhile stays hidden only for the first
+  60 s (`OWN_WAIT`).
 - [ ] **Pinning and the backlight**: from a PC, ask for a key every 10 s for 5 minutes. The screen comes to the front
   once per request (leave it with **Later**: it does not come back for that request), the panel is lit for the first
   2 minutes of each new one, and with no touch it sleeps after the usual time once new requests stop; **Later** keeps

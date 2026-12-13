@@ -216,7 +216,8 @@ screen reads it itself, so the extras service never has the code.
   Install armed it (`own` in `netsetup.c`, `own_arm` in `logic.c`), once, at most 10 min after the hold (a download
   and the copy of a 512 MB image take minutes), for a request made after the hold (`expires_at - 300`), and for the
   image (sha256 and size) the job names (`web_own_accept`); see "Install flow" in system.md. Without an armed hold,
-  or if the approve post does not answer 200, the screen posts `/cancel`, once per request.
+  or if the approve post does not answer 200, the screen posts `/cancel` (again each cycle until the extras service
+  answers, then never for that request).
 - **Subject lines**: the fingerprint is cut as `SHA256:` + first 8 + `…` + last 6 of the digest (an image:
   `sha256` + first 16 hex), then on a second line the key's comment in quotes (cut with an ellipsis if long: a
   stranger writes it) or the image's size ("54.7 MB", no quotes). The web dialog must show the same fingerprint start and end, and the same
