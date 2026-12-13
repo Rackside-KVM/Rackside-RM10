@@ -15,7 +15,7 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 | Device | system and build, serial number, uptime, web address | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | Error | hardware failure, hold 1 s to restart | ready-made text; nothing triggers the screen yet |
 | HDMI input | signal, resolution and Hz, who is watching, HDMI output, Preview (Prévia) button; with no signal, a Wake (Acordar) button | HDMI chip (timings), kvmd, privacy mode in `/userdata/system/kvmd/privacy` |
-| HdmiPreview | the input image at 320x180, up to 15 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/run/kvmd/rm10-preview`; `/snapshot` as the fallback) |
+| HdmiPreview | the input image at 320x180, up to 15 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/run/rm10-preview/picture`; `/snapshot` as the fallback) |
 | Credits | the main image packages, with version and license, and the total; points to the /legal page | `/usr/share/rm10-screen/credits.tsv`, generated at build |
 | Display | light, time until it turns off (30 s, 1 min, 5 min, never), language, time zone and PIN | `/userdata/system/screen/settings`; the time zone through the extras |
 | TimeZone | region, then city, with the difference from UTC; the current one highlighted | `network/timezones` of the extras (the system's `zone.tab`) |
@@ -72,25 +72,30 @@ red and the bottom strip invites setting it up. The amber label is the first wor
 
 kvmd only turns the video on while someone is watching. With the preview screen open, the app opens the
 kvmd websocket with `stream=1` (the same request as the web page), and the streamer (ustreamer, patch 0007)
-writes a 320x180 picture for it in `/run/kvmd/rm10-preview`, 15 times a second at most: no JPEG, the 4K
+writes a 320x180 picture for it in `/run/rm10-preview/picture`, 15 times a second at most: no JPEG, the 4K
 NV12 frame is reduced to the small size (4x4 luma and 2x2 chroma samples a pixel, fitted with black bars).
 The app maps the file (read only) and takes each new picture with the seqlock. It says it wants pictures by
 writing its time every 66 ms in a file of its own, `/run/rm10-screen/preview-client` (the streamer makes
 pictures only for 2 s after that). When leaving the screen, the websocket closes and kvmd turns the video
 off if nobody else is watching.
 
-Who can write what, and why two files: the picture file is made by the streamer (user kvmd, group kvmd, mode
-0640) in `/run/kvmd`, where only the group kvmd creates files (`/dev/shm` is for everyone, so any local user
-could have made the file first). The group kvmd includes the web proxy, Janus and VNC, which face the
-network: they can read the picture, not change it, and the app only maps it read only. The streamer
-refuses a file that is not a regular file of its own user with one link (and opens it without following
-links), and the app refuses one that is not a regular file of the user kvmd with one link and at least the
-size of the picture; a link, another owner or a short file are not used. The signal that the app wants
-pictures is the other file, in the folder of the app (`RuntimeDirectory` of its service, mode 0755, the
-user rm10-screen), 8 bytes: milliseconds of CLOCK_MONOTONIC, little endian. The streamer reads it with
+Who can write what, and why two files and a folder: the picture is made by the streamer (user kvmd) in
+`/run/rm10-preview`, a folder of its own that tmpfiles makes (`d /run/rm10-preview 0750 kvmd rm10-screen`).
+Not in `/dev/shm`, which is for everyone, and not in `/run/kvmd`, which the group kvmd can write and which
+many services are in (the web proxy, Janus, VNC, IPMI, the media and storage helpers and the screen
+itself: they face the network or run user data), so any of them could move a file of its own into place.
+In the new folder only the user kvmd writes; the group rm10-screen, which the screen's user is in (and it
+is in the group kvmd too), can read it. At each start the streamer removes the path and makes a new file
+(never one that was there), 0640, with its room allocated (a full `/run` fails at start, not as a fault
+later), and it refuses a mode others can write. The app opens it without following links or waiting
+(a FIFO there does not hang it), and takes it only as a regular file with one link of the user kvmd, that
+nobody else can write, and with at least the size of the picture; it maps it read only, no more than the
+picture, and opens the path again when a run of the streamer makes another file. The signal that the app
+wants pictures is the other file, in the folder of the app (`RuntimeDirectory` of its service, mode 0755,
+the user rm10-screen), 8 bytes: milliseconds of CLOCK_MONOTONIC, little endian. The streamer reads it with
 `pread` (it never maps it) and only from a regular file of the user rm10-screen; a time more than 100 ms
-ahead of its own clock does not count. So nobody who can write in the group's files can make the streamer
-work for no one, or stop it.
+ahead of its own clock does not count. So the picture is the streamer's alone and the signal the app's
+alone: neither can be changed by the rest of the group kvmd.
 
 The picture file, all numbers little endian:
 
