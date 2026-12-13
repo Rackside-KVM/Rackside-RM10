@@ -42,10 +42,12 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
 - **Factory reset**: hold the reset button for 10 s (`reset-button`, `factory-reset`). It erases the web
   password, the TOTP, the IPMI and VNC passwords, kvmd's local settings, the HDMI output privacy, the
   serial console, the virtual media switch, the root password, the front screen's configuration and PIN,
-  the Wi-Fi networks, the cable, the name, the time zone, the authorized SSH keys and SSH's switch. What stays is the
-  system, the HTTPS certificate, the SSH host keys and the logs. Afterwards the web interface asks for a
+  the Wi-Fi networks, the cable, the name, the time zone, the authorized SSH keys and SSH's switch, and the
+  device's SSH host keys and HTTPS key and certificate (a previous owner with root could have copied them;
+  `ssh-keys` and `kvmd-state` make new ones at the next start, and clients warn of the changed key). What
+  stays is the system and the logs. Afterwards the web interface asks for a
   new password with the code from the front screen. The development image keeps the authorized SSH keys
-  (`/usr/lib/rm10/factory-reset.conf`) and reboots into `recovery` (`reboot-self`), because there a normal
+  (`/usr/lib/rm10/factory-reset.conf`, host keys included) and reboots into `recovery` (`reboot-self`), because there a normal
   reboot returns to the GL.iNet system. `factory-reset --dry-run` lists what would go. Flashing the
   firmware itself remains with GL.iNet's U-Boot recovery mode.
 - **Own Wi-Fi for configuring from the phone**: `rm10-ap.service` (`wpa_supplicant` in access point mode,

@@ -16,8 +16,9 @@ in the KVM top bar and the System page say it happened, and the boot log is in *
 
 Erases the settings and keeps the firmware: the web password and two-factor key, Wi-Fi networks and
 network settings, device name and time zone, the front screen PIN, HDMI output
-privacy, SSH and its keys, the serial console, the virtual media switch, and the update settings and GitHub token. The HTTPS certificate, the logs
-and both system copies stay.
+privacy, SSH and its keys, the serial console, the virtual media switch, and the update settings and GitHub token. The device's own
+SSH host keys and its HTTPS key and certificate go too, so whoever had access before cannot pass for the
+device. The logs and both system copies stay.
 
 - **From the web**: System, **Factory reset**.
 - **With the button**: hold the reset button for 10 seconds. The front screen counts down; letting go
@@ -25,6 +26,10 @@ and both system copies stay.
 
 After the restart the web asks for a new password, with a code shown on the front screen. Without a
 network cable, set up Wi-Fi again on the front screen (or **By phone**).
+
+The device makes new keys at that start. The browser warns about a certificate it has not seen, and an
+SSH client warns that the host key changed (`REMOTE HOST IDENTIFICATION HAS CHANGED`) until you remove the
+old line with `ssh-keygen -R <address>`. Both are expected after a reset.
 
 ## Back to the vendor firmware
 
