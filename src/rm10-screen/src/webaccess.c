@@ -166,15 +166,20 @@ void web_access_build(void)
 	lv_obj_set_ext_click_area(wa.button, 6);
 	ui_row(wa.button, 0);
 	lv_obj_set_flex_align(wa.button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	wa.label = ui_label(wa.button, fonts.label, C_AMBER, 1, "");
 	wa.fill = ui_box(wa.button);
 	lv_obj_set_ignore_layout(wa.fill, true);
 	lv_obj_set_size(wa.fill, 0, LV_PCT(100));
 	lv_obj_set_style_bg_color(wa.fill, lv_color_hex(C_AMBER), 0);
 	lv_obj_set_style_bg_opa(wa.fill, LV_OPA_COVER, 0);
 	lv_obj_align(wa.fill, LV_ALIGN_LEFT_MID, 0, 0);
-	wa.label = ui_label(wa.button, fonts.label, C_AMBER, 1, "");
-	/* The dark copy lives in the fill (which clips it) and is as wide as the button, centred like the amber one. */
+	/* Both labels are as wide as the button, centred and aligned the same way, so the dark copy in the fill (which
+	 * clips it) lies exactly over the amber one, at the same pixels. */
 	lv_obj_update_layout(wa.button);
+	lv_obj_set_ignore_layout(wa.label, true);
+	lv_obj_set_width(wa.label, lv_obj_get_width(wa.button));
+	lv_obj_set_style_text_align(wa.label, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_align(wa.label, LV_ALIGN_LEFT_MID, 0, 0);
 	wa.label_dark = ui_label(wa.fill, fonts.label, C_ON_AMBER, 1, "");
 	lv_obj_set_width(wa.label_dark, lv_obj_get_width(wa.button));
 	lv_obj_set_style_text_align(wa.label_dark, LV_TEXT_ALIGN_CENTER, 0);
