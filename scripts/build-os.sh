@@ -98,9 +98,20 @@ exec podman run --rm --arch arm64 \
         echo \"\$seccomp\" > $out/.systemd-seccomp
         # The kernel is configured and patched once, when it is first built: a change to its options
         # (patches/kernel/rm10.config), its patches or the defconfig's kernel lines would leave the old kernel
-        # in the image. So when any of them changes the kernel is cleaned and built again.
+        # in the image. So when any of them changes the kernel is cleaned and built again, and with it every
+        # enabled package that builds kernel modules (Buildroot does not build them again for a new kernel: a
+        # module built for the old options reads the new kernel's structures at the wrong offsets).
         sum=\$({ cat /repo/patches/kernel/*; grep '^BR2_LINUX_KERNEL' $out/.config; } | sha256sum)
-        [ \"\$(cat $out/.linux-config-sum 2>/dev/null)\" = \"\$sum\" ] || make -s O=$out linux-dirclean
+        if [ \"\$(cat $out/.linux-config-sum 2>/dev/null)\" != \"\$sum\" ]; then
+            make -s O=$out linux-dirclean
+            for mk in /repo/os/package/*/*.mk package/*/*.mk; do
+                grep -q '(kernel-module)' \"\$mk\" || continue
+                pkg=\$(basename \"\$mk\" .mk)
+                grep -q \"^BR2_PACKAGE_\$(echo \"\$pkg\" | tr a-z- A-Z_)=y\" $out/.config || continue
+                echo \"kernel changed: building \$pkg again\"
+                make -s O=$out \"\$pkg-dirclean\"
+            done
+        fi
         echo \"\$sum\" > $out/.linux-config-sum
         # Our own packages (SITE_METHOD local) are copied from the repository into build/ once, and the copy
         # keeps any file newer than the repository's (rsync -u): a build would ship their old code. They are
