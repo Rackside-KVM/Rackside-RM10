@@ -101,9 +101,22 @@ exec podman run --rm --arch arm64 \
         # in the image. So when any of them changes the kernel is cleaned and built again, and with it every
         # enabled package that builds kernel modules (Buildroot does not build them again for a new kernel: a
         # module built for the old options reads the new kernel's structures at the wrong offsets).
-        sum=\$({ cat /repo/patches/kernel/* /repo/patches/linux/*; grep '^BR2_LINUX_KERNEL' $out/.config; } | sha256sum)
+        # The whole Buildroot .config is in the sum, not only its kernel lines: packages turn kernel options on
+        # by themselves (audit, nftables, systemd's oomd...), and so do a few other settings. Only the overlay
+        # line is left out, so switching between DEV=1 and a release does not build the kernel again.
+        sum=\$({ cat /repo/patches/kernel/* /repo/patches/linux/*; grep -v '^BR2_ROOTFS_OVERLAY=' $out/.config; } | sha256sum)
         if [ \"\$(cat $out/.linux-config-sum 2>/dev/null)\" != \"\$sum\" ]; then
+            # The kernel headers the toolchain was built with come from the same source and patches: a patch
+            # to include/uapi would leave programs compiled against the old ones, and only a clean volume
+            # rebuilds the toolchain.
+            if [ -f $out/.linux-config-sum ] && grep -q '^+++ b/include/uapi' /repo/patches/kernel/*.patch /repo/patches/linux/*.patch 2>/dev/null; then
+                echo 'a kernel patch changes include/uapi: build from a clean volume (podman volume rm rs-br)' >&2
+                exit 1
+            fi
             make -s O=$out linux-dirclean
+            # modules_install only clears the folder of the version it installs: a new kernel version would
+            # leave the old modules in the image. Every module package is built again just below.
+            rm -rf $out/target/lib/modules
             for mk in /repo/os/package/*/*.mk package/*/*.mk; do
                 grep -q '(kernel-module)' \"\$mk\" || continue
                 pkg=\$(basename \"\$mk\" .mk)
