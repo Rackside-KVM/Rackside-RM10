@@ -33,6 +33,22 @@ O aparelho cria chaves novas nessa inicialização. O navegador avisa de um cert
 cliente SSH avisa que a chave do host mudou (`REMOTE HOST IDENTIFICATION HAS CHANGED`) até você remover a
 linha antiga com `ssh-keygen -R <endereço>`. Os dois avisos são esperados depois de uma restauração.
 
+## Uma nova senha da web com o botão de reset
+
+Para quando a tela frontal não funciona e não sobrou outro jeito de entrar. Perdeu todos os jeitos de entrar:
+
+1. Aperte o botão de reset 3 vezes rápido (cada aperto com menos de um segundo, e menos de 3 segundos entre eles).
+   O aparelho limpa o acesso da web (a senha, a chave de dois fatores e as sessões abertas) e abre uma janela de dez minutos.
+2. Abra o endereço do aparelho no navegador. A página de configuração pede os números.
+3. Peça os números. A página mostra quantas vezes apertar.
+4. Aperte o botão essa quantidade de vezes, como mostrado. A página pode mostrar um segundo número: aperte
+   essa quantidade também.
+5. Defina a nova senha.
+
+A página prova que o navegador à sua frente é o que está junto do aparelho. Os apertos só valem nos dez minutos
+depois da restauração, a partir de 5 segundos depois que a janela abre. Se a página disser "peça de novo", peça
+de novo e use os novos números. Segurar por 10 segundos continua sendo a restauração de fábrica (acima).
+
 ## Apagar o acesso web
 
 Para quem perdeu a senha da web ou o celular com a chave de dois fatores e quer entrar de novo sem apagar o
@@ -52,7 +68,7 @@ cedo; a senha e o 2FA ficaram; toque em **OK** e tente de novo, e se repetir, re
 novo) ou **A WEB NÃO VOLTOU** (reinicie o aparelho). A ação pelo botão de reset chega em uma versão futura.
 
 Se terminar com **NÃO TERMINOU** (por exemplo no passo da senha), o dois fatores já está desligado e a senha antiga
-pode ainda funcionar: segure o botão de novo para terminar.
+pode ainda funcionar: toque em **OK** e segure **SEGURE PARA APAGAR** de novo para terminar.
 
 ## De volta ao firmware do fabricante
 

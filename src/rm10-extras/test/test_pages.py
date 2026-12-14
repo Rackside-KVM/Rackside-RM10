@@ -369,6 +369,21 @@ class PagesTest(unittest.TestCase):
         self.assertIn(("POST", "/api/extras/network/wifi/join"), routes)
         self.assertEqual(network._cable_settings()["mode"], "dhcp")  # pylint: disable=protected-access
 
+    def test_setup_page_cannot_be_held_up_by_a_hidden_required_field(self) -> None:
+        # In the button flow the code input is hidden and empty: a required field the browser validates would
+        # cancel the submit before the handler runs.
+        import re
+        folder = os.path.join(os.path.dirname(__file__), "..", "web", "setup")
+        with open(os.path.join(folder, "index.html")) as file:
+            html = file.read()
+        with open(os.path.join(folder, "main.js")) as file:
+            script = file.read()
+        form = re.search(r"<form\b[^>]*>", html)
+        assert form is not None
+        self.assertIn("novalidate", form.group(0))  # check() gates the button; the browser does not validate
+        self.assertIn('$("code").required = false', script)  # And the hidden code input is not required either
+        self.assertIn('$("code").required = true', script)
+
     def test_setup_routes(self) -> None:
         # The code is only ever read on the screen's socket; the web asks for one and sends it back.
         web_app, screen_app = _App(), _App()
@@ -376,7 +391,8 @@ class PagesTest(unittest.TestCase):
         setup.setup_screen(screen_app, s)
         self.assertEqual({(m, p) for (m, p, _) in web_app.routes}, {
             ("GET", "/api/extras/setup/state"), ("POST", "/api/extras/setup/code"),
-            ("POST", "/api/extras/setup/password"),
+            ("POST", "/api/extras/setup/password"), ("POST", "/api/extras/setup/claim"),
+        ("POST", "/api/extras/setup/claim-state"),
         })
         self.assertEqual({(m, p) for (m, p, _) in screen_app.routes}, {("GET", "/api/extras/setup/code")})
 
