@@ -35,7 +35,7 @@ Tap the clock to open the menu. Every screen has a **Back** strip on its left ed
 | **HDMI input** | The signal, the resolution (with an **HDR** badge while the computer sends HDR), who is watching, and **Preview**: the computer's screen, live, on the device. With no signal, **Wake** moves the mouse and presses Shift to wake the computer. |
 | **Access** | SSH, the serial console and virtual media (the drives on the USB cable) on or off, for people who manage the device itself. Needs a PIN; SSH also needs a key added on the web page. Turning virtual media or the serial console on or off reconnects the USB: the keyboard and mouse drop for a few seconds, and a connected drive is disconnected. |
 | **Display** | Light, when it turns off, language, time zone, and **Lock with PIN**. |
-| **Device** | The version, the serial number and the web address. Tap **System** (the version) for **Software update**, and **Credits** for the open-source parts. |
+| **Device** | The version, the serial number and the web address. Tap **System** (the version) for **Software update**, and **Credits** for the open-source parts. Tap the **WEB** row for **Web access**, where holding **HOLD TO RESET** for 2 seconds clears the web password and two-factor key ([Recovery](recovery.md)). |
 | **Lock** | Locks the screen now (or creates a PIN). |
 
 ## Lock with PIN
@@ -47,8 +47,9 @@ computer's screen.
 - Create it in **Display**, **Lock with PIN** (typed twice), or with the **Lock** block.
 - After five wrong PINs, the screen makes you wait, longer after each new mistake. The count survives
   a restart: cutting the power does not give the tries back.
-- Forgot it? Sign in on the web and use **Remove PIN** on the Privacy and ports page. Removing the PIN, or
-  creating a new one, starts the count of wrong PINs over.
+- Forgot it? Tap **Forgot PIN?** on the keypad. It says what to do: sign in on the web and use **Remove PIN**
+  on the Privacy and ports page, or, if you do not have the web password either, press the reset button 3
+  times, quickly. Removing the PIN, or creating a new one, starts the count of wrong PINs over.
 
 ## A web request
 
@@ -72,6 +73,24 @@ fingerprint and its comment, or the image's checksum and size), a 6 digit code a
 - With a PIN, the code is not shown while the screen is locked: the keypad says that a web request waits.
   Type the PIN and the code appears.
 - A PIN or a Wi-Fi password being typed is never interrupted: the code appears when you leave that screen.
+
+## Button recovery
+
+If you have no way in, pressing the reset button 3 times, quickly, resets the web access and opens a
+10 minute window. The screen shows **BUTTON RECOVERY** with the time left and what to do, even over the PIN
+keypad: open the address in a browser on your network, which shows two numbers, and press the button that many
+times, one after the other, about once a second. The screen never shows the numbers: they are on your
+browser.
+
+- **ASKING** counts the browsers that asked, and **PRESSES** the presses it has counted so far.
+- **Two browsers are asking**: do not press. Both were refused. Close other tabs, or use a network only you are
+  on, and ask again.
+- **The count did not match**: that browser was refused. Ask again there for new numbers.
+- **Confirmed**: set the new password in that browser.
+- Tap the screen to hide it. It comes back by itself at the next step. When the window ends, or the
+  password is set, the screen goes back to the clock or the keypad.
+
+See [Recovery](recovery.md).
 
 ## The reset button
 

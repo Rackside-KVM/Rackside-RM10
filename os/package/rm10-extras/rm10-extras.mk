@@ -22,7 +22,9 @@ define RM10_EXTRAS_BUILD_CMDS
 		&& $(HOST_DIR)/bin/python3 -B test/test_port_apply.py && $(HOST_DIR)/bin/python3 -B test/test_auth_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_pages.py && $(HOST_DIR)/bin/python3 -B test/test_sys_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_update.py \
-		&& $(HOST_DIR)/bin/python3 -B test/test_twofa.py && $(HOST_DIR)/bin/python3 -B test/test_approval.py
+		&& $(HOST_DIR)/bin/python3 -B test/test_twofa.py && $(HOST_DIR)/bin/python3 -B test/test_approval.py \
+		&& $(HOST_DIR)/bin/python3 -B test/test_web_reset.py \
+		&& $(HOST_DIR)/bin/python3 -B test/test_reset_button.py
 endef
 
 define RM10_EXTRAS_INSTALL_TARGET_CMDS
@@ -50,7 +52,8 @@ RM10_EXTRAS_TARGET_FINALIZE_HOOKS += RM10_EXTRAS_INSTALL_PAGES
 define RM10_EXTRAS_INSTALL_INIT_SYSTEMD
 	$(INSTALL) -D -m 0644 -t $(TARGET_DIR)/usr/lib/systemd/system \
 		$(RM10_EXTRAS_PKGDIR)/rm10-extras.socket $(RM10_EXTRAS_PKGDIR)/rm10-extras-screen.socket \
-		$(RM10_EXTRAS_PKGDIR)/rm10-extras.service
+		$(RM10_EXTRAS_PKGDIR)/rm10-extras.service \
+		$(RM10_EXTRAS_PKGDIR)/rm10-extras-tick.service $(RM10_EXTRAS_PKGDIR)/rm10-extras-tick.timer
 endef
 
 $(eval $(generic-package))

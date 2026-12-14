@@ -1,5 +1,5 @@
 #!/bin/sh
-# Only on the development path (recovery partition): a plain reboot leaves it. Slot boots have
+# Only on the development path (booted=dev, history: it ran from the recovery partition, which now holds the vendor's system). Slot boots have
 # os-trial-guard instead.
 [ "$(/usr/libexec/rm10/os-slot status | sed 's/^booted=\([^ ]*\).*/\1/')" = dev ] || exit 0
 sleep 600

@@ -58,6 +58,22 @@ static void button_style(bool primary, enum text label)
 	lv_label_set_text(up.label, tx(label));
 }
 
+/* The note under "Up to date": the last new version did not start, and which service it was, else the usual. */
+static void trial_note(char *out, size_t size)
+{
+	char unit[64];
+	char *dot;
+
+	snprintf(unit, sizeof(unit), "%s", up.u.trial_failed);
+	dot = strstr(unit, ".service");
+	if (dot && !dot[8])
+		*dot = '\0';  /* "rm10-extras", not "rm10-extras.service": a long word must not wrap in the middle */
+	if (unit[0])
+		snprintf(out, size, tx(T_UP_TRIAL_FAILED), unit);
+	else
+		snprintf(out, size, "%s", tx(T_UP_DAILY));
+}
+
 static void refresh(void)
 {
 	enum update_status s = update_status(&up.u);
@@ -80,7 +96,7 @@ static void refresh(void)
 		led = LED_GREEN;
 		snprintf(head, sizeof(head), "%s", tx(T_UP_TO_DATE));
 		checked_line(detail, sizeof(detail));
-		snprintf(note, sizeof(note), "%s", tx(T_UP_DAILY));
+		trial_note(note, sizeof(note));
 		button = true;
 		break;
 	case UPS_CHECKING:

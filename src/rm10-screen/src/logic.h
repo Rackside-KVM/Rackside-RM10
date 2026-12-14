@@ -78,6 +78,7 @@ struct update_view {
 	bool needs_token;       /* the releases are private and no token is saved */
 	time_t checked_at;      /* 0: never */
 	char current[32];       /* this system's version */
+	char trial_failed[64];  /* the service that kept the last new version from starting (os-health), "" when none */
 	char available[32];     /* a newer release's version, "" when none */
 	bool avail_signed, avail_image;
 	long avail_size;        /* bytes */
@@ -358,6 +359,126 @@ bool web_chip_visible(const struct web_request *r, double now, bool locked, cons
 /* The first WEB_AWAKE_S seconds a request is known keep the panel lit; after that it sleeps as usual. */
 #define WEB_AWAKE_S 120
 bool web_keeps_awake(double first_seen, double now);
+/* The front screen shows "Erasing" once the reset button has been held 10 s, and the device restarts by itself.
+ * If it has not restarted after RESET_GIVE_UP_MS, the reset is stuck (the erase or the restart failed): the
+ * screen stops saying it is erasing and tells the person to power-cycle the device. */
+#define RESET_GIVE_UP_MS 60000
+bool reset_gave_up(uint32_t erasing_ms);
+/* The Web access screen: hold to reset web access, then follow root's status file (rm10-web-reset.service writes
+ * /run/rm10/web-reset.json: result running, ok or failed, and "at", whole seconds since boot). */
+#define WEB_RESET_HOLD_MS 2000
+/* The unit gives up after 5 minutes (TimeoutStartSec) and a margin more: after that the screen says failed. */
+#define WEB_RESET_GIVE_UP_S 330
+/* A hold while a run is already going (root started it over SSH, say) joins that job: systemd writes no new running
+ * record. Only when a running record of an older run was read after the hold (that is what a run already active looks
+ * like, the file being polled every second), and after this many seconds without a record of its own, an end that came
+ * after the hold is taken as the result. Without that, the screen waits for its own record or gives up. */
+#define WEB_RESET_JOIN_S 5
+enum web_reset_result { WRR_NONE, WRR_RUNNING, WRR_OK, WRR_FAILED };
+/* The three ends that are not Done, by what the run left behind: UNCHANGED (nothing was touched), PARTIAL (some of
+ * the web access may remain) and FAILED (the web did not come back). */
+enum web_reset_state { WR_IDLE, WR_HOLDING, WR_WORKING, WR_DONE, WR_UNCHANGED, WR_PARTIAL, WR_FAILED };
+/* What the screen reads: root's status file (WRR_NONE: no file, or not valid) and whether the web has no password
+ * (the flag /run/rm10/web-setup exists). */
+struct web_reset_view {
+	enum web_reset_result result;
+	double started;         /* boot second of the run's own running record, the same in every record of the run */
+	double at;
+	char step[24];          /* the last step on ok, the first that failed on failed (web-reset's status file) */
+	bool no_password;
+};
+struct web_reset {
+	enum web_reset_state state;
+	double started_at;      /* boot seconds, read just before the start was asked */
+	double ended_at;        /* boot seconds, when the state became a result */
+	bool saw_own;           /* a record of this run's own was seen */
+	bool saw_foreign;       /* a running record of an older run was read after the hold: a run was already going */
+};
+enum web_reset_result web_reset_result_of(const char *text);
+/* The end a failed run is, from the step web-reset names: the first step that failed, except that a step that leaves the
+ * web down (start-sockets, restart-extras, start-web) wins over an earlier one. stop-web and totp stop before any file
+ * changes, and approval runs before the key (UNCHANGED for stop-web and totp; approval is PARTIAL, as its failure leaves
+ * an approval behind while the run goes on); passwords, flag, restart-kvmd and restart-others run after the key is gone
+ * and leave part of it (PARTIAL); os-commit is last and the web is back, so the reset is DONE; start-sockets,
+ * restart-extras, start-web, killed and any step not known are FAILED. */
+enum web_reset_state web_reset_end_of(const char *step);
+/* The status file's text, exactly as web-reset writes it ({"result":"..","step":"..","started":N,"at":N} and a newline):
+ * false, and out left with result WRR_NONE, for anything else (cut short, a sign or a fraction in a number, an unknown
+ * result, a missing or extra field). out->no_password is not touched. */
+bool web_reset_parse(const char *text, struct web_reset_view *out);
+/* A result stays in front this long before the screen may go home or to sleep. */
+#define WEB_RESET_RESULT_S 30
+/* The screen must not go home or to sleep: a hold, the reset running, or a result (of any kind) that is not yet
+ * WEB_RESET_RESULT_S old. */
+bool web_reset_busy(const struct web_reset *w, double now);
+/* 0..100: how much of the hold is done. */
+int web_reset_hold_pct(uint32_t held_ms);
+bool web_reset_hold_done(uint32_t held_ms);
+void web_reset_press(struct web_reset *w);
+void web_reset_release(struct web_reset *w);
+/* The start was asked at boot second now (read before the command ran): launched false (the command failed) is UNCHANGED at once. */
+void web_reset_launch(struct web_reset *w, double now, bool launched);
+/* Once a second while working, at boot second now. A record whose "started" is before the second of the start (a run
+ * before this one) says nothing. */
+void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now);
+/* OK on Done or Failed: back to idle. */
+void web_reset_ack(struct web_reset *w);
+/* Button recovery: an owner with no way in presses the reset button 3 times, quickly. The root daemon runs the web
+ * reset and opens a 10 minute window, and writes its view to /run/rm10/button-recovery.json (root, 0644, atomically;
+ * docs/dev/system.md, "Button recovery"). The screen reads it, says what the person at the device is to do, and
+ * NEVER shows the numbers to press: they belong to one browser, and showing them here would let whoever asked
+ * first, even a stranger on the network, have the owner press for them. */
+enum br_phase { BRP_NONE, BRP_RESETTING, BRP_OPEN, BRP_CLOSED };
+enum br_last { BRL_NULL, BRL_SECOND, BRL_CONFIRMED, BRL_REFUSED, BRL_NONE_RESULT };
+enum br_reason { BRR_NONE, BRR_TWO, BRR_COUNT, BRR_EXPIRED };
+struct button_recovery_view {
+	enum br_phase phase;        /* BRP_NONE: no file, or not valid */
+	double until;               /* boot seconds the window ends: only while open (has_until) */
+	bool has_until;
+	double resetting_since;     /* boot second the screen first saw resetting (set by the screen, not read) */
+	int presses;                /* the burst in progress, 0 when none */
+	int asking;                 /* active claims */
+	bool confirmed;
+	enum br_last last;          /* the daemon's last result (BRL_NULL: null) */
+	enum br_reason reason;      /* of a refusal */
+	double last_at;             /* boot seconds */
+};
+enum br_state { BR_HIDDEN, BR_RESETTING, BR_OPEN, BR_ASKING, BR_PRESSING, BR_TWO, BR_COUNT, BR_CONFIRMED };
+/* The file's text, as the daemon writes it (JSON, one object, the keys in any order):
+ * {"phase":"closed|resetting|open","until":null|N,"presses":N,"asking":N,"confirmed":false,"last":null|
+ * {"result":"second|confirmed|refused|none","reason":"two|count|expired|","at":N}}
+ * until is a number while open and null otherwise; asking and confirmed are 0 and false unless open; the reason may
+ * be missing, null or "" (no reason). Numbers are whole and not negative, presses and asking at most 9999. False,
+ * and out left with phase BRP_NONE, for anything else (cut short, an unknown word or key, a repeated key, a wrong
+ * type, a missing field, text after the object). */
+bool button_recovery_parse(const char *text, struct button_recovery_view *out);
+/* The reset takes about 20 s: a resetting phase the screen has seen for longer than this is a daemon that died, and
+ * is not shown (and does not keep the panel awake). */
+#define BR_RESETTING_GIVE_UP_S 360
+/* The reset button held this long (ms) or more is the factory reset's countdown; a press shorter than that is
+ * one the recovery counts, and leaves the counters in front while the window is open. */
+#define BR_PRESS_MAX_MS 1000
+/* Whether the factory reset's countdown shows for a button held held_ms (0: not held). While the recovery window is
+ * open a press under BR_PRESS_MAX_MS is one the recovery counts, and the counters stay in front. */
+bool reset_held_shown(uint32_t held_ms, bool recovery_open);
+/* The boot second resetting is counted from, given the one before (0: none): 0 outside resetting, now when it
+ * starts or when a new gesture cleared last (prev is the view before cur), else unchanged. */
+double button_recovery_resetting_since(double since, const struct button_recovery_view *prev,
+				       const struct button_recovery_view *cur, double now);
+/* A refusal is said for this long, then the screen says what is there now. */
+#define BR_REFUSAL_S 20
+/* What the screen says at boot second now. BR_HIDDEN: no window (closed, no file, or an open one whose end has passed). */
+enum br_state button_recovery_state(const struct button_recovery_view *v, double now);
+/* Whole seconds left of an open window, rounded up, 0 once it ended or with no end known (resetting), never more
+ * than the 10 minutes. */
+#define BR_WINDOW_S 600
+int button_recovery_left(const struct button_recovery_view *v, double now);
+/* Same phase, same last result, and no claim (asking) or press count that came up from 0 since: a Back hides the
+ * screen until this is false. a is the view when Back was tapped, b the one now. */
+bool button_recovery_same_event(const struct button_recovery_view *a, const struct button_recovery_view *b);
+/* factory-reset could not erase a credential and says so in a file: each start shows it for this long. */
+#define RESET_INCOMPLETE_MS 30000
+bool reset_incomplete_due(bool marker, uint32_t since_start_ms);
 /* "Later" hides the code of that id, not the note on the lock screen, and does not end the request. */
 enum web_view web_view_hide(enum web_view v, const struct web_request *r, const char *later_id);
 /* What a request asks of the screen:

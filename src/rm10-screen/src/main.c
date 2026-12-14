@@ -10,6 +10,8 @@
 #include "settings.h"
 #include "wake.h"
 #include "webreq.h"
+#include "btnread.h"
+#include "webreset.h"
 #include "sources.h"
 #include "ui.h"
 
@@ -41,9 +43,23 @@ static void restart(void)
 		fprintf(stderr, "restart failed\n");
 }
 
+/* From Web access, after the hold. The unit runs as root and outside this service; --no-block returns at once
+ * (the reset takes tens of seconds and stops the extras' sockets, which this app copes with). Only this command
+ * is allowed to the app's user (sudoers). */
+static bool web_reset_start(void)
+{
+	if (system("sudo -n /usr/bin/systemctl --no-block start rm10-web-reset.service") != 0) {
+		fprintf(stderr, "web reset: could not start\n");
+		return false;
+	}
+	return true;
+}
+
 static void fast(lv_timer_t *timer)
 {
 	struct wifi_view v;
+	struct web_reset_view wr;
+	struct button_recovery_view br;
 
 	sources_poll_fast(&st);
 	ui_update(&st);
@@ -51,8 +67,14 @@ static void fast(lv_timer_t *timer)
 	/* The web request is read here, once a second, from root's file (a stat; the file is read when it changes). */
 	webreq_poll(&v.web);
 	ui_wifi_update(&v);
-	code_shown = v.setup_code[0] || webcode_active();
-	/* A setup code or a web request lights the screen: someone at the web page needs to read it (or to unlock). */
+	webreset_read(&wr);
+	web_access_status(&wr);
+	/* The button recovery's window: in front, over the PIN pad too, until it ends or the password is set. */
+	btnread_read(&br);
+	btnrec_update(&br);
+	code_shown = v.setup_code[0] || webcode_active() || btnrec_active();
+	/* A setup code, a web request or the button recovery lights the screen: someone at the web page needs to read it
+	 * (or to unlock), or is at the device with the button. */
 	if (code_shown && asleep) {
 		asleep = false;
 		panel_set_asleep(false);
@@ -131,15 +153,50 @@ static void slow(lv_timer_t *timer)
 	}
 }
 
+/* factory-reset leaves this when a password or key would not erase (it restarts all the same). */
+#define RESET_INCOMPLETE_FILE "/userdata/system/reset-incomplete"
+
+/* The first seconds of each start say so, until a reset completes and removes the file. */
+static bool watch_incomplete(void)
+{
+	static int marker = -1;
+	static bool shown;
+	bool due;
+
+	if (marker < 0)
+		marker = access(RESET_INCOMPLETE_FILE, R_OK) == 0;
+	due = reset_incomplete_due(marker, now_ms() - started);
+	if (due) {
+		reset_incomplete();
+		if (!shown)
+			ui_show(SCR_RESET);
+	} else if (shown) {
+		ui_show(booted ? ui_home() : SCR_BOOTING);
+	}
+	shown = due;
+	return due;
+}
+
 /* The reset button: the countdown shows while it is held; let go before 10 s, the screen goes home. Past
- * 10 s reset-button.service erases and restarts, and the screen stays on Erasing. */
+ * 10 s reset-button.service erases and restarts, and the screen stays on Erasing. If the device has not
+ * restarted RESET_GIVE_UP_MS later, the reset is stuck: the screen says to power-cycle the device. */
 static bool watch_reset(void)
 {
-	static bool showing, erasing;
+	static bool showing, erasing, stuck;
+	static uint32_t erasing_since;
 	uint32_t held = panel_reset_held_ms();
 
-	if (erasing)
+	/* A short press is one the button recovery counts: the factory reset's warning must not hide the counters. */
+	if (!reset_held_shown(held, btnrec_active()))
+		held = 0;
+
+	if (erasing) {
+		if (!stuck && reset_gave_up(now_ms() - erasing_since)) {
+			stuck = true;
+			reset_stuck();
+		}
 		return true;
+	}
 	if (held) {
 		if (asleep || !showing) {
 			asleep = false;
@@ -148,6 +205,8 @@ static bool watch_reset(void)
 		}
 		showing = true;
 		erasing = held >= RESET_HOLD_MS;
+		if (erasing)
+			erasing_since = now_ms();
 		reset_update(held);
 		ui_show(SCR_RESET);
 		return true;
@@ -156,7 +215,7 @@ static bool watch_reset(void)
 		showing = false;
 		ui_show(ui_home());
 	}
-	return false;
+	return watch_incomplete();
 }
 
 static void idle(lv_timer_t *timer)
@@ -176,10 +235,12 @@ static void idle(lv_timer_t *timer)
 	home = ui_home();
 	cur = ui_current();
 	/* Setup screens stay while a join runs or its result shows. */
-	if (idle_ms > HOME_AFTER_MS && cur != home && cur != SCR_ERROR && cur != SCR_JOINING)
+	if (idle_ms > HOME_AFTER_MS && cur != home && cur != SCR_ERROR && cur != SCR_JOINING &&
+	    !(cur == SCR_WEB_ACCESS && web_access_busy()))
 		ui_show(home);
 	if (!asleep && set.sleep_s && idle_ms > (uint32_t)set.sleep_s * 1000 && cur != SCR_SETUP_CODE &&
-	    cur != SCR_PHONE && !code_shown) {
+	    cur != SCR_PHONE && !code_shown &&
+	    !(cur == SCR_WEB_ACCESS && web_access_busy())) {
 		asleep = true;
 		/* With a PIN, the screen asks for it when it wakes. */
 		lock_engage();
@@ -198,6 +259,7 @@ int main(void)
 	if (!ui_load_fonts(FONT_DIR))
 		return 1;
 	ui_restart_cb = restart;
+	ui_web_reset_ops.start = web_reset_start;
 	ui_wifi_ops.scan = netsetup_scan;
 	ui_wifi_ops.connect = netsetup_connect;
 	ui_wifi_ops.join_saved = netsetup_join_saved;

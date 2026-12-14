@@ -859,3 +859,477 @@ bool web_chip_visible(const struct web_request *r, double now, bool locked, cons
 {
 	return web_view_of(r, now, locked, false, refused_id) == WEB_VIEW_CODE;
 }
+
+bool reset_gave_up(uint32_t erasing_ms)
+{
+	return erasing_ms >= RESET_GIVE_UP_MS;
+}
+
+bool reset_incomplete_due(bool marker, uint32_t since_start_ms)
+{
+	return marker && since_start_ms < RESET_INCOMPLETE_MS;
+}
+
+enum web_reset_result web_reset_result_of(const char *text)
+{
+	if (!text)
+		return WRR_NONE;
+	if (!strcmp(text, "running"))
+		return WRR_RUNNING;
+	if (!strcmp(text, "ok"))
+		return WRR_OK;
+	if (!strcmp(text, "failed"))
+		return WRR_FAILED;
+	return WRR_NONE;
+}
+
+enum web_reset_state web_reset_end_of(const char *step)
+{
+	static const char *const unchanged[] = { "stop-web", "totp" };
+	static const char *const partial[] = { "approval", "passwords", "flag", "restart-kvmd", "restart-others" };
+	size_t i;
+
+	if (!step)
+		return WR_FAILED;
+	for (i = 0; i < sizeof(unchanged) / sizeof(unchanged[0]); i++)
+		if (!strcmp(step, unchanged[i]))
+			return WR_UNCHANGED;
+	for (i = 0; i < sizeof(partial) / sizeof(partial[0]); i++)
+		if (!strcmp(step, partial[i]))
+			return WR_PARTIAL;
+	if (!strcmp(step, "os-commit"))
+		return WR_DONE;
+	return WR_FAILED;
+}
+
+int web_reset_hold_pct(uint32_t held_ms)
+{
+	return held_ms >= WEB_RESET_HOLD_MS ? 100 : (int)(held_ms * 100 / WEB_RESET_HOLD_MS);
+}
+
+bool web_reset_hold_done(uint32_t held_ms)
+{
+	return held_ms >= WEB_RESET_HOLD_MS;
+}
+
+void web_reset_press(struct web_reset *w)
+{
+	if (w->state == WR_IDLE)
+		w->state = WR_HOLDING;
+}
+
+void web_reset_release(struct web_reset *w)
+{
+	if (w->state == WR_HOLDING)
+		w->state = WR_IDLE;
+}
+
+void web_reset_launch(struct web_reset *w, double now, bool launched)
+{
+	if (w->state != WR_HOLDING)
+		return;
+	w->started_at = now;
+	w->saw_own = false;
+	w->saw_foreign = false;
+	w->state = launched ? WR_WORKING : WR_UNCHANGED;
+	if (!launched)
+		w->ended_at = now;
+}
+
+void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now)
+{
+	/* "started" counts whole seconds, rounded down, and the start was read before the command ran: a record of this
+	 * run has started >= the whole second of the start; a run before it has less. */
+	bool fresh, joined;
+	enum web_reset_state next = WR_WORKING;
+
+	if (w->state != WR_WORKING)
+		return;
+	fresh = v->result != WRR_NONE && v->started >= (double)(long long)w->started_at;
+	if (fresh)
+		w->saw_own = true;
+	else if (v->result == WRR_RUNNING && v->started < (double)(long long)w->started_at)
+		w->saw_foreign = true;
+	/* A run that was already going when the hold ended: its running record was read after the hold, and now its end,
+	 * with no record of ours in between. Without that sight, an old run that ended in the hold's second would pass for
+	 * ours while our own record is a few seconds away. */
+	joined = !fresh && !w->saw_own && w->saw_foreign && (v->result == WRR_OK || v->result == WRR_FAILED) &&
+		 v->at >= (double)(long long)w->started_at && now - w->started_at >= WEB_RESET_JOIN_S;
+	if ((fresh || joined) && v->result == WRR_OK)
+		next = WR_DONE;
+	else if ((fresh || joined) && v->result == WRR_FAILED)
+		next = web_reset_end_of(v->step);
+	else if (now - w->started_at > WEB_RESET_GIVE_UP_S)
+		next = WR_FAILED;
+	if (next != WR_WORKING) {
+		w->state = next;
+		w->ended_at = now;
+	}
+}
+
+bool web_reset_busy(const struct web_reset *w, double now)
+{
+	if (w->state == WR_HOLDING || w->state == WR_WORKING)
+		return true;
+	return w->state >= WR_DONE && now - w->ended_at < WEB_RESET_RESULT_S;
+}
+
+/* Reads digits only (no sign, no fraction), at most 10 of them, up to the next character. */
+static bool read_seconds(const char **p, double *out)
+{
+	const char *q = *p;
+	unsigned long long n = 0;
+
+	while (*q >= '0' && *q <= '9' && q - *p <= 10)
+		n = n * 10 + (unsigned)(*q++ - '0');
+	if (q == *p || q - *p > 10)
+		return false;
+	*p = q;
+	*out = (double)n;
+	return true;
+}
+
+/* Reads [a-z0-9-]{1,max-1}, up to a closing quote (which is left). */
+static bool read_word(const char **p, char *out, size_t max)
+{
+	size_t n = 0;
+
+	while ((**p >= 'a' && **p <= 'z') || (**p >= '0' && **p <= '9') || **p == '-') {
+		if (n + 1 >= max)
+			return false;
+		out[n++] = *(*p)++;
+	}
+	out[n] = '\0';
+	return n > 0;
+}
+
+static bool skip_text(const char **p, const char *lit)
+{
+	size_t n = strlen(lit);
+
+	if (strncmp(*p, lit, n))
+		return false;
+	*p += n;
+	return true;
+}
+
+bool web_reset_parse(const char *text, struct web_reset_view *out)
+{
+	char result[16], step[sizeof(out->step)];
+	double started, at;
+	const char *p = text;
+
+	out->result = WRR_NONE;
+	if (!skip_text(&p, "{\"result\":\"") || !read_word(&p, result, sizeof(result)) ||
+	    !skip_text(&p, "\",\"step\":\"") || !read_word(&p, step, sizeof(step)) ||
+	    !skip_text(&p, "\",\"started\":") || !read_seconds(&p, &started) || !skip_text(&p, ",\"at\":") ||
+	    !read_seconds(&p, &at) || !skip_text(&p, "}") || (*p == '\n' && p[1]) || (*p && *p != '\n'))
+		return false;
+	out->result = web_reset_result_of(result);
+	if (out->result == WRR_NONE)
+		return false;
+	out->started = started;
+	out->at = at;
+	snprintf(out->step, sizeof(out->step), "%s", step);
+	return true;
+}
+
+/* The view file is read as JSON of one flat object (and "last" one level down), in any key order and with any
+ * white space between the tokens, but with nothing else: strings are plain (no escapes, 15 bytes at most), numbers
+ * are digits with an optional fraction (no sign, no exponent), a key is not repeated and an unknown key is not
+ * taken. */
+struct jv {
+	enum { J_NONE, J_STR, J_NUM, J_BOOL, J_NULL } t;
+	char s[16];
+	double n;
+	bool whole;     /* a number written with no fraction */
+	bool b;
+};
+
+/* digits[.digits]: at most 10 digits before the point and 17 after it (the first 9 count, the rest only have to be
+ * digits). No sign, no exponent, no leading point. The daemon writes the boot seconds as Python prints a float
+ * ("533765.008019", "1834.0", "1514.9935834359999": the shortest text that reads back as the same number, up to 17
+ * fraction digits) or as a whole number. */
+static bool read_decimal(const char **p, double *out, bool *whole)
+{
+	const char *q = *p;
+	double n = 0, scale = 1;
+	int digits = 0;
+
+	for (; *q >= '0' && *q <= '9' && digits <= 10; digits++)
+		n = n * 10 + (*q++ - '0');
+	if (digits < 1 || digits > 10)
+		return false;
+	*whole = true;
+	if (*q == '.') {
+		int frac = 0;
+
+		q++;
+		for (; *q >= '0' && *q <= '9' && frac <= 17; frac++, q++) {
+			if (frac < 9) {
+				scale /= 10;
+				n += (*q - '0') * scale;
+			}
+		}
+		if (frac < 1 || frac > 17)
+			return false;
+		*whole = false;
+	}
+	*p = q;
+	*out = n;
+	return true;
+}
+
+static void json_ws(const char **p)
+{
+	while (**p == ' ' || **p == '\t' || **p == '\r' || **p == '\n')
+		(*p)++;
+}
+
+/* A string of the file: the opening quote is read here, the closing one too. */
+static bool json_string(const char **p, char *out, size_t max)
+{
+	size_t n = 0;
+
+	if (**p != '"')
+		return false;
+	(*p)++;
+	while (**p != '"') {
+		if ((unsigned char)**p < 0x20 || **p == '\\' || n + 1 >= max)
+			return false;
+		out[n++] = *(*p)++;
+	}
+	out[n] = '\0';
+	(*p)++;
+	return true;
+}
+
+static bool json_scalar(const char **p, struct jv *v)
+{
+	memset(v, 0, sizeof(*v));
+	if (**p == '"') {
+		v->t = J_STR;
+		return json_string(p, v->s, sizeof(v->s));
+	}
+	if (skip_text(p, "null")) {
+		v->t = J_NULL;
+		return true;
+	}
+	if (skip_text(p, "true") || skip_text(p, "false")) {
+		v->t = J_BOOL;
+		v->b = (*p)[-1] == 'e' && (*p)[-2] == 'u';   /* "true", not "false" */
+		return true;
+	}
+	v->t = J_NUM;
+	return read_decimal(p, &v->n, &v->whole);
+}
+
+/* Reads "{ "key": value, ... }": every key must be one of keys, once. Calls take(index, value) for each scalar; a
+ * value that is an object goes to sub (only for nested[index]), which reads it the same way. */
+struct jmember {
+	const char *key;
+	struct jv v;
+	bool seen, is_object;
+};
+
+static bool json_members(const char **p, struct jmember *m, size_t count, bool (*nested)(const char **, void *),
+			 void *arg, size_t nested_index)
+{
+	char key[16];
+	size_t i;
+
+	json_ws(p);
+	if (*(*p)++ != '{')
+		return false;
+	for (;;) {
+		json_ws(p);
+		if (!json_string(p, key, sizeof(key)))
+			return false;
+		for (i = 0; i < count && strcmp(key, m[i].key); i++)
+			;
+		if (i == count || m[i].seen)
+			return false;
+		m[i].seen = true;
+		json_ws(p);
+		if (*(*p)++ != ':')
+			return false;
+		json_ws(p);
+		if (**p == '{') {
+			if (i != nested_index || !nested || !nested(p, arg))
+				return false;
+			m[i].is_object = true;
+		} else if (!json_scalar(p, &m[i].v)) {
+			return false;
+		}
+		json_ws(p);
+		if (**p == ',') {
+			(*p)++;
+			continue;
+		}
+		return *(*p)++ == '}';
+	}
+}
+
+/* A whole count, 0 to 9999, from a number of the file. */
+static bool jv_count(const struct jv *v, int *out)
+{
+	if (v->t != J_NUM || !v->whole || v->n > 9999)
+		return false;
+	*out = (int)v->n;
+	return true;
+}
+
+static bool br_last_object(const char **p, void *arg)
+{
+	struct button_recovery_view *v = arg;
+	struct jmember m[] = { { .key = "result" }, { .key = "reason" }, { .key = "at" } };
+
+	if (!json_members(p, m, 3, NULL, NULL, 3) || !m[0].seen || !m[2].seen || m[0].v.t != J_STR ||
+	    m[2].v.t != J_NUM)
+		return false;
+	if (!strcmp(m[0].v.s, "second"))
+		v->last = BRL_SECOND;
+	else if (!strcmp(m[0].v.s, "confirmed"))
+		v->last = BRL_CONFIRMED;
+	else if (!strcmp(m[0].v.s, "refused"))
+		v->last = BRL_REFUSED;
+	else if (!strcmp(m[0].v.s, "none"))
+		v->last = BRL_NONE_RESULT;
+	else
+		return false;
+	v->reason = BRR_NONE;
+	if (m[1].seen) {
+		/* Missing, null and "" all mean no reason; any other word must be a known one. */
+		if (m[1].v.t == J_STR && m[1].v.s[0]) {
+			if (!strcmp(m[1].v.s, "two"))
+				v->reason = BRR_TWO;
+			else if (!strcmp(m[1].v.s, "count"))
+				v->reason = BRR_COUNT;
+			else if (!strcmp(m[1].v.s, "expired"))
+				v->reason = BRR_EXPIRED;
+			else
+				return false;
+		} else if (m[1].v.t != J_NULL && !(m[1].v.t == J_STR && !m[1].v.s[0])) {
+			return false;
+		}
+	}
+	v->last_at = m[2].v.n;
+	return true;
+}
+
+bool button_recovery_parse(const char *text, struct button_recovery_view *out)
+{
+	struct button_recovery_view v;
+	struct jmember m[] = { { .key = "phase" },   { .key = "until" },     { .key = "presses" },
+			       { .key = "asking" },  { .key = "confirmed" }, { .key = "last" } };
+	const char *p = text;
+	size_t i;
+
+	memset(&v, 0, sizeof(v));
+	memset(out, 0, sizeof(*out));
+	if (!json_members(&p, m, 6, br_last_object, &v, 5))
+		return false;
+	json_ws(&p);
+	if (*p)
+		return false;
+	for (i = 0; i < 6; i++)
+		if (!m[i].seen)
+			return false;
+	if (m[0].v.t != J_STR)
+		return false;
+	if (!strcmp(m[0].v.s, "resetting"))
+		v.phase = BRP_RESETTING;
+	else if (!strcmp(m[0].v.s, "open"))
+		v.phase = BRP_OPEN;
+	else if (!strcmp(m[0].v.s, "closed"))
+		v.phase = BRP_CLOSED;
+	else
+		return false;
+	/* The end is a number only while open, and null otherwise. */
+	if (v.phase == BRP_OPEN) {
+		if (m[1].v.t != J_NUM)
+			return false;
+		v.until = m[1].v.n;
+		v.has_until = true;
+	} else if (m[1].v.t != J_NULL) {
+		return false;
+	}
+	if (!jv_count(&m[2].v, &v.presses) || !jv_count(&m[3].v, &v.asking) || m[4].v.t != J_BOOL)
+		return false;
+	v.confirmed = m[4].v.b;
+	/* Claims and a confirmation belong to an open window. */
+	if (v.phase != BRP_OPEN && (v.asking || v.confirmed))
+		return false;
+	if (!m[5].is_object) {
+		if (m[5].v.t != J_NULL)
+			return false;
+		v.last = BRL_NULL;
+		v.reason = BRR_NONE;
+		v.last_at = 0;
+	}
+	*out = v;
+	return true;
+}
+
+/* A refusal the person may still be looking at: at most BR_REFUSAL_S old, and not from the future. */
+static bool br_refusal_recent(const struct button_recovery_view *v, double now)
+{
+	double age = now - v->last_at;
+
+	return v->last == BRL_REFUSED && age >= -1 && age <= BR_REFUSAL_S;
+}
+
+enum br_state button_recovery_state(const struct button_recovery_view *v, double now)
+{
+	/* Resetting has no end of its own (until is null); the end of an open window is the file's until. */
+	if (v->phase == BRP_RESETTING)
+		return v->resetting_since > 0 && now - v->resetting_since > BR_RESETTING_GIVE_UP_S ? BR_HIDDEN : BR_RESETTING;
+	if (v->phase != BRP_OPEN || !v->has_until || !(v->until > now))
+		return BR_HIDDEN;
+	if (v->confirmed)
+		return BR_CONFIRMED;
+	if (v->presses > 0)
+		return BR_PRESSING;
+	if (br_refusal_recent(v, now) && v->reason == BRR_TWO)
+		return BR_TWO;
+	if (br_refusal_recent(v, now) && v->reason == BRR_COUNT)
+		return BR_COUNT;
+	return v->asking >= 1 ? BR_ASKING : BR_OPEN;
+}
+
+int button_recovery_left(const struct button_recovery_view *v, double now)
+{
+	double left = v->until - now;
+
+	if (!v->has_until || !(left > 0))
+		return 0;
+	return left > BR_WINDOW_S ? BR_WINDOW_S : (int)(left + 0.999999);
+}
+
+bool reset_held_shown(uint32_t held_ms, bool recovery_open)
+{
+	return held_ms > 0 && (!recovery_open || held_ms >= BR_PRESS_MAX_MS);
+}
+
+double button_recovery_resetting_since(double since, const struct button_recovery_view *prev,
+				       const struct button_recovery_view *cur, double now)
+{
+	if (cur->phase != BRP_RESETTING)
+		return 0;
+	/* A new gesture clears last: a new reset, counted from the start. */
+	if (since == 0 || (prev->last != BRL_NULL && cur->last == BRL_NULL))
+		return now;
+	return since;
+}
+
+bool button_recovery_same_event(const struct button_recovery_view *a, const struct button_recovery_view *b)
+{
+	return a->phase == b->phase && a->last == b->last && a->reason == b->reason && a->last_at == b->last_at &&
+	       !(b->asking > 0 && a->asking == 0) && !(b->presses > 0 && a->presses == 0);
+}
+
+void web_reset_ack(struct web_reset *w)
+{
+	if (w->state >= WR_DONE)
+		w->state = WR_IDLE;
+}

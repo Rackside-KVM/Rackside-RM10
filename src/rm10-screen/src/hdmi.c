@@ -111,7 +111,7 @@ static void build_input(void)
 	/* HDR, at the row's right edge (canvas board Hdmi). The same word in both languages, as on monitors. */
 	hd.hdr = ui_label(res, fonts.label, C_AMBER, 2, "HDR");
 	lv_obj_set_floating(hd.hdr, true);
-	lv_obj_set_align(hd.hdr, LV_ALIGN_RIGHT_MID);
+	lv_obj_set_align(hd.hdr, LV_ALIGN_TOP_RIGHT);   /* its height is set beside "Hz", see place_hdr */
 	lv_obj_set_style_border_color(hd.hdr, lv_color_hex(C_AMBER), 0);
 	lv_obj_set_style_border_width(hd.hdr, 1, 0);
 	lv_obj_set_style_radius(hd.hdr, 6, 0);
@@ -155,11 +155,22 @@ static void build_input(void)
 
 	ui_register(SCR_HDMI, scr);
 }
+/* The badge stands on the same line as "30 Hz": the row is as tall as the big digits, so centring it on the row
+ * put it above the hertz, which sit at the bottom. Centred on the hertz text (its box less its bottom padding). */
+static void place_hdr(void)
+{
+	int32_t text_h;
+
+	lv_obj_update_layout(hd.res_row);
+	text_h = lv_obj_get_height(hd.hz) - lv_obj_get_style_pad_bottom(hd.hz, 0);
+	lv_obj_set_y(hd.hdr, lv_obj_get_y(hd.hz) + text_h / 2 - lv_obj_get_height(hd.hdr) / 2);
+}
+
 
 static void update_input(const struct state *st)
 {
 	char buf[48];
-	bool on = st->hdmi_signal && st->hdmi_width > 0, sent, lit;
+	bool on = st->hdmi_signal && st->hdmi_width > 0, sent, lit, hdr;
 	uint32_t ink, now = lv_tick_get();
 
 	/* No signal counts after 1.5 s without it, as in the app; until then the last picture stays. */
@@ -183,7 +194,10 @@ static void update_input(const struct state *st)
 		hd.sent_at = 0;
 	sent = hd.sent_at != 0;
 	/* The word goes unknown for a second or so while the input locks again; the badge stays through it. */
-	lv_obj_set_hidden(hd.hdr, !(hdr_badge_update(&hd.badge, st->hdmi_color, now ? now : 1) && on));
+	hdr = hdr_badge_update(&hd.badge, st->hdmi_color, now ? now : 1) && on;
+	lv_obj_set_hidden(hd.hdr, !hdr);
+	if (hdr)
+		place_hdr();
 
 	ui_led_set(hd.signal_led, on ? LED_GREEN : LED_OFF);
 	lv_label_set_text(hd.signal, tx(on ? T_SIGNAL : T_NO_SIGNAL));

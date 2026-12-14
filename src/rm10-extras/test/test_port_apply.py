@@ -62,8 +62,11 @@ class PortApplyTest(unittest.TestCase):
 
     def test_media_text_matches_kvmd_state(self) -> None:
         import re
-        path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "os", "board", "rm10", "rootfs-overlay",
-                            "usr", "libexec", "rm10", "kvmd-state")
+        repo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
+        if not os.path.isdir(os.path.join(repo, "os", "board")):
+            # The image build runs these tests on a copy of this folder alone; the repository's own run covers it.
+            self.skipTest("outside the repository")
+        path = os.path.join(repo, "os", "board", "rm10", "rootfs-overlay", "usr", "libexec", "rm10", "kvmd-state")
         with open(path) as file:
             found = re.search(r"printf '([^']*)' > /etc/kvmd/override.d/55-media.yaml", file.read())
         self.assertIsNotNone(found)

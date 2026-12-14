@@ -73,8 +73,9 @@ control of the device, so adding one needs someone at the device:
 2. The front screen wakes and shows a 6-digit code, the start and end of the key's fingerprint and its comment.
    Check the fingerprint against your key (`ssh-keygen -lf key.pub`).
 3. Type the code in the page's box and press **Confirm**. The code works once, for that key, for 5 minutes.
-   Three wrong codes spend the request, and each time that happens the next request waits longer. **Refuse** on
-   the screen cancels it.
+   Three wrong codes spend the request, and each time that happens the next request waits longer (up to a day after ten in a row). A restart does not
+   restart the wait: it goes on from the time left, and a wait you have already sat out does not come back. After a day's wait the next
+   spent request costs one hour, not another day. **Refuse** on the screen cancels it.
 
 Type the code only on the page where you asked for the key, and never read it to anyone. The comment is a label
 the key's owner wrote, not proof of who it is: the device shows it with any character it cannot draw safely as a `?`,

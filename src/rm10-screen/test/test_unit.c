@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "btnread.h"
 #include "i18n.h"
 #include "logic.h"
 #include "pvshm.h"
@@ -235,6 +236,385 @@ static void test_texts(void)
 		}
 	}
 	i18n_set(LANG_EN);
+}
+
+/* The Web access reset: hold 2 s, follow root's status, never show an earlier run's result. */
+static struct web_reset_view wrv(enum web_reset_result r, double started)
+{
+	struct web_reset_view v = { .result = r, .started = started, .at = started };
+
+	return v;
+}
+
+static void test_web_reset_hold(void)
+{
+	struct web_reset w = { 0 };
+
+	CHECK(web_reset_hold_pct(0) == 0);
+	CHECK(web_reset_hold_pct(1000) == 50);
+	CHECK(web_reset_hold_pct(1999) == 99);
+	CHECK(web_reset_hold_pct(2000) == 100);
+	CHECK(web_reset_hold_pct(60000) == 100);
+	CHECK(!web_reset_hold_done(1999));
+	CHECK(web_reset_hold_done(2000));
+	/* A finger that leaves before 2 s cancels; nothing starts */
+	web_reset_press(&w);
+	CHECK(w.state == WR_HOLDING);
+	web_reset_release(&w);
+	CHECK(w.state == WR_IDLE);
+	/* A release outside the hold changes nothing */
+	web_reset_release(&w);
+	CHECK(w.state == WR_IDLE);
+}
+
+static void test_web_reset_status(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	CHECK(web_reset_result_of("running") == WRR_RUNNING);
+	CHECK(web_reset_result_of("ok") == WRR_OK);
+	CHECK(web_reset_result_of("failed") == WRR_FAILED);
+	CHECK(web_reset_result_of("OK") == WRR_NONE);
+	CHECK(web_reset_result_of("") == WRR_NONE);
+	CHECK(web_reset_result_of(NULL) == WRR_NONE);
+
+	/* Pressed at boot second 1000.4, held to 1002.4: running, then ok */
+	web_reset_press(&w);
+	web_reset_launch(&w, 1002.4, true);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_NONE, 0);
+	web_reset_poll(&w, &v, 1003);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_RUNNING, 1002);
+	web_reset_poll(&w, &v, 1004);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_OK, 1020);
+	web_reset_poll(&w, &v, 1021);
+	CHECK(w.state == WR_DONE);
+	/* Done stays until OK, whatever the file says later */
+	v = wrv(WRR_FAILED, 1030);
+	web_reset_poll(&w, &v, 1031);
+	CHECK(w.state == WR_DONE);
+	web_reset_ack(&w);
+	CHECK(w.state == WR_IDLE);
+
+	/* The failure of this run */
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000.9, true);
+	v = wrv(WRR_FAILED, 2010);
+	web_reset_poll(&w, &v, 2011);
+	CHECK(w.state == WR_FAILED);
+	web_reset_ack(&w);
+	CHECK(w.state == WR_IDLE);
+	web_reset_ack(&w);
+	CHECK(w.state == WR_IDLE);
+}
+
+static void test_web_reset_stale(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	/* The file of an earlier run (ok, failed or even running) is not this run's result */
+	web_reset_press(&w);
+	web_reset_launch(&w, 5000.5, true);
+	v = wrv(WRR_OK, 4000);
+	web_reset_poll(&w, &v, 5001);
+	CHECK(w.state == WR_WORKING);
+	v = wrv(WRR_FAILED, 4999);
+	web_reset_poll(&w, &v, 5002);
+	CHECK(w.state == WR_WORKING);
+	/* A run that started before ours and ended in the second of the hold (one root started from SSH) is not ours */
+	v = wrv(WRR_OK, 4990);
+	v.at = 5000;
+	web_reset_poll(&w, &v, 5003);
+	CHECK(w.state == WR_WORKING);
+	/* The file counts whole seconds: a run that started in the second of the press is not older than the press */
+	v = wrv(WRR_OK, 5000);
+	v.at = 5003;
+	web_reset_poll(&w, &v, 5003);
+	CHECK(w.state == WR_DONE);
+	/* A device that restarted since: seconds since boot start over, so an old "at" is always below */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 30, true);
+	v = wrv(WRR_OK, 12);
+	web_reset_poll(&w, &v, 31);
+	CHECK(w.state == WR_WORKING);
+}
+
+/* A failed run is told apart by its step, the first one that failed (web-reset keeps the first). */
+static void test_web_reset_end(void)
+{
+	static const struct {
+		const char *step;
+		enum web_reset_state end;
+	} ends[] = {
+		{ "stop-web", WR_UNCHANGED }, { "totp", WR_UNCHANGED },
+		{ "approval", WR_PARTIAL }, { "passwords", WR_PARTIAL }, { "flag", WR_PARTIAL },
+		{ "restart-kvmd", WR_PARTIAL }, { "restart-others", WR_PARTIAL },
+		{ "start-sockets", WR_FAILED }, { "restart-extras", WR_FAILED }, { "start-web", WR_FAILED },
+		{ "killed", WR_FAILED }, { "start", WR_FAILED }, { "", WR_FAILED }, { "something-new", WR_FAILED },
+		{ "os-commit", WR_DONE },       /* the web is back and every file is cleared: only the last step failed */
+	};
+	size_t i;
+	struct web_reset w;
+	struct web_reset_view v;
+
+	CHECK(web_reset_end_of(NULL) == WR_FAILED);
+	for (i = 0; i < sizeof(ends) / sizeof(ends[0]); i++) {
+		memset(&w, 0, sizeof(w));
+		memset(&v, 0, sizeof(v));
+		web_reset_press(&w);
+		web_reset_launch(&w, 100, true);
+		v.result = WRR_FAILED;
+		v.started = 100;
+		v.at = 105;
+		snprintf(v.step, sizeof(v.step), "%s", ends[i].step);
+		web_reset_poll(&w, &v, 106);
+		CHECK(w.state == ends[i].end);
+		/* every end goes back to idle on OK */
+		if (w.state != WR_DONE) {
+			web_reset_ack(&w);
+			CHECK(w.state == WR_IDLE);
+		}
+	}
+	/* A stale failed file never decides the end */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 500, true);
+	v.started = 400;
+	v.at = 450;
+	snprintf(v.step, sizeof(v.step), "totp");
+	web_reset_poll(&w, &v, 501);
+	CHECK(w.state == WR_WORKING);
+}
+
+/* The screen stays on a result for a while: going home or to sleep in the tick after it would hide it. */
+static void test_web_reset_busy(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	CHECK(!web_reset_busy(&w, 100));
+	web_reset_press(&w);
+	CHECK(web_reset_busy(&w, 100));
+	web_reset_launch(&w, 100, true);
+	/* A long run, the give-up at 330 s included: still busy while it runs */
+	CHECK(web_reset_busy(&w, 100 + WEB_RESET_GIVE_UP_S));
+	v = wrv(WRR_RUNNING, 100);
+	web_reset_poll(&w, &v, 100 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+	/* The result is counted from when it came, not from the last touch */
+	CHECK(web_reset_busy(&w, 100 + WEB_RESET_GIVE_UP_S + 1));
+	CHECK(web_reset_busy(&w, 100 + WEB_RESET_GIVE_UP_S + 1 + WEB_RESET_RESULT_S - 1));
+	CHECK(!web_reset_busy(&w, 100 + WEB_RESET_GIVE_UP_S + 1 + WEB_RESET_RESULT_S));
+	/* The same for a done and for a start that failed at once */
+	web_reset_ack(&w);
+	CHECK(!web_reset_busy(&w, 1000));
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000, true);
+	v = wrv(WRR_OK, 2000);
+	web_reset_poll(&w, &v, 2040);
+	CHECK(w.state == WR_DONE);
+	CHECK(web_reset_busy(&w, 2040 + WEB_RESET_RESULT_S - 1));
+	CHECK(!web_reset_busy(&w, 2040 + WEB_RESET_RESULT_S));
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 3000, false);
+	CHECK(web_reset_busy(&w, 3001));
+	CHECK(!web_reset_busy(&w, 3000 + WEB_RESET_RESULT_S));
+	web_reset_ack(&w);
+	CHECK(!web_reset_busy(&w, 3001));
+}
+
+/* The status file, as the strict reader takes it: the output of web-reset or nothing. */
+static void test_web_reset_parse(void)
+{
+	static const char *const bad[] = {
+		"", "{", "{\"result\":\"ok\"", "{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":30",       /* cut short */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":-30}\n",   /* negative */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":30.5}\n",  /* fractional */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":1e2,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":-1,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":1.5,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"Os-Commit\",\"started\":12,\"at\":30}\n",       /* uppercase */
+		"{\"result\":\"ok\",\"step\":\"os\\\"commit\",\"started\":12,\"at\":30}\n",       /* a quote */
+		"{\"result\":\"ok\",\"step\":\"os commit\",\"started\":12,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":12345678901}\n",   /* 11 digits */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12345678901,\"at\":30}\n",  /* 11 digits */
+		"{\"result\":\"done\",\"step\":\"os-commit\",\"started\":12,\"at\":30}\n",   /* unknown result */
+		"{\"result\":\"OK\",\"step\":\"os-commit\",\"started\":12,\"at\":30}\n",
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"at\":30}\n",                    /* no started */
+		"{\"result\":\"ok\",\"started\":12,\"at\":30}\n",                            /* no step */
+		"{\"step\":\"os-commit\",\"started\":12,\"at\":30}\n",                       /* no result */
+		"{\"result\":\"ok\",\"step\":\"\",\"started\":12,\"at\":30}\n",             /* empty step */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":30}\nx",   /* trailing text */
+		"{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":12,\"at\":30} ",
+		"{\"result\":\"ok\",\"step\":\"abcdefghijklmnopqrstuvwxyz\",\"started\":12,\"at\":30}\n",
+	};
+	struct web_reset_view v;
+	size_t i;
+
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		memset(&v, 0, sizeof(v));
+		v.no_password = true;
+		CHECK(!web_reset_parse(bad[i], &v));
+		CHECK(v.result == WRR_NONE);
+		CHECK(v.no_password);           /* not this function's */
+	}
+	/* What web-reset writes: running at the start, then the final record with the same "started" */
+	memset(&v, 0, sizeof(v));
+	CHECK(web_reset_parse("{\"result\":\"running\",\"step\":\"start\",\"started\":812,\"at\":812}\n", &v));
+	CHECK(v.result == WRR_RUNNING && v.started == 812 && v.at == 812);
+	CHECK_STR(v.step, "start");
+	CHECK(web_reset_parse("{\"result\":\"failed\",\"step\":\"restart-kvmd\",\"started\":812,\"at\":833}\n", &v));
+	CHECK(v.result == WRR_FAILED && v.started == 812 && v.at == 833);
+	CHECK_STR(v.step, "restart-kvmd");
+	CHECK(web_reset_parse("{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":0,\"at\":4294967295}", &v));
+	CHECK(v.result == WRR_OK && v.started == 0 && v.at == 4294967295.0);
+	/* ten digits are the limit */
+	CHECK(web_reset_parse("{\"result\":\"ok\",\"step\":\"os-commit\",\"started\":9999999999,\"at\":9999999999}\n", &v));
+	CHECK(v.started == 9999999999.0 && v.at == 9999999999.0);
+	/* the end of a killed run keeps the start */
+	CHECK(web_reset_parse("{\"result\":\"failed\",\"step\":\"killed\",\"started\":812,\"at\":1140}\n", &v));
+	CHECK(web_reset_end_of(v.step) == WR_FAILED);
+}
+
+/* A hold while a run is already going joins it: no record of ours ever appears, and its end after the hold counts. */
+static void test_web_reset_joined_run(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v;
+
+	web_reset_press(&w);
+	web_reset_launch(&w, 1000.5, true);
+	/* The older run is still going: its running record, started long before, is read after the hold */
+	v = wrv(WRR_RUNNING, 940);
+	web_reset_poll(&w, &v, 1002);
+	CHECK(w.state == WR_WORKING);
+	/* It ends after the hold. Not at once: a run of our own might still write its record over this one */
+	v = wrv(WRR_OK, 940);
+	v.at = 1003;
+	web_reset_poll(&w, &v, 1003);
+	CHECK(w.state == WR_WORKING);
+	web_reset_poll(&w, &v, 1000.5 + WEB_RESET_JOIN_S);
+	CHECK(w.state == WR_DONE);
+	/* Its failure is read by step as any */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000.5, true);
+	v = wrv(WRR_RUNNING, 1950);
+	web_reset_poll(&w, &v, 2001);
+	v = wrv(WRR_FAILED, 1950);
+	v.at = 2020;
+	snprintf(v.step, sizeof(v.step), "totp");
+	web_reset_poll(&w, &v, 2021);
+	CHECK(w.state == WR_UNCHANGED);
+	/* An old run that ended in the hold's second, and no foreign running record seen after the hold: not ours, however
+	 * long our own record takes (the script writes it at once, but a slow start must not be mistaken) */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 2500.5, true);
+	v = wrv(WRR_OK, 2400);
+	v.at = 2500;
+	web_reset_poll(&w, &v, 2501);
+	web_reset_poll(&w, &v, 2510);
+	CHECK(w.state == WR_WORKING);
+	/* then our own record arrives and ends */
+	v = wrv(WRR_RUNNING, 2511);
+	web_reset_poll(&w, &v, 2512);
+	v = wrv(WRR_OK, 2511);
+	v.at = 2530;
+	web_reset_poll(&w, &v, 2531);
+	CHECK(w.state == WR_DONE);
+	/* Or nothing ever comes: the give-up ends it */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 2600.5, true);
+	v = wrv(WRR_OK, 2400);
+	v.at = 2600;
+	web_reset_poll(&w, &v, 2600.5 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+	/* An end from before the hold is never taken, even with a foreign run seen */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 3000.5, true);
+	v = wrv(WRR_RUNNING, 2900);
+	web_reset_poll(&w, &v, 3001);
+	v = wrv(WRR_OK, 2900);
+	v.at = 2999;
+	web_reset_poll(&w, &v, 3100);
+	CHECK(w.state == WR_WORKING);
+	/* Once a record of our own was seen, an older one does not count (it cannot come back, but must not decide) */
+	memset(&w, 0, sizeof(w));
+	web_reset_press(&w);
+	web_reset_launch(&w, 4000.5, true);
+	v = wrv(WRR_RUNNING, 4001);
+	web_reset_poll(&w, &v, 4002);
+	v = wrv(WRR_OK, 3900);
+	v.at = 4010;
+	web_reset_poll(&w, &v, 4020);
+	CHECK(w.state == WR_WORKING);
+}
+
+static void test_web_reset_give_up(void)
+{
+	struct web_reset w = { 0 };
+	struct web_reset_view v = wrv(WRR_RUNNING, 100);
+
+	web_reset_press(&w);
+	web_reset_launch(&w, 100, true);
+	web_reset_poll(&w, &v, 100 + WEB_RESET_GIVE_UP_S);
+	CHECK(w.state == WR_WORKING);
+	web_reset_poll(&w, &v, 100 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+	CHECK(WEB_RESET_GIVE_UP_S > 300);       /* the unit's own timeout (5 min) comes first */
+
+	/* No status file at all for as long: failed too */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 1000, true);
+	v = wrv(WRR_NONE, 0);
+	web_reset_poll(&w, &v, 1000 + WEB_RESET_GIVE_UP_S + 1);
+	CHECK(w.state == WR_FAILED);
+
+	/* A result that comes in the same second as the limit wins over the clock */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 2000, true);
+	v = wrv(WRR_OK, 2300);
+	web_reset_poll(&w, &v, 2000 + WEB_RESET_GIVE_UP_S + 5);
+	CHECK(w.state == WR_DONE);
+
+	/* The start command failed (sudo refused): nothing changed, without waiting */
+	web_reset_ack(&w);
+	web_reset_press(&w);
+	web_reset_launch(&w, 3000, false);
+	CHECK(w.state == WR_UNCHANGED);
+	/* Poll and launch do nothing outside their state */
+	v = wrv(WRR_OK, 3001);
+	web_reset_poll(&w, &v, 3002);
+	CHECK(w.state == WR_UNCHANGED);
+	web_reset_ack(&w);
+	web_reset_launch(&w, 3100, true);
+	CHECK(w.state == WR_IDLE);
+}
+
+/* The reset that never restarts: "Erasing" for a minute at most. */
+static void test_reset_gave_up(void)
+{
+	CHECK(!reset_gave_up(0));
+	CHECK(!reset_gave_up(RESET_GIVE_UP_MS - 1));
+	CHECK(reset_gave_up(RESET_GIVE_UP_MS));
+	CHECK(reset_gave_up(RESET_GIVE_UP_MS * 10));
+	CHECK(RESET_GIVE_UP_MS == 60000);
+	CHECK(reset_incomplete_due(true, 0));
+	CHECK(reset_incomplete_due(true, RESET_INCOMPLETE_MS - 1));
+	CHECK(!reset_incomplete_due(true, RESET_INCOMPLETE_MS));
+	CHECK(!reset_incomplete_due(false, 0));
 }
 
 /* The Access screen's virtual media row: which line it shows, when it can change, and what counts as on. */
@@ -1138,6 +1518,433 @@ static void test_web_chip(void)
 	web_own_id_set("");
 }
 
+/* Button recovery: the daemon's view file, and what the screen says of it. */
+#define BR_OPEN_TEXT(pr, ask, conf, last) \
+	"{\"phase\":\"open\",\"until\":1600,\"presses\":" pr ",\"asking\":" ask ",\"confirmed\":" conf ",\"last\":" last "}\n"
+
+static void test_button_recovery_parse(void)
+{
+	static const char *const bad[] = {
+		"", "{", "null", "[]",
+		BR_OPEN_TEXT("0", "0", "false", "null") "x",                              /* trailing text */
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null",  /* cut short */
+		"{\"phase\":\"waiting\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"OPEN\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":-1,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":.5,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",     /* leading point */
+		"{\"phase\":\"open\",\"until\":1600.,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",    /* no fraction digits */
+		"{\"phase\":\"open\",\"until\":1600.123456789012345678,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n", /* 18 */
+		"{\"phase\":\"open\",\"until\":12345678901.5,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1.5e3,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600.5.5,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":-1600.5,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":1.0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",     /* a count is whole */
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":2.5,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1e3,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":\"1600\",\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":-1,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":10000,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":10000,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":0,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":\"false\",\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false}\n",   /* no last */
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"last\":null}\n",      /* no confirmed */
+		"{\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",     /* no phase */
+		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"won\",\"at\":1500}"),                   /* unknown result */
+		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"refused\",\"reason\":\"far\",\"at\":1500}"),
+		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"refused\",\"reason\":\"two\"}"),         /* no at */
+		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"refused\",\"reason\":\"two\",\"at\":-5}"),
+		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"refused\",\"reason\":\"two\",\"at\":1.5.1}"),
+		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"refused\",\"reason\":\"two\",\"at\":1500,\"x\":1}"),
+		BR_OPEN_TEXT("0", "0", "false", "nul"),
+		/* until is a number only while open, and null otherwise */
+		"{\"phase\":\"open\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"closed\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"resetting\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"closed\",\"until\":\"null\",\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"closed\",\"until\":nul,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		/* asking and confirmed are 0 and false unless open */
+		"{\"phase\":\"resetting\",\"until\":null,\"presses\":0,\"asking\":1,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"closed\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":true,\"last\":null}\n",
+		/* a key twice, a missing key, an object where a scalar is */
+		"{\"phase\":\"open\",\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null,\"extra\":1}\n",
+		"{\"phase\":\"open\",\"until\":{},\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n",
+		"{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":{\"result\":\"second\",\"at\":1,\"at\":2}}\n",
+		/* a reason is a known word or empty, never other */
+		BR_OPEN_TEXT("0", "0", "false", "{\"result\":\"refused\",\"reason\":\"Two\",\"at\":9}"),
+	};
+	struct button_recovery_view v;
+	size_t i;
+
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		memset(&v, 0, sizeof(v));
+		v.phase = BRP_OPEN;
+		CHECK(!button_recovery_parse(bad[i], &v));
+		CHECK(v.phase == BRP_NONE);
+	}
+	/* What the daemon writes */
+	CHECK(button_recovery_parse(BR_OPEN_TEXT("0", "0", "false", "null"), &v));
+	CHECK(v.phase == BRP_OPEN && v.until == 1600 && v.presses == 0 && v.asking == 0 && !v.confirmed &&
+	      v.last == BRL_NULL);
+	CHECK(button_recovery_parse(BR_OPEN_TEXT("3", "2", "true", "{\"result\":\"refused\",\"reason\":\"two\",\"at\":1550}"), &v));
+	CHECK(v.presses == 3 && v.asking == 2 && v.confirmed && v.last == BRL_REFUSED && v.reason == BRR_TWO &&
+	      v.last_at == 1550);
+	CHECK(button_recovery_parse(BR_OPEN_TEXT("0", "1", "false", "{\"result\":\"refused\",\"reason\":\"count\",\"at\":9}"), &v));
+	CHECK(v.reason == BRR_COUNT);
+	CHECK(button_recovery_parse(BR_OPEN_TEXT("0", "1", "false", "{\"result\":\"refused\",\"reason\":\"expired\",\"at\":9}"), &v));
+	CHECK(v.reason == BRR_EXPIRED);
+	CHECK(button_recovery_parse(BR_OPEN_TEXT("0", "1", "false", "{\"result\":\"second\",\"at\":9}"), &v));
+	CHECK(v.last == BRL_SECOND && v.reason == BRR_NONE);
+	/* The reason is read wherever it comes, and means something only on a refusal */
+	CHECK(button_recovery_parse(BR_OPEN_TEXT("0", "1", "false", "{\"result\":\"second\",\"reason\":\"two\",\"at\":9}"), &v));
+	CHECK(v.last == BRL_SECOND && v.reason == BRR_TWO);
+	CHECK(button_recovery_parse(BR_OPEN_TEXT("0", "1", "false", "{\"result\":\"refused\",\"at\":9}"), &v));
+	CHECK(v.last == BRL_REFUSED && v.reason == BRR_NONE);
+	CHECK(button_recovery_parse(BR_OPEN_TEXT("0", "1", "false", "{\"result\":\"confirmed\",\"at\":9}"), &v));
+	CHECK(v.last == BRL_CONFIRMED);
+	CHECK(button_recovery_parse(BR_OPEN_TEXT("0", "1", "false", "{\"result\":\"none\",\"at\":9}"), &v));
+	CHECK(v.last == BRL_NONE_RESULT);
+	/* Resetting and closed have no end: until is null */
+	CHECK(button_recovery_parse("{\"phase\":\"resetting\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));
+	CHECK(v.phase == BRP_RESETTING && !v.has_until);
+	CHECK(button_recovery_parse("{\"phase\":\"closed\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}\n", &v));
+	CHECK(v.phase == BRP_CLOSED && !v.has_until);
+	/* A refusal with an empty reason is a refusal with no reason */
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":1,\"confirmed\":false,\"last\":{\"result\":\"refused\",\"reason\":\"\",\"at\":1590}}\n", &v));
+	CHECK(v.has_until && v.until == 1600 && v.last == BRL_REFUSED && v.reason == BRR_NONE && v.last_at == 1590);
+	/* The daemon's literal output (json.dumps of a CLOCK_BOOTTIME float): fractions and "1834.0" are seconds too */
+	CHECK(button_recovery_parse("{\"phase\":\"resetting\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));
+	CHECK(v.phase == BRP_RESETTING && !v.has_until);
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":533765.008019,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));
+	CHECK(v.phase == BRP_OPEN && v.has_until && v.until > 533765.008 && v.until < 533765.00802);
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1834.0,\"presses\":2,\"asking\":1,\"confirmed\":false,\"last\":{\"result\":\"refused\",\"reason\":\"two\",\"at\":533165}}", &v));
+	CHECK(v.until == 1834 && v.presses == 2 && v.asking == 1 && v.last == BRL_REFUSED && v.reason == BRR_TWO &&
+	      v.last_at == 533165);
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1834.5,\"presses\":0,\"asking\":1,\"confirmed\":false,\"last\":{\"result\":\"refused\",\"reason\":\"count\",\"at\":1700.250000001}}", &v));
+	CHECK(v.last_at > 1700.25 && v.last_at < 1700.2501);
+	CHECK(button_recovery_parse("{\"phase\":\"closed\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":{\"result\":\"second\",\"reason\":\"\",\"at\":533165}}", &v));
+	CHECK(v.phase == BRP_CLOSED && v.last == BRL_SECOND && v.reason == BRR_NONE);
+	/* Python's shortest repr has up to 17 fraction digits: the first 9 count */
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1514.9935834359999,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));
+	CHECK(v.until > 1514.9935834 && v.until < 1514.9935835);
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":4541.128318925999,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":{\"result\":\"second\",\"at\":4541.12831892599999}}", &v));
+	CHECK(v.until > 4541.12831892 && v.until < 4541.12831893 && v.last_at > 4541.1283189 && v.last_at < 4541.1283190);
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1.12345678901234567,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));   /* 17 */
+	/* Ten digits before the point, and the fraction up to 17 digits, are the limit */
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":9999999999.999999999,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}", &v));
+	/* Keys in any order, and white space between the tokens */
+	CHECK(button_recovery_parse("{\"last\":null,\"confirmed\":true,\"asking\":2,\"presses\":4,\"until\":1600,\"phase\":\"open\"}", &v));
+	CHECK(v.phase == BRP_OPEN && v.has_until && v.until == 1600 && v.presses == 4 && v.asking == 2 && v.confirmed &&
+	      v.last == BRL_NULL);
+	CHECK(button_recovery_parse("{ \"phase\" : \"open\",\n  \"until\": 1600, \"presses\": 0, \"asking\": 1,\n"
+				    "  \"confirmed\": false, \"last\": { \"at\": 1590, \"reason\": \"count\", \"result\": \"refused\" }\n}\n", &v));
+	CHECK(v.last == BRL_REFUSED && v.reason == BRR_COUNT && v.last_at == 1590);
+	/* A reason that is null or missing is no reason either */
+	CHECK(button_recovery_parse("{\"phase\":\"open\",\"until\":1600,\"presses\":0,\"asking\":1,\"confirmed\":false,\"last\":{\"result\":\"refused\",\"reason\":null,\"at\":1}}", &v));
+	CHECK(v.last == BRL_REFUSED && v.reason == BRR_NONE);
+	/* A closed window keeps its last result, and a new gesture clears it */
+	CHECK(button_recovery_parse("{\"phase\":\"closed\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":{\"result\":\"confirmed\",\"reason\":\"\",\"at\":1590}}\n", &v));
+	CHECK(v.phase == BRP_CLOSED && v.last == BRL_CONFIRMED);
+}
+
+static struct button_recovery_view brv(enum br_phase phase, int presses, int asking, bool confirmed)
+{
+	struct button_recovery_view v = { .phase = phase, .until = 1600, .has_until = phase == BRP_OPEN,
+					  .presses = presses, .asking = asking, .confirmed = confirmed };
+
+	return v;
+}
+
+static void test_button_recovery_state(void)
+{
+	struct button_recovery_view v;
+
+	/* Not shown: closed, no file, the window past */
+	v = brv(BRP_CLOSED, 0, 0, false);
+	CHECK(button_recovery_state(&v, 1000) == BR_HIDDEN);
+	v = brv(BRP_NONE, 0, 0, false);
+	CHECK(button_recovery_state(&v, 1000) == BR_HIDDEN);
+	v = brv(BRP_OPEN, 0, 1, false);
+	CHECK(button_recovery_state(&v, 1599) == BR_ASKING);
+	CHECK(button_recovery_state(&v, 1600) == BR_HIDDEN);
+	CHECK(button_recovery_state(&v, 1700) == BR_HIDDEN);
+	v = brv(BRP_RESETTING, 0, 0, false);
+	CHECK(button_recovery_state(&v, 1000) == BR_RESETTING);
+	CHECK(button_recovery_state(&v, 5000) == BR_RESETTING);   /* no end of its own: the file says when it is over */
+	v = brv(BRP_OPEN, 0, 0, false);
+	v.has_until = false;                                      /* an open window with no end is not believed */
+	CHECK(button_recovery_state(&v, 1000) == BR_HIDDEN);
+	/* Open with nothing going on */
+	v = brv(BRP_OPEN, 0, 0, false);
+	CHECK(button_recovery_state(&v, 1000) == BR_OPEN);
+	/* Confirmed beats everything, then presses, then a recent refusal, then asking */
+	v = brv(BRP_OPEN, 3, 2, true);
+	v.last = BRL_REFUSED; v.reason = BRR_TWO; v.last_at = 995;
+	CHECK(button_recovery_state(&v, 1000) == BR_CONFIRMED);
+	v.confirmed = false;
+	CHECK(button_recovery_state(&v, 1000) == BR_PRESSING);
+	v.presses = 0;
+	CHECK(button_recovery_state(&v, 1000) == BR_TWO);
+	v.reason = BRR_COUNT;
+	CHECK(button_recovery_state(&v, 1000) == BR_COUNT);
+	v.reason = BRR_EXPIRED;
+	CHECK(button_recovery_state(&v, 1000) == BR_ASKING);
+	v.asking = 0;
+	CHECK(button_recovery_state(&v, 1000) == BR_OPEN);
+	/* A refusal is said for 20 s, then the screen says what is there now */
+	v.reason = BRR_TWO;
+	v.asking = 1;
+	CHECK(button_recovery_state(&v, 1015) == BR_TWO);     /* 20 s old */
+	CHECK(button_recovery_state(&v, 1016) == BR_ASKING);
+	v.reason = BRR_COUNT;
+	CHECK(button_recovery_state(&v, 1015) == BR_COUNT);
+	CHECK(button_recovery_state(&v, 1016) == BR_ASKING);
+	/* A refusal that says it is from the future is not believed */
+	v.last_at = 1100;
+	CHECK(button_recovery_state(&v, 1000) == BR_ASKING);
+	/* Other results do not show a refusal */
+	v.last_at = 995;
+	v.last = BRL_SECOND; v.reason = BRR_NONE;
+	CHECK(button_recovery_state(&v, 1000) == BR_ASKING);
+	v.last = BRL_CONFIRMED;
+	CHECK(button_recovery_state(&v, 1000) == BR_ASKING);
+	/* A window that is not open shows no result of its own: resetting stays resetting */
+	v = brv(BRP_RESETTING, 2, 1, true);
+	v.last = BRL_REFUSED; v.reason = BRR_TWO; v.last_at = 995;
+	CHECK(button_recovery_state(&v, 1000) == BR_RESETTING);
+}
+
+static void test_button_recovery_left(void)
+{
+	struct button_recovery_view v = brv(BRP_OPEN, 0, 0, false);
+
+	CHECK(button_recovery_left(&v, 1000) == 600);
+	CHECK(button_recovery_left(&v, 1000.5) == 600);   /* rounded up */
+	CHECK(button_recovery_left(&v, 1599.2) == 1);
+	CHECK(button_recovery_left(&v, 1600) == 0);
+	CHECK(button_recovery_left(&v, 2000) == 0);
+	v.until = 999999;
+	CHECK(button_recovery_left(&v, 0) == 600);        /* never more than the window */
+	v = brv(BRP_RESETTING, 0, 0, false);
+	CHECK(button_recovery_left(&v, 1000) == 0);       /* no end to count to */
+}
+
+/* "Back" hides the screen until the phase or the last result is another one. */
+static void test_button_recovery_dismiss(void)
+{
+	struct button_recovery_view a = brv(BRP_OPEN, 0, 1, false), b = a;
+
+	CHECK(button_recovery_same_event(&a, &b));
+	b.asking = 2; b.until = 1601; b.confirmed = true;     /* other counters are not events */
+	CHECK(button_recovery_same_event(&a, &b));
+	b.asking = 0;                                         /* a fall is not one either */
+	CHECK(button_recovery_same_event(&a, &b));
+	b.phase = BRP_RESETTING;
+	CHECK(!button_recovery_same_event(&a, &b));
+	b = a;
+	b.last = BRL_REFUSED; b.reason = BRR_TWO; b.last_at = 1500;
+	CHECK(!button_recovery_same_event(&a, &b));
+	a = b;
+	CHECK(button_recovery_same_event(&a, &b));
+	b.last_at = 1520;
+	CHECK(!button_recovery_same_event(&a, &b));
+	b = a;
+	b.reason = BRR_COUNT;
+	CHECK(!button_recovery_same_event(&a, &b));
+	/* A browser that asks, or presses that start, bring it back; asking or presses already counted do not */
+	a = brv(BRP_OPEN, 0, 0, false);
+	b = a;
+	b.asking = 1;
+	CHECK(!button_recovery_same_event(&a, &b));
+	b = a;
+	b.presses = 1;
+	CHECK(!button_recovery_same_event(&a, &b));
+	a = brv(BRP_OPEN, 3, 1, false);
+	b = a;
+	b.presses = 5; b.asking = 2;
+	CHECK(button_recovery_same_event(&a, &b));
+}
+
+/* The factory reset's countdown while the recovery window is open: a short press is the recovery's. */
+static void test_reset_held_shown(void)
+{
+	CHECK(!reset_held_shown(0, false));
+	CHECK(!reset_held_shown(0, true));
+	CHECK(reset_held_shown(1, false));
+	CHECK(reset_held_shown(999, false));
+	CHECK(!reset_held_shown(999, true));
+	CHECK(reset_held_shown(1000, true));
+	CHECK(reset_held_shown(9999, true));
+	CHECK(reset_held_shown(9999, false));
+}
+
+/* The give-up counts from the start of a resetting, and again from a new gesture's. */
+static void test_button_recovery_resetting_since(void)
+{
+	struct button_recovery_view prev = brv(BRP_RESETTING, 0, 0, false), cur = prev;
+
+	CHECK(button_recovery_resetting_since(0, &prev, &cur, 500) == 500);       /* first seen */
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 600) == 500);     /* unchanged */
+	cur = brv(BRP_OPEN, 0, 0, false);
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 600) == 0);       /* not resetting */
+	cur = brv(BRP_CLOSED, 0, 0, false);
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 600) == 0);
+	/* A new gesture clears last (non-null to null): counted again, though resetting went on */
+	prev = brv(BRP_RESETTING, 0, 0, false);
+	prev.last = BRL_REFUSED; prev.reason = BRR_TWO; prev.last_at = 400;
+	cur = brv(BRP_RESETTING, 0, 0, false);
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 900) == 900);
+	/* A last that stays null, or goes from null to something, does not */
+	prev = cur;
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 900) == 500);
+	cur.last = BRL_SECOND;
+	CHECK(button_recovery_resetting_since(500, &prev, &cur, 900) == 500);
+}
+
+/* A resetting that lasts is a daemon that died: given up on, counted from when the screen first saw it. */
+static void test_button_recovery_resetting_give_up(void)
+{
+	struct button_recovery_view v = brv(BRP_RESETTING, 0, 0, false);
+
+	v.resetting_since = 1000;
+	CHECK(button_recovery_state(&v, 1000) == BR_RESETTING);
+	CHECK(button_recovery_state(&v, 1360) == BR_RESETTING);
+	CHECK(button_recovery_state(&v, 1360.5) == BR_HIDDEN);
+	CHECK(button_recovery_state(&v, 9000) == BR_HIDDEN);
+	v.resetting_since = 0;                               /* not counted yet */
+	CHECK(button_recovery_state(&v, 9000) == BR_RESETTING);
+	/* The open window has its own end, and no give-up */
+	v = brv(BRP_OPEN, 0, 0, false);
+	v.resetting_since = 1;
+	CHECK(button_recovery_state(&v, 1500) == BR_OPEN);
+}
+
+/* Every cut of a valid text, in a buffer of exactly its size, and mutations of it: no read past the end (run under
+ * the sanitizers), and nothing but the whole text is taken. */
+static void test_button_recovery_fuzz(void)
+{
+	static const char *const valid[] = {
+		"{\"phase\":\"open\",\"until\":533765.008019,\"presses\":2,\"asking\":1,\"confirmed\":false,"
+		"\"last\":{\"result\":\"refused\",\"reason\":\"two\",\"at\":533165}}\n",
+		"{\"phase\":\"closed\",\"until\":null,\"presses\":0,\"asking\":0,\"confirmed\":false,\"last\":null}",
+	};
+	struct button_recovery_view v;
+	unsigned seed = 12345;
+	size_t t, i, len, n;
+	char *buf;
+
+	for (t = 0; t < sizeof(valid) / sizeof(valid[0]); t++) {
+		len = strlen(valid[t]);
+		for (n = 0; n <= len; n++) {
+			buf = malloc(n + 1);
+			memcpy(buf, valid[t], n);
+			buf[n] = '\0';
+			/* The closed text has no newline, so its only complete cut is the whole one; the other has two */
+			if (n < len - (valid[t][len - 1] == '\n' ? 1 : 0))
+				CHECK(!button_recovery_parse(buf, &v));
+			else
+				CHECK(button_recovery_parse(buf, &v));
+			free(buf);
+		}
+		for (i = 0; i < 4000; i++) {
+			buf = malloc(len + 1);
+			memcpy(buf, valid[t], len + 1);
+			seed = seed * 1103515245u + 12345u;
+			buf[(seed >> 8) % len] = (char)(seed >> 3);
+			if ((seed >> 5) & 1) {
+				seed = seed * 1103515245u + 12345u;
+				buf[(seed >> 8) % len] = "{}\":,.-e 0"[(seed >> 4) % 10];
+			}
+			button_recovery_parse(buf, &v);          /* only that it ends, inside the buffer */
+			free(buf);
+		}
+	}
+}
+
+static void br_put(const char *path, const char *text);
+
+/* A file of 511 bytes that is valid is taken, one of 512 is not; a NUL in the middle makes it not valid. */
+static void test_button_recovery_file_size(void)
+{
+	char dir[] = "/tmp/rm10-btn-XXXXXX", file[128], big[BTNREAD_MAX + 1];
+	struct button_recovery_view v;
+	const char *ok = BR_OPEN_TEXT("1", "2", "false", "null");
+	size_t pad;
+
+	CHECK(mkdtemp(dir) != NULL);
+	snprintf(file, sizeof(file), "%s/view.json", dir);
+	/* White space after the object is allowed: pad a valid text to the size wanted */
+	for (pad = BTNREAD_MAX - 1; pad <= BTNREAD_MAX; pad++) {
+		memset(big, ' ', sizeof(big));
+		memcpy(big, ok, strlen(ok) - 1);
+		big[pad] = '\0';
+		br_put(file, big);
+		btnread_read_file(file, &v);
+		CHECK(pad == BTNREAD_MAX - 1 ? v.phase == BRP_OPEN : v.phase == BRP_NONE);
+	}
+	{
+		FILE *f = fopen(file, "w");
+
+		CHECK(f != NULL);
+		if (f) {
+			fwrite(ok, 1, strlen(ok) - 1, f);       /* the whole object, then a NUL, then more */
+			fputc('\0', f);
+			fputc('x', f);
+			fclose(f);
+		}
+		btnread_read_file(file, &v);
+		CHECK(v.phase == BRP_NONE);
+	}
+	unlink(file);
+	rmdir(dir);
+}
+
+/* The file reader: a symlink, a file that is too big and a text that is not the daemon's say nothing. */
+static void br_put(const char *path, const char *text)
+{
+	FILE *f = fopen(path, "w");
+
+	if (f) {
+		fputs(text, f);
+		fclose(f);
+	}
+}
+
+static void test_button_recovery_file(void)
+{
+	char dir[] = "/tmp/rm10-btn-XXXXXX", file[128], link[128], big[BTNREAD_MAX + 64];
+	struct button_recovery_view v;
+	const char *ok = BR_OPEN_TEXT("1", "2", "false", "null");
+
+	CHECK(mkdtemp(dir) != NULL);
+	snprintf(file, sizeof(file), "%s/view.json", dir);
+	snprintf(link, sizeof(link), "%s/link.json", dir);
+	btnread_read_file(file, &v);
+	CHECK(v.phase == BRP_NONE);                 /* no file */
+	br_put(file, ok);
+	btnread_read_file(file, &v);
+	CHECK(v.phase == BRP_OPEN && v.presses == 1 && v.asking == 2);
+	CHECK(symlink(file, link) == 0);
+	btnread_read_file(link, &v);
+	CHECK(v.phase == BRP_NONE);                 /* a symlink */
+	br_put(file, "");
+	btnread_read_file(file, &v);
+	CHECK(v.phase == BRP_NONE);                 /* empty */
+	br_put(file, "{\"phase\":\"open\"");
+	btnread_read_file(file, &v);
+	CHECK(v.phase == BRP_NONE);                 /* cut short */
+	memset(big, ' ', sizeof(big));
+	big[sizeof(big) - 1] = '\0';
+	memcpy(big, ok, strlen(ok) - 1);            /* valid text, then spaces: too big and not exact */
+	br_put(file, big);
+	btnread_read_file(file, &v);
+	CHECK(v.phase == BRP_NONE);
+	unlink(link);
+	unlink(file);
+	rmdir(dir);
+}
+
 int main(void)
 {
 	test_http_status();
@@ -1162,6 +1969,25 @@ int main(void)
 	test_fb();
 	test_formats();
 	test_update_status();
+	test_reset_gave_up();
+	test_web_reset_hold();
+	test_web_reset_status();
+	test_web_reset_stale();
+	test_web_reset_end();
+	test_web_reset_joined_run();
+	test_web_reset_busy();
+	test_web_reset_parse();
+	test_web_reset_give_up();
+	test_button_recovery_parse();
+	test_button_recovery_state();
+	test_button_recovery_left();
+	test_button_recovery_dismiss();
+	test_button_recovery_file();
+	test_button_recovery_resetting_give_up();
+	test_reset_held_shown();
+	test_button_recovery_resetting_since();
+	test_button_recovery_fuzz();
+	test_button_recovery_file_size();
 	test_pv_step();
 	test_pvshm_same_file();
 	test_pvshm_file();

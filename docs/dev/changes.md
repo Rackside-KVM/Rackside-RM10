@@ -280,6 +280,13 @@ saved, so updated devices return to the defaults.
 Phone setup: when the front screen asks, the device opens its own Wi-Fi with a new password each time,
 shown as a QR code. nginx answers that page only to addresses of that Wi-Fi.
 
+Waits after wrong approval or two-factor codes no longer come back: a served wait is cleared, and a reboot resumes
+the time left (saved by a timer every 10 minutes) instead of starting the wait again. One exception on the update
+that brings this: the budget file the older version wrote keeps the whole span of a running or already served wait,
+and the files do not say whether the wait was served before the update's own reboot (the clock of the old boot is
+not kept). So a device that was locked for 24 h at update time may see that lock once more, and a wait of a few
+minutes may run again. Root clears it at once with `approval reset`.
+
 Details: [phase4.md](phase4.md), [src/rm10-extras/README.md](../../src/rm10-extras/README.md).
 
 ## 10. Front screen
@@ -344,8 +351,9 @@ a way into the KVM, and turning it on needs a root password. See
 **Factory.** The update page checks a GL.iNet signature before it installs a file (`verify_firmware_signature` in its kvmd upgrade API), and writes the system in place.
 
 **Rackside OS.** The new image goes to the copy that is not running and boots once as a trial
-(`os-slot install`). `os-health` checks that kvmd, nginx and the extras are active, answer on their
-sockets and stay up for a minute without a restart. When they pass, `os-commit` confirms the new copy.
+(`os-slot install`). `os-health` checks that kvmd, nginx and the extras are active and answer on their
+sockets, that the front screen, the reset button and (when SSH is on) sshd are active, and that all of
+them stay up for a minute without a restart. When they pass, `os-commit` confirms the new copy.
 Any reboot before that confirmation returns to the previous copy and records the failure: by hand, by the
 10-minute guard, by a kernel panic or by the watchdog. Each of those paths was tested on the device,
 along with an image that does not mount.

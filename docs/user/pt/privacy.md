@@ -72,8 +72,9 @@ aparelho por inteiro, então adicionar uma exige alguém junto ao aparelho:
 2. A tela frontal acorda e mostra um código de 6 dígitos, o começo e o fim da impressão digital da chave e o
    comentário dela. Confira a impressão digital com a sua chave (`ssh-keygen -lf key.pub`).
 3. Digite o código na caixa da página e aperte **Confirm**. O código vale uma vez, para aquela chave, por
-   5 minutos. Três códigos errados gastam o pedido, e a cada vez o próximo pedido espera mais. **Recusar** na tela
-   cancela.
+   5 minutos. Três códigos errados gastam o pedido, e a cada vez o próximo pedido espera mais (até um dia, depois de dez seguidos). Reiniciar não
+   recomeça a espera: ela continua do tempo que faltava, e uma espera que você já cumpriu não volta. Depois da espera de um dia, o próximo
+   pedido gasto custa uma hora, não outro dia. **Recusar** na tela cancela.
 
 Digite o código só na página onde você pediu a chave, e nunca o leia para ninguém. O comentário é um rótulo que o
 dono da chave escreveu, não prova de quem ela é: o aparelho mostra um `?` no lugar de qualquer caractere que não

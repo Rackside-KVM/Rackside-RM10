@@ -56,6 +56,8 @@ DIR = "/userdata/system/update"
 SYS = "/usr/libexec/rm10-extras/sys-apply"
 KEY = "/usr/share/rm10/release-key.pub.pem"
 OS_RELEASE = "/usr/lib/os-release"
+OS_STATE = "/userdata/system/os/state"  # os-slot's state: failed= is set while the last new image counts as failed
+HEALTH_FAILED = "/userdata/system/os/health-failed"  # os-health: the unit that kept an image from being confirmed
 BUSY = ("downloading", "uploading", "verifying", "installing", "copying")  # A step runs: no other action starts
 NEEDS_CODE = ": it needs the code from the screen"  # What root says about a signed image it will not take alone
 ENDED = {  # How a request that is not waiting any more ended, for the job's error
@@ -621,7 +623,21 @@ class Updates:
             "available": ({"version": latest.get("version", ""), "signed": bool(latest.get("signed")),
                            "image": bool(image), "size": image.get("size", 0)} if latest else None),
             "job": self._screen_job(),
+            "trial_failed": self._trial_failed(),
         }
+
+    def _trial_failed(self) -> str:
+        """The unit os-health recorded when the last new image did not come up and the device went back; only
+        while os-slot still counts that image as failed (a confirmation by hand clears both)."""
+        try:
+            with open(OS_STATE) as file:
+                if not re.search(r"^failed=[ab]$", file.read(2000), re.M):
+                    return ""
+            with open(HEALTH_FAILED) as file:
+                word = file.read(200).split()[:1]
+        except OSError:
+            return ""
+        return word[0] if word and re.fullmatch(r"[A-Za-z0-9_.@-]{1,60}", word[0]) else ""
 
     def _screen_job(self) -> dict:
         """What the screen needs of the job. The id of a request is for the screen that made it: a request the

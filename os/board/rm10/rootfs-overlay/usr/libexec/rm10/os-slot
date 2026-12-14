@@ -16,6 +16,8 @@ GUARD_SECONDS=${GUARD_SECONDS:-600}
 
 # The image under /: the loop device's backing file. "dev" is the development image (recovery).
 booted() {
+	# A test's say, honoured only with its own tree (OS_ROOT)
+	[ -z "${OS_ROOT:-}" ] || [ -z "${OS_SLOT_BOOTED:-}" ] || { echo "$OS_SLOT_BOOTED"; return; }
 	for f in /sys/block/loop*/loop/backing_file; do
 		[ -r "$f" ] || continue
 		case "$(cat "$f")" in
@@ -98,6 +100,8 @@ install)
 	sync "$D/$to.squashfs.new"
 	# The kernel saved for the image this one replaces is not this one's.
 	rm -f "$D/boot-$to.img" "$D/$to.squashfs.release"
+	# What os-health recorded about the last trial that failed is not about this one.
+	rm -f "$D/health-failed"
 	mv "$D/$to.squashfs.new" "$D/$to.squashfs"
 	put "$now" "$to" 0 ""
 	echo "image $to installed; it is tried at the next boot, image $now stays active"
@@ -115,12 +119,14 @@ try)
 		exit 0
 	fi
 	put "$now" "$to" 0 "$failed"
+	rm -f "$D/health-failed"
 	echo "image $to is tried at the next boot, image $now stays active"
 	;;
 commit)
 	now=$(booted)
 	if [ -n "$trial" ] && [ "$trial" = "$now" ]; then
 		put "$now" "" 0 ""
+		rm -f "$D/health-failed"
 		echo "image $now confirmed"
 	elif [ -n "$trial" ] && [ "$tried" = 1 ]; then
 		# The trial's one boot went to the other image (it did not mount): it failed.

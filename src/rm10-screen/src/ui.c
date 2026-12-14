@@ -95,10 +95,11 @@ bool ui_load_fonts(const char *dir)
 	fonts.grotesk16 = font(dir, GROTESK, 16);
 	fonts.mono15 = font(dir, MONO, 15);
 	fonts.mono16_bold = font(dir, MONO_BOLD, 16);
+	fonts.mono18_bold = font(dir, MONO_BOLD, 18);
 	return fonts.clock && fonts.title && fonts.label && fonts.small && fonts.mono13 && fonts.mono14 &&
 	       fonts.mono16 && fonts.body13 && fonts.body14 && fonts.body15 && fonts.body16 && fonts.body17 && fonts.button && fonts.action && fonts.key &&
 	       fonts.mono20 && fonts.big && fonts.tiny && fonts.mono12 && fonts.body18 && fonts.mono18 && fonts.pin && fonts.pin_title && fonts.mono14_bold &&
-	       fonts.code && fonts.mono15 && fonts.mono16_bold && fonts.grotesk16;
+	       fonts.code && fonts.mono15 && fonts.mono16_bold && fonts.mono18_bold && fonts.grotesk16;
 }
 
 lv_obj_t *ui_screen(void)
@@ -353,8 +354,10 @@ bool ui_locked(void)
 
 void ui_show(enum screen_id id)
 {
-	/* Locked: only the PIN pad, and the screens that show before anyone could unlock. */
-	if (locked && id < SCR_COUNT && id != SCR_LOCK && id != SCR_ERROR && id != SCR_BOOTING && id != SCR_RESET)
+	/* Locked: only the PIN pad, and the screens that show before anyone could unlock. Forgot PIN and the button
+	 * recovery show no secret and are for the person who cannot unlock, so they show too. */
+	if (locked && id < SCR_COUNT && id != SCR_LOCK && id != SCR_ERROR && id != SCR_BOOTING && id != SCR_RESET &&
+	    id != SCR_FORGOT_PIN && id != SCR_BUTTON_RECOVERY)
 		id = SCR_LOCK;
 	if (id >= SCR_COUNT || !screens[id] || id == current)
 		return;

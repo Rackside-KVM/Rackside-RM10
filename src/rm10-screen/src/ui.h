@@ -52,6 +52,9 @@ enum screen_id {
 	SCR_PHONE,
 	SCR_UPDATE,
 	SCR_WEB_CODE,
+	SCR_WEB_ACCESS,
+	SCR_BUTTON_RECOVERY,
+	SCR_FORGOT_PIN,
 	SCR_COUNT
 };
 
@@ -85,6 +88,7 @@ struct fonts {
 	lv_font_t *mono15;  /* Space Grotesk 19, the PIN pad's title */
 	lv_font_t *mono14_bold;
 	lv_font_t *grotesk16;    /* Space Grotesk 16, the Refuse button */
+	lv_font_t *mono18_bold;  /* JetBrains Mono 18 semibold, the button recovery counters */
 	lv_font_t *mono16_bold;  /* JetBrains Mono 16 semibold, the setup by phone's name and password */
 };
 
@@ -213,6 +217,11 @@ void lock_web_note(bool on);
 #define RESET_HOLD_MS 10000
 void reset_build(void);
 void reset_update(uint32_t held_ms);
+/* The reset did not finish (logic.h, reset_gave_up): say to power-cycle the device. */
+void reset_stuck(void);
+/* The last factory reset left a password or key behind (reset-incomplete, written by factory-reset): shown
+ * for the first RESET_INCOMPLETE_MS of each start, until a reset completes. */
+void reset_incomplete(void);
 /* The setup by phone (phone.c), as the canvas boards SetupWifi and SetupPage draw it: step 1 shows the
  * device's own Wi-Fi as a QR code with its name and password; once a phone joined, step 2 shows the page's.
  * The close strip stops it. */
@@ -243,6 +252,41 @@ void panel_update_led(bool on);
 void device_update_mark(bool on);
 /* A hold on Install or Cancel is in progress: nothing may come in front of it. */
 bool update_holding(void);
+
+/* Web access (webaccess.c), the canvas board WebAccess: Device's WEB row opens it. Holding the button 2 s starts
+ * the web reset (device: sudo systemctl --no-block start rm10-web-reset.service; the reset runs as root and
+ * writes its progress to a file, which main reads every second and gives to web_access_status). start returns
+ * false when the command did not start. */
+struct ui_web_reset_ops {
+	bool (*start)(void);
+};
+extern struct ui_web_reset_ops ui_web_reset_ops;
+void web_access_build(void);
+void web_access_address(const char *address);
+void web_access_status(const struct web_reset_view *v);
+/* A hold is in progress: a web request must not come in front of it. */
+bool web_access_holding(void);
+/* Holding, resetting, or a result not yet 30 s old: the screen (when it is the one shown) does not go home or to sleep. */
+bool web_access_busy(void);
+/* Simulator: draws a state (pct of the hold when holding). */
+void web_access_sim(enum web_reset_state state, int pct, bool no_password);
+
+/* Button recovery (btnrec.c), the canvas board ButtonRecovery: the reset button pressed 3 times opened a window, and
+ * the person at the device presses the button as many times as a browser asks. main reads the daemon's file every
+ * second (btnread.c) and gives it to btnrec_update, which brings the screen forward (over the PIN pad too: it shows
+ * no secret, and never the numbers to press), and takes it away when the window ends or the password is set.
+ * A tap on it is its Back: hidden until the phase or the last result changes. */
+void btnrec_build(void);
+void btnrec_update(const struct button_recovery_view *v);
+void btnrec_address(const char *address);
+/* The window is open (hidden by Back or not): the panel stays lit and awake. */
+bool btnrec_active(void);
+/* In front, or to be: ui_home returns it. */
+bool btnrec_shown(void);
+/* Simulator: draws a view (hidden_by_back: as if the person tapped Back). */
+void btnrec_sim(const struct button_recovery_view *v, bool hidden_by_back);
+/* Forgot PIN (forgot.c), the canvas board ForgotPin: the link on the PIN pad opens it, its Back is the PIN pad. */
+void forgot_build(void);
 
 /* The setup screens (setup.c), built and updated with the others. */
 void setup_build(void);

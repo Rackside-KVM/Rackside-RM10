@@ -65,7 +65,7 @@ was the crash of the first two boots. The device's kernel has the lock; the sour
 does not enable it.
 
 **How the test runs without risk.** The test kernel goes in the `recovery` partition (the original is
-stored off the device) and the Comet reboots into it only once, through the `recovery` reboot mode. Any
+stored off the device) and the Comet rebooted into it only once, through the `recovery` reboot mode (history: that partition now holds the vendor's system, and nothing reboots into it any more). Any
 later reboot returns to the GL.iNet kernel. `panic=10` reboots on a panic; a timer at boot saves the log
 in `/userdata` and reboots after 10 minutes if nobody confirms the test. The device's U-Boot does not
 require a signature: there is no public key in its device tree.

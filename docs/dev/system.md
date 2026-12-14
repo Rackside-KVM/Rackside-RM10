@@ -47,8 +47,7 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   `ssh-keys` and `kvmd-state` make new ones at the next start, and clients warn of the changed key). What
   stays is the system and the logs. Afterwards the web interface asks for a
   new password with the code from the front screen. The development image keeps the authorized SSH keys
-  (`/usr/lib/rm10/factory-reset.conf`, host keys included) and reboots into `recovery` (`reboot-self`), because there a normal
-  reboot returns to the GL.iNet system. `factory-reset --dry-run` lists what would go. Flashing the
+  (`/usr/lib/rm10/factory-reset.conf`, host keys included) and restarts with a plain `reboot-self` like any image (`systemctl reboot`, then `reboot -f`; never a reboot into `recovery`, which holds the vendor's system). `factory-reset --dry-run` lists what would go. `factory-reset` has no `set -e`: a step that fails is tried once more, then logged to the journal (`factory-reset: could not erase ...`), and the rest goes on, and it always ends in the restart (a plain `reboot -f` if `reboot-self` fails, never into the recovery partition). A step that fails for a password, key, token or PIN also goes to the kernel log and to `/userdata/system/reset-incomplete`, and the front screen shows "Reset not finished" for the first 30 s of each start until a reset completes and removes the file. There is no redirection on a special builtin (`: >`), which ends a POSIX shell such as dash when it fails, so the front screen never waits on "Erasing" for good; the screen also gives up after 60 s ([front-screen.md](front-screen.md)). Flashing the
   firmware itself remains with GL.iNet's U-Boot recovery mode.
 - **Own Wi-Fi for configuring from the phone**: `rm10-ap.service` (`wpa_supplicant` in access point mode,
   `BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT`, on an `ap0` interface that `ap-iface` creates next to `wlan0`),
@@ -79,8 +78,10 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   still do is listed in "Threat model and known limits". Root on a shell of its own (`geteuid() == 0` and no `SUDO_UID`) needs no code: that is the way back
   when the phone is lost (SSH, or a factory reset, see the user's Recovery page). Wrong codes are counted by root, in
   `kvmd/totp.wrong` (root's, 0600, in a directory `kvmd-state` makes root's at every boot, across restarts and reboots, erased by the factory reset): 5 free, then
-  waits of 30 s doubling to 300 s, measured with CLOCK_BOOTTIME and the boot id, so a reboot restarts a wait
-  whole. A wait compares nothing. Exit 4 is a wrong code and exit 5 a wait; `twofa.py` maps the exit codes.
+  waits of 30 s doubling to 300 s, measured with CLOCK_BOOTTIME and the boot id, so a reboot resumes a running wait from
+  the time left at the last look (never from less), and a wait that was served is cleared at the look and never comes
+  back. The timer `rm10-extras-tick.timer` (2 min after boot, then every 10 min; `auth-apply totp-tick`, root without sudo
+  only) makes that look with no page open. A wait compares nothing. Exit 4 is a wrong code and exit 5 a wait; `twofa.py` maps the exit codes.
 
 ## Boot
 
@@ -135,7 +136,7 @@ works as on a stock device.
 - **Not covered**: a kernel that crashes before `/init` runs restarts into itself. The way out is the
   vendor's U-Boot recovery (hold reset while powering on) and a new install. An image installed without a
   signature, after the warning, can also bring a kernel. On the next reboot the trial starts once; when kvmd, nginx and
-  extras are active, answer on their sockets and stay up a minute without a restart (`os-health`),
+  extras are active, answer on their sockets, and the owner's other ways in are up too (`rm10-screen`, `reset-button` and, while `/userdata/system/ssh/enabled` exists, `sshd`), all of them staying up a minute without a restart (`os-health`; no network address is checked, so a device with no network set up still confirms; `sshd` is also required on the development image, where it is always on; the list is read once when the hold begins, and left without `sshd` if SSH was switched on or off during the hold). When it fails, `os-health` writes the unit that failed and the seconds since boot to `/userdata/system/os/health-failed` (a pass, `os-slot install`, `os-slot try` and a confirmation by `os-slot commit` remove it; the extras show it only while `failed=` is in the state). `os-health` waits for the units by the clock, 5 minutes at most (a socket that never answers cannot make it outlast the 8 minutes of `os-commit`), and a kill by systemd still records the last unit that failed a check (`os-health` when none had; and nothing is written once this boot is no longer the trial per `os-slot status`); the System page's notice and banner and the front screen's Update screen name it, so a failure that comes from the data partition (a corrupt SSH host key) is not a silent rollback. Over SSH on the trial, `os-slot commit` confirms it by hand,
   `os-commit.service` confirms it. If the trial mark cannot be saved, `/init` boots the active image. Any reboot before that (by hand, by `os-trial-guard` after 10 minutes without
   confirmation, by a kernel panic with `panic=10` or by the chip's watchdog, 30 s) returns to the previous
   one and writes `failed=` in the state. An image that does not mount is skipped right away.
@@ -162,7 +163,8 @@ still built and kept in `/userdata/system`. The path was:
 1. `boot-dev.img` (kernel, device tree, a `resource` with only the device tree and the initramfs without
    slots).
 2. The system in `/userdata/system/rootfs.squashfs`.
-3. A reboot into `recovery`, only once (`systemctl reboot --reboot-argument=recovery`). A normal reboot
+3. A reboot into `recovery`, only once (`systemctl reboot --reboot-argument=recovery`; this path is gone: the
+   partition now holds the vendor's system and nothing reboots into it). A normal reboot
    returns to the `boot` partition; the 10 minute timer (`dev-deadman`, turned off by creating
    `/run/boot-ok`) only applies on this path.
 
@@ -336,6 +338,7 @@ code, so the extras service never sees it: it asks, shows the answer and relays 
 | `approval status` | `rm10-extras` (sudo) | JSON without the code; the pages may also read `status.json` |
 | `approval refuse <id>` | `rm10-screen` (sudo, `refuse [0-9a-f]*`: a sudoers wildcard also matches spaces, so the helper checks one 16 hex id and that it is the live request's) | drops that request; the next one waits 30 s |
 | `approval reset` | root over SSH or console only | forgets wrong codes and waits; refused when `SUDO_UID` is set |
+| `approval reset-web` | root only (the web reset) | `reset`, and drops the live request and deletes `budget.json`; refused when `SUDO_UID` is set |
 
 There is no confirm command. The module's `confirm(kind, subject, id, code)` checks kind, subject and id
 exactly, takes the lock (`flock`), compares with `hmac.compare_digest`, and spends the request before it
@@ -350,8 +353,19 @@ the time zone page) moves nothing. A request lives 5 minutes; a new one replaces
 Budget, across requests, expiry and restarts (a right code clears the count): a request has 3 tries minus the
 wrong codes since the last right one, modulo 3. Each burn makes the next request wait 60 s, 120 s, 240 s and so
 on up to 1 h. From 10 burns in a row the wait is 24 h. Other waits: 10 s between two requests, 30 s after a
-Refuse. A reboot never clears a wait: it starts again, whole, from the first look after boot. Root clears it
-with `approval reset`. The code never goes to stdout, stderr, logs or status (tested).
+Refuse. A reboot never clears a wait that is running: a look during a wait saves the time left once a minute at most (each save is an fsync on the eMMC, and a page
+polling would otherwise write every second), and the timer's look always saves; the first look after a reboot
+resumes from it. A wait that was served is cleared at the next look and never comes back at a reboot. Nobody
+needs to look: `rm10-extras-tick.timer` (preset-enabled; 2 min after boot, then every 10 min) runs
+`approval tick` and `auth-apply totp-tick`, which are root's own (refused through sudo, so neither the pages nor the
+screen can call them) and only do the look and save. A reboot then replays at most about 10 minutes of a served wait,
+and never shortens a running one. After a served 24 h wait the burns drop to 8, so the next burn costs 1 h
+(the ninth) and the tenth since then locks for 24 h again. The price is for someone who holds a web session and
+keeps burning codes: the steady state goes from 3 guesses per 24 h to 6 per about 25 h, so over a year about 2,100
+guesses against about 1,100, which is roughly 0.2 % against 0.1 % chance to hit a six digit code. The owner gets
+an hour back after a served day instead of another day, and that was judged worth it. A budget file that cannot be read (EIO) refuses that try
+and writes nothing; only a link in its place or text that does not parse is treated as tampering, and locks for 24 h.
+Root clears it with `approval reset`. The code never goes to stdout, stderr, logs or status (tested).
 
 How the owner gets out of a 24 h lock: root over SSH (or the console) runs `approval reset`, or a factory reset
 (web, button) erases `/userdata/system/approval` (`factory-reset`, listed in its `--dry-run`); that also ends
@@ -556,7 +570,273 @@ leave it with **Later** (the code is hidden for that id; the request keeps its t
 kept awake only for the first 2 minutes of each new id, so asking again and again keeps it lit only for as long as
 new ids come; the lock screen's note stays while a request waits. A web session that burns codes (3 wrong codes
 spend a request) also delays the screen's own unsigned install, because the waits (60 s doubling to 1 h, 24 h from
-10 burns in a row) are shared by every request: the person waits it out or runs `approval reset` over SSH.
+10 burns in a row, and 1 h again for the next burn once a 24 h wait is served) are shared by every request: the person waits it out or runs `approval reset` over SSH.
+
+## Button recovery
+
+An owner whose front screen is dead, or who lost every way in, sets a new web password by being at the device.
+This part of the work is the protocol in root, the setup API and the setup page, and the reset button's daemon
+(`reset-button`), which writes the window and counts the presses.
+
+**The threat.** `/setup/` and `/api/extras/setup/` are served to the whole LAN without a login. A rule such as
+"setup takes no code for 10 minutes after the button" would let any device on the network poll the page and
+set the password first. So the presses must confirm one browser. A stranger on the network may cause a refusal
+(a denial of service) but must never take over. A compromised `rm10-extras` is out of scope (it already serves
+the page), but it must not open the window or confirm a claim by itself: it reaches root only through
+`sudo auth-apply <cmd>`, and what it cannot do is written by root files it cannot write.
+
+**The protocol** (all state in root-owned files under `/run/rm10`):
+
+1. **The window.** `/run/rm10/presence.json`, `root:root 0644`, `{"until": <CLOCK_BOOTTIME seconds>}`. The
+   reset button writes it after running the web reset, with `until = now + 600`. `auth-apply` only reads
+   it: a file that is missing, unparseable, a symlink, not root's, writable by others or past its deadline is
+   no window.
+2. **`auth-apply claim`** (through sudo from the extras; stdin has an opaque tag of the asker, its address).
+   Refused (exit 2, nothing written) without a window, or when `/run/rm10/web-setup` is gone (the device has
+   a password), or while a claim is confirmed and not yet used. Otherwise it makes a claim: a token of 32
+   random bytes (urlsafe base64, 43 characters) and two numbers N and N2, each uniform from 4 to 9
+   (`secrets`; never 3, the count of the opening gesture). It stores `sha256(token)`, N, N2, the creation
+   time, the tag and the state `pending` in `/run/rm10/presence/claims.json` (folder `0700`, file `0600`)
+   under a `flock`, and prints `{"token", "n", "expires_in": 120, "grace": 60}`. A claim lives 120 s from its creation
+   (an expired one is told as `expired` for 60 s more, then pruned, and it is a contender meanwhile). At most
+   8 claims are active (pending or second; refused and expired ones are out of the cap) and 2 per tag. A tag
+   that still has an expired claim in its grace gets "Wait N s" (the page keeps "Ask again" disabled with a
+   countdown in the expired view, and "Ask for a number" in the start view after a 429), so the owner's next burst is not counted as two browsers. A confirmed claim and a
+   full cap are refused with the very same words, so a stranger cannot tell that the owner is confirmed.
+3. **`auth-apply claim-state`**: the token on stdin (never in argv, which sudo logs). Prints
+   `{"state": pending|second|confirmed|refused|expired|unknown, "window": seconds left}`; in `second` also
+   `n2`, only to the token's holder; for `refused` a `reason`: `two`, `count` or `expired`. The hashes are
+   compared with `hmac.compare_digest`.
+4. **`auth-apply claim-confirm <count>`**, root without sudo only (the test of `totp-off`: refused when
+   `SUDO_UID` is set). The reset-button daemon calls it after a burst of presses. Two stages: a burst equal
+   to N moves the claim to `second` (the page then shows N2), and a burst equal to N2 confirms it. Every
+   claim still stored and asking (pending or second, an expired one in its 60 s grace too) is a contender:
+   two or more are all refused (reason `two`), at either stage and whatever the count; a lone one that
+   expired is refused (`expired`); a wrong count at either stage refuses it (`count`: the browser asks
+   again and gets new numbers). No contender, no window, or a confirmed claim still unused: nothing.
+   Prints `{"result": second|confirmed|refused|none}`. A confirmed claim is good for 120 s; after that
+   it is gone and a new claim can be made (a reload that lost the token is not stuck).
+5. **`auth-apply first admin`**: stdin is the password, and optionally a second line, the claim token. Without
+   it, nothing changes: the extras have checked the screen's code. With it, root needs a live window and a
+   confirmed claim whose hash matches, held under the claims lock until the password is in. On success (by
+   either path) the window file and every claim are deleted, so a set password always closes the window.
+
+**What the web does** (`setup.py`): `GET state` carries `button.window`; `POST claim` is limited per source
+(6 a minute here, 2 active claims per source in the helper), answers 409 without a window and 429 at a
+limit (the 429 carries `retry_after`; the page counts it down on "Ask for a number" too);
+`POST claim-state` is answered from one snapshot of all claims, read through `auth-apply claim-states` at
+most once a second, one read at a time and shared by every browser, so its cost does not depend on how many
+look (and a flood of `GET state` or `claim-state` makes no queue of root helpers; the window is read from the
+same snapshot). A browser finds its claim by the sha256 of its token; an unknown hash is "unknown" without a
+helper call. `POST password` with a token first looks the token's hash up in the same snapshot: only a claim that is
+confirmed there (read again once, twice at most, when it is known but not yet confirmed) goes on to the lock and to
+`first`; any other token is refused at once with no lock, no helper and no wrong-code count, so made-up tokens
+cannot queue ahead of the owner. Root still checks the claim in `first`. `first` runs under its own lock and
+never waits for the other routes. A claim
+costs one root helper, at most 2 at once, and at most 4 wait; `POST password` takes `token` in place of `code`.
+The page keeps the token in memory only, and in the code form it looks at the state every 3 s, so a page
+opened before the button was pressed moves to the button flow.
+
+**What rm10-extras sees.** `claim-states` gives the web service each claim's state and numbers (n, and n2
+in the second stage), keyed by the hash of the token. That is fine: confirming takes physical presses at
+the device, which rm10-extras cannot make, and a compromised rm10-extras can already make claims of its own
+and read their numbers. The tokens are never sent: root keeps only their hashes.
+
+**What the reset-button daemon does** (`/usr/libexec/rm10/reset-button`; the protocol relies on it):
+
+- (a) The opening gesture's 3 presses, and any burst that starts within 5 s after the window opened, never
+  reach `claim-confirm`.
+- (b) A burst is presses less than 3 s apart, and it ends 3 s after its last press. Each press is a short one:
+  the button is down for less than 1 s (a longer press is not counted, and a hold of 10 s is the factory
+  reset). The page asks for about one press a second, well inside both limits.
+- (c) Opening a window (the gesture) deletes `claims.json`, so claims of an earlier window are gone.
+- (d) The web reset recreates `/run/rm10/web-setup` before the window opens, because `claim` is gated on
+  that flag.
+
+The daemon is a class with no I/O (`Gesture`: events and ticks in, actions out) and a thin shell around it, so
+`test_reset_button.py` feeds it presses and a clock and runs it against the image's own `auth-apply`. Details:
+
+- A press is down less than 1 s to count. A press of 1 s or more is not counted and ends the burst at once. A burst
+  ends 3 s after its last release (presses 2.9 s apart are one burst, 3.1 s apart two). The factory reset is
+  unchanged (10 s held, released earlier cancels) and works at all times, a web reset in progress included.
+- Durations come from the events' timestamps, with the event clock set to `CLOCK_MONOTONIC` (`EVIOCSCLOCKID`), so a
+  change of the wall clock cannot distort a press; timers are monotonic, and the window is `CLOCK_BOOTTIME`.
+  If the ioctl fails, the kernel's wall-clock stamps are mapped to monotonic with the offset between the two
+  clocks taken at each read, never later than the read. A stamp that maps to before the previous read proves a
+  step of the wall clock and is taken as of this read, so a press cannot stretch back to an old read into a hold. The button is handled before the files are looked at, and
+  the looking is its own step, so a failed look cannot lose a release or stop a hold. On `SYN_DROPPED` the events up
+  to the next `SYN_REPORT` are dropped and the key is read with `EVIOCGKEY`: if it is up, the press and the burst
+  are cleared without acting. While events are dropped no hold fires: the key state decides.
+- A burst of exactly 3, window or no window: `presence.json` is deleted (the old window ends with the gesture),
+  `systemctl --no-block start rm10-web-reset.service` runs, then `claims.json` is deleted (contract c; always under
+  the claims lock `auth-apply` takes, waited for at most 5 s, and never unlinked without it). The daemon follows `web-reset.json` without blocking, until a record
+  that is this run's (`started` at least the boot second read before the start; `web-reset` writes `started`) says
+  `ok` or `failed`, and gives up after 330 s. When the gesture finds a run already going (started by root over SSH or
+  by the screen), `systemd` writes no new `running` record, so the daemon joins it as the screen does: after it read a
+  `running` record with an older `started` since the gesture, and 5 s without any record of its own (one that began at or after the gesture ends the joining), it takes that
+  run's end (an `at` from the gesture's second on). With the result in and `/run/rm10/web-setup` present (contract d)
+  it writes `presence.json` (`root:root 0644`, `until` = whole `CLOCK_BOOTTIME` seconds + 600, an integer, a
+  temporary file made with `O_EXCL|O_NOFOLLOW` and renamed). Right before the rename it deletes `claims.json`
+  again, under the claims lock, which it holds through the rename, so no claim of the time before is there when the
+  window opens (and if the lock cannot be had, or the write fails, no window opens: the daemon counts a window as
+  open, for the 5 s rule and the view, only once the file is written). Without the flag it opens no window and logs why.
+  A `failed` run, its own or a joined one, opens it only when `auth-apply has` (as root) says the web has no
+  password: exit 1 and `none` on stdout (`has` prints `set` or `none`, since Python also exits 1 on a crash; any
+  other answer counts as a password): the flag alone is not enough when a password file could not be emptied.
+  Bursts that end while the web reset runs are ignored.
+- A burst of 1 or more that is not 3, while a window is open and when it started 5 s or more after the window
+  opened (contract a), runs `auth-apply claim-confirm <count>` as root (no sudo) and logs the burst and the
+  result, never a token. A window the daemon finds (it was restarted, or a look failed) counts as just opened, so the 5 s run from
+  when it was found. Every other burst
+  is logged and ignored.
+- No exception ends the loop (each action fails alone and is logged). A missing input device at start is
+  today's behavior: exit 1, and the unit restarts it.
+- For tests only, `RESET_BUTTON_ROOT`, `RESET_BUTTON_SYSTEMCTL`, `RESET_BUTTON_AUTH_APPLY` and
+  `RESET_BUTTON_FACTORY_RESET` move the paths and commands (a test checks that the unit sets none).
+
+**The view file** `/run/rm10/button-recovery.json` (`root:root 0644`, written atomically when it changes and at most
+once a second, no secret; a failed write is tried again) is what the front screen reads (the exact format it accepts is in
+[Front screen view file](#front-screen-view-file)):
+
+```json
+{"phase": "closed", "until": null, "presses": 0, "asking": 0, "confirmed": false, "last": null}
+```
+
+- `phase`: `resetting` (the web reset runs), `open` (a valid window) or `closed`. It is `closed` also when
+  `presence.json` is gone (a set password deletes it) or past its `until`; the file then says `closed` and stays.
+- `until`: the window's end in whole `CLOCK_BOOTTIME` seconds (an integer) while `open`, else `null`.
+- `presses`: short presses of the burst in progress (counted at release), 0 when none.
+- `asking`: claims that are `pending` or `second` and not expired; `confirmed`: a confirmed claim that is not past
+  its 120 s. Both are 0 and false unless `open`. The daemon reads `claims.json` itself (it is root), under a shared
+  `flock` on the lock file `auth-apply` uses, only when the file's modification time, inode or size changes (no
+  helper is started every second). A bad file means 0.
+- `last`: `null`, or `{"result": "second"|"confirmed"|"refused"|"none", "reason": "two"|"count"|"expired"|"", "at": <boot seconds>}`
+  of the last confirm burst (the reason of a refusal is read from the claims it refused). A new gesture clears it.
+
+**What a stranger on the LAN can and cannot do.**
+
+- It can read that a window is open (`button.window`, a number of seconds).
+- It can ask for claims (up to 8 active, 2 per address, a few a minute). With the owner's claim alive too,
+  the two are refused together when the owner presses: the owner sees "ask again". It can keep doing that
+  while the window is open (up to 10 minutes): a denial of service, not a takeover.
+- It cannot confirm a claim: that needs root without sudo, which only the button's daemon has, after
+  presses counted at the device. Nor learn another browser's token (only its hash is kept; 256 bits).
+- It cannot set the password without a confirmed token of its own. A burst from someone with no claim of
+  their own (the owner pressing again to be sure the gesture took) confirms a stranger's claim with a
+  probability of 1 in 36 per two stray bursts in a row, made with no live claim of the owner (a match at
+  each of two stages, each 1 in 6), and only when exactly one stranger claim exists. The gesture's own 3 never matches, since N and N2 are never 3.
+- Once a claim is confirmed, no new claim is made until it is used or its 120 s end, so a stranger's later
+  claim cannot ride on the owner's presses.
+- What stays open: a person at the device who reads N and N2 off the screen of a browser that is not theirs
+  can confirm it. Being at the device is the proof this design asks for.
+
+### Front screen view file
+
+`/run/rm10/button-recovery.json`, `root:root 0644`, written atomically (a temporary file and a rename) by the reset
+button's daemon at each change. It holds no secret, and never the numbers to press (they belong to one browser; the
+front screen never shows them either). JSON, one object:
+
+```
+{"phase":"closed|resetting|open","until":null|<boot seconds>,"presses":0,"asking":0,"confirmed":false,
+ "last":null|{"result":"second|confirmed|refused|none","reason":"two|count|expired|","at":<boot seconds>}}
+```
+
+| Key | Value |
+| :--- | :--- |
+| `phase` | `resetting` (the web reset runs), `open` (the window is open) or `closed` |
+| `until` | `CLOCK_BOOTTIME` second the window ends: a number only while `open`, `null` otherwise. Whole or decimal (`1834`, `1834.0`, `533765.008019`) |
+| `presses` | the burst in progress, 0 when none (whole, at most 9999) |
+| `asking` | claims that are active (at most 9999); 0 unless `open` |
+| `confirmed` | a claim is confirmed and not yet used; `false` unless `open` |
+| `last` | `null`, or the last answer of `claim-confirm` and the boot second it came at (`at`: whole or decimal, as `until`); `reason` may be missing, `null` or `""` (no reason). A new gesture clears it |
+
+When the window ends the file stays and says `closed`; it is not removed. `closed` and a missing file both mean
+the screen shows nothing. The front screen reads it once a second (`btnread.c`: `O_NOFOLLOW`, nothing of 512 bytes
+or more, or with a NUL in it). This subsection is the one contract of the file; the daemon's own description points here. The keys may come in any order and with white space between them, but the types are strict: numbers that are not negative (`until` and `at` with up to 10 digits before the point and up to 17 after it (Python's shortest float text, `1514.9935834359999`; the first 9 count), no exponent; the counts whole), the three phases, the four results, a key once, no key that is not in the table. Anything
+else, an unknown word included, is taken as no file. What it shows is in [front-screen.md](front-screen.md).
+
+## Web reset
+
+`/usr/libexec/rm10/web-reset`, run as root by `rm10-web-reset.service` (oneshot, `RequiresMountsFor=/userdata`, no
+`[Install]`: started on demand, by the device only). For an owner who lost the password or the two-factor phone:
+it clears web access and nothing else.
+
+**Clears:** the live approval request and `budget.json` (`approval reset-web`, under the approval lock);
+`totp.secret` and `totp.wrong` (`auth-apply totp-off` as direct root); `htpasswd`, `ipmipasswd` and `vncpasswd`,
+emptied in place so owner and mode stay (as in `factory-reset`); and every open web session. It makes
+`/run/rm10/web-setup`, so nginx sends `/login` to `/setup/`.
+
+**Keeps:** network, Wi-Fi (the setup hotspot, which stops with extras, comes back after them if it was on, so a setup
+by phone is not dropped; a failure to start it is only logged), SSH keys and the SSH switch, the HTTPS key and certificate, the front screen's
+settings and PIN, both OS slots and the device's identity (what `factory-reset` erases on top of this).
+
+Order, and why:
+
+1. Stop `kvmd-nginx`, `rm10-extras.socket`, `rm10-extras-screen.socket` and `rm10-extras.service` before any file changes. Every web session ends, and the extras service (which
+   may run `auth-apply` through sudo) is down, so an old session cannot set a key of its own between the steps and
+   lock the owner behind it. If the stop fails, or one of the four units is still active, no file is touched (as when
+   `totp-off` fails), the web comes back at the end and the result is `failed` at `stop-web`. The sockets go too: the front screen polls extras all the time, and a socket still
+   listening would start the service again before `htpasswd` is empty, and `setup.py` would cache `needed()` as
+   false.
+2. Approval, so no wait or request outlives the reset.
+3. TOTP before the password: a run that stops half way never leaves a device with no password and a key an old
+   phone must answer. If `totp-off` fails, nothing after it is touched (run it again). As direct root, `totp-off`
+   also takes `totp.wrong.lock` and removes `totp.wrong` even when the key is already empty.
+4. The three password files, then the flag. Each is emptied with `true >`, not `: >`: a failed redirection on a
+   special builtin ends a POSIX shell (dash), and the steps after it and the status file would be lost. A file that
+   cannot be emptied is logged (step `passwords`) and the others still are. The flag is made anyway: while `htpasswd`
+   still has the old password, the setup page asks for it (`needed()` reads `htpasswd`), finds one and sends the
+   person to the login, so the flag does no harm. The result is `failed`, two-factor is already off, the old password
+   still works, and the reset can be run again.
+5. `restart kvmd`, then `try-restart kvmd-janus kvmd-vnc kvmd-ipmi`: after every file has changed, so no stream or
+   client survives with the old state. `try-restart` leaves alone a unit the owner stopped (the VNC and IPMI units are
+   off unless turned on). Setup works without kvmd.
+6. Whatever failed before, the web comes back: `start` the two sockets, `restart` (not start) `rm10-extras.service`, so it
+   always comes up after `htpasswd` is empty even if something woke it, because `setup.py` caches `needed()` once a
+   password exists; then `start kvmd-nginx`. The web never stays down.
+7. `restart --no-block os-commit.service` last (as `port-apply` does), so os-health does not watch the restarts above
+   and fail a good update trial. Its `ExecCondition` makes it do nothing outside a trial.
+   A reset in the last minute or two of an update trial can still roll the update back: `os-slot guard` reboots at a fixed
+   600 s, and os-health needs its 60 s hold after the restart. The data and the first setup survive. The script does not
+   refuse during a trial: that would block the owner's recovery for up to 10 minutes.
+
+`/run/rm10/web-reset.json` (0644, no secret): `{"result":"running"|"ok"|"failed","step":"<name>","started":<seconds since boot>,"at":<seconds since boot>}`; `started` is the second of the run's own `running` record, the same in every record of the run.
+It says `running` (step `start`) before the first step, so the screen reads progress and not the last run's result.
+`step` is the last step on success (`os-commit`) and the first one that failed otherwise (a failed `start-sockets`, `restart-extras` or `start-web` wins over an earlier one): `stop-web`, `approval`, `totp`,
+`passwords`, `flag`, `restart-kvmd`, `restart-others`, `start-sockets`, `restart-extras`, `start-web` or `os-commit`; `killed` is written by `--after`. The script exits 1 when it is `failed`.
+The unit has `TimeoutStartSec=5min`, and two `ExecStopPost` lines: `web-reset --after` rewrites a status that still says
+`running` (the run died: the timeout, a hung `systemctl`, a stop from outside) as `failed`, step `killed`, and leaves an
+`ok` or `failed` one alone; then `systemctl --no-block start` of the sockets, extras and nginx, so the web never stays
+down with the script.
+
+**Callers.** The front screen is one: on Web access (Device, the WEB row) the owner holds a button for 2 seconds, and the
+app runs `sudo -n /usr/bin/systemctl --no-block start rm10-web-reset.service`. The line in `os/package/rm10-screen/sudoers`
+names exactly those arguments, no wildcard. `--no-block` returns at once, and the app is its own service, not in
+`rm10-extras`' cgroup (the reset stops that service, and what runs in its cgroup goes with it); the reset button is the
+next caller. The screen then reads `/run/rm10/web-reset.json` once a second: the screen is Resetting from the hold until a result of this run comes (`running` is not a result), then
+`ok` is Done and `failed` is one of three ends by `step`: the first step that failed, except that a web that did not come back wins (the
+first of `start-sockets`, `restart-extras`, `start-web` that failed names the record, over any earlier failure, so
+"try again" is never said with the web down). `stop-web` or `totp` (password not changed), `approval`, `passwords`, `flag`, `restart-kvmd` or `restart-others` (part may remain, hold again),
+`start-sockets`, `restart-extras`, `start-web`, `killed` or an unknown step (the web did not come back). A failed
+`os-commit` alone is shown as Done: the web is back and every file is cleared. The start command failing is
+"password not changed". A file from an earlier run is not this run's result. Every record carries `started` (the boot second of the run's own
+`running` record, kept by the final one and by the `--after` one). The screen reads the boot second just before it runs
+the command, and a record is this run's when its `started` is at least the whole second of that read. So a run that
+ended in the hold's second, or before it, is ignored. A hold while a run is already going (root started it over SSH)
+joins it: systemd writes no new running record, so the screen takes that run's end (an `at` from the hold's second on)
+only after it read a `running` record with an older `started` since the hold, and 5 s without a record of its own.
+Without that sight it waits for its own record, or gives up. A result stays on the screen
+for 30 s before it may go home or to sleep (counted from when it came), only while that screen is the one shown. After 330 s (the unit's 5 min and a margin) with no result
+of this run, the screen says Failed. While the extras' sockets are gone (tens of seconds) the screen keeps working: its
+calls to them fail and it shows what it last knew. It knows whether the web has a password from the flag
+`/run/rm10/web-setup` (a stat); it cannot know whether two-factor is on (`totp.secret` is kvmd's and is a secret), so
+the idle line says only `PASSWORD SET` or `NO PASSWORD YET`.
+
+**Not reachable from the web.** No line of `os/package/rm10-extras/sudoers` names the script or the unit (a test
+checks it). Starting a system unit as `rm10-extras` would go through systemd's D-Bus interface, where a non-root
+caller needs polkit to be let in. `rm10_defconfig` and the packages do not enable polkit and no D-Bus rule or sudoers
+line gives that user the right (read from the build files, not yet checked on a built image: try
+`systemctl start rm10-web-reset.service` as `rm10-extras` on a device).
 
 ## Hardening (needs the device)
 
