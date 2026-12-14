@@ -101,7 +101,7 @@ exec podman run --rm --arch arm64 \
         # in the image. So when any of them changes the kernel is cleaned and built again, and with it every
         # enabled package that builds kernel modules (Buildroot does not build them again for a new kernel: a
         # module built for the old options reads the new kernel's structures at the wrong offsets).
-        sum=\$({ cat /repo/patches/kernel/*; grep '^BR2_LINUX_KERNEL' $out/.config; } | sha256sum)
+        sum=\$({ cat /repo/patches/kernel/* /repo/patches/linux/*; grep '^BR2_LINUX_KERNEL' $out/.config; } | sha256sum)
         if [ \"\$(cat $out/.linux-config-sum 2>/dev/null)\" != \"\$sum\" ]; then
             make -s O=$out linux-dirclean
             for mk in /repo/os/package/*/*.mk package/*/*.mk; do
@@ -113,6 +113,17 @@ exec podman run --rm --arch arm64 \
             done
         fi
         echo \"\$sum\" > $out/.linux-config-sum
+        # The same for every other package with a folder in patches/ (BR2_GLOBAL_PATCH_DIR): Buildroot patches
+        # a package once, when it extracts it, so a new or changed patch would never reach a package that was
+        # already built (ustreamer once kept running without its new option). A change cleans that package.
+        # patches/kernel and patches/linux are the kernel's (above); patches/buildroot is Buildroot's own.
+        for dir in /repo/patches/*/; do
+            pkg=\$(basename \"\$dir\")
+            case \$pkg in kernel | linux | buildroot) continue ;; esac
+            sum=\$(cat \"\$dir\"* | sha256sum)
+            [ \"\$(cat $out/.patch-sum-\$pkg 2>/dev/null)\" = \"\$sum\" ] || make -s O=$out \"\$pkg-dirclean\"
+            echo \"\$sum\" > $out/.patch-sum-\$pkg
+        done
         # Our own packages (SITE_METHOD local) are copied from the repository into build/ once, and the copy
         # keeps any file newer than the repository's (rsync -u): a build would ship their old code. They are
         # small, so every build starts them from a fresh copy.
