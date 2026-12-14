@@ -34,6 +34,14 @@ chmod 0644 "$D/privacy"
 
 # Self-signed certificate for the web, made once per device.
 [ -s "$D/ssl/server.crt" ] || /usr/bin/kvmd-gencert --do-the-thing
+# The key is read through the group kvmd-nginx (kvmd-gencert's own setting). Set by name on every boot, like the
+# files above: group IDs are picked when the image is built, and a new image may pick others, which would leave
+# the key to whatever group has the old number.
+tls() {
+	[ ! -e "$D/ssl/$1" ] || { chown "root:kvmd-nginx" "$D/ssl/$1"; chmod "$2" "$D/ssl/$1"; }
+}
+tls server.key 0440
+tls server.crt 0444
 
 # The USB and screen identity are PiKVM's defaults, changed by root only (kvmd's override). Older versions let the
 # web page save an identity: erase what they left, so an updated device is back to the defaults.

@@ -12,17 +12,23 @@ KVMD_LICENSE = GPL-3.0+
 KVMD_LICENSE_FILES = LICENSE
 
 # Users and groups of configs/os/sysusers.conf, made at build time (the image has no systemd-sysusers).
+# kvmd-media-read is ours: the group of the video memory sinks and of the capture chip's subdevice, for kvmd
+# and the services that read the video. The web server (kvmd-nginx) is in kvmd, for the sockets, but not in it.
+# Its gid is fixed: mkusers makes the groups with a fixed gid first and the others (-1) in table order from
+# the lowest free one, so a group line without it would shift the gid of every group after it, and the files
+# owned by those groups (the TLS key in /userdata) would belong to another group.
 define KVMD_USERS
 	- - kvmd-selfauth -1 - - - - -
-	kvmd -1 kvmd -1 * - - video,gpio,pwm,uucp,spi,systemd-journal,kvmd-media,kvmd-pst,kvmd-nbd PiKVM - The main daemon
-	kvmd-media -1 kvmd-media -1 * - - kvmd PiKVM - The media proxy
+	- - kvmd-media-read 990 - - - - -
+	kvmd -1 kvmd -1 * - - video,gpio,pwm,uucp,spi,systemd-journal,kvmd-media,kvmd-pst,kvmd-nbd,kvmd-media-read PiKVM - The main daemon
+	kvmd-media -1 kvmd-media -1 * - - kvmd,kvmd-media-read PiKVM - The media proxy
 	kvmd-pst -1 kvmd-pst -1 * - - kvmd PiKVM - Persistent storage
 	kvmd-nbd -1 kvmd-nbd -1 * - - kvmd PiKVM - NBD server
 	kvmd-ipmi -1 kvmd-ipmi -1 * - - kvmd,kvmd-selfauth PiKVM - IPMI to KVMD proxy
-	kvmd-vnc -1 kvmd-vnc -1 * - - kvmd,kvmd-selfauth,kvmd-certbot PiKVM - VNC to KVMD/Streamer proxy
+	kvmd-vnc -1 kvmd-vnc -1 * - - kvmd,kvmd-selfauth,kvmd-certbot,kvmd-media-read PiKVM - VNC to KVMD/Streamer proxy
 	kvmd-localhid -1 kvmd-localhid -1 * - - input,kvmd,kvmd-selfauth PiKVM - Local HID to KVMD proxy
 	kvmd-nginx -1 kvmd-nginx -1 * - - kvmd,kvmd-media,kvmd-janus,kvmd-certbot PiKVM - HTTP entrypoint
-	kvmd-janus -1 kvmd-janus -1 * - - kvmd,audio PiKVM - Janus WebRTC Gateway
+	kvmd-janus -1 kvmd-janus -1 * - - kvmd,audio,kvmd-media-read PiKVM - Janus WebRTC Gateway
 	kvmd-certbot -1 kvmd-certbot -1 * - - kvmd-pst PiKVM - Certbot-Renew for KVMD-Nginx
 	kvmd-oled -1 kvmd-oled -1 * - - kvmd,kvmd-selfauth,i2c PiKVM - OLED display
 endef
