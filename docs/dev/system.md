@@ -572,6 +572,104 @@ new ids come; the lock screen's note stays while a request waits. A web session 
 spend a request) also delays the screen's own unsigned install, because the waits (60 s doubling to 1 h, 24 h from
 10 burns in a row, and 1 h again for the next burn once a 24 h wait is served) are shared by every request: the person waits it out or runs `approval reset` over SSH.
 
+## Button recovery
+
+An owner whose front screen is dead, or who lost every way in, sets a new web password by being at the device.
+This part of the work is the protocol in root, the setup API and the setup page. The reset button's gesture
+(the daemon that writes the window and counts the presses) comes in a later change; until then only tests do.
+
+**The threat.** `/setup/` and `/api/extras/setup/` are served to the whole LAN without a login. A rule such as
+"setup takes no code for 10 minutes after the button" would let any device on the network poll the page and
+set the password first. So the presses must confirm one browser. A stranger on the network may cause a refusal
+(a denial of service) but must never take over. A compromised `rm10-extras` is out of scope (it already serves
+the page), but it must not open the window or confirm a claim by itself: it reaches root only through
+`sudo auth-apply <cmd>`, and what it cannot do is written by root files it cannot write.
+
+**The protocol** (all state in root-owned files under `/run/rm10`):
+
+1. **The window.** `/run/rm10/presence.json`, `root:root 0644`, `{"until": <CLOCK_BOOTTIME seconds>}`. The
+   reset button writes it after running the web reset, with `until = now + 600`. `auth-apply` only reads
+   it: a file that is missing, unparseable, a symlink, not root's, writable by others or past its deadline is
+   no window.
+2. **`auth-apply claim`** (through sudo from the extras; stdin has an opaque tag of the asker, its address).
+   Refused (exit 2, nothing written) without a window, or when `/run/rm10/web-setup` is gone (the device has
+   a password), or while a claim is confirmed and not yet used. Otherwise it makes a claim: a token of 32
+   random bytes (urlsafe base64, 43 characters) and two numbers N and N2, each uniform from 4 to 9
+   (`secrets`; never 3, the count of the opening gesture). It stores `sha256(token)`, N, N2, the creation
+   time, the tag and the state `pending` in `/run/rm10/presence/claims.json` (folder `0700`, file `0600`)
+   under a `flock`, and prints `{"token", "n", "expires_in": 120, "grace": 60}`. A claim lives 120 s from its creation
+   (an expired one is told as `expired` for 60 s more, then pruned, and it is a contender meanwhile). At most
+   8 claims are active (pending or second; refused and expired ones are out of the cap) and 2 per tag. A tag
+   that still has an expired claim in its grace gets "Wait N s" (the page keeps "Ask again" disabled with a
+   countdown in the expired view, and "Ask for a number" in the start view after a 429), so the owner's next burst is not counted as two browsers. A confirmed claim and a
+   full cap are refused with the very same words, so a stranger cannot tell that the owner is confirmed.
+3. **`auth-apply claim-state`**: the token on stdin (never in argv, which sudo logs). Prints
+   `{"state": pending|second|confirmed|refused|expired|unknown, "window": seconds left}`; in `second` also
+   `n2`, only to the token's holder; for `refused` a `reason`: `two`, `count` or `expired`. The hashes are
+   compared with `hmac.compare_digest`.
+4. **`auth-apply claim-confirm <count>`**, root without sudo only (the test of `totp-off`: refused when
+   `SUDO_UID` is set). The reset-button daemon calls it after a burst of presses. Two stages: a burst equal
+   to N moves the claim to `second` (the page then shows N2), and a burst equal to N2 confirms it. Every
+   claim still stored and asking (pending or second, an expired one in its 60 s grace too) is a contender:
+   two or more are all refused (reason `two`), at either stage and whatever the count; a lone one that
+   expired is refused (`expired`); a wrong count at either stage refuses it (`count`: the browser asks
+   again and gets new numbers). No contender, no window, or a confirmed claim still unused: nothing.
+   Prints `{"result": second|confirmed|refused|none}`. A confirmed claim is good for 120 s; after that
+   it is gone and a new claim can be made (a reload that lost the token is not stuck).
+5. **`auth-apply first admin`**: stdin is the password, and optionally a second line, the claim token. Without
+   it, nothing changes: the extras have checked the screen's code. With it, root needs a live window and a
+   confirmed claim whose hash matches, held under the claims lock until the password is in. On success (by
+   either path) the window file and every claim are deleted, so a set password always closes the window.
+
+**What the web does** (`setup.py`): `GET state` carries `button.window`; `POST claim` is limited per source
+(6 a minute here, 2 active claims per source in the helper), answers 409 without a window and 429 at a
+limit (the 429 carries `retry_after`; the page counts it down on "Ask for a number" too);
+`POST claim-state` is answered from one snapshot of all claims, read through `auth-apply claim-states` at
+most once a second, one read at a time and shared by every browser, so its cost does not depend on how many
+look (and a flood of `GET state` or `claim-state` makes no queue of root helpers; the window is read from the
+same snapshot). A browser finds its claim by the sha256 of its token; an unknown hash is "unknown" without a
+helper call. `POST password` with a token first looks the token's hash up in the same snapshot: only a claim that is
+confirmed there (read again once, twice at most, when it is known but not yet confirmed) goes on to the lock and to
+`first`; any other token is refused at once with no lock, no helper and no wrong-code count, so made-up tokens
+cannot queue ahead of the owner. Root still checks the claim in `first`. `first` runs under its own lock and
+never waits for the other routes. A claim
+costs one root helper, at most 2 at once, and at most 4 wait; `POST password` takes `token` in place of `code`.
+The page keeps the token in memory only, and in the code form it looks at the state every 3 s, so a page
+opened before the button was pressed moves to the button flow.
+
+**What rm10-extras sees.** `claim-states` gives the web service each claim's state and numbers (n, and n2
+in the second stage), keyed by the hash of the token. That is fine: confirming takes physical presses at
+the device, which rm10-extras cannot make, and a compromised rm10-extras can already make claims of its own
+and read their numbers. The tokens are never sent: root keeps only their hashes.
+
+**What the reset-button daemon must do** (the next change implements it; the protocol relies on it):
+
+- (a) The opening gesture's 3 presses, and any burst that starts within 5 s after the window opened, never
+  reach `claim-confirm`.
+- (b) A burst is presses less than 3 s apart, and it ends 3 s after its last press. Each press is a short one:
+  the button is down for less than 1 s (a longer press is not counted, and a hold of 10 s is the factory
+  reset). The page asks for about one press a second, well inside both limits.
+- (c) Opening a window (the gesture) deletes `claims.json`, so claims of an earlier window are gone.
+- (d) The web reset recreates `/run/rm10/web-setup` before the window opens, because `claim` is gated on
+  that flag.
+
+**What a stranger on the LAN can and cannot do.**
+
+- It can read that a window is open (`button.window`, a number of seconds).
+- It can ask for claims (up to 8 active, 2 per address, a few a minute). With the owner's claim alive too,
+  the two are refused together when the owner presses: the owner sees "ask again". It can keep doing that
+  while the window is open (up to 10 minutes): a denial of service, not a takeover.
+- It cannot confirm a claim: that needs root without sudo, which only the button's daemon has, after
+  presses counted at the device. Nor learn another browser's token (only its hash is kept; 256 bits).
+- It cannot set the password without a confirmed token of its own. A burst from someone with no claim of
+  their own (the owner pressing again to be sure the gesture took) confirms a stranger's claim with a
+  probability of 1 in 36 per two stray bursts in a row, made with no live claim of the owner (a match at
+  each of two stages, each 1 in 6), and only when exactly one stranger claim exists. The gesture's own 3 never matches, since N and N2 are never 3.
+- Once a claim is confirmed, no new claim is made until it is used or its 120 s end, so a stranger's later
+  claim cannot ride on the owner's presses.
+- What stays open: a person at the device who reads N and N2 off the screen of a browser that is not theirs
+  can confirm it. Being at the device is the proof this design asks for.
+
 ## Web reset
 
 `/usr/libexec/rm10/web-reset`, run as root by `rm10-web-reset.service` (oneshot, `RequiresMountsFor=/userdata`, no

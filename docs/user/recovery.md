@@ -37,6 +37,14 @@ The device makes new keys at that start. The browser warns about a certificate i
 SSH client warns that the host key changed (`REMOTE HOST IDENTIFICATION HAS CHANGED`) until you remove the
 old line with `ssh-keygen -R <address>`. Both are expected after a reset.
 
+## A new web password with the reset button
+
+For when the front screen does not work and no other way in is left. Pressing the reset button a few times
+will open a ten-minute window in which the setup page asks you to press the button a number of times it shows,
+to prove that the browser in front of you is the one at the device, and then lets you set a new password.
+The button gesture comes with the next release; until then the web password can be recovered with a factory
+reset (above).
+
 ## An update that did not start
 
 The device goes back to the version before by itself. The System page's notice and the front screen's
@@ -64,7 +72,7 @@ early; the password and 2FA stay; tap **OK** and try again, and if it repeats, r
 **THE WEB DID NOT COME BACK** (restart the device). The action on the reset button arrives in a later release.
 
 If it ends with **DID NOT FINISH** (for example at the password step), two-factor is already off and the old password
-may still work: hold the button again to finish.
+may still work: tap **OK** and hold **HOLD TO RESET** again to finish.
 
 ## Back to the vendor firmware
 
