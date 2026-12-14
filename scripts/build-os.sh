@@ -101,18 +101,21 @@ exec podman run --rm --arch arm64 \
         # in the image. So when any of them changes the kernel is cleaned and built again, and with it every
         # enabled package that builds kernel modules (Buildroot does not build them again for a new kernel: a
         # module built for the old options reads the new kernel's structures at the wrong offsets).
+        # The kernel headers the toolchain was built with come from the same source and patches: a changed patch
+        # to include/uapi would leave programs compiled against the old ones, and only a clean output folder
+        # (host/ and staging/ live in it) builds the toolchain again. So that one case stops the build. The sum
+        # covers only the patches that touch include/uapi, so other kernel changes never stop it.
+        uapi=\$(grep -l '^+++ [^ ]*/include/uapi' /repo/patches/kernel/*.patch /repo/patches/linux/*.patch 2>/dev/null | xargs -r cat | sha256sum)
+        if [ -f $out/.linux-uapi-sum ] && [ \"\$(cat $out/.linux-uapi-sum)\" != \"\$uapi\" ]; then
+            echo 'a kernel patch to include/uapi changed: delete the output folder $out in the rs-br volume and build again' >&2
+            exit 1
+        fi
+        echo \"\$uapi\" > $out/.linux-uapi-sum
         # The whole Buildroot .config is in the sum, not only its kernel lines: packages turn kernel options on
         # by themselves (audit, nftables, systemd's oomd...), and so do a few other settings. Only the overlay
         # line is left out, so switching between DEV=1 and a release does not build the kernel again.
         sum=\$({ cat /repo/patches/kernel/* /repo/patches/linux/*; grep -v '^BR2_ROOTFS_OVERLAY=' $out/.config; } | sha256sum)
         if [ \"\$(cat $out/.linux-config-sum 2>/dev/null)\" != \"\$sum\" ]; then
-            # The kernel headers the toolchain was built with come from the same source and patches: a patch
-            # to include/uapi would leave programs compiled against the old ones, and only a clean volume
-            # rebuilds the toolchain.
-            if [ -f $out/.linux-config-sum ] && grep -q '^+++ b/include/uapi' /repo/patches/kernel/*.patch /repo/patches/linux/*.patch 2>/dev/null; then
-                echo 'a kernel patch changes include/uapi: build from a clean volume (podman volume rm rs-br)' >&2
-                exit 1
-            fi
             make -s O=$out linux-dirclean
             # modules_install only clears the folder of the version it installs: a new kernel version would
             # leave the old modules in the image. Every module package is built again just below.
@@ -133,19 +136,28 @@ exec podman run --rm --arch arm64 \
         for dir in /repo/patches/*/; do
             pkg=\$(basename \"\$dir\")
             case \$pkg in kernel | linux | buildroot) continue ;; esac
-            sum=\$(find \"\$dir\" -maxdepth 1 -type f | sort | xargs cat | sha256sum)
-            if [ \"\$(cat $out/.patch-sum-\$pkg 2>/dev/null)\" != \"\$sum\" ]; then
+            # Every patch and hash under the folder, a version subfolder (<folder>/<version>/, which Buildroot
+            # takes in place of the folder) included; other files (patches/ustreamer/test) are not applied.
+            sum=\$(find \"\$dir\" -type f \( -name '*.patch' -o -name '*.hash' \) | sort | xargs -r cat | sha256sum)
+            # The sum files are named .patch-sum2-: sums an earlier version of this script wrote are ignored.
+            if [ \"\$(cat $out/.patch-sum2-\$pkg 2>/dev/null)\" != \"\$sum\" ]; then
                 # The folder is named after the upstream project: the Buildroot package of that name takes it
                 # (BR2_GLOBAL_PATCH_DIR), and a package of ours under another name applies it in a hook
-                # (patches/ustreamer is pikvm-ustreamer's). Both kinds are cleaned.
+                # (patches/ustreamer is pikvm-ustreamer's). Both kinds are cleaned, and the host variant too
+                # when one was built (it takes the same folder).
                 users=\$(grep -l \"patches/\$pkg\" /repo/os/package/*/*.mk | xargs -r -n1 basename | sed 's/[.]mk\$//')
                 grep -q \"^BR2_PACKAGE_\$(echo \"\$pkg\" | tr a-z- A-Z_)=y\" $out/.config && users=\"\$users \$pkg\"
+                if [ -z \"\$(echo \$users)\" ] && [ -n \"\$(find \"\$dir\" -type f -name '*.patch' | head -1)\" ]; then
+                    echo \"patches/\$pkg: no enabled package takes these patches (a renamed package?)\" >&2
+                    exit 1
+                fi
                 for u in \$(echo \$users | tr ' ' '\\n' | sort -u); do
                     echo \"patches/\$pkg changed: building \$u again\"
                     make -s O=$out \"\$u-dirclean\"
+                    if ls -d $out/build/host-\$u-* >/dev/null 2>&1; then make -s O=$out \"host-\$u-dirclean\"; fi
                 done
             fi
-            echo \"\$sum\" > $out/.patch-sum-\$pkg
+            echo \"\$sum\" > $out/.patch-sum2-\$pkg
         done
         # Our own packages (SITE_METHOD local) are copied from the repository into build/ once, and the copy
         # keeps any file newer than the repository's (rsync -u): a build would ship their old code. They are
