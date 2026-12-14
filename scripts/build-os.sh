@@ -133,8 +133,18 @@ exec podman run --rm --arch arm64 \
         for dir in /repo/patches/*/; do
             pkg=\$(basename \"\$dir\")
             case \$pkg in kernel | linux | buildroot) continue ;; esac
-            sum=\$(cat \"\$dir\"* | sha256sum)
-            [ \"\$(cat $out/.patch-sum-\$pkg 2>/dev/null)\" = \"\$sum\" ] || make -s O=$out \"\$pkg-dirclean\"
+            sum=\$(find \"\$dir\" -maxdepth 1 -type f | sort | xargs cat | sha256sum)
+            if [ \"\$(cat $out/.patch-sum-\$pkg 2>/dev/null)\" != \"\$sum\" ]; then
+                # The folder is named after the upstream project: the Buildroot package of that name takes it
+                # (BR2_GLOBAL_PATCH_DIR), and a package of ours under another name applies it in a hook
+                # (patches/ustreamer is pikvm-ustreamer's). Both kinds are cleaned.
+                users=\$(grep -l \"patches/\$pkg\" /repo/os/package/*/*.mk | xargs -r -n1 basename | sed 's/[.]mk\$//')
+                grep -q \"^BR2_PACKAGE_\$(echo \"\$pkg\" | tr a-z- A-Z_)=y\" $out/.config && users=\"\$users \$pkg\"
+                for u in \$users; do
+                    echo \"patches/\$pkg changed: building \$u again\"
+                    make -s O=$out \"\$u-dirclean\"
+                done
+            fi
             echo \"\$sum\" > $out/.patch-sum-\$pkg
         done
         # Our own packages (SITE_METHOD local) are copied from the repository into build/ once, and the copy
