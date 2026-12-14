@@ -96,6 +96,12 @@ exec podman run --rm --arch arm64 \
         seccomp=\$(grep '^BR2_PACKAGE_LIBSECCOMP=' $out/.config || echo off)
         [ \"\$(cat $out/.systemd-seccomp 2>/dev/null)\" = \"\$seccomp\" ] || make -s O=$out systemd-dirclean
         echo \"\$seccomp\" > $out/.systemd-seccomp
+        # The kernel is configured and patched once, when it is first built: a change to its options
+        # (patches/kernel/rm10.config), its patches or the defconfig's kernel lines would leave the old kernel
+        # in the image. So when any of them changes the kernel is cleaned and built again.
+        sum=\$({ cat /repo/patches/kernel/*; grep '^BR2_LINUX_KERNEL' $out/.config; } | sha256sum)
+        [ \"\$(cat $out/.linux-config-sum 2>/dev/null)\" = \"\$sum\" ] || make -s O=$out linux-dirclean
+        echo \"\$sum\" > $out/.linux-config-sum
         # Our own packages (SITE_METHOD local) are copied from the repository into build/ once, and the copy
         # keeps any file newer than the repository's (rsync -u): a build would ship their old code. They are
         # small, so every build starts them from a fresh copy.
