@@ -14,6 +14,8 @@ The touch screen on the front of the RM10 (180x456 upright, used sideways: 456x1
 | Panel | menu in 8 blocks, network and HDMI LEDs | the same data |
 | Device | system and build, serial number, uptime, web address (a link to WebAccess) | `os-release` (`NAME`, `VERSION_ID`, `BUILD_ID`), device tree, `/proc/uptime` |
 | WebAccess | Device's WEB row opens it: password set or not, and a button held 2 s that resets web access (password, 2FA, sessions); five results: resetting, done, unchanged (password not changed), partial (did not finish) and failed (the web did not come back) | `/run/rm10/web-reset.json` and the flag `/run/rm10/web-setup` (read by the app); starts `rm10-web-reset.service` by sudo, see `system.md` Web reset |
+| ButtonRecovery | the reset button pressed 3 times opened a window: what the person at the device does, a countdown ("9:41 left", "faltam 9:41") and the counters ASKING and PRESSES; seven states: resetting, open, asking, pressing, two (two browsers asked, both refused), count (the count did not match) and confirmed. It never shows the numbers to press | `/run/rm10/button-recovery.json`, see `system.md` Front screen view file |
+| ForgotPin | opened by the link on the PIN pad: the two ways back in (remove the PIN on the web; press the reset button 3 times) and Back to the PIN pad | ready-made text |
 | Error | hardware failure, hold 1 s to restart | ready-made text; nothing triggers the screen yet |
 | HDMI input | signal, resolution and Hz with the HDR badge, who is watching, HDMI output, Preview (Prévia) button; with no signal, a Wake (Acordar) button | HDMI chip (timings), the driver's colorimetry word, kvmd, privacy mode in `/userdata/system/kvmd/privacy` |
 | HdmiPreview | the input image at 320x180, up to 15 per second; all black, the screen-off notice with Wake (Acordar) | kvmd streamer (`/run/rm10-preview/picture`; `/snapshot` as the fallback) |
@@ -168,6 +170,39 @@ the padlock becomes a back arrow (the Lock canvas only draws the unlock).
 **Lost PIN.** The web's Privacy and ports page (with login) shows whether there is a PIN and has Remove
 PIN; the front screen rereads the file within 3 s and, if it was on the PIN keyboard, goes back to home.
 Without the web password too, the way out is the factory reset with the button.
+
+## Button recovery
+
+Pressing the reset button 3 times, quickly, is the way back for an owner with no web password and no way in
+(`system.md`, Front screen view file). The screen only draws what the root daemon's view file says.
+
+- **File and states.** `btnread.c` reads `/run/rm10/button-recovery.json` once a second in the fast timer
+  (`O_NOFOLLOW`, under 512 bytes, `button_recovery_parse`: keys in any order, strict types; an unknown word or a wrong
+  type is no file). `button_recovery_state` (`logic.c`, unit tested) maps it: phase `resetting` is resetting; phase `open` is
+  confirmed, else pressing (`presses` above 0), else two or count (the last result refused for that reason, at most
+  `BR_REFUSAL_S` = 20 s old), else asking (`asking` 1 or more), else open. Phase `closed`, no file, or an open window
+  whose `until` has passed: not shown. Resetting has no `until` (null) and shows no countdown. ASKING shows `asking` and PRESSES the live count or "–".
+- **The numbers are never on the screen.** Each belongs to one browser; showing it would let whoever asked first,
+  even a stranger on the network, have the owner press for them.
+- **Comes forward by itself** (`btnrec_update`), over the PIN pad too (it shows no secret and the person is at the
+  device; `ui_show` lets it and Forgot PIN through while locked). It stays over a setup code or a web request's
+  code, but never over the factory reset's countdown, Booting or Error. `ui_home` returns it while it is shown, so
+  the screen does not go home after 30 s, and `btnrec_active` keeps the panel lit and awake while the window is
+  open. When the window ends or the password is set (the file goes `closed` or away) it goes where home would be:
+  the clock, or the PIN pad if there is a PIN.
+- **Back.** The board has no button, so a tap anywhere on the screen is the Back: it is hidden until the phase or
+  the last result changes, a browser asks (`asking` from 0 to 1 or more) or the presses start (`presses` from 0 to 1 or
+  more) (`button_recovery_same_event`), and then comes forward again.
+- **Short presses and a dead daemon.** While the window is open a press under 1 s (`BR_PRESS_MAX_MS`) does not show
+  the factory reset's countdown, so the counters stay in front; 1 s or more does. A resetting phase the screen has seen
+  for more than 360 s (`BR_RESETTING_GIVE_UP_S`) is a daemon that died: not shown, and the panel may sleep. With no
+  network the Open text says to connect the device first.
+- **Forgot PIN.** The link under the dots of the PIN pad (not in create mode) opens ForgotPin; its back arrow
+  returns to the PIN pad. While a web request's line is on the pad, the padlock gives way to fit the link.
+- **Simulator.** `ButtonRecovery<State>-<lang>.bmp` for each state, `ForgotPin-<lang>.bmp`, `Lock-<lang>.bmp` (with
+  the link); it also checks that the screen comes over the PIN pad and leaves when the window closes.
+- **Deviation from the board.** The counters' numbers are semibold 18 px as in the board; the Open text names the
+  device's address in place of the board's sample one (or "no network").
 
 ## Web request for root
 

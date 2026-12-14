@@ -423,6 +423,59 @@ void web_reset_launch(struct web_reset *w, double now, bool launched);
 void web_reset_poll(struct web_reset *w, const struct web_reset_view *v, double now);
 /* OK on Done or Failed: back to idle. */
 void web_reset_ack(struct web_reset *w);
+/* Button recovery: an owner with no way in presses the reset button 3 times, quickly. The root daemon runs the web
+ * reset and opens a 10 minute window, and writes its view to /run/rm10/button-recovery.json (root, 0644, atomically;
+ * docs/dev/system.md, "Button recovery"). The screen reads it, says what the person at the device is to do, and
+ * NEVER shows the numbers to press: they belong to one browser, and showing them here would let whoever asked
+ * first, even a stranger on the network, have the owner press for them. */
+enum br_phase { BRP_NONE, BRP_RESETTING, BRP_OPEN, BRP_CLOSED };
+enum br_last { BRL_NULL, BRL_SECOND, BRL_CONFIRMED, BRL_REFUSED, BRL_NONE_RESULT };
+enum br_reason { BRR_NONE, BRR_TWO, BRR_COUNT, BRR_EXPIRED };
+struct button_recovery_view {
+	enum br_phase phase;        /* BRP_NONE: no file, or not valid */
+	double until;               /* boot seconds the window ends: only while open (has_until) */
+	bool has_until;
+	double resetting_since;     /* boot second the screen first saw resetting (set by the screen, not read) */
+	int presses;                /* the burst in progress, 0 when none */
+	int asking;                 /* active claims */
+	bool confirmed;
+	enum br_last last;          /* the daemon's last result (BRL_NULL: null) */
+	enum br_reason reason;      /* of a refusal */
+	double last_at;             /* boot seconds */
+};
+enum br_state { BR_HIDDEN, BR_RESETTING, BR_OPEN, BR_ASKING, BR_PRESSING, BR_TWO, BR_COUNT, BR_CONFIRMED };
+/* The file's text, as the daemon writes it (JSON, one object, the keys in any order):
+ * {"phase":"closed|resetting|open","until":null|N,"presses":N,"asking":N,"confirmed":false,"last":null|
+ * {"result":"second|confirmed|refused|none","reason":"two|count|expired|","at":N}}
+ * until is a number while open and null otherwise; asking and confirmed are 0 and false unless open; the reason may
+ * be missing, null or "" (no reason). Numbers are whole and not negative, presses and asking at most 9999. False,
+ * and out left with phase BRP_NONE, for anything else (cut short, an unknown word or key, a repeated key, a wrong
+ * type, a missing field, text after the object). */
+bool button_recovery_parse(const char *text, struct button_recovery_view *out);
+/* The reset takes about 20 s: a resetting phase the screen has seen for longer than this is a daemon that died, and
+ * is not shown (and does not keep the panel awake). */
+#define BR_RESETTING_GIVE_UP_S 360
+/* The reset button held this long (ms) or more is the factory reset's countdown; a press shorter than that is
+ * one the recovery counts, and leaves the counters in front while the window is open. */
+#define BR_PRESS_MAX_MS 1000
+/* Whether the factory reset's countdown shows for a button held held_ms (0: not held). While the recovery window is
+ * open a press under BR_PRESS_MAX_MS is one the recovery counts, and the counters stay in front. */
+bool reset_held_shown(uint32_t held_ms, bool recovery_open);
+/* The boot second resetting is counted from, given the one before (0: none): 0 outside resetting, now when it
+ * starts or when a new gesture cleared last (prev is the view before cur), else unchanged. */
+double button_recovery_resetting_since(double since, const struct button_recovery_view *prev,
+				       const struct button_recovery_view *cur, double now);
+/* A refusal is said for this long, then the screen says what is there now. */
+#define BR_REFUSAL_S 20
+/* What the screen says at boot second now. BR_HIDDEN: no window (closed, no file, or an open one whose end has passed). */
+enum br_state button_recovery_state(const struct button_recovery_view *v, double now);
+/* Whole seconds left of an open window, rounded up, 0 once it ended or with no end known (resetting), never more
+ * than the 10 minutes. */
+#define BR_WINDOW_S 600
+int button_recovery_left(const struct button_recovery_view *v, double now);
+/* Same phase, same last result, and no claim (asking) or press count that came up from 0 since: a Back hides the
+ * screen until this is false. a is the view when Back was tapped, b the one now. */
+bool button_recovery_same_event(const struct button_recovery_view *a, const struct button_recovery_view *b);
 /* factory-reset could not erase a credential and says so in a file: each start shows it for this long. */
 #define RESET_INCOMPLETE_MS 30000
 bool reset_incomplete_due(bool marker, uint32_t since_start_ms);

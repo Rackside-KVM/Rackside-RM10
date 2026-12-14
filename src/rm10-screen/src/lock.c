@@ -18,9 +18,10 @@ static struct lockout lo;  /* wrong PINs in this round, and waits since the last
 static bool save_failed;   /* the failures could not be written: no more tries until they can */
 static uint32_t wait_until;
 static enum text note;     /* T_COUNT: the mode's title */
+static bool web_note;      /* the line about a web request is up */
 
 static struct {
-	lv_obj_t *icon_box, *title, *dots[PIN_LEN], *note;
+	lv_obj_t *icon_box, *title, *dots[PIN_LEN], *note, *forgot;
 } lk;
 
 static void clear(char *s)
@@ -69,6 +70,10 @@ static void refresh(void)
 		lv_obj_set_style_border_color(lk.dots[i], lv_color_hex((size_t)i < n ? C_AMBER : 0x4A4640), 0);
 	}
 	/* In set mode the lock becomes a way back (the board covers only unlocking). */
+	lv_obj_set_hidden(lk.forgot, setting);      /* a new PIN is typed by someone who is in */
+	/* The column has no room for the lock, the link and a web request's line (in Portuguese it takes three lines):
+	 * the lock, which only decorates, gives way. In set mode it is the way back, and stays. */
+	lv_obj_set_hidden(lk.icon_box, web_note && !setting);
 	lv_obj_clean(lk.icon_box);
 	icon_create(lk.icon_box, setting ? ICON_BACK : ICON_LOCK, 28, setting ? C_INK : C_MUTED, 2);
 	lv_obj_set_clickable(lk.icon_box, setting);
@@ -229,9 +234,14 @@ void lock_new_pin(enum screen_id back_to)
 
 void lock_web_note(bool on)
 {
+	bool changed = web_note != on;
+
+	web_note = on;
 	if (!lk.note)
 		return;
 	lv_obj_set_hidden(lk.note, !on);
+	if (changed)
+		refresh();
 }
 
 void lock_engage(void)
@@ -308,12 +318,25 @@ void lock_build(void)
 		lv_obj_set_style_bg_color(lk.dots[i], lv_color_hex(C_AMBER), 0);
 	}
 
+	/* The way for the person who forgot the PIN (Forgot PIN: the two ways back in; it shows no secret). */
+	lk.forgot = ui_box(left);
+	lv_obj_set_size(lk.forgot, LV_SIZE_CONTENT, 36);
+	lv_obj_set_style_pad_hor(lk.forgot, 8, 0);
+	lv_obj_set_style_radius(lk.forgot, 8, 0);
+	ui_pressable(lk.forgot);
+	lv_obj_set_style_bg_opa(lk.forgot, LV_OPA_COVER, LV_STATE_PRESSED);
+	ui_row(lk.forgot, 0);
+	lv_obj_set_clickable(lk.forgot, true);
+	ui_go_on_click(lk.forgot, SCR_FORGOT_PIN);
+	ui_label(lk.forgot, fonts.body13, C_MUTED, 0, tx(T_FORGOT_PIN_LINK));
+	lv_obj_set_style_text_decor(lv_obj_get_child(lk.forgot, 0), LV_TEXT_DECOR_UNDERLINE, 0);
+
 	/* A web request waits: the code itself stays hidden until the PIN is typed. */
 	lk.note = ui_label(left, fonts.small, C_AMBER, 0, tx(T_WEB_LOCKED_NOTE));
 	lv_obj_set_width(lk.note, 118);
 	lv_obj_set_style_text_align(lk.note, LV_TEXT_ALIGN_CENTER, 0);
 	lv_label_set_long_mode(lk.note, LV_LABEL_LONG_MODE_WRAP);
-	lv_obj_set_hidden(lk.note, true);
+	lv_obj_set_hidden(lk.note, !web_note);   /* built again (a language change) with a request waiting */
 
 	grid = ui_box(scr);
 	lv_obj_set_height(grid, LV_PCT(100));

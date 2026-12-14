@@ -695,7 +695,8 @@ The daemon is a class with no I/O (`Gesture`: events and ticks in, actions out) 
   `RESET_BUTTON_FACTORY_RESET` move the paths and commands (a test checks that the unit sets none).
 
 **The view file** `/run/rm10/button-recovery.json` (`root:root 0644`, written atomically when it changes and at most
-once a second, no secret; a failed write is tried again) is what the front screen reads:
+once a second, no secret; a failed write is tried again) is what the front screen reads (the exact format it accepts is in
+[Front screen view file](#front-screen-view-file)):
 
 ```json
 {"phase": "closed", "until": null, "presses": 0, "asking": 0, "confirmed": false, "last": null}
@@ -728,6 +729,31 @@ once a second, no secret; a failed write is tried again) is what the front scree
   claim cannot ride on the owner's presses.
 - What stays open: a person at the device who reads N and N2 off the screen of a browser that is not theirs
   can confirm it. Being at the device is the proof this design asks for.
+
+### Front screen view file
+
+`/run/rm10/button-recovery.json`, `root:root 0644`, written atomically (a temporary file and a rename) by the reset
+button's daemon at each change. It holds no secret, and never the numbers to press (they belong to one browser; the
+front screen never shows them either). JSON, one object:
+
+```
+{"phase":"closed|resetting|open","until":null|<boot seconds>,"presses":0,"asking":0,"confirmed":false,
+ "last":null|{"result":"second|confirmed|refused|none","reason":"two|count|expired|","at":<boot seconds>}}
+```
+
+| Key | Value |
+| :--- | :--- |
+| `phase` | `resetting` (the web reset runs), `open` (the window is open) or `closed` |
+| `until` | `CLOCK_BOOTTIME` second the window ends: a number only while `open`, `null` otherwise. Whole or decimal (`1834`, `1834.0`, `533765.008019`) |
+| `presses` | the burst in progress, 0 when none (whole, at most 9999) |
+| `asking` | claims that are active (at most 9999); 0 unless `open` |
+| `confirmed` | a claim is confirmed and not yet used; `false` unless `open` |
+| `last` | `null`, or the last answer of `claim-confirm` and the boot second it came at (`at`: whole or decimal, as `until`); `reason` may be missing, `null` or `""` (no reason). A new gesture clears it |
+
+When the window ends the file stays and says `closed`; it is not removed. `closed` and a missing file both mean
+the screen shows nothing. The front screen reads it once a second (`btnread.c`: `O_NOFOLLOW`, nothing of 512 bytes
+or more, or with a NUL in it). This subsection is the one contract of the file; the daemon's own description points here. The keys may come in any order and with white space between them, but the types are strict: numbers that are not negative (`until` and `at` with up to 10 digits before the point and up to 17 after it (Python's shortest float text, `1514.9935834359999`; the first 9 count), no exponent; the counts whole), the three phases, the four results, a key once, no key that is not in the table. Anything
+else, an unknown word included, is taken as no file. What it shows is in [front-screen.md](front-screen.md).
 
 ## Web reset
 

@@ -83,6 +83,8 @@ lv_obj_t *net_button(lv_obj_t *parent, bool primary, enum icon icon, int icon_si
 
 enum screen_id ui_home(void)
 {
+	if (btnrec_shown())
+		return SCR_BUTTON_RECOVERY;
 	if (wv.setup_code[0])
 		return SCR_SETUP_CODE;
 	if (webcode_home())

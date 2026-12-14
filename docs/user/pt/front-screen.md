@@ -47,8 +47,9 @@ outro computador.
 - Crie em **Tela**, **Bloquear com PIN** (digitado duas vezes), ou pelo bloco **Bloquear**.
 - Depois de cinco PINs errados, a tela faz você esperar, e cada novo erro aumenta a espera. A contagem
   sobrevive a um reinício: desligar a energia não devolve as tentativas.
-- Esqueceu? Entre na web e use **Remove PIN** na página **Privacy and ports**. Remover o PIN, ou criar
-  um novo, zera a contagem de PINs errados.
+- Esqueceu? Toque em **Esqueceu o PIN?** no teclado. Ele diz o que fazer: entre na web e use **Remove PIN**
+  na página **Privacy and ports** ou, se você também não tem a senha da web, aperte o botão reset 3 vezes,
+  rápido. Remover o PIN, ou criar um novo, zera a contagem de PINs errados.
 
 ## Um pedido da web
 
@@ -74,6 +75,23 @@ e o tempo que resta (5 minutos).
   e o código aparece.
 - Quem está digitando um PIN ou uma senha de Wi-Fi não é interrompido: o código aparece quando você sai
   dessa tela.
+
+## Recuperação pelo botão
+
+Se você não tem como entrar, apertar o botão reset 3 vezes, rápido, apaga o acesso web e abre uma janela
+de 10 minutos. A tela mostra **RECUPERAÇÃO** com o tempo que falta e o que fazer, até sobre o teclado do
+PIN: abra o endereço em um navegador da sua rede, que mostra dois números, e aperte o botão essas vezes, um
+depois do outro, cerca de uma por segundo. A tela nunca mostra os números: eles estão no seu navegador.
+
+- **PEDIDOS** conta os navegadores que pediram, e **APERTOS** os apertos contados até agora.
+- **Dois navegadores pediram**: não aperte. Os dois foram recusados. Feche outras abas ou use uma rede só
+  sua, e peça de novo.
+- **A contagem não bateu**: aquele navegador foi recusado. Peça de novo nele para ter números novos.
+- **Confirmado**: crie a senha nova naquele navegador.
+- Toque na tela para escondê-la. Ela volta sozinha no próximo passo. Quando a janela termina, ou a senha é
+  criada, a tela volta ao relógio ou ao teclado.
+
+Veja [Recuperação](recovery.md).
 
 ## O botão de reset
 
