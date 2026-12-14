@@ -140,7 +140,7 @@ exec podman run --rm --arch arm64 \
                 # (patches/ustreamer is pikvm-ustreamer's). Both kinds are cleaned.
                 users=\$(grep -l \"patches/\$pkg\" /repo/os/package/*/*.mk | xargs -r -n1 basename | sed 's/[.]mk\$//')
                 grep -q \"^BR2_PACKAGE_\$(echo \"\$pkg\" | tr a-z- A-Z_)=y\" $out/.config && users=\"\$users \$pkg\"
-                for u in \$users; do
+                for u in \$(echo \$users | tr ' ' '\\n' | sort -u); do
                     echo \"patches/\$pkg changed: building \$u again\"
                     make -s O=$out \"\$u-dirclean\"
                 done
