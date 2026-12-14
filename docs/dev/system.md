@@ -575,8 +575,8 @@ spend a request) also delays the screen's own unsigned install, because the wait
 ## Button recovery
 
 An owner whose front screen is dead, or who lost every way in, sets a new web password by being at the device.
-This part of the work is the protocol in root, the setup API and the setup page. The reset button's gesture
-(the daemon that writes the window and counts the presses) comes in a later change; until then only tests do.
+This part of the work is the protocol in root, the setup API and the setup page, and the reset button's daemon
+(`reset-button`), which writes the window and counts the presses.
 
 **The threat.** `/setup/` and `/api/extras/setup/` are served to the whole LAN without a login. A rule such as
 "setup takes no code for 10 minutes after the button" would let any device on the network poll the page and
@@ -642,7 +642,7 @@ in the second stage), keyed by the hash of the token. That is fine: confirming t
 the device, which rm10-extras cannot make, and a compromised rm10-extras can already make claims of its own
 and read their numbers. The tokens are never sent: root keeps only their hashes.
 
-**What the reset-button daemon must do** (the next change implements it; the protocol relies on it):
+**What the reset-button daemon does** (`/usr/libexec/rm10/reset-button`; the protocol relies on it):
 
 - (a) The opening gesture's 3 presses, and any burst that starts within 5 s after the window opened, never
   reach `claim-confirm`.
@@ -652,6 +652,65 @@ and read their numbers. The tokens are never sent: root keeps only their hashes.
 - (c) Opening a window (the gesture) deletes `claims.json`, so claims of an earlier window are gone.
 - (d) The web reset recreates `/run/rm10/web-setup` before the window opens, because `claim` is gated on
   that flag.
+
+The daemon is a class with no I/O (`Gesture`: events and ticks in, actions out) and a thin shell around it, so
+`test_reset_button.py` feeds it presses and a clock and runs it against the image's own `auth-apply`. Details:
+
+- A press is down less than 1 s to count. A press of 1 s or more is not counted and ends the burst at once. A burst
+  ends 3 s after its last release (presses 2.9 s apart are one burst, 3.1 s apart two). The factory reset is
+  unchanged (10 s held, released earlier cancels) and works at all times, a web reset in progress included.
+- Durations come from the events' timestamps, with the event clock set to `CLOCK_MONOTONIC` (`EVIOCSCLOCKID`), so a
+  change of the wall clock cannot distort a press; timers are monotonic, and the window is `CLOCK_BOOTTIME`.
+  If the ioctl fails, the kernel's wall-clock stamps are mapped to monotonic with the offset between the two
+  clocks taken at each read, never later than the read. A stamp that maps to before the previous read proves a
+  step of the wall clock and is taken as of this read, so a press cannot stretch back to an old read into a hold. The button is handled before the files are looked at, and
+  the looking is its own step, so a failed look cannot lose a release or stop a hold. On `SYN_DROPPED` the events up
+  to the next `SYN_REPORT` are dropped and the key is read with `EVIOCGKEY`: if it is up, the press and the burst
+  are cleared without acting. While events are dropped no hold fires: the key state decides.
+- A burst of exactly 3, window or no window: `presence.json` is deleted (the old window ends with the gesture),
+  `systemctl --no-block start rm10-web-reset.service` runs, then `claims.json` is deleted (contract c; always under
+  the claims lock `auth-apply` takes, waited for at most 5 s, and never unlinked without it). The daemon follows `web-reset.json` without blocking, until a record
+  that is this run's (`started` at least the boot second read before the start; `web-reset` writes `started`) says
+  `ok` or `failed`, and gives up after 330 s. When the gesture finds a run already going (started by root over SSH or
+  by the screen), `systemd` writes no new `running` record, so the daemon joins it as the screen does: after it read a
+  `running` record with an older `started` since the gesture, and 5 s without any record of its own (one that began at or after the gesture ends the joining), it takes that
+  run's end (an `at` from the gesture's second on). With the result in and `/run/rm10/web-setup` present (contract d)
+  it writes `presence.json` (`root:root 0644`, `until` = whole `CLOCK_BOOTTIME` seconds + 600, an integer, a
+  temporary file made with `O_EXCL|O_NOFOLLOW` and renamed). Right before the rename it deletes `claims.json`
+  again, under the claims lock, which it holds through the rename, so no claim of the time before is there when the
+  window opens (and if the lock cannot be had, or the write fails, no window opens: the daemon counts a window as
+  open, for the 5 s rule and the view, only once the file is written). Without the flag it opens no window and logs why.
+  A `failed` run, its own or a joined one, opens it only when `auth-apply has` (as root) says the web has no
+  password: exit 1 and `none` on stdout (`has` prints `set` or `none`, since Python also exits 1 on a crash; any
+  other answer counts as a password): the flag alone is not enough when a password file could not be emptied.
+  Bursts that end while the web reset runs are ignored.
+- A burst of 1 or more that is not 3, while a window is open and when it started 5 s or more after the window
+  opened (contract a), runs `auth-apply claim-confirm <count>` as root (no sudo) and logs the burst and the
+  result, never a token. A window the daemon finds (it was restarted, or a look failed) counts as just opened, so the 5 s run from
+  when it was found. Every other burst
+  is logged and ignored.
+- No exception ends the loop (each action fails alone and is logged). A missing input device at start is
+  today's behavior: exit 1, and the unit restarts it.
+- For tests only, `RESET_BUTTON_ROOT`, `RESET_BUTTON_SYSTEMCTL`, `RESET_BUTTON_AUTH_APPLY` and
+  `RESET_BUTTON_FACTORY_RESET` move the paths and commands (a test checks that the unit sets none).
+
+**The view file** `/run/rm10/button-recovery.json` (`root:root 0644`, written atomically when it changes and at most
+once a second, no secret; a failed write is tried again) is what the front screen reads:
+
+```json
+{"phase": "closed", "until": null, "presses": 0, "asking": 0, "confirmed": false, "last": null}
+```
+
+- `phase`: `resetting` (the web reset runs), `open` (a valid window) or `closed`. It is `closed` also when
+  `presence.json` is gone (a set password deletes it) or past its `until`; the file then says `closed` and stays.
+- `until`: the window's end in whole `CLOCK_BOOTTIME` seconds (an integer) while `open`, else `null`.
+- `presses`: short presses of the burst in progress (counted at release), 0 when none.
+- `asking`: claims that are `pending` or `second` and not expired; `confirmed`: a confirmed claim that is not past
+  its 120 s. Both are 0 and false unless `open`. The daemon reads `claims.json` itself (it is root), under a shared
+  `flock` on the lock file `auth-apply` uses, only when the file's modification time, inode or size changes (no
+  helper is started every second). A bad file means 0.
+- `last`: `null`, or `{"result": "second"|"confirmed"|"refused"|"none", "reason": "two"|"count"|"expired"|"", "at": <boot seconds>}`
+  of the last confirm burst (the reason of a refusal is read from the claims it refused). A new gesture clears it.
 
 **What a stranger on the LAN can and cannot do.**
 

@@ -3,7 +3,7 @@
 default password; until one is set, the setup page (with a code from the front screen) can create it once.
 Checks every value itself.
 
-  auth-apply has             exit 0 when the web has a password, 1 when not; with one, it also removes the
+  auth-apply has             exit 0 and "set" when the web has a password, 1 and "none" when not; with one, it also removes the
                              setup flag (a password set over SSH leaves it behind)
   auth-apply first admin     sets the first password, read from stdin; refused once there is one. Stdin is
                              the password, and then, for a browser that proved itself with the reset button,
@@ -129,7 +129,9 @@ def remove_flag() -> None:
 def has() -> int:
     if has_password():
         remove_flag()  # Set another way (kvmd-htpasswd over SSH): /login/ must stop sending to /setup/
+        print("set")
         return 0
+    print("none")  # With exit 1: Python also exits 1 on a crash, and the reset button must not read that as "none"
     return 1
 
 

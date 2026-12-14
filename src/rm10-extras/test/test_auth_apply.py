@@ -34,12 +34,21 @@ class AuthApplyTest(unittest.TestCase):
             with mock.patch.object(auth_apply, "FLAG", flag):
                 open(flag, "w").close()
                 with mock.patch.object(auth_apply, "has_password", lambda: False):
-                    self.assertEqual(auth_apply.has(), 1)
+                    out = io.StringIO()
+                    with mock.patch.object(auth_apply.sys, "stdout", out):
+                        self.assertEqual(auth_apply.has(), 1)
+                    self.assertEqual("none\n", out.getvalue())  # exit 1 alone could be a crash
                 self.assertTrue(os.path.exists(flag))  # Still no password: the setup page stays
                 with mock.patch.object(auth_apply, "has_password", lambda: True):
-                    self.assertEqual(auth_apply.has(), 0)
+                    out = io.StringIO()
+                    with mock.patch.object(auth_apply.sys, "stdout", out):
+                        self.assertEqual(auth_apply.has(), 0)
+                    self.assertEqual("set\n", out.getvalue())
                     self.assertFalse(os.path.exists(flag))
-                    self.assertEqual(auth_apply.has(), 0)  # No flag left is fine
+                    out = io.StringIO()
+                    with mock.patch.object(auth_apply.sys, "stdout", out):
+                        self.assertEqual(auth_apply.has(), 0)  # No flag left is fine
+                    self.assertEqual("set\n", out.getvalue())
 
     def test_password(self) -> None:
         auth_apply.check_password("correct horse")
