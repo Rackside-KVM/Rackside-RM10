@@ -252,8 +252,10 @@ last line of `dmesg` say which, and its drop-in is the one file to relax.
   (AIC8800) module loads.
 - [ ] **Page shuffle:** `cat /proc/cmdline` has `page_alloc.shuffle=1` (the bootloader may replace the
   device tree's `bootargs`: if it is not there, the option does nothing and the line must go to the bootloader).
-- [ ] **KASLR:** `dmesg | grep -i kaslr` (it says whether the offset was randomized: the kernel needs a random
-  seed from the bootloader, or `kaslr-seed`, and says "KASLR disabled" or "no seed" otherwise). Compare two boots:
+- [ ] **KASLR:** `ls /proc/device-tree/chosen/` (a `kaslr-seed` there is what the early code reads; `rng-seed`
+  is not used for this) and `dmesg | grep -i kaslr` (it says whether the offset was randomized: the kernel needs
+  that seed, as the A53 has no RNDR, and says "KASLR disabled" or "no seed" otherwise). Expect no seed from the
+  stock U-Boot: if so, correct the KASLR lines in system.md and rm10.config to say it is off. Compare two boots:
   as root, `echo 1 > /proc/sys/kernel/kptr_restrict` (temporarily), `grep ' _text$' /proc/kallsyms`, reboot, the
   same: the addresses differ. Put `kptr_restrict` back to 2 (`sysctl -p /usr/lib/sysctl.d/70-hardening.conf`).
 

@@ -847,7 +847,9 @@ Written without the device in hand and not yet tried on it: the checklist is "Ha
   `SLAB_FREELIST_HARDENED`, `SLAB_FREELIST_RANDOM`, `SHUFFLE_PAGE_ALLOCATOR`, `INIT_ON_ALLOC_DEFAULT_ON` (a heap
   overflow has no known neighbour, and old contents are not leaked). Stack: `STACKPROTECTOR_STRONG`,
   `SCHED_STACK_END_CHECK`. Kernel and user memory: `ARM64_SW_TTBR0_PAN` (the cores, Cortex-A53, have no hardware
-  PAN), `HARDENED_USERCOPY`, `FORTIFY_SOURCE`, `RANDOMIZE_BASE` (random address of the kernel image).
+  PAN), `HARDENED_USERCOPY`, `FORTIFY_SOURCE`, `RANDOMIZE_BASE` (random address of the kernel image, but only when the bootloader passes
+  `/chosen/kaslr-seed`: the cores have no RNDR to fall back on, and the stock U-Boot probably passes no seed, so
+  until the KASLR check in [device-tests.md](device-tests.md) says otherwise, count the address as fixed).
   `STRICT_DEVMEM` and `IO_STRICT_DEVMEM`: `/dev/mem` does not reach RAM or memory a driver owns.
   `SECURITY` and `SECURITY_YAMA`: the ptrace limit below. `SHUFFLE_PAGE_ALLOCATOR` only works with
   `page_alloc.shuffle=1`, which is in the `bootargs` of the device tree. `DEBUG_FS_ALLOW_NONE`: no debugfs. Off:
