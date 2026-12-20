@@ -26,7 +26,7 @@ Rackside OS replaces everything above the bootloader. The table is the whole pic
 | :--- | :--- | :--- | :--- |
 | Build | Buildroot 2024.02 image with closed programs | Buildroot 2026.02.3, every package from its public source | `scripts/build-os.sh`; each release carries the sources and licences (legal-info) |
 | Bootloader and recovery | GL.iNet's U-Boot and its recovery mode | Unchanged and never written | Only the pictures U-Boot shows come from our `boot` partition (`os/board/rm10/uboot-screens`) |
-| Kernel | GL.iNet's fork (its published source is not the kernel the device runs) | Rockchip's public kernel, `develop-6.1`, with 9 patches | [Kernel](#kernel), [kernel.md](kernel.md) |
+| Kernel | GL.iNet's fork (its published source is not the kernel the device runs) | Rockchip's public kernel, `develop-6.1`, with 11 patches | [Kernel](#kernel), [kernel.md](kernel.md) |
 | HDMI capture driver | GL.iNet's rewrite of the LT6911 driver | Rockchip's open driver for the chip, patched | Patch `0005`, [kernel.md](kernel.md) |
 | Init and network | BusyBox init scripts, GL.iNet's `repeater` and `gl-hw-info` | systemd, `systemd-networkd`, `systemd-resolved`, `wpa_supplicant` | [system.md](system.md) |
 | Wi-Fi driver | Old copy of the AIC8800 driver, tied to `gl-hw-info` | The chip maker's public driver | [Wi-Fi](#wi-fi) |
@@ -67,7 +67,9 @@ the device runs, so we compared the two symbol by symbol; see [kernel.md](kernel
 | `0005` | Ours | Rockchip's open LT6911C driver on the RM10: up to 3840x2160, power supplies, reads the HDMI receiver (the stock driver measured the wrong block), picks up a signal already present at boot |
 | `0006`, `0007` | PiKVM's kernel, unchanged | Virtual media: separate flash and CD-ROM identification (needed by `kvmd-otg`), DVD for images larger than a CD |
 | `0008` | Ours | Front screen touch (Solomon SPD2010): a short driver that only reads touches, following the I2C protocol of GL.iNet's GPL driver without its firmware loading and test modes |
-| `0009` | Ours | Front screen panel reset declared active low, as the hardware is (GL.iNet inverted it in its own driver) |
+| `0009` | Ours | Front screen panel reset inverted in the driver, as GL.iNet does: the device tree keeps the stock polarity, which the vendor U-Boot sets the panel up with |
+| `0010` | Ours | HDMI chip: the colours the source says it sends, to tell HDR input |
+| `0011` | Ours | Front screen backlight PWM also under its stock name, the only one the vendor U-Boot's driver knows |
 
 The vendor's rewrite of the capture chip driver and an unused HDMI chip driver are no longer included.
 Also removed: the cloud identity tokens in the device tree, and `/dev/crypto`, which the vendor kernel

@@ -73,8 +73,8 @@ pode ainda funcionar: toque em **OK** e segure **SEGURE PARA APAGAR** de novo pa
 ## De volta ao firmware do fabricante
 
 O Rackside OS nunca muda o U-Boot do fabricante nem o modo de recuperação dele (só as imagens que o
-U-Boot mostra enquanto você segura o reset, que vêm da partição `boot` do próprio sistema), então dá
-sempre para gravar o firmware oficial de volta: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
+U-Boot mostra, o logo a cada inicialização e o guia enquanto você segura o reset, que vêm da partição
+`boot` do próprio sistema), então dá sempre para gravar o firmware oficial de volta: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
 (documentação da GL.iNet).
 
 ## Um aparelho que não liga de jeito nenhum

@@ -185,15 +185,16 @@ user, as on PiKVM, or this option must stay empty.
 
 On `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), applied in order with `git apply`,
 plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Two patches carry the board's hardware
-(its device tree, the HDMI splitter driver), five are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
-Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset; `0010`, the colours the HDMI source says it sends, to tell HDR input) and three are Maxim Devaev's, from
+(its device tree, the HDMI splitter driver), six are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
+Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset; `0010`, the colours the HDMI source says it sends, to tell HDR input; `0011`, the stock name of the backlight PWM, for the vendor U-Boot) and three are Maxim Devaev's, from
 PiKVM's kernel (`pikvm/packages`, `packages/linux-rpi-pikvm`): `0006` and `0007`, virtual media (commit
 `f8291808`, unchanged), and `0003`, keyboard and mouse wake the computer (`1002`, unchanged, offsets refreshed for this kernel).
 `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of Solomon
 Systech's driver (Copyright 2021 Solomon Systech Ltd., GPL-2.0), without the firmware loading, the user register access and the test modes. `0009`
-declares the panel reset as active low, as the hardware is: the stock device tree declares it active high and
-inverts the logic in a modified `panel-simple.c`, and with Rockchip's driver the panel and the touch (the same chip)
-stayed stuck in reset. What each one does and the test on the device are in
+inverts the panel reset in `panel-simple.c` when the panel has `reset-gpios-inverted`: the line is active low, the
+stock device tree declares it active high and inverts the logic in a modified `panel-simple.c`, and with Rockchip's
+driver the panel and the touch (the same chip) stayed stuck in reset. The device tree keeps the stock polarity because
+the vendor's U-Boot sets the panel up from it, and shows its pictures with that value. What each one does and the test on the device are in
 [docs/dev/kernel.md](../docs/dev/kernel.md).
 
 ## aic8800

@@ -30,9 +30,9 @@ The reference is GL.iNet's firmware `glkvm-RM10-1.10.3` (`RK_VERSION=V1.10.3 rel
 replace `rootfs` in place, and a bad one is fixed through U-Boot's web recovery.
 
 **Rackside OS.** U-Boot and the `recovery` partition stay exactly as GL.iNet made them. Only `boot`
-changes. It now holds our kernel, our device tree, our initramfs and the pictures U-Boot shows while the
-reset button is held. Those pictures are drawn by `os/board/rm10/uboot-screens/draw.py`, under the file
-names the vendor's U-Boot looks for.
+changes. It now holds our kernel, our device tree, our initramfs and the pictures U-Boot shows (a logo at
+every start, the guide while the reset button is held). Those pictures are drawn by
+`os/board/rm10/uboot-screens/draw.py`, under the file names the vendor's U-Boot looks for.
 
 The system itself is not in a partition. It is a squashfs image in `/userdata/system/os`, in two copies
 (`a.squashfs`, `b.squashfs`). The initramfs `/init` ([os/package/initramfs-init](../../os/package/initramfs-init))
@@ -64,7 +64,7 @@ module with no source.
 - `/dev/crypto` was writable by every user (`crw-rw-rw-`), and nothing in the image used it;
 - the device tree carried five `*_token` nodes, pointers to the device's cloud identity on partition 9.
 
-**Rackside OS.** Rockchip's public `develop-6.1` (Linux 6.1.172), with 9 patches and a config fragment
+**Rackside OS.** Rockchip's public `develop-6.1` (Linux 6.1.172), with 11 patches and a config fragment
 ([patches/kernel](../../patches/kernel)):
 
 | Patch | From | What it does |
@@ -76,7 +76,9 @@ module with no source.
 | `0005` | Ours | HDMI capture through Rockchip's open LT6911C driver (section 3) |
 | `0006`, `0007` | PiKVM, unchanged | Virtual media: separate flash and CD-ROM identity, DVD for large images |
 | `0008` | Ours | Front screen touch: a short SPD2010 driver that only reads touches, following the I2C protocol of Solomon Systech's driver |
-| `0009` | Ours | Front screen panel reset declared active low, as the hardware is |
+| `0009` | Ours | Front screen panel reset inverted in the driver (`reset-gpios-inverted`); the device tree keeps the stock polarity for U-Boot |
+| `0010` | Ours | HDMI chip: the colours the source says it sends, to tell HDR input |
+| `0011` | Ours | Front screen backlight PWM also under its stock name, for the vendor U-Boot |
 
 GL.iNet's tree was reviewed in full: 304 files against the Rockchip commit it started from. Each new line
 was searched for addresses, URLs, passwords, socket opens and calls to user programs, and nothing

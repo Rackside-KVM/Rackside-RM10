@@ -91,8 +91,11 @@ its `recovery` partition is GL.iNet's original again (restored on 2026-12-08), s
 works as on a stock device.
 
 - **`boot.img`** (`boot` partition): kernel, device tree, a `resource` with the device tree and the U-Boot
-  screens (`uboot_*.bmp`, `resetting.bmp`, `upgrading.bmp`: the names the vendor's U-Boot looks for, our
-  own pictures from `os/board/rm10/uboot-screens`, drawn by its `draw.py`) and an initramfs.
+  screens (`logo.bmp`, `logo_kernel.bmp`, `uboot_*.bmp`, `resetting.bmp`, `upgrading.bmp`: the names the
+  vendor's U-Boot looks for, our own pictures from `os/board/rm10/uboot-screens`, drawn by its `draw.py`)
+  and an initramfs. Every part starts on a 512-byte block (`mkimage -B 0x200`): U-Boot reads the resource
+  by block and finds none otherwise. U-Boot shows the logo at every start and hands it to Linux, which
+  keeps the screen as U-Boot set it up ([kernel.md](kernel.md), From U-Boot to Linux).
 - **Two copies of the system** in `/userdata/system/os`: `a.squashfs` and `b.squashfs`. The initramfs
   `/init` (`os/package/initramfs-init`, built with `SLOTS`) reads `os/state`, mounts the chosen image by
   loop with a writable layer in memory, and hands over to systemd.
