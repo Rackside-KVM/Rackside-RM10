@@ -136,6 +136,15 @@ Measured on the device at 4K30 (NV12, 3840x2160), ustreamer's CPU in % of one co
 
 It drops back to 6% within 2 s of the screen leaving the preview.
 
+### The group of the video memory sinks (2026-12-13)
+
+`0008-memsink-sink-group.patch`, on top of 0007: ustreamer makes the JPEG, RAW and H.264 sinks with the group of
+its process, which is `kvmd`, and the web server is in that group (for kvmd's sockets). `--sink-group=NAME`
+sets the group of the sinks right after `shm_open` (`fchown`, so also for an object an earlier run left).
+The process must be a member, or the sink is not made. The image passes `--sink-group=kvmd-media-read`
+(`main.yaml`). Checked in a container as a user in a second group: the sink gets that group, and a group the
+user is not in is refused.
+
 ## kvmd
 
 On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:

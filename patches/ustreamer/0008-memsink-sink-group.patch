@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:00:00 -0300
+Subject: [PATCH] memsink: --sink-group, the group of the JPEG, RAW and H264
+ sinks
+
+The shared memory objects are made with the group of the process, which is
+the group of kvmd and so of every service that talks to kvmd's sockets (the
+web server too). --sink-group=NAME sets the group of the sinks after
+shm_open (fchown, also for an object left by an earlier run), so only the
+services that read the video can open it. The process must be a member of the
+group. With a group set, a failure to open the object, to give it the group
+or to set its mode ends the start with exit code 1 (an object that another
+user made first, in the shared memory folder the group can write, must not
+leave the service running without the sink). The object is made 0600, given
+its group, and only then its mode (--jpeg-sink-mode and the like), so it is
+never open to the process's own group.
+---
+diff --git a/src/libs/memsink.c b/src/libs/memsink.c
+index 15d83bf..5ef10b5 100644
+--- a/src/libs/memsink.c
++++ b/src/libs/memsink.c
+@@ -26,6 +26,9 @@
+ #include <string.h>
+ #include <fcntl.h>
+ #include <errno.h>
++#include <stdlib.h>
++#include <grp.h>
++#include <unistd.h>
+ 
+ #include <sys/file.h>
+ #include <sys/stat.h>
+@@ -39,6 +42,18 @@
+ #include "memsinksh.h"
+ 
+ 
++static gid_t _sink_gid = (gid_t)-1;
++
++int us_memsink_set_group(const char *name) {
++	const struct group *const gr = getgrnam(name);
++	if (gr == NULL) {
++		US_LOG_ERROR("Unknown sink group: %s", name);
++		return -1;
++	}
++	_sink_gid = gr->gr_gid;
++	return 0;
++}
++
+ us_memsink_s *us_memsink_init_opened(
+ 	const char *name, const char *obj, bool server,
+ 	mode_t mode, bool rm, uint client_ttl, uint timeout
+@@ -62,14 +77,34 @@ us_memsink_s *us_memsink_init_opened(
+ 	}
+ 
+ 	const mode_t mask = umask(0);
+-	sink->fd = shm_open(sink->obj, (server ? O_RDWR | O_CREAT : O_RDWR), mode);
++	// With a group the object is made 0600 and given its mode only after the group is set, so it is never
++	// open to the process's own group, even for a moment.
++	const bool regroup = (server && _sink_gid != (gid_t)-1);
++	sink->fd = shm_open(sink->obj, (server ? O_RDWR | O_CREAT : O_RDWR), (regroup ? 0600 : mode));
+ 	umask(mask);
+ 	if (sink->fd == -1) {
+ 		umask(mask);
+ 		US_LOG_PERROR("%s-sink: Can't open shared memory", name);
++		if (regroup) {
++			// An object another user made first (the group of the process can write /dev/shm) must not leave the
++			// service running without this sink: the start fails (exit code 1).
++			exit(1);
++		}
+ 		goto error;
+ 	}
+ 
++	if (regroup) {
++		// Not a sink left out: a service that reads this one would find nothing, so start fails (exit code 1).
++		if (fchown(sink->fd, (uid_t)-1, _sink_gid) < 0) {
++			US_LOG_PERROR("%s-sink: Can't change the group of the shared memory (is the process a member, and is the object its own?)", name);
++			exit(1);
++		}
++		if (fchmod(sink->fd, mode) < 0) {
++			US_LOG_PERROR("%s-sink: Can't set the permissions of the shared memory", name);
++			exit(1);
++		}
++	}
++
+ 	if (sink->server && ftruncate(sink->fd, sizeof(us_memsink_shared_s) + sink->data_size) < 0) {
+ 		US_LOG_PERROR("%s-sink: Can't truncate shared memory", name);
+ 		goto error;
+diff --git a/src/libs/memsink.h b/src/libs/memsink.h
+index 62652a8..b7f284f 100644
+--- a/src/libs/memsink.h
++++ b/src/libs/memsink.h
+@@ -54,6 +54,10 @@ us_memsink_s *us_memsink_init_opened(
+ 	const char *name, const char *obj, bool server,
+ 	mode_t mode, bool rm, uint client_ttl, uint timeout);
+ 
++// The group of the sinks this process creates (fchown after shm_open), by name. The process must be
++// a member of it. Not set: the sinks keep the group of the process.
++int us_memsink_set_group(const char *name);
++
+ void us_memsink_destroy(us_memsink_s *sink);
+ 
+ bool us_memsink_server_check(us_memsink_s *sink, const us_frame_s *frame);
+diff --git a/src/ustreamer/options.c b/src/ustreamer/options.c
+index 67d3e9c..db03a05 100644
+--- a/src/ustreamer/options.c
++++ b/src/ustreamer/options.c
+@@ -135,6 +135,7 @@ enum _US_OPT_VALUES {
+ 	_O_H264_GOP,
+ 	_O_H264_M2M_DEVICE,
+ 	_O_H264_BOOST,
++	_O_SINK_GROUP,
+ 	_O_PREVIEW_SINK,
+ 	_O_PREVIEW_SINK_MODE,
+ 	_O_PREVIEW_CLIENT_FILE,
+@@ -255,6 +256,7 @@ static const struct option _LONG_OPTS[] = {
+ 	{"h264-gop",				required_argument,	NULL,	_O_H264_GOP},
+ 	{"h264-m2m-device",			required_argument,	NULL,	_O_H264_M2M_DEVICE},
+ 	{"h264-boost",				no_argument,		NULL,	_O_H264_BOOST},
++	{"sink-group",				required_argument,	NULL,	_O_SINK_GROUP},
+ 	{"preview-sink",				required_argument,	NULL,	_O_PREVIEW_SINK},
+ 	{"preview-sink-mode",		required_argument,	NULL,	_O_PREVIEW_SINK_MODE},
+ 	{"preview-client-file",	required_argument,	NULL,	_O_PREVIEW_CLIENT_FILE},
+@@ -556,6 +558,7 @@ int us_options_parse(
+ 			case _O_H264_BOOST:				OPT_SET(stream->h264_boost, true);
+ 			case _O_PREVIEW_SINK:			OPT_SET(preview_path, optarg);
+ 			case _O_PREVIEW_CLIENT_FILE:	OPT_SET(preview_client_path, optarg);
++			case _O_SINK_GROUP:				if (us_memsink_set_group(optarg) < 0) { return -1; } break;
+ 			case _O_PREVIEW_CLIENT_USER:	OPT_SET(preview_client_user, optarg);
+ 			case _O_PREVIEW_SINK_MODE:		OPT_NUMBER("--preview-sink-mode", preview_mode, INT_MIN, INT_MAX, 8);
+ 			case _O_PREVIEW_SIZE:
+@@ -875,6 +878,8 @@ static void _help(
+ 	SAY("    --h264-gop <N>  ──────────────── Interval between keyframes. Default: %u.\n", stream->h264_gop);
+ 	SAY("    --h264-m2m-device </dev/path>  ─ Path to V4L2 M2M encoder device. Default: auto select.\n");
+ 	SAY("    --h264-boost  ────────────────── Increase encoder performance on PiKVM V4. Default: disabled.\n");
++	SAY("    --sink-group <name>  ──────────── Group of the JPEG, RAW and H264 sinks, which this process must belong to.");
++	SAY("                                      Default: the process's own group.\n");
+ 	SAY("Preview sink options (RM10 front screen):");
+ 	SAY("═════════════════════════════════════════");
+ 	SAY("    --preview-sink <path>  ────────── A small XRGB8888 picture of the capture, in a file (format in");
+-- 
+2.45.0

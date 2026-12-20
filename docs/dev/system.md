@@ -838,6 +838,63 @@ caller needs polkit to be let in. `rm10_defconfig` and the packages do not enabl
 line gives that user the right (read from the build files, not yet checked on a built image: try
 `systemctl start rm10-web-reset.service` as `rm10-extras` on a device).
 
+## Hardening (needs the device)
+
+Written without the device in hand and not yet tried on it: the checklist is "Hardening (needs the device)" in
+[device-tests.md](device-tests.md). What each part guards against:
+
+- **Kernel options** (`patches/kernel/rm10.config`, each checked with `olddefconfig` against the tree). Heap:
+  `SLAB_FREELIST_HARDENED`, `SLAB_FREELIST_RANDOM`, `SHUFFLE_PAGE_ALLOCATOR`, `INIT_ON_ALLOC_DEFAULT_ON` (a heap
+  overflow has no known neighbour, and old contents are not leaked). Stack: `STACKPROTECTOR_STRONG`,
+  `SCHED_STACK_END_CHECK`. Kernel and user memory: `ARM64_SW_TTBR0_PAN` (the cores, Cortex-A53, have no hardware
+  PAN), `HARDENED_USERCOPY`, `FORTIFY_SOURCE`, `RANDOMIZE_BASE` (random address of the kernel image, but only when the bootloader passes
+  `/chosen/kaslr-seed`: the cores have no RNDR to fall back on, and the stock U-Boot probably passes no seed, so
+  until the KASLR check in [device-tests.md](device-tests.md) says otherwise, count the address as fixed).
+  `STRICT_DEVMEM` and `IO_STRICT_DEVMEM`: `/dev/mem` does not reach RAM or memory a driver owns.
+  `SECURITY` and `SECURITY_YAMA`: the ptrace limit below. `SHUFFLE_PAGE_ALLOCATOR` only works with
+  `page_alloc.shuffle=1`, which is in the `bootargs` of the device tree. `DEBUG_FS_ALLOW_NONE`: no debugfs. Off:
+  `COMPAT` (the userland is 64-bit only), `LDISC_AUTOLOAD` (no module load by opening a tty) and
+  `WL_ROCKCHIP` (the vendor Broadcom Wi-Fi drivers; the board has the AIC8800, and the rfkill power sequencing
+  it uses is in `net/rfkill`, not under this option).
+- **Sysctls** (`/usr/lib/sysctl.d/70-hardening.conf`): `kernel.dmesg_restrict=1` (the kernel log is for root),
+  `kernel.kptr_restrict=2` (no kernel addresses, root included), `kernel.yama.ptrace_scope=1` (a process can trace
+  only its own children, so a bug in one service cannot read another's memory). Nothing in the image reads
+  `dmesg` as a user: the log bundle of `sys-apply` runs as root.
+- **Device nodes and groups** (`99-kvmd.rules`, the users tables of the `kvmd` and `rm10-screen` packages). The web
+  server is in the group `kvmd` (it needs kvmd's and the streamer's sockets), so what is `0660 kvmd` is readable
+  and writable by a bug in a web worker. What this changes: `hidg0..2` (the keyboard and mouse sent to the target)
+  and the capture node are owned by `kvmd`, `0600`, so a worker cannot inject keystrokes; the capture chip's
+  subdevice (EDID, timings) and the video memory sinks (JPEG and H.264, made by ustreamer) are in the new group
+  `kvmd-media-read`, so a worker cannot write them (no fake frames, no EDID or timings change) or open the
+  shared memory directly. What it does not change: the workers still reach the picture through the sockets of
+  the group `kvmd` that nginx proxies to (`ustreamer.sock`, 0660 kvmd, with `/snapshot` and `/stream` and no
+  authentication of its own; `janus-ws.sock` and `media.sock` the same). So "a bug in nginx cannot see the
+  screen" is not true, and not claimed. Members of `kvmd-media-read`: `kvmd`, `kvmd-janus` (reads the H.264
+  sink), `kvmd-media` (H.264), `kvmd-vnc` (JPEG and H.264, an opt-in service), and the front screen (the
+  subdevice). `lt86102d` opens the subdevice as root. `patches/ustreamer/0008` adds `--sink-group` so the sinks
+  are made in that group (0600, then the group, then the mode). The group has a fixed gid (990): with an
+  automatic one every group after it in the users table would move by one (checked with Buildroot's `mkusers`),
+  and files owned by group number, like the TLS key in `/userdata`, would change group. `kvmd-state` also sets
+  the key's group by name at every boot.
+- **Unit limits** (`<unit>.service.d/*-sandbox.conf`) for `kvmd-nginx`, `kvmd-janus`, `kvmd-media`, `lt86102d`,
+  `wpa_supplicant@` and `rm10-ap`: capabilities cut to what each needs, `NoNewPrivileges`, system call filter
+  (not for Janus), address families, no realtime, no setuid files, no personality change. Only options that
+  need no namespace: `CONFIG_NAMESPACES` is off, so `PrivateNetwork`, `PrivateUsers`, `ProtectHostname` and
+  the like would fail with 226/NAMESPACE. The mount namespace is a different case (see below). Not on `kvmd`,
+  `rm10-extras` and `rm10-screen`, which run `sudo`.
+  Note: the own Wi-Fi runs `wpa_supplicant` in AP mode, not hostapd.
+  The system call filter, the address families, `LockPersonality`, `RestrictRealtime`, `RestrictSUIDSGID` and
+  `MemoryDenyWriteExecute` are made by systemd with libseccomp, so the defconfig has `BR2_PACKAGE_LIBSECCOMP=y`
+  (without it systemd is built with no seccomp and ignores these lines without an error), and `build-os.sh`
+  cleans systemd when that setting changes.
+- **Mount namespace.** `CONFIG_NAMESPACES` gates the user, net, pid, uts and ipc namespaces; the mount namespace
+  (`kernel/nsproxy.c`, `CLONE_NEWNS`) is always built, and the image's units already use it (`PrivateDevices`
+  in `kvmd-nginx`, `PrivateTmp` in `rm10-extras` and `rm10-screen`, `ProtectSystem` in `rm10-ap-dns`). The
+  drop-ins still do not use `ProtectSystem` and the like: the rootfs is already read-only, and a wrong
+  `ReadWritePaths` would only show on the device.
+- **Left to the owner:** `dr_mode` in the device tree (whether the target port needs host mode) and the FIQ
+  debugger.
+
 ## How to build
 
 Needs `podman`, and nothing from the vendor image:

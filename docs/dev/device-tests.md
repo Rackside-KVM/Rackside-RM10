@@ -203,6 +203,62 @@ code in a log: after the tests, `journalctl -b | grep -c <the code you saw>` mus
 - [ ] **Cable** (#2, #23): plug in the cable with Wi-Fi active; the cable becomes the preferred route and
   the device stays at `rackside.local`.
 
+## Hardening (needs the device)
+
+The image with the kernel options, sysctls, node groups and unit limits of "Hardening" in
+[system.md](system.md). Run on the dev device on 2026-12-14 (build 6377606, 10 minutes at 4K30 through the
+streamer, keyboard and mouse on the Mac): the ticked items passed, the rest is still open. Each unit limit can stop its service from starting
+(226, 218/CAPABILITIES, or a crash on a filtered system call): if one does, `journalctl -u <unit> -b` and the
+last line of `dmesg` say which, and its drop-in is the one file to relax.
+
+- [ ] **Boot test, 4K30 H.264:** HDMI source at 3840x2160 30 Hz, Chromium (the Mac) on the KVM page with H.264
+  (Janus). Picture arrives, then type and move the mouse on the target (the HID gadget is `0600 kvmd` now). Run
+  it for 10 minutes: the stream does not stall (`INIT_ON_ALLOC` and the kernel checks cost CPU: compare
+  the encoder's CPU with the earlier build).
+- [ ] **Wi-Fi AP and msd:** from the front screen start the own Wi-Fi (`rm10-ap`): the phone joins, opens the
+  setup page and the page loads. Then, in the KVM page, mount an image as virtual media on the target and
+  read it there. `wlan0` (station) still comes up at boot and reconnects (`wpa_supplicant@wlan0`).
+- [x] **Nodes:** `ls -lL /dev/hidg* /dev/kvmd-video /dev/kvmd-video-subdev /dev/shm/kvmd::*`: `hidg*` and the
+  video node are `crw------- kvmd kvmd`; the subdevice `crw-rw---- root kvmd-media-read`; the sinks
+  `-rw-rw---- kvmd kvmd-media-read`. `su -s /bin/sh kvmd-nginx -c 'head -c1 /dev/hidg0'` is refused, and so are
+  the same for the subdevice and the sinks (a worker can no longer type on the target, write fake frames or
+  change the EDID).
+- [x] **Known allowed path:** the web server still reaches the picture through the sockets of the group `kvmd`:
+  `su -s /bin/sh kvmd-nginx -c 'curl --unix-socket /run/kvmd/ustreamer.sock http://x/snapshot -o /dev/null -w %{http_code}'`
+  answers 200 (0660 kvmd, no authentication of its own; `janus-ws.sock` and `media.sock` the same). This is how
+  nginx proxies the stream, so it is not closed by this work: say so, and do not read the hardening as "nginx
+  cannot see the screen".
+- [x] **Groups:** `id kvmd-nginx` has no `kvmd-media-read`; `id kvmd kvmd-janus kvmd-media rm10-screen` have it.
+- [x] **Listeners:** `ss -lntup`: the same as before (80, 443, ssh, the extras' sockets, Janus's), nothing new.
+- [ ] **Each service running:** `systemctl --failed` is empty, and `systemctl is-active kvmd kvmd-nginx kvmd-janus
+  kvmd-media lt86102d wpa_supplicant@wlan0 rm10-extras rm10-screen` all say `active`. After a stop and start of
+  the web server, `ps -o user,cmd -C nginx` shows the root master and `kvmd-nginx` workers. (debugfs is off: `/sys/kernel/debug` does not exist, and `sys-kernel-debug.mount` is skipped by its condition, so it must not be in the failed list.)
+- [ ] **Unit limits applied:** `systemd-analyze security kvmd-nginx kvmd-janus kvmd-media lt86102d
+  wpa_supplicant@wlan0 rm10-ap` (write down the exposure of each), and `grep Cap /proc/$(pidof -s nginx)/status`
+  against the capability list of its drop-in.
+- [ ] **The filters are live:** `systemd` is built with libseccomp now (`BR2_PACKAGE_LIBSECCOMP=y`; the build
+  cleans it when that changes). `journalctl -b | grep -i "compile time"` shows nothing (a build without seccomp
+  logs that the directives are ignored), `systemd-analyze security <unit>` for each unit lists the system call
+  filter, the address families and the rest as set (not "ignored"), and each unit starts: `systemctl is-active`,
+  and `systemctl show -p Result,ExecMainStatus <unit>` has no 31 (SIGSYS) or 218, 226. A unit killed by a filtered
+  system call shows as `signal=SYS` or `Operation not permitted` in `journalctl -u <unit>`: relax that drop-in.
+- [ ] **Splitter:** change the HDMI source's resolution: `lt86102d` still rewrites the EDID and the privacy
+  modes still follow the stream (it sends a uevent with `CAP_NET_ADMIN` only).
+- [ ] **dmesg as a user:** `su -s /bin/sh kvmd-media -c dmesg` says `Operation not permitted` (and `dmesg` as
+  root works); `sysctl kernel.dmesg_restrict kernel.kptr_restrict kernel.yama.ptrace_scope` says 1, 2, 1;
+  `head /proc/kallsyms` as root shows zero addresses.
+- [ ] **Kernel:** `zcat /proc/config.gz | grep -E 'COMPAT|FREELIST|STACKPROTECTOR_STRONG|SW_TTBR0|RANDOMIZE_BASE'`
+  (or the `.config` of the build); `/sys/kernel/debug` does not exist (debugfs is off, not empty); the Wi-Fi
+  (AIC8800) module loads.
+- [ ] **Page shuffle:** `cat /proc/cmdline` has `page_alloc.shuffle=1` (the bootloader may replace the
+  device tree's `bootargs`: if it is not there, the option does nothing and the line must go to the bootloader).
+- [ ] **KASLR:** `ls /proc/device-tree/chosen/` (a `kaslr-seed` there is what the early code reads; `rng-seed`
+  is not used for this) and `dmesg | grep -i kaslr` (it says whether the offset was randomized: the kernel needs
+  that seed, as the A53 has no RNDR, and says "KASLR disabled" or "no seed" otherwise). Expect no seed from the
+  stock U-Boot: if so, correct the KASLR lines in system.md and rm10.config to say it is off. Compare two boots:
+  as root, `echo 1 > /proc/sys/kernel/kptr_restrict` (temporarily), `grep ' _text$' /proc/kallsyms`, reboot, the
+  same: the addresses differ. Put `kptr_restrict` back to 2 (`sysctl -p /usr/lib/sysctl.d/70-hardening.conf`).
+
 ## To close in the tracker
 
 Items that are ready and only wait for their sim: nginx from nginx.org, brand coming from

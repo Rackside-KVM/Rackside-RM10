@@ -1018,7 +1018,7 @@ index 000000000..5d3e39aad
 +
 +/ {
 +	chosen {
-+		bootargs = "earlycon=uart8250,mmio32,0x20810000 console=ttyFIQ0 root=PARTUUID=614e0000-0000 rw rootwait snd_soc_core.prealloc_buffer_size_kbytes=16 coherent_pool=32K";
++		bootargs = "earlycon=uart8250,mmio32,0x20810000 console=ttyFIQ0 root=PARTUUID=614e0000-0000 rw rootwait snd_soc_core.prealloc_buffer_size_kbytes=16 coherent_pool=32K page_alloc.shuffle=1";
 +	};
 +
 +	acodec_sound: acodec-sound {
