@@ -31,7 +31,14 @@ async def _out(*cmd: str, timeout: float = 60) -> bytes:
     try:
         (out, err) = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
-        proc.kill()
+        try:
+            proc.kill()
+        except (PermissionError, ProcessLookupError):
+            pass
+        try:
+            await asyncio.wait_for(proc.wait(), 1)
+        except (asyncio.TimeoutError, PermissionError, ProcessLookupError):
+            pass
         raise HelperError(f"{cmd[-1]} took too long")
     if proc.returncode != 0:
         text = err.decode("utf-8", "replace").strip().splitlines()
