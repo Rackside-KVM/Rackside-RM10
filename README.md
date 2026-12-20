@@ -98,8 +98,8 @@ What changed compared with the factory firmware, part by part, and how each was 
 ### Building it
 
 A build needs nothing from the vendor image: every package comes from its public source, the Wi-Fi
-chip's firmware as Radxa publishes it, and the screens U-Boot shows while the reset button is held are
-our own.
+chip's firmware as Radxa publishes it, and the screens U-Boot shows (the logo at every start, the guide
+while the reset button is held) are our own.
 
 ```sh
 scripts/build-os.sh            # the OS image, with Buildroot

@@ -3,9 +3,10 @@
 resource <dtb> <out> [<screens folder>]
                        Rockchip resource image (RSCE) holding rk-kernel.dtb, which the vendor U-Boot
                        reads. With the screens folder (board/rm10/uboot-screens), it also carries the
-                       pictures that U-Boot shows while the reset button is held, drawn by us (the
-                       PNGs there, turned into the 24-bit BMPs U-Boot reads, in the panel's
-                       orientation).
+                       pictures that U-Boot shows, drawn by us (the PNGs there, turned into the 24-bit
+                       BMPs U-Boot reads, in the panel's orientation): the start picture (logo.bmp, and
+                       logo_kernel.bmp for Linux to take the screen over) and the ones for the hold of
+                       the reset button.
 cpio <dir> <out>       initramfs in the newc format, with /dev/console and fixed dates.
 """
 import os
@@ -61,9 +62,9 @@ def png_rgb(path):
     return w, h, rows
 
 
-def bmp_for_panel(path):
+def bmp_for_panel(path, top_down=False):
     """The PNG (456x180, as read) as U-Boot draws it on this panel: turned a quarter (180x456), 24-bit,
-    bottom-up rows, BGR."""
+    BGR, bottom-up rows (or top-down, a negative height in the header)."""
     w, h, rows = png_rgb(path)
     # Turned 90 degrees counter-clockwise: new row y holds old column (w - 1 - y), top to bottom.
     tw, th = h, w
@@ -76,9 +77,9 @@ def bmp_for_panel(path):
             line += bytes((b, g, r))
         line += b"\0" * (-len(line) % 4)
         turned.append(bytes(line))
-    pixels = b"".join(reversed(turned))
+    pixels = b"".join(turned if top_down else reversed(turned))
     header = struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
-    info = struct.pack("<IiiHHIIiiII", 40, tw, th, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+    info = struct.pack("<IiiHHIIiiII", 40, tw, -th if top_down else th, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
     return header + info + pixels
 
 
@@ -87,7 +88,18 @@ def screens(folder):
     names = sorted(n for n in os.listdir(folder) if n.endswith(".png"))
     if not names:
         sys.exit(f"{folder}: no screens")
-    return [(n[:-4] + ".bmp", bmp_for_panel(os.path.join(folder, n))) for n in names]
+    out = []
+    for n in names:
+        if n == "logo.png":
+            # The start picture goes in twice, as in the stock image: logo.bmp, which U-Boot shows, and
+            # logo_kernel.bmp, which it hands to Linux. With that one Linux keeps the screen as U-Boot set
+            # it up; without it Linux resets the panel and sets it up again with the display already
+            # running from U-Boot, and the panel showed wrong colours. Both top-down, as the stock ones.
+            logo = bmp_for_panel(os.path.join(folder, n), top_down=True)
+            out += [("logo.bmp", logo), ("logo_kernel.bmp", logo)]
+        else:
+            out.append((n[:-4] + ".bmp", bmp_for_panel(os.path.join(folder, n))))
+    return out
 
 
 def resource(dtb_path, out_path, screens_folder=None):

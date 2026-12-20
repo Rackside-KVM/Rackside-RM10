@@ -99,4 +99,6 @@ The pinhole on the device is also a button.
 - **Held for 10 seconds while the device is on**: factory reset. The screen counts down; letting go
   before the end cancels. See [Recovery](recovery.md).
 - **Held while you power the device on**: recovery mode, used to [install](install.md) or to go back to the
-  original firmware. The screen guides you through it.
+  original firmware. The screen guides you through it. If the device starts as usual instead, the screen stays on
+  its usual view and nothing is erased: a hold from power-on is not a factory reset. Unplug the power and try
+  again. Releasing and pressing again with the device on is a new press, which erases after 10 seconds.

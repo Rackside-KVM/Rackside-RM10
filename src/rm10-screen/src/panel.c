@@ -1,4 +1,5 @@
 #include "panel.h"
+#include "logic.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -232,7 +233,8 @@ bool panel_woke(void)
 
 static struct {
 	int fd;
-	uint32_t next_scan, since;
+	uint32_t next_scan;
+	struct key_hold hold;
 } k = { .fd = -1 };
 
 static int open_keys(void)
@@ -276,22 +278,17 @@ uint32_t panel_reset_held_ms(void)
 		if (k.fd < 0)
 			return 0;
 	}
-	/* The state, not the events: the queue only needs emptying. */
+	/* The events first, in order (a press or release between two looks), then the state. */
 	while (read(k.fd, &ev, sizeof(ev)) == sizeof(ev))
-		;
+		if (ev.type == EV_KEY && ev.code == KEY_RESTART)
+			key_hold_event(&k.hold, ev.value, now);
 	memset(bits, 0, sizeof(bits));
 	if (ioctl(k.fd, EVIOCGKEY(sizeof(bits)), bits) < 0) {
 		close(k.fd);
 		k.fd = -1;
-		k.since = 0;
+		k.hold = (struct key_hold){ 0 }; /* reopened: the button has to be seen up again */
 		return 0;
 	}
 	down = bits[KEY_RESTART / 8] & (1 << (KEY_RESTART % 8));
-	if (!down) {
-		k.since = 0;
-		return 0;
-	}
-	if (!k.since)
-		k.since = now ? now : 1;
-	return now - k.since + 1;
+	return key_hold_ms(&k.hold, down, now);
 }

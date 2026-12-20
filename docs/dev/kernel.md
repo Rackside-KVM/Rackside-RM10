@@ -57,6 +57,7 @@ Rockchip's `develop-6.1` kernel at `77168c8d5` (Linux 6.1.172) with the patches 
 | `0006` | PiKVM | Virtual media: separate identification for flash drive and CD-ROM (`inquiry_string_cdrom`), which `kvmd-otg` writes; without it the USB gadget does not come up (`pikvm/packages`, `linux-rpi-pikvm/1101`) |
 | `0007` | PiKVM | Virtual media: an image larger than a CD becomes a DVD (`linux-rpi-pikvm/1102`) |
 | `0010` | ours | HDMI chip: the colours the source says it sends (AVI InfoFrame), to tell HDR input (below) |
+| `0011` | ours | Front screen backlight PWM also named `rockchip,rk3576-pwm`, as in the stock device tree: the only name of that block the vendor U-Boot's PWM driver matches (From U-Boot to Linux, below) |
 
 The fragment enables the open encoder driver (`ROCKCHIP_MPP_SERVICE`, `RKVENC2`, `JPGENC`) and the
 hardware lock (`HWSPINLOCK_ROCKCHIP`). Without the lock, the OTP reader waits until the kernel's 10 s
@@ -339,13 +340,51 @@ over I2C (`5-0053`). Two patches of ours:
 - **`0008`, new short driver.** It only reads touches (up to 5 fingers, multitouch protocol B). The I2C
   protocol follows Solomon Systech's driver as shipped in GL.iNet's kernel (Copyright 2021 Solomon Systech Ltd.,
   GPL-2.0, close to 6,000 lines), without what it has on top: firmware
-  loading, a user register access device, test modes and files read from disk. Since the touch only
-  answers with the panel on, and the panel turns on after the probe, the driver retries in the background
-  every half second (every 5 s after 20 attempts). It only resets the chip when the chip answers.
-- **`0009`, panel reset active low.** GL.iNet declares the panel reset as active high and inverts the
-  logic in its kernel's `panel-simple.c`. Rockchip's driver follows the device tree, and the panel (with
-  the touch) was stuck in reset. Fixed in the device tree, which now says what the hardware is.
+  loading, a user register access device, test modes and files read from disk. The touch only
+  answers with the panel on. U-Boot turns the panel on before Linux starts (below), so it normally answers
+  at the probe; when it does not, the driver retries in the background every half second (every 5 s after
+  20 attempts). It only resets the chip when the chip answers.
+- **`0009`, panel reset inverted.** The line is active low. GL.iNet declares it active high and inverts the
+  logic in its kernel's `panel-simple.c`; Rockchip's driver follows the device tree, and the panel (with
+  the touch) was stuck in reset. The device tree keeps the stock polarity, because the vendor's U-Boot sets
+  the panel up from it: U-Boot shows its pictures with the line declared active high (seen on the device),
+  so that is the value it works with. Declared active low (the first form of this patch) was never tried
+  with a boot image U-Boot could read; if its driver follows the flag, as Rockchip's open U-Boot does, the
+  panel would end up held in reset. A boolean `reset-gpios-inverted` on the panel tells `panel-simple.c` to
+  invert the line instead.
 
-Measured on the device: the touch comes up by itself at boot, about 0.9 s after the panel (`event2`,
-area 180x454, upright like the panel). Turning the panel off (`fb0/blank`) resets the touch too. So the
-screen should only go dark through the backlight, to keep waking up on a touch.
+Measured on the device: the touch comes up at boot (`event2`, area 180x454, upright like the panel). Now
+that U-Boot leaves the panel on, it is up 7.1 s into the kernel log, before Linux takes the display over
+(7.8 s); while U-Boot showed nothing, it came up about 0.9 s after Linux turned the panel on. Turning the
+panel off (`fb0/blank`) resets the touch too. So the screen should only go dark through the backlight, to
+keep waking up on a touch.
+
+### From U-Boot to Linux
+
+The vendor's U-Boot drives the front screen before Linux: a logo at every start, and the guide while the
+reset button is held (how the owner reaches its web recovery). It takes everything from the boot image's
+`resource`: our device tree (`rk-kernel.dtb`) and the pictures. Until 2026-12-20 it showed nothing with our
+boot image (issue #36), and the hold could not be timed. What it needs, all found on the device that day:
+
+- **The `resource` on a 512-byte block.** U-Boot reads it from the partition by block. `mkimage` placed the
+  parts of the boot image one right after the other, the resource started at an odd offset, and U-Boot
+  found none: no device tree for the screen, no pictures. `mkimage -B 0x200` (`mkboot-images.sh`) starts
+  every part on a block, as in the stock image. This was the cause; the logo showed only after it.
+- **The stock values in the nodes it reads**: the panel reset declared active high (`0009`, above) and the
+  backlight PWM named `rockchip,rk3576-pwm` (`0011`: the only name of that block in U-Boot's PWM driver, read
+  from its binary; Rockchip's current device tree calls it `rockchip,rk3506-pwm`. Linux knows both names,
+  with different data for each, and takes the one listed first, so `rk3576-pwm` has to stay last). These
+  two went in before the block alignment was found and were not tried one at a time.
+- **`logo.bmp` and `logo_kernel.bmp`** (`os/board/rm10/uboot-screens/logo.png`, our mark; `mkboot.py`
+  stores it twice, top-down, as the stock image does). U-Boot shows the first and hands the second to
+  Linux: it fills `logo,offset` and the rest in `/display-subsystem/route/route-dsi` and the address of
+  `/reserved-memory/drm-logo`. Linux then takes the screen over as it is (`rockchip_drm_logo.c`, loader
+  protect in the VOP, the DSI host and `panel-simple.c`): no panel reset, no second setup, and the logo
+  stays until the front screen app draws (`Freeing drm_logo memory` in the log).
+
+Without `logo_kernel.bmp` Linux finds no picture to continue from and takes its normal path: it resets
+the panel and sends its setup again, with the display already running from U-Boot. Seen on the device: the
+panel then shows wrong colours (a light background, amber shown pink) and holds ghost images, and the
+screen flickers between the logo and the system. Turning the panel off and on from Linux after a start
+with the logo is not measured yet ([device-tests.md](device-tests.md)); nothing in the system does it (the
+front screen app only uses the backlight).

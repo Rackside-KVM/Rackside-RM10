@@ -1,6 +1,7 @@
 """Draws the screens the vendor's U-Boot shows on the front screen while the reset button is held, in place
 of GL.iNet's own pictures: the same names and moments, our design (the front screen's colours and fonts),
-English and Portuguese on each, no product name. A development tool: the PNGs it writes are committed,
+English and Portuguese on each, no product name; and logo.bmp, the picture U-Boot shows at every start, with
+the system's mark (os/board/rm10/brand-mark.svg). A development tool: the PNGs it writes are committed,
 and the build turns them into the BMPs U-Boot reads (mkboot.py resource).
 
 Usage: python3 draw.py <fonts folder> [<out folder>]   (needs Pillow; the fonts are the image's own:
@@ -9,7 +10,9 @@ Inter, Space Grotesk and JetBrains Mono, as installed by os/package/font-*)
 The hold, as U-Boot counts it: 3 s to web recovery, 5 s more to loader mode, 12 s more and it cancels.
 """
 import os
+import re
 import sys
+import xml.etree.ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -38,6 +41,107 @@ class Fonts:
         self.side = f("JetBrainsMono-Medium.ttf", 14)
         self.small = f("JetBrainsMono-Medium.ttf", 11)
         self.mono = f("JetBrainsMono-Medium.ttf", 15)
+
+
+MARK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "brand-mark.svg")
+
+
+def mark(height):
+    """The system's mark, drawn from brand-mark.svg at four times the size and scaled down, so the edges are
+    smooth. Transparent around it. A small reader for what the mark holds: rounded rects, filled circles and
+    one kind of path (a round stroked line of one M and then L points, absolute). Any other tag, attribute,
+    number or colour form, or path, stops the script with a line saying what: a changed SVG is refused, not
+    drawn wrong."""
+    known = {"svg": {"xmlns", "viewBox", "width", "height"},
+             "rect": {"x", "y", "width", "height", "rx", "fill", "stroke", "stroke-width"},
+             "circle": {"cx", "cy", "r", "fill"},
+             "path": {"d", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin"}}
+    number = r"[-+]?(?:\d+\.?\d*|\.\d+)"
+
+    def stop(why):
+        sys.exit(f"{MARK}: {why}")
+
+    def check(el):
+        tag = el.tag.split("}")[-1]
+        for name in el.attrib:
+            if name not in known.get(tag, ()):
+                stop(f"<{tag}> with {name} is not something this reader draws")
+        return tag
+
+    def num(el, name, default=None, least=None):
+        v = el.attrib.get(name, default)
+        if v is None or not re.fullmatch(number, v) or (least is not None and float(v) < least):
+            stop(f"{name}={v!r} is not a number this reader takes")
+        return float(v)
+
+    def col(el, name, default=None):
+        v = el.attrib.get(name, default)
+        if v == "none":
+            return None
+        if v is None or not re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+            stop(f"{name}={v!r} is not a #RRGGBB colour")
+        return rgb(int(v[1:], 16))
+
+    try:
+        root = ET.parse(MARK).getroot()
+    except ET.ParseError as e:
+        stop(f"not well-formed XML ({e})")
+    box = root.get("viewBox", "").split()
+    if check(root) != "svg" or len(box) != 4 or not all(re.fullmatch(number, v) for v in box):
+        stop("not an <svg> with a viewBox of four numbers")
+    vx, vy, vw, vh = (float(v) for v in box)
+    if vw <= 0 or vh <= 0:
+        stop("a viewBox with no width or no height")
+    k = 4 * height / vh
+    big = Image.new("RGBA", (round(vw * k), round(vh * k)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(big)
+
+    def xy(x, y):
+        return ((float(x) - vx) * k, (float(y) - vy) * k)
+
+    for el in root:
+        tag = check(el)
+        if len(el):
+            stop(f"<{tag}> with something inside is not something this reader draws")
+        if tag == "rect":
+            x, y = num(el, "x"), num(el, "y")
+            w, h = num(el, "width", least=0), num(el, "height", least=0)
+            line = col(el, "stroke", "none")
+            # SVG centres a stroke on the edge and Pillow draws it inside: grow the box by half of it.
+            half = num(el, "stroke-width", least=0) / 2 if line else 0
+            d.rounded_rectangle([xy(x - half, y - half), xy(x + w + half, y + h + half)],
+                                radius=(num(el, "rx", "0", least=0) + half) * k, fill=col(el, "fill"),
+                                outline=line, width=round(2 * half * k))
+        elif tag == "circle":
+            cx, cy = xy(num(el, "cx"), num(el, "cy"))
+            r = num(el, "r", least=0) * k
+            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col(el, "fill"))
+        elif tag == "path":
+            a = el.attrib
+            point = rf"{number}[\s,]+{number}"
+            if not re.fullmatch(rf"\s*M\s*{point}(?:\s*L\s*{point})+\s*", a.get("d", "")):
+                stop(f"a path this reader does not draw: {a.get('d')!r}")
+            if (a.get("fill"), a.get("stroke-linecap"), a.get("stroke-linejoin")) != ("none", "round", "round"):
+                stop("a path that is not a round stroked line without fill")
+            ink = col(el, "stroke")
+            if ink is None:
+                stop("a path without a stroke colour")
+            numbers = re.findall(number, a["d"])
+            points = [xy(x, y) for x, y in zip(numbers[0::2], numbers[1::2])]
+            w = num(el, "stroke-width", least=0) * k
+            d.line(points, fill=ink, width=round(w), joint="curve")
+            for x, y in (points[0], points[-1]):  # round caps
+                d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=ink)
+        else:
+            stop(f"<{tag}> is not something this reader draws")
+    return big.resize((big.width // 4, big.height // 4), Image.LANCZOS)
+
+
+def logo():
+    im, _ = canvas()
+    m = mark(96)
+    im.paste(m, ((W - m.width) // 2, (H - m.height) // 2), m)
+    return im
 
 
 def canvas():
@@ -149,6 +253,9 @@ def screens(fonts):
                          f"Cancels in {n} s", f"Cancela em {n} s", n, 8 + 12 - n, 2)
     out["uboot_operation_canceled"] = plain(fonts, MUTED, "CANCELED", "Nothing changed", "Nada mudou",
                                             "Release to start the KVM.", "Solte para ligar o KVM.")
+    # logo.bmp is the picture the vendor U-Boot shows first, at every start, as the stock boot image has one.
+    # The pictures of the reset-button hold come after it.
+    out["logo"] = logo()
     out["uboot_guide"] = web_guide(fonts)
     out["uboot_loader_guide"] = loader_guide(fonts)
     out["resetting"] = plain(fonts, AMBER, "RESET", "Resetting…", "Redefinindo…",

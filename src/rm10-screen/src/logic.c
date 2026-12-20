@@ -1333,3 +1333,31 @@ void web_reset_ack(struct web_reset *w)
 	if (w->state >= WR_DONE)
 		w->state = WR_IDLE;
 }
+
+void key_hold_event(struct key_hold *h, int value, uint32_t now)
+{
+	if (value == 0) {
+		h->armed = true;
+		h->pressed = false;
+	} else if (value == 1) {
+		h->armed = true;
+		h->pressed = true; /* a new press: the service counts from it */
+		h->since = now;
+	}
+}
+
+uint32_t key_hold_ms(struct key_hold *h, bool down, uint32_t now)
+{
+	if (!down) {
+		h->armed = true;
+		h->pressed = false;
+		return 0;
+	}
+	if (!h->armed)
+		return 0;
+	if (!h->pressed) {
+		h->pressed = true;
+		h->since = now;
+	}
+	return now - h->since + 1;
+}

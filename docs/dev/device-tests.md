@@ -47,15 +47,33 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 ## Reset button
 
 - [ ] Hold for 3 or 4 s and release: the countdown appears and goes away, nothing is erased.
+- [ ] Hold through power-on and keep holding after the system starts (as when U-Boot does not take the
+  recovery hold): the front screen shows its usual view, no countdown, nothing is erased. Release and hold
+  again: the countdown starts from the new press.
 - [ ] Hold for 10 s (erases the settings: web password, Wi-Fi, network, PIN): the device restarts, the web
   asks for a new password with the code from the front screen. On the development device the SSH keys
   stay. After that, Wi-Fi has to be set up again (from the front screen or By phone).
 
 ## Boot
 
-- [ ] **U-Boot screens**: with the device off, hold reset and power on. The screen shows the recovery
-  button guide, now our own screens (in English and Portuguese, a timeline of the hold) the right way up,
-  and the countdown steps through. Release without reaching recovery mode.
+- [x] **U-Boot screens** (#36, on the dev device on 2026-12-20): with the device off, hold reset and power
+  on. After the logo the screen shows the recovery button guide, our own screens (in English and
+  Portuguese, a timeline of the hold) the right way up, and the countdown steps through. Released on
+  "Release for web recovery": the web recovery guide showed (192.168.1.2, `http://192.168.1.1`).
+- [x] **Start logo and hand-over to Linux** (#36, on the dev device on 2026-12-20): power on without
+  the button. Our mark shows within a few seconds and stays until the front screen appears, with none of
+  the flicker seen before and the right colours (dark background, amber tag). In `dmesg`: no `failed to show kernel logo`, no
+  `Update mode to` from the VOP, no `restarting the controller` from the touch, and `Freeing drm_logo
+  memory` when the front screen app draws.
+- [ ] **Web recovery with a cable**: a cable from the LAN port to a computer set to 192.168.1.2, hold
+  reset and power on, release on "Release for web recovery". `http://192.168.1.1` opens and stays open
+  (upload nothing). On 2026-12-20 U-Boot left recovery by itself after about 45 s (estimated from the
+  kernel log's time offset) and started the system. The device is used over Wi-Fi and its LAN port had no
+  link when checked afterwards. U-Boot's binary has the messages `No link` and `httpd failed; host %s is
+  not alive`, which fits a page that gives up without a cable, but this was not confirmed with one.
+- [ ] **Panel off and on from Linux** (nothing in the system does it; the app only uses the backlight):
+  after a start with the logo, `echo 1 > /sys/class/graphics/fb0/blank`, 5 s, `echo 0 > ...`. The colours
+  are right and touch answers.
 - [ ] **Installer from GL.iNet's firmware**: put GL.iNet's firmware back through its U-Boot recovery, then
   run the command of [docs/user/install.md](../user/install.md). It refuses without `yes`; with it, the
   device restarts into Rackside OS and the front screen shows the setup code. Also: a manifest or file

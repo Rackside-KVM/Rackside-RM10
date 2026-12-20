@@ -84,8 +84,9 @@ may still work: tap **OK** and hold **HOLD TO RESET** again to finish.
 
 ## Back to the vendor firmware
 
-Rackside OS never changes the vendor's U-Boot or its recovery mode (only the pictures U-Boot shows while
-you hold reset, which come from the system's own `boot` partition), so the official firmware can always
+Rackside OS never changes the vendor's U-Boot or its recovery mode (only the pictures U-Boot shows, the
+logo at every start and the guide while you hold reset, which come from the system's own `boot`
+partition), so the official firmware can always
 be flashed back: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
 (GL.iNet documentation).
 
