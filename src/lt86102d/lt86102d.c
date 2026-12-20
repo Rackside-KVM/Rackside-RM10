@@ -1036,9 +1036,9 @@ static void refresh_edid(struct state *s, bool force)
 			if (!s->edid_failing)
 				logmsg(LOG_ERR, "cannot build EDID from the capture chip's EDID");
 			s->edid_failing = true;
-			if (!s->edid_retry)
+			if (!s->edid_retry && !(force && s->have_rx_edid))
 				return;
-			memcpy(rx, s->rx_edid, 256); /* hot-plug is low: write the last one rather than wait */
+			memcpy(rx, s->rx_edid, 256); /* a write is due (hot-plug may be low): the last one */
 		} else {
 			s->edid_failing = false;
 			if (monitor)
@@ -1072,6 +1072,21 @@ static void refresh_edid(struct state *s, bool force)
 	s->edid_retry = false;
 	s->edid_write_fails = 0;
 	s->edid_suspect = true;      /* the next port change or recovery writes it again */
+}
+
+/* An output came or went: the EDID again, written when it changed. With no output at all hot-plug goes
+ * low; when one comes back the EDID is written and hot-plug raised even if it did not change, or the
+ * computer would stay without a picture until it is reconnected. Not while the computer is away: its
+ * reconnect starts everything over. */
+static void outputs_changed(struct state *s, unsigned m, bool computer)
+{
+	unsigned was = s->mask;
+	s->mask = m;
+	tx_all_off();
+	if (m)
+		refresh_edid(s, !was && computer);
+	else
+		rx_hpd(false);
 }
 
 /* Each poll cycle: a failed write again (hot-plug is low meanwhile), or a first EDID when the capture
@@ -1240,12 +1255,7 @@ static int run(void)
 				       m & (1u << PORT_CAPTURE) ? "yes" : "no", m & (1u << PORT_MONITOR) ? "yes" : "no");
 				if ((m ^ s.mask) & (1u << PORT_MONITOR))
 					notify_hdmi_out(m & (1u << PORT_MONITOR));
-				s.mask = m;
-				tx_all_off();
-				if (m)
-					refresh_edid(&s, false);
-				else
-					rx_hpd(false);
+				outputs_changed(&s, m, src == 1);
 			}
 			if (!s.tune_pending)
 				recover_capture(&s, update_outputs(&s));

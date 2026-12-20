@@ -178,6 +178,56 @@ int main(int argc, char **argv)
 		assert(!s.edid_retry && raised == 1 && hpd == 0x70);
 	}
 
+	/* Both outputs go away, then the capture port comes back with the same EDID: hot-plug goes up again,
+	 * also when the capture chip's EDID cannot be read then. */
+	for (int unreadable = 0; unreadable < 2; unreadable++) {
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		refresh_edid(&s, false);
+		raised = 0;
+		outputs_changed(&s, 0, true);
+		assert(hpd == 0x30 && !raised);
+		fail_read = unreadable;
+		writes = 0;
+		outputs_changed(&s, 1u << PORT_CAPTURE, true);
+		assert(hpd == 0x70 && raised == 1 && writes == 2);
+		fail_read = 0;
+	}
+
+	/* An output comes back while the computer is away: nothing forced, its reconnect starts over. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		refresh_edid(&s, false);
+		outputs_changed(&s, 0, false);
+		raised = 0;
+		writes = 0;
+		outputs_changed(&s, 1u << PORT_CAPTURE, false);
+		assert(!raised && !writes && hpd == 0x30);
+	}
+
+	/* An output comes back and the capture chip's EDID has no HDMI block (so no EDID can be built from
+	 * it): the last EDID is written, hot-plug goes up. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		refresh_edid(&s, false);
+		outputs_changed(&s, 0, true);
+		uint8_t saved[256];
+		memcpy(saved, sink, sizeof(saved));
+		int oui = -1;
+		for (int i = 128; i < 253; i++)
+			if (sink[i] == 0x03 && sink[i + 1] == 0x0c && sink[i + 2] == 0x00)
+				oui = i;
+		assert(oui > 0);
+		sink[oui] = 0x04;
+		sink[255]--;
+		raised = 0;
+		writes = 0;
+		memset(published, 0, sizeof(published));
+		outputs_changed(&s, 1u << PORT_CAPTURE, true);
+		assert(s.edid_failing && raised == 1 && writes == 2 && hpd == 0x70);
+		assert(!memcmp(expected, published, sizeof(expected)));
+		memcpy(sink, saved, sizeof(saved));
+	}
+
 	/* A failure after hot-plug went up: the EDID is in place, so no new pulse and no retry. */
 	{
 		struct state s = { .mask = 1u << PORT_CAPTURE };
