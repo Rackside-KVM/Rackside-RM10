@@ -206,7 +206,8 @@ code in a log: after the tests, `journalctl -b | grep -c <the code you saw>` mus
 ## Hardening (needs the device)
 
 The image with the kernel options, sysctls, node groups and unit limits of "Hardening" in
-[system.md](system.md). None of it has run on a device yet. Each unit limit can stop its service from starting
+[system.md](system.md). Run on the dev device on 2026-12-14 (build 6377606, 10 minutes at 4K30 through the
+streamer, keyboard and mouse on the Mac): the ticked items passed, the rest is still open. Each unit limit can stop its service from starting
 (226, 218/CAPABILITIES, or a crash on a filtered system call): if one does, `journalctl -u <unit> -b` and the
 last line of `dmesg` say which, and its drop-in is the one file to relax.
 
@@ -217,18 +218,18 @@ last line of `dmesg` say which, and its drop-in is the one file to relax.
 - [ ] **Wi-Fi AP and msd:** from the front screen start the own Wi-Fi (`rm10-ap`): the phone joins, opens the
   setup page and the page loads. Then, in the KVM page, mount an image as virtual media on the target and
   read it there. `wlan0` (station) still comes up at boot and reconnects (`wpa_supplicant@wlan0`).
-- [ ] **Nodes:** `ls -lL /dev/hidg* /dev/kvmd-video /dev/kvmd-video-subdev /dev/shm/kvmd::*`: `hidg*` and the
+- [x] **Nodes:** `ls -lL /dev/hidg* /dev/kvmd-video /dev/kvmd-video-subdev /dev/shm/kvmd::*`: `hidg*` and the
   video node are `crw------- kvmd kvmd`; the subdevice `crw-rw---- root kvmd-media-read`; the sinks
   `-rw-rw---- kvmd kvmd-media-read`. `su -s /bin/sh kvmd-nginx -c 'head -c1 /dev/hidg0'` is refused, and so are
   the same for the subdevice and the sinks (a worker can no longer type on the target, write fake frames or
   change the EDID).
-- [ ] **Known allowed path:** the web server still reaches the picture through the sockets of the group `kvmd`:
+- [x] **Known allowed path:** the web server still reaches the picture through the sockets of the group `kvmd`:
   `su -s /bin/sh kvmd-nginx -c 'curl --unix-socket /run/kvmd/ustreamer.sock http://x/snapshot -o /dev/null -w %{http_code}'`
   answers 200 (0660 kvmd, no authentication of its own; `janus-ws.sock` and `media.sock` the same). This is how
   nginx proxies the stream, so it is not closed by this work: say so, and do not read the hardening as "nginx
   cannot see the screen".
-- [ ] **Groups:** `id kvmd-nginx` has no `kvmd-media-read`; `id kvmd kvmd-janus kvmd-media rm10-screen` have it.
-- [ ] **Listeners:** `ss -lntup`: the same as before (80, 443, ssh, the extras' sockets, Janus's), nothing new.
+- [x] **Groups:** `id kvmd-nginx` has no `kvmd-media-read`; `id kvmd kvmd-janus kvmd-media rm10-screen` have it.
+- [x] **Listeners:** `ss -lntup`: the same as before (80, 443, ssh, the extras' sockets, Janus's), nothing new.
 - [ ] **Each service running:** `systemctl --failed` is empty, and `systemctl is-active kvmd kvmd-nginx kvmd-janus
   kvmd-media lt86102d wpa_supplicant@wlan0 rm10-extras rm10-screen` all say `active`. After a stop and start of
   the web server, `ps -o user,cmd -C nginx` shows the root master and `kvmd-nginx` workers. (debugfs is off: `/sys/kernel/debug` does not exist, and `sys-kernel-debug.mount` is skipped by its condition, so it must not be in the failed list.)
