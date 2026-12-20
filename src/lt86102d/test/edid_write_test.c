@@ -1,0 +1,246 @@
+/* Emulate the splitter, never open real GPIO, I2C or video devices. */
+#define LT86102D_TEST
+#define ioctl test_ioctl
+#define nanosleep test_nanosleep
+#include "../lt86102d.c"
+#undef ioctl
+#undef nanosleep
+#include <assert.h>
+
+static uint8_t sink[256], published[256], selected, offset, pos;
+static uint8_t hpd;
+static int writes, fail_pos = -1, raised, fail_88, fail_read;
+
+int test_nanosleep(const struct timespec *t, struct timespec *rem)
+{
+	(void)t;
+	(void)rem;
+	return 0;
+}
+
+int test_ioctl(int fd, unsigned long request, ...)
+{
+	assert(fd == -1 && request == I2C_RDWR);
+	va_list args;
+	va_start(args, request);
+	struct i2c_rdwr_ioctl_data *io = va_arg(args, struct i2c_rdwr_ioctl_data *);
+	va_end(args);
+	struct i2c_msg *m = io->msgs;
+	uint8_t reg = m[0].buf[0];
+	assert(m[0].addr == 0x38);
+	if (fail_88 && io->nmsgs == 1 && selected == 0x60 && reg == 0x88) {
+		errno = ETIMEDOUT;
+		return -1;
+	}
+	if (fail_read && io->nmsgs == 2 && reg == 0xf0) {
+		errno = EIO;
+		return -1;
+	}
+	if (pos == fail_pos && m[0].len == 129) {
+		errno = ETIMEDOUT;
+		return -1;
+	}
+	if (io->nmsgs == 2) {
+		uint8_t *out = m[1].buf;
+		assert(m[1].flags == I2C_M_RD);
+		if (reg == 0xf0) {
+			assert(selected == 0x70 && m[1].len == 32 && offset <= 224);
+			memcpy(out, sink + offset, 32);
+		} else {
+			assert(m[1].len == 1);
+			*out = reg == 0xe7 ? 1 : reg == 0xf7 ? 0xa0 : 0;
+		}
+		return 2;
+	}
+	assert(io->nmsgs == 1);
+	uint8_t val = m[0].buf[1];
+	if (selected == 0x60 && reg == 0x47 && val == 0x70) raised++;
+	if (selected == 0x60 && reg == 0x47) hpd = val;
+	if (reg == 0xff) selected = val;
+	if (selected == 0x70 && reg == 0xa6) offset = val;
+	if (selected == 0x60 && reg == 0x65) pos = val;
+	if (selected == 0x60 && reg == 0x60 && m[0].len == 129) {
+		assert(pos == 0 || pos == 128);
+		memcpy(published + pos, m[0].buf + 1, 128);
+		writes++;
+	}
+	return 1;
+}
+
+int main(int argc, char **argv)
+{
+	assert(argc == 2);
+	FILE *file = fopen(argv[1], "r");
+	assert(file);
+	for (unsigned i = 0; i < sizeof(sink); i++)
+		assert(fscanf(file, "%2hhx", &sink[i]) == 1);
+	fclose(file);
+	uint8_t expected[256];
+	assert(!build_rx_edid(sink, true, NULL, expected, NULL));
+
+	for (int block = 0; block < 2; block++) {
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		memset(published, 0, sizeof(published));
+		raised = 0;
+		fail_pos = block * 128;
+		refresh_edid(&s, false);
+		assert(s.edid_retry && !raised && hpd == 0x30);
+
+		/* The next poll retries even though the sink has not changed. */
+		fail_pos = -1;
+		writes = 0;
+		poll_edid(&s);
+		assert(!s.edid_retry && raised == 1 && hpd == 0x70 && writes == 2);
+		assert(!memcmp(expected, published, sizeof(expected)));
+		assert(!memcmp(expected, s.rx_edid, sizeof(expected)));
+		refresh_edid(&s, false);
+		poll_edid(&s);
+		assert(raised == 1 && writes == 2);
+	}
+
+	/* A write that keeps failing: hot-plug stays low for the first tries, then goes up anyway, so the
+	 * computer is not left without a picture, and the poll stops writing. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		raised = 0;
+		fail_pos = 0;
+		refresh_edid(&s, false);
+		for (int i = 1; i < EDID_WRITE_TRIES; i++) {
+			assert(s.edid_retry && !raised && hpd == 0x30 && s.edid_write_fails == (unsigned)i);
+			poll_edid(&s);
+		}
+		assert(!s.edid_retry && s.edid_suspect && raised == 1 && hpd == 0x70 && s.edid_write_fails == 0);
+		poll_edid(&s);
+		assert(raised == 1);
+
+		/* The chip may hold part of it: the next port change writes the same EDID again. */
+		fail_pos = -1;
+		writes = 0;
+		memset(published, 0, sizeof(published));
+		refresh_edid(&s, false);
+		assert(!s.edid_suspect && raised == 2 && writes == 2);
+		assert(!memcmp(expected, published, sizeof(expected)));
+		refresh_edid(&s, false);
+		assert(raised == 2 && writes == 2);
+	}
+
+	/* A forced write (recovery) from a good EDID fails, then the capture chip's EDID cannot be read: the
+	 * retry writes the last EDID rather than wait for the capture chip. */
+	for (int keeps_failing = 0; keeps_failing < 2; keeps_failing++) {
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		refresh_edid(&s, false);
+		assert(s.have_rx_edid && !s.edid_retry);
+		raised = 0;
+		fail_pos = 0;
+		refresh_edid(&s, true);
+		assert(s.edid_retry && !raised && hpd == 0x30);
+		fail_read = 1;
+		if (!keeps_failing)
+			fail_pos = -1;
+		writes = 0;
+		memset(published, 0, sizeof(published));
+		for (int i = 0; i < 20 && s.edid_retry; i++)
+			poll_edid(&s);
+		assert(!s.edid_retry && raised == 1 && hpd == 0x70);
+		if (!keeps_failing)
+			assert(writes == 2 && !memcmp(expected, published, sizeof(expected)));
+		fail_read = 0;
+		fail_pos = -1;
+	}
+
+	/* The capture port goes away while a write is retried: the retry still runs and hot-plug goes up. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		raised = 0;
+		fail_pos = 128;
+		refresh_edid(&s, false);
+		assert(s.edid_retry && !raised);
+		s.mask = 1u << PORT_MONITOR;
+		fail_pos = -1;
+		writes = 0;
+		poll_edid(&s);
+		assert(!s.edid_retry && raised == 1 && hpd == 0x70 && writes == 2);
+	}
+
+	/* Both outputs go away while a write is retried: hot-plug stays low until one comes back. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		raised = 0;
+		fail_pos = 0;
+		refresh_edid(&s, false);
+		assert(s.edid_retry && !raised);
+		fail_pos = -1;
+		s.mask = 0;
+		poll_edid(&s);
+		assert(s.edid_retry && !raised && hpd == 0x30);
+		s.mask = 1u << PORT_CAPTURE;
+		poll_edid(&s);
+		assert(!s.edid_retry && raised == 1 && hpd == 0x70);
+	}
+
+	/* Both outputs go away, then the capture port comes back with the same EDID: hot-plug goes up again,
+	 * also when the capture chip's EDID cannot be read then. */
+	for (int unreadable = 0; unreadable < 2; unreadable++) {
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		refresh_edid(&s, false);
+		raised = 0;
+		outputs_changed(&s, 0, true);
+		assert(hpd == 0x30 && !raised);
+		fail_read = unreadable;
+		writes = 0;
+		outputs_changed(&s, 1u << PORT_CAPTURE, true);
+		assert(hpd == 0x70 && raised == 1 && writes == 2);
+		fail_read = 0;
+	}
+
+	/* An output comes back while the computer is away: nothing forced, its reconnect starts over. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		refresh_edid(&s, false);
+		outputs_changed(&s, 0, false);
+		raised = 0;
+		writes = 0;
+		outputs_changed(&s, 1u << PORT_CAPTURE, false);
+		assert(!raised && !writes && hpd == 0x30);
+	}
+
+	/* An output comes back and the capture chip's EDID has no HDMI block (so no EDID can be built from
+	 * it): the last EDID is written, hot-plug goes up. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		refresh_edid(&s, false);
+		outputs_changed(&s, 0, true);
+		uint8_t saved[256];
+		memcpy(saved, sink, sizeof(saved));
+		int oui = -1;
+		for (int i = 128; i < 253; i++)
+			if (sink[i] == 0x03 && sink[i + 1] == 0x0c && sink[i + 2] == 0x00)
+				oui = i;
+		assert(oui > 0);
+		sink[oui] = 0x04;
+		sink[255]--;
+		raised = 0;
+		writes = 0;
+		memset(published, 0, sizeof(published));
+		outputs_changed(&s, 1u << PORT_CAPTURE, true);
+		assert(s.edid_failing && raised == 1 && writes == 2 && hpd == 0x70);
+		assert(!memcmp(expected, published, sizeof(expected)));
+		memcpy(sink, saved, sizeof(saved));
+	}
+
+	/* A failure after hot-plug went up: the EDID is in place, so no new pulse and no retry. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE };
+		raised = 0;
+		writes = 0;
+		fail_88 = 1;
+		refresh_edid(&s, false);
+		assert(!s.edid_retry && s.have_rx_edid && raised == 1 && writes == 2 && s.edid_write_fails == 0);
+		poll_edid(&s);
+		refresh_edid(&s, false);
+		assert(raised == 1 && writes == 2);
+		fail_88 = 0;
+	}
+	puts("PASS EDID write failures: retry, limit, cache fallback, port gone, late failure");
+	return 0;
+}

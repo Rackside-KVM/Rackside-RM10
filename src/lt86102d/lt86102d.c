@@ -157,6 +157,9 @@ static void gpio_set(int gpio, int v)
 /* ---------------------------------------------------------------------------------------------- */
 /* I2C. Registers live in two banks (0x60 and 0x70) selected through register 0xff. */
 
+/* Count transactions that still failed after all retries. */
+static unsigned bus_errors;
+
 static int i2c_xfer(struct i2c_msg *m, unsigned n)
 {
 	struct i2c_rdwr_ioctl_data d = { m, n };
@@ -165,6 +168,7 @@ static int i2c_xfer(struct i2c_msg *m, unsigned n)
 			return 0;
 		msleep(2);
 	}
+	++bus_errors;
 	logmsg(LOG_DEBUG, "i2c transfer failed: %s", strerror(errno));
 	return -1;
 }
@@ -833,9 +837,20 @@ static void apply_monitor(uint8_t e[256], const uint8_t mon[256])
 	edid_checksum(e);
 }
 
-/* Writes the EDID the computer reads and pulses hot-plug so the computer picks it up. */
-static void write_rx_edid(const uint8_t e[256])
+/* Hot-plug back up: the computer reads the EDID now in the chip. */
+static void release_rx(void)
 {
+	rx_hpd(true);
+	bank(0x60);
+	wr(0x88, 0x5d);
+}
+
+/* Writes the EDID the computer reads and pulses hot-plug so the computer picks it up. False when a
+ * transfer of the write failed: hot-plug is then left low, and the caller decides whether to try again or
+ * to raise it with what the chip holds. */
+static bool write_rx_edid(const uint8_t e[256])
+{
+	unsigned before = bus_errors;
 	bank(0x60);
 	wr(0x66, 0x02);
 	tx_all_off();
@@ -854,10 +869,12 @@ static void write_rx_edid(const uint8_t e[256])
 	wr(0x22, 0xdf);
 	wr(0x2a, 0xdf);
 	wr(0x66, 0x04);
-	rx_hpd(true);
-	bank(0x60);
-	wr(0x88, 0x5d);
+	if (before != bus_errors)
+		return false;
+	/* The EDID is in place: a failure from here on is not worth another pulse of hot-plug. */
+	release_rx();
 	logmsg(LOG_INFO, "EDID written");
+	return true;
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -975,7 +992,16 @@ struct state {
 	bool edid_failing;         /* the last EDID from the capture chip could not be read or used */
 	uint8_t rx_edid[256];
 	bool tune_pending;
+	bool edid_retry;           /* a write failed and hot-plug is low until the poll writes it again;
+	                            * implies have_rx_edid (rx_edid is the EDID to write) */
+	bool edid_suspect;         /* the writes ran out of tries: the chip may hold only part of rx_edid */
+	unsigned edid_write_fails; /* failed writes in a row */
 };
+
+/* Writes in a row that may fail before hot-plug goes up anyway. Each try keeps hot-plug low for
+ * hpd_low_ms, so the computer has no picture meanwhile: past this, a picture with an EDID that may be
+ * incomplete beats none. */
+#define EDID_WRITE_TRIES 3
 
 /* Reads the sinks, decides the EDID, writes it when it changed (or when forced). */
 static void refresh_edid(struct state *s, bool force)
@@ -996,8 +1022,9 @@ static void refresh_edid(struct state *s, bool force)
 		if (s->have_rx_edid && !force)
 			return;                      /* keep the last good EDID */
 		if (!s->edid_failing)            /* once, not at every retry */
-			logmsg(LOG_ERR, s->have_rx_edid ? "capture chip EDID unreadable, computer keeps the previous EDID"
-			                                : "capture chip EDID unreadable, trying again");
+			logmsg(LOG_ERR, s->edid_retry     ? "capture chip EDID unreadable, writing the last EDID again"
+			                : s->have_rx_edid ? "capture chip EDID unreadable, computer keeps the previous EDID"
+			                                  : "capture chip EDID unreadable, trying again");
 		s->edid_failing = true;
 		if (!s->have_rx_edid)
 			return;
@@ -1009,22 +1036,70 @@ static void refresh_edid(struct state *s, bool force)
 			if (!s->edid_failing)
 				logmsg(LOG_ERR, "cannot build EDID from the capture chip's EDID");
 			s->edid_failing = true;
-			return;
+			if (!s->edid_retry && !(force && s->have_rx_edid))
+				return;
+			memcpy(rx, s->rx_edid, 256); /* a write is due (hot-plug may be low): the last one */
+		} else {
+			s->edid_failing = false;
+			if (monitor)
+				logmsg(LOG_INFO, "monitor %s 4K30, HDR %s", allow_4k ? "accepts" : "does not accept",
+				       hdr ? "passed to the computer" : "not offered");
+			if (monitor && mon_blocks >= 1)
+				apply_monitor(rx, mon);
 		}
-		s->edid_failing = false;
-		if (monitor)
-			logmsg(LOG_INFO, "monitor %s 4K30, HDR %s", allow_4k ? "accepts" : "does not accept",
-			       hdr ? "passed to the computer" : "not offered");
-		if (monitor && mon_blocks >= 1)
-			apply_monitor(rx, mon);
 	}
-	if (!force && s->have_rx_edid && !memcmp(rx, s->rx_edid, 256)) {
+	if (!force && s->have_rx_edid && !s->edid_suspect && !memcmp(rx, s->rx_edid, 256)) {
 		logmsg(LOG_DEBUG, "EDID unchanged");
 		return;
 	}
-	write_rx_edid(rx);
+	/* Cached before the write: a retry writes this one even if the capture chip's EDID can no longer be
+	 * read, or its port is gone. */
 	memcpy(s->rx_edid, rx, 256);
 	s->have_rx_edid = true;
+	if (write_rx_edid(rx)) {
+		s->edid_retry = false;
+		s->edid_suspect = false;
+		s->edid_write_fails = 0;
+		return;
+	}
+	if (++s->edid_write_fails < EDID_WRITE_TRIES) {
+		logmsg(LOG_ERR, "EDID write failed (%u of %d), trying again", s->edid_write_fails, EDID_WRITE_TRIES);
+		s->edid_retry = true;
+		return;
+	}
+	logmsg(LOG_ERR, "EDID write failed %d times: hot-plug up with what the chip holds", EDID_WRITE_TRIES);
+	release_rx();
+	s->edid_retry = false;
+	s->edid_write_fails = 0;
+	s->edid_suspect = true;      /* the next port change or recovery writes it again */
+}
+
+/* An output came or went: the EDID again, written when it changed. With no output at all hot-plug goes
+ * low; when one comes back the EDID is written and hot-plug raised even if it did not change, or the
+ * computer would stay without a picture until it is reconnected. Not while the computer is away: its
+ * reconnect starts everything over. */
+static void outputs_changed(struct state *s, unsigned m, bool computer)
+{
+	unsigned was = s->mask;
+	s->mask = m;
+	tx_all_off();
+	if (m)
+		refresh_edid(s, !was && computer);
+	else
+		rx_hpd(false);
+}
+
+/* Each poll cycle: a failed write again (hot-plug is low meanwhile), or a first EDID when the capture
+ * chip's could not be read at start, since without one the computer sends nothing and nothing else would
+ * retry. */
+static void poll_edid(struct state *s)
+{
+	if (s->edid_retry) {
+		if (s->mask)                 /* with no output at all hot-plug stays low, as run() set it */
+			refresh_edid(s, true);
+	}
+	else if (!s->have_rx_edid && (s->mask & (1u << PORT_CAPTURE)))
+		refresh_edid(s, false);
 }
 
 /* Output enables (vendor func_59e0/func_3380): outputs on only while a real picture comes in.
@@ -1160,10 +1235,7 @@ static int run(void)
 			if (now_ms() < next)
 				continue;
 			next = now_ms() + CYCLE_MS;
-			/* No EDID yet (the capture chip's could not be read at start): try again every cycle,
-			 * since without one the computer sends nothing and nothing else would retry. */
-			if (!s.have_rx_edid && (s.mask & (1u << PORT_CAPTURE)))
-				refresh_edid(&s, false);
+			poll_edid(&s);
 
 			int now_src = source_connected();
 			if (now_src != src) {
@@ -1171,6 +1243,7 @@ static int run(void)
 				src = now_src;
 				if (now_src != 1) {
 					rx_hpd(false);
+					s.edid_retry = false; /* hot-plug stays low on purpose; a reconnect starts over */
 				} else {
 					break;               /* reinitialise the chip, as after power-up */
 				}
@@ -1182,12 +1255,7 @@ static int run(void)
 				       m & (1u << PORT_CAPTURE) ? "yes" : "no", m & (1u << PORT_MONITOR) ? "yes" : "no");
 				if ((m ^ s.mask) & (1u << PORT_MONITOR))
 					notify_hdmi_out(m & (1u << PORT_MONITOR));
-				s.mask = m;
-				tx_all_off();
-				if (m)
-					refresh_edid(&s, false);
-				else
-					rx_hpd(false);
+				outputs_changed(&s, m, src == 1);
 			}
 			if (!s.tune_pending)
 				recover_capture(&s, update_outputs(&s));
