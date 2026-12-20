@@ -416,6 +416,20 @@ class PagesTest(unittest.TestCase):
             if m == "GET":  # Off: every page route refuses
                 self.assertEqual(asyncio.run(f(None))["status"], 409, r)
 
+    def test_system_helper_timeout_during_cleanup(self) -> None:
+        for error in (PermissionError, ProcessLookupError):
+            with self.subTest(error=error):
+                proc = mock.Mock(returncode=None)
+                proc.communicate = mock.AsyncMock(side_effect=asyncio.TimeoutError())
+                proc.kill = mock.Mock(side_effect=error())
+                proc.wait = mock.AsyncMock(return_value=-9)
+                with mock.patch.object(system.asyncio, "create_subprocess_exec",
+                                       new_callable=mock.AsyncMock, return_value=proc):
+                    with self.assertRaisesRegex(system.HelperError, "cmd took too long"):
+                        asyncio.run(system._out("sudo", "-n", "cmd", timeout=0.1))
+                proc.kill.assert_called_once()
+                proc.wait.assert_awaited_once()
+
     def test_system_routes(self) -> None:
         app = _App()
         system.setup(app)
