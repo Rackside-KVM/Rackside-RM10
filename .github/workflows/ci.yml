@@ -65,6 +65,8 @@ jobs:
           cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/lt86102d" lt86102d.c
           cc -O2 -fsanitize=address,undefined -fno-sanitize-recover=all -o "$RUNNER_TEMP/edid_test" test/edid_test.c
           "$RUNNER_TEMP/edid_test" test/edid-capture.hex test/edid-monitor-4k.hex test/edid-4k-expected.hex
+          cc -O2 -fsanitize=address,undefined -fno-sanitize-recover=all -o "$RUNNER_TEMP/edid_write_test" test/edid_write_test.c
+          "$RUNNER_TEMP/edid_write_test" test/edid-capture.hex
       - name: Front screen (the whole app and the desktop simulator, compiled against LVGL)
         run: |
           set -eu
