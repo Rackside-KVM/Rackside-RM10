@@ -364,6 +364,24 @@ bool web_keeps_awake(double first_seen, double now);
  * screen stops saying it is erasing and tells the person to power-cycle the device. */
 #define RESET_GIVE_UP_MS 60000
 bool reset_gave_up(uint32_t erasing_ms);
+/* The reset button's hold as the screen counts it, by the rule of reset-button.service, which erases: only a press
+ * seen to go down counts, from when it went down. So the screen reads the key's events (a release and press too short
+ * for its 200 ms look at the state, a bounce with the board's debounce of 0, is a new press for the service, and
+ * the count starts over) as well as the state (events it may have missed). A button held since before the key
+ * device was opened (the U-Boot recovery hold at power-on) shows no countdown until it is released, as the service
+ * erases nothing for it.
+ * Not symmetric in two cases the screen cannot see: the screen app restarting mid-press (it shows no countdown
+ * though the service counts; rare, a crash), and the service restarting mid-press or opening the device after the
+ * screen (the screen counts though the service will not erase; it then shows "Did not restart"). */
+struct key_hold {
+	bool armed;     /* a release was seen since the key device was opened */
+	bool pressed;   /* a press is being counted */
+	uint32_t since; /* lv_tick of that press */
+};
+/* An EV_KEY event of the button, value 0 (release) or 1 (press); autorepeat (2) is ignored. */
+void key_hold_event(struct key_hold *h, int value, uint32_t now);
+/* down: the button's state now; now: lv_tick. Returns the ms held, 0 while up or not counted. */
+uint32_t key_hold_ms(struct key_hold *h, bool down, uint32_t now);
 /* The Web access screen: hold to reset web access, then follow root's status file (rm10-web-reset.service writes
  * /run/rm10/web-reset.json: result running, ok or failed, and "at", whole seconds since boot). */
 #define WEB_RESET_HOLD_MS 2000

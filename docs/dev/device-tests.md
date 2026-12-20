@@ -47,6 +47,9 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 ## Reset button
 
 - [ ] Hold for 3 or 4 s and release: the countdown appears and goes away, nothing is erased.
+- [ ] Hold through power-on and keep holding after the system starts (as when U-Boot does not take the
+  recovery hold): the front screen shows its usual view, no countdown, nothing is erased. Release and hold
+  again: the countdown starts from the new press.
 - [ ] Hold for 10 s (erases the settings: web password, Wi-Fi, network, PIN): the device restarts, the web
   asks for a new password with the code from the front screen. On the development device the SSH keys
   stay. After that, Wi-Fi has to be set up again (from the front screen or By phone).

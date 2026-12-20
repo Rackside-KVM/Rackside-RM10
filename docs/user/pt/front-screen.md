@@ -100,4 +100,6 @@ O furinho no aparelho também é um botão.
 - **Segurado por 10 segundos com o aparelho ligado**: restauração de fábrica. A tela faz a contagem
   regressiva; soltar antes do fim cancela. Veja [Recuperação](recovery.md).
 - **Segurado enquanto você liga o aparelho na tomada**: modo de recuperação, usado para [instalar](install.md)
-  ou para voltar ao firmware original. A tela guia você.
+  ou para voltar ao firmware original. A tela guia você. Se o aparelho ligar normalmente, a tela fica como
+  sempre e nada é apagado: segurar desde que liga não é restauração de fábrica. Tire da tomada e tente de novo.
+  Soltar e apertar de novo com o aparelho ligado é um novo aperto, que apaga depois de 10 segundos.

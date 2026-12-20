@@ -268,8 +268,12 @@ screen reads it itself, so the extras service never has the code.
 Holding the reset button (the `gpio-keys` "keys", `KEY_RESTART`) for 10 s with the device on erases the
 settings and restarts. The front screen shows the countdown over everything, the PIN keyboard included
 (the button is physical and erases everything), and releasing early cancels. What erases is
-`reset-button.service` (root), which reads the same button; the front screen only reads the button state
-(`EVIOCGKEY`) to draw. What goes and what stays is in [system.md](system.md).
+`reset-button.service` (root), which reads the same button; the front screen only reads it to draw, by the
+service's rule: only a press seen to go down counts, from when it went down (`key_hold_ms` and `key_hold_event`
+in logic.c, from the key's events and its state). So a button held while the device powers on (the U-Boot
+recovery hold, when U-Boot did not take it) shows no countdown until it is released: the service would erase
+nothing for it, and the screen would show "Erasing" and then "Did not restart" (issue #36). The cases the
+screen cannot see are in the comment of `struct key_hold`. What goes and what stays is in [system.md](system.md).
 
 The screen stays on "Erasing" until the device restarts. `factory-reset` keeps erasing past a failure,
 logs each one to the journal and always restarts (a forced `reboot -f` if `reboot-self` fails), so that

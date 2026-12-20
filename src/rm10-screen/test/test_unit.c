@@ -246,6 +246,51 @@ static struct web_reset_view wrv(enum web_reset_result r, double started)
 	return v;
 }
 
+/* A hold counts by the rule of reset-button.service: only a press seen to go down, from when it went down. One held
+ * since power-on (the U-Boot recovery hold) shows no countdown and no "Erasing" that would never come. */
+static void test_key_hold(void)
+{
+	struct key_hold h = { 0 };
+
+	CHECK(key_hold_ms(&h, true, 100) == 0);   /* down at the first look: held from before */
+	CHECK(key_hold_ms(&h, true, 20000) == 0); /* however long */
+	CHECK(key_hold_ms(&h, false, 20100) == 0);
+	CHECK(key_hold_ms(&h, true, 21000) == 1); /* a new press, seen start */
+	CHECK(key_hold_ms(&h, true, 31000) == 10001);
+	CHECK(key_hold_ms(&h, false, 31100) == 0);
+	CHECK(key_hold_ms(&h, true, 40000) == 1); /* and the next one again from its start */
+
+	/* Held from before, then a release and press shorter than a look (a bounce): only the events show it, and the
+	 * service counts that press, so the screen does too. */
+	struct key_hold b = { 0 };
+	CHECK(key_hold_ms(&b, true, 100) == 0);
+	key_hold_event(&b, 0, 5000);
+	key_hold_event(&b, 1, 5000);
+	CHECK(key_hold_ms(&b, true, 5000) == 1);
+	CHECK(key_hold_ms(&b, true, 15000) == 10001);
+	key_hold_event(&b, 2, 15100);              /* autorepeat changes nothing */
+	CHECK(key_hold_ms(&b, true, 15100) == 10101);
+
+	/* Counting, then a bounce: the service starts over from the new press, and so does the screen. */
+	struct key_hold r = { 0 };
+	CHECK(key_hold_ms(&r, false, 0) == 0);
+	CHECK(key_hold_ms(&r, true, 1000) == 1);
+	CHECK(key_hold_ms(&r, true, 6000) == 5001);
+	key_hold_event(&r, 0, 6100);
+	key_hold_event(&r, 1, 6100);
+	CHECK(key_hold_ms(&r, true, 6100) == 1);
+	CHECK(key_hold_ms(&r, true, 11000) == 4901);
+
+	/* A press at tick 0 counts at once, and the count goes on across the wrap of the tick. */
+	struct key_hold z = { 0 };
+	CHECK(key_hold_ms(&z, false, 0) == 0);
+	CHECK(key_hold_ms(&z, true, 0) == 1);
+	CHECK(key_hold_ms(&z, true, 999) == 1000);
+	struct key_hold w = { 0 };
+	key_hold_event(&w, 1, UINT32_MAX - 99);
+	CHECK(key_hold_ms(&w, true, 900) == 1001);
+}
+
 static void test_web_reset_hold(void)
 {
 	struct web_reset w = { 0 };
@@ -1970,6 +2015,7 @@ int main(void)
 	test_formats();
 	test_update_status();
 	test_reset_gave_up();
+	test_key_hold();
 	test_web_reset_hold();
 	test_web_reset_status();
 	test_web_reset_stale();
