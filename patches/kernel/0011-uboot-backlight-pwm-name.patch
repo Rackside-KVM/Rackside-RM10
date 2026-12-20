@@ -1,0 +1,26 @@
+The front screen backlight PWM also carries the stock name rockchip,rk3576-pwm, after the two names
+Rockchip's device tree gives it. The vendor U-Boot reads this device tree to light the screen (its start
+logo and the pictures of the reset-button hold), and the only name of this PWM block its driver matches is
+that one (the names are in its binary): without it U-Boot has no driver for the backlight. Not tried on the
+device without the name.
+
+The order matters. This kernel's driver has no entry for rv1126b-pwm and knows both rk3506-pwm and
+rk3576-pwm, with different data for each: it takes the one listed first, rk3506-pwm, as before. So
+rk3576-pwm has to stay last.
+
+diff --git a/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dts b/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dts
+index b83279c..3f05289 100644
+--- a/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dts
++++ b/arch/arm64/boot/dts/rockchip/rv1126bp-gl-rm10.dts
+@@ -515,6 +515,11 @@
+ &pwm1_4ch_1 {
+ 	status = "okay";
+ 	pinctrl-0 = <&pwm1m1_ch1_pins>;
++	/* The front screen's backlight. The vendor U-Boot reads this device tree to light the screen at every
++	 * start (its logo, the pictures of the reset-button hold), and its PWM driver knows this block only as
++	 * rk3576-pwm, the name the stock device tree gives it. Linux knows rk3506-pwm and rk3576-pwm, with
++	 * different data, and takes the one listed first: rk3576-pwm has to stay last. */
++	compatible = "rockchip,rv1126b-pwm", "rockchip,rk3506-pwm", "rockchip,rk3576-pwm";
+ };
+ 
+ &rkaiisp {
