@@ -157,6 +157,9 @@ static void gpio_set(int gpio, int v)
 /* ---------------------------------------------------------------------------------------------- */
 /* I2C. Registers live in two banks (0x60 and 0x70) selected through register 0xff. */
 
+/* Count transactions that still failed after all retries. */
+static unsigned bus_errors;
+
 static int i2c_xfer(struct i2c_msg *m, unsigned n)
 {
 	struct i2c_rdwr_ioctl_data d = { m, n };
@@ -165,6 +168,7 @@ static int i2c_xfer(struct i2c_msg *m, unsigned n)
 			return 0;
 		msleep(2);
 	}
+	++bus_errors;
 	logmsg(LOG_DEBUG, "i2c transfer failed: %s", strerror(errno));
 	return -1;
 }
@@ -834,8 +838,9 @@ static void apply_monitor(uint8_t e[256], const uint8_t mon[256])
 }
 
 /* Writes the EDID the computer reads and pulses hot-plug so the computer picks it up. */
-static void write_rx_edid(const uint8_t e[256])
+static bool write_rx_edid(const uint8_t e[256])
 {
+	unsigned before = bus_errors;
 	bank(0x60);
 	wr(0x66, 0x02);
 	tx_all_off();
@@ -854,10 +859,15 @@ static void write_rx_edid(const uint8_t e[256])
 	wr(0x22, 0xdf);
 	wr(0x2a, 0xdf);
 	wr(0x66, 0x04);
+	if (before != bus_errors)
+		return false;
 	rx_hpd(true);
 	bank(0x60);
 	wr(0x88, 0x5d);
+	if (before != bus_errors)
+		return false;
 	logmsg(LOG_INFO, "EDID written");
+	return true;
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -1022,7 +1032,11 @@ static void refresh_edid(struct state *s, bool force)
 		logmsg(LOG_DEBUG, "EDID unchanged");
 		return;
 	}
-	write_rx_edid(rx);
+	if (!write_rx_edid(rx)) {
+		logmsg(LOG_ERR, "EDID write failed, dropping cache");
+		s->have_rx_edid = false;
+		return;
+	}
 	memcpy(s->rx_edid, rx, 256);
 	s->have_rx_edid = true;
 }
