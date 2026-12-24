@@ -3,7 +3,9 @@
 #   ssh -t root@<device address> 'curl -fsSLo /tmp/install.sh @SITE@install.sh && sh /tmp/install.sh'
 # It downloads the newest @NAME@ release that carries a system image, checks the release's signature
 # with the project key below and every file's SHA-256, then:
-#   1. puts the system image on the userdata partition, where @NAME@ boots it from (/userdata/system/os);
+#   1. puts the system image on the userdata partition, where @NAME@ boots it from (/userdata/system/os),
+#      and, if the owner chooses to erase GL.iNet's settings, leaves a marker for @NAME@ to do it at its
+#      first start (/userdata/system/erase-stock-settings);
 #   2. writes @NAME@'s boot image to the boot partition, last, and checks it by reading it back;
 #   3. restarts into @NAME@.
 # Nothing else is written: not U-Boot, not its recovery mode, not the loader or the partition table, and
@@ -15,6 +17,7 @@ REPO="@REPO@"            # owner/name on GitHub
 FILE="@FILE@"            # release file names start with this
 API="https://api.github.com/repos/$REPO/releases?per_page=30"
 WORK=/userdata/system/os
+ERASE_MARK=/userdata/system/erase-stock-settings
 BOOT_DEV=/dev/mmcblk0p3
 DATA_DEV=/dev/mmcblk0p8
 
@@ -103,7 +106,7 @@ need_kb=$(( $(sed -n '1s/ .*//p' "$TMP/expect") / 1024 + 4096 ))
 
 say ""
 say "This installs @NAME@ $VER (signature checked) on this device:"
-say "  - the system image goes to /userdata/system/os (GL.iNet's settings there stay, unused);"
+say "  - the system image goes to /userdata/system/os (next you choose whether GL.iNet's settings stay);"
 say "  - the boot partition gets @NAME@'s boot image; GL.iNet's system will no longer start;"
 say "  - U-Boot and its recovery mode are not touched: holding reset while powering on still"
 say "    reaches GL.iNet's recovery, which can put GL.iNet's firmware back."
@@ -113,7 +116,19 @@ printf 'Type yes to install: '
 read -r answer < /dev/tty || answer=""
 [ "$answer" = yes ] || die "not confirmed"
 
-CHANGED="Only the download in /userdata/system/os may be left; GL.iNet's system does not use it."
+# GL.iNet's system is running from these settings now, so @NAME@ erases them, at its first start.
+say ""
+say "GL.iNet's settings are on this device: passwords, Wi-Fi networks, SSH keys, the link to GL.iNet's"
+say "cloud, and its logs. @NAME@ does not use them."
+say "  keep:  they stay, and come back if you return to GL.iNet's firmware;"
+say "  erase: @NAME@ deletes them at its first start. This cannot be undone."
+while :; do
+	printf 'Type keep or erase: '
+	read -r stock < /dev/tty || die "not confirmed"
+	case "$stock" in keep | erase) break ;; esac
+done
+
+CHANGED="Only this installer's files in /userdata/system may be left; GL.iNet's system does not use them."
 mkdir -p "$WORK"
 fetch "$IMAGE" "$WORK/a.squashfs.new"
 check "$WORK/a.squashfs.new" 1 || { rm -f "$WORK/a.squashfs.new"; die "the system image does not match the signed manifest"; }
@@ -128,6 +143,13 @@ rm -f "$WORK/b.squashfs" "$WORK"/boot-*
 printf 'active=a\n' > "$WORK/state.new"
 sync
 mv "$WORK/state.new" "$WORK/state"
+sync
+# The answer above, on the disk before the boot partition changes. "keep" removes the marker of an earlier run.
+if [ "$stock" = erase ]; then
+	true > "$ERASE_MARK" || die "could not write $ERASE_MARK"
+else
+	rm -f "$ERASE_MARK" || die "could not remove $ERASE_MARK"
+fi
 sync
 
 CHANGED="GL.iNet's system no longer starts. Run the installer again, or put GL.iNet's firmware back

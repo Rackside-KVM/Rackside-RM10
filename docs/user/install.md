@@ -19,7 +19,7 @@ Linux, or Windows with its built-in `ssh`). It takes about five minutes.
    The password is the one of GL.iNet's web page.
 3. The installer checks that it is on a Comet Pro (RM10) with GL.iNet's firmware, finds the newest
    release and checks its signature. Then it tells you what it will change and waits for you to type
-   `yes`.
+   `yes`, and then `keep` or `erase` for the settings of GL.iNet's firmware (below).
 4. It downloads the release (about 45 MB), writes it and restarts the device. Do not unplug it meanwhile.
 5. The front screen then shows the code to create the web password ([First start](first-start.md)).
 
@@ -32,6 +32,13 @@ What it changes and what it keeps:
   key, which the installer carries, and the SHA-256 of each file. If anything does not match it stops,
   and the device stays on GL.iNet's firmware.
 - The settings of GL.iNet's firmware are not carried over: Rackside OS starts as after a factory reset.
+- Those settings stay on the data partition: its passwords, Wi-Fi networks, SSH keys, the link to GL.iNet's
+  cloud, and its logs. The installer asks what to do with them:
+  - `keep`: they stay, and come back if you return to GL.iNet's firmware.
+  - `erase`: Rackside OS deletes them at its first start. This cannot be undone. Files you put on the virtual
+    media drive are not touched.
+- A factory reset of Rackside OS does not erase the settings you kept. To erase them later, log in over SSH
+  as root and run `/usr/libexec/rm10/erase-stock-settings`.
 - To read the installer before it runs, download it first (`curl -fsSLO https://rackside-kvm.github.io/install.sh`),
   read it, then copy it to the device and run it with `sh`. It is a short shell script.
 - After the first start, updates come from Rackside OS itself ([Update](update.md)).

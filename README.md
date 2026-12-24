@@ -66,7 +66,8 @@ online for the time, to look for updates (which you can turn off), and to ask Go
 public address for the video, as PiKVM does.
 
 **Do my settings carry over from the original firmware?** No. It starts fresh, like after a factory
-reset.
+reset. The installer asks whether to keep the old settings on the device, for going back to the original
+firmware, or erase them.
 
 **What if an update goes wrong?** The device goes back to the version before on its own. If it does not
 start at all, GL.iNet's recovery puts its firmware back and you install again ([Recovery](docs/user/recovery.md)).

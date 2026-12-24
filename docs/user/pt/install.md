@@ -18,7 +18,8 @@ firmware da GL.iNet, ligado a uma rede com internet, e de um computador na mesma
 
    A senha é a da página web da GL.iNet.
 3. O instalador confere que está num Comet Pro (RM10) com o firmware da GL.iNet, acha a versão mais nova
-   e confere a assinatura dela. Depois diz o que vai mudar e espera você digitar `yes`.
+   e confere a assinatura dela. Depois diz o que vai mudar e espera você digitar `yes`, e então `keep` ou
+   `erase` para as configurações do firmware da GL.iNet (abaixo).
 4. Ele baixa a versão (uns 45 MB), grava e reinicia o aparelho. Não desligue o aparelho enquanto isso.
 5. A tela frontal mostra então o código para criar a senha da web ([Primeiro uso](first-start.md)).
 
@@ -32,6 +33,13 @@ O que muda e o que fica:
   aparelho continua com o firmware da GL.iNet.
 - As configurações do firmware da GL.iNet não são trazidas: o Rackside OS começa como depois de uma
   restauração de fábrica.
+- Essas configurações continuam na partição de dados: as senhas, as redes Wi-Fi, as chaves SSH, o vínculo
+  com a nuvem da GL.iNet e os logs. O instalador pergunta o que fazer com elas:
+  - `keep`: elas ficam, e voltam se você voltar para o firmware da GL.iNet.
+  - `erase`: o Rackside OS apaga no primeiro início. Não dá para desfazer. Os arquivos que você colocou na
+    unidade de mídia virtual não são tocados.
+- A restauração de fábrica do Rackside OS não apaga as configurações que você manteve. Para apagar depois,
+  entre por SSH como root e rode `/usr/libexec/rm10/erase-stock-settings`.
 - Para ler o instalador antes de ele rodar, baixe primeiro (`curl -fsSLO https://rackside-kvm.github.io/install.sh`),
   leia, depois copie para o aparelho e rode com `sh`. É um script de shell curto.
 - Depois do primeiro início, as atualizações vêm do próprio Rackside OS ([Atualizações](update.md)).

@@ -77,6 +77,10 @@ U-Boot mostra, o logo a cada inicialização e o guia enquanto você segura o re
 `boot` do próprio sistema), então dá sempre para gravar o firmware oficial de volta: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
 (documentação da GL.iNet).
 
+As configurações do firmware do fabricante só voltam se você escolheu `keep` na instalação
+([Instalação](install.md)) e não apagou depois. O arquivo de firmware da GL.iNet também pode apagar a
+partição de dados, e as configurações junto.
+
 ## Um aparelho que não liga de jeito nenhum
 
 Uma versão nova que não sobe se desfaz sozinha: o aparelho volta para a cópia anterior. Se nenhuma das

@@ -90,6 +90,10 @@ partition), so the official firmware can always
 be flashed back: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
 (GL.iNet documentation).
 
+The vendor firmware's settings come back only if you chose `keep` when you installed
+([Install](install.md)) and did not erase them later. GL.iNet's firmware file may also erase the data
+partition, and the settings with it.
+
 ## A device that does not start at all
 
 A new version that does not come up is undone by itself: the device goes back to the previous copy. If
