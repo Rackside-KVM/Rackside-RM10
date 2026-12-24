@@ -34,10 +34,12 @@ O que muda e o que fica:
 - As configurações do firmware da GL.iNet não são trazidas: o Rackside OS começa como depois de uma
   restauração de fábrica.
 - Essas configurações continuam na partição de dados: as senhas, as redes Wi-Fi, as chaves SSH, o vínculo
-  com a nuvem da GL.iNet e os logs. O instalador pergunta o que fazer com elas:
-  - `keep`: elas ficam, e voltam se você voltar para o firmware da GL.iNet.
-  - `erase`: o Rackside OS apaga no primeiro início. Não dá para desfazer. Os arquivos que você colocou na
-    unidade de mídia virtual não são tocados.
+  com a nuvem da GL.iNet e os logs dela em `/userdata/log`. O instalador pergunta o que fazer com elas:
+  - `keep`: elas ficam, e voltam se você voltar para o firmware da GL.iNet, a não ser que o arquivo de
+    firmware dela apague a partição de dados (ainda não testado).
+  - `erase`: o Rackside OS apaga no primeiro início. Não dá para desfazer. Se você voltar para o firmware da
+    GL.iNet, ele começa com as configurações padrão. Os arquivos que você colocou na unidade de mídia virtual
+    não são tocados.
 - A restauração de fábrica do Rackside OS não apaga as configurações que você manteve. Para apagar depois,
   entre por SSH como root e rode `/usr/libexec/rm10/erase-stock-settings`.
 - Para ler o instalador antes de ele rodar, baixe primeiro (`curl -fsSLO https://rackside-kvm.github.io/install.sh`),

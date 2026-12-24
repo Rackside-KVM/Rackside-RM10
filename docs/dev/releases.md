@@ -74,6 +74,9 @@
   install file: that file needs the vendor's loader, whose SPL is a GL.iNet build of GPL U-Boot without
   published source, so the project cannot redistribute it. `scripts/install-image.sh` stays for building
   one for your own device from your own copy of the vendor firmware.
+  **Order**: publish `install.sh` to the website only after a release that carries
+  `rm10-erase-stock-settings.service` is out. The installer takes the newest release, and with an older one
+  an `erase` answer does nothing until an update. An older installer with a newer release is harmless.
 - **Signature**: the release carries the image, the boot image, `manifest.json` (name, version, build,
   file, size, SHA-256, and `boot`: file, size, SHA-256) and `manifest.json.sig`, an ML-DSA-65 signature of
   the manifest (post-quantum, FIPS 204; OpenSSL 3.5 or newer).

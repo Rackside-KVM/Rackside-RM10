@@ -6,13 +6,23 @@
 # Nothing else is touched, and links are removed, not followed. There is no set -e: what does not erase goes to the
 # journal and the rest goes on. The marker goes only when everything else is gone, so a power cut or a failure is
 # tried again at the next start.
-#   erase-stock-settings   (RESET_ROOT: another tree, for a test)
+#   erase-stock-settings   (RESET_ROOT: another tree, for a test; RESET_MOUNTS: its mount table)
 set -u
 D="${RESET_ROOT:-}/userdata"
 
+# Without the partition there is nothing to see: say so rather than pass for done.
+MOUNTS="${RESET_MOUNTS:-}"
+[ -n "${RESET_ROOT:-}" ] || MOUNTS=/proc/mounts
+if [ -n "$MOUNTS" ] && ! grep -q " $D " "$MOUNTS"; then
+	echo "erase-stock-settings: $D is not mounted" >&2
+	exit 1
+fi
+
 LEFT=0
+FOUND=0
 for f in overlay backup_config log; do
 	[ -e "$D/$f" ] || [ -L "$D/$f" ] || continue
+	FOUND=1
 	echo "erase $f"
 	rm -rf "${D:?}/$f" || {
 		echo "erase-stock-settings: could not erase $f" >&2
@@ -20,6 +30,7 @@ for f in overlay backup_config log; do
 	}
 done
 [ "$LEFT" = 0 ] || exit 1
+[ "$FOUND" = 1 ] || echo "nothing to erase"
 # On the disk before the marker goes.
 sync
 rm -f "$D/system/erase-stock-settings" || {

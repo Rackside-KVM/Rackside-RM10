@@ -111,12 +111,14 @@ works as on a stock device.
   `/userdata/system/erase-stock-settings`, written before the boot partition (`keep` removes an old one).
   On our system `rm10-erase-stock-settings.service` runs `/usr/libexec/rm10/erase-stock-settings` while the
   marker is there. The marker goes only when all three are gone, so a failure is tried again at the next
-  start. The script also runs by hand. `/userdata/media` and `/userdata/update.img` are not touched.
+  start. The script also runs by hand, and fails if `/userdata` is not mounted. The rest of `/userdata` (the
+  vendor firmware's calibration and test files, `media`, `update.img`) is not touched.
 - **Install file** (for your own device only, not published): `scripts/install-image.sh` goes through the
   vendor's U-Boot web recovery, which stores it in
   `/userdata/update.img`, writes the recovery command in `misc` (offset 16 KiB) and starts the vendor's
   `recovery` partition; its `updateEngine` writes our `boot.img` to `boot` and our system image to
-  `rootfs`. On the next start, the initramfs finds one of our images there (it mounts and has `os-slot`)
+  `rootfs`. A marker left by an `erase` answer of `install.sh` is honoured by the system installed this way
+  too. On the next start, the initramfs finds one of our images there (it mounts and has `os-slot`)
   that it has not copied yet (`os/from-rootfs`: its mkfs time and size), copies it to the slot that is not
   active and makes it active, deleting `/userdata/update.img` first so a full `/userdata` does not stop the
   copy. The vendor's rootfs is noted and left alone (only when it mounted: a passing failure is tried

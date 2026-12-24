@@ -119,8 +119,9 @@ read -r answer < /dev/tty || answer=""
 # GL.iNet's system is running from these settings now, so @NAME@ erases them, at its first start.
 say ""
 say "GL.iNet's settings are on this device: passwords, Wi-Fi networks, SSH keys, the link to GL.iNet's"
-say "cloud, and its logs. @NAME@ does not use them."
-say "  keep:  they stay, and come back if you return to GL.iNet's firmware;"
+say "cloud, and its logs in /userdata/log. @NAME@ does not use them."
+say "  keep:  they stay, and come back if you return to GL.iNet's firmware, unless its"
+say "         firmware file erases the data partition (not tested yet);"
 say "  erase: @NAME@ deletes them at its first start. This cannot be undone."
 while :; do
 	printf 'Type keep or erase: '
@@ -129,6 +130,11 @@ while :; do
 done
 
 CHANGED="Only this installer's files in /userdata/system may be left; GL.iNet's system does not use them."
+# "keep" takes back an "erase" of an earlier run, before anything else can fail.
+if [ "$stock" = keep ]; then
+	rm -f "$ERASE_MARK" || die "could not remove $ERASE_MARK"
+	sync
+fi
 mkdir -p "$WORK"
 fetch "$IMAGE" "$WORK/a.squashfs.new"
 check "$WORK/a.squashfs.new" 1 || { rm -f "$WORK/a.squashfs.new"; die "the system image does not match the signed manifest"; }
@@ -144,16 +150,19 @@ printf 'active=a\n' > "$WORK/state.new"
 sync
 mv "$WORK/state.new" "$WORK/state"
 sync
-# The answer above, on the disk before the boot partition changes. "keep" removes the marker of an earlier run.
+# "erase", on the disk before the boot partition changes. From here on a failure leaves it asked for.
+PENDING=
 if [ "$stock" = erase ]; then
 	true > "$ERASE_MARK" || die "could not write $ERASE_MARK"
-else
-	rm -f "$ERASE_MARK" || die "could not remove $ERASE_MARK"
+	PENDING="
+The erase you asked for stays pending: the next start of @NAME@ erases GL.iNet's settings, also if
+@NAME@ is installed another way."
+	CHANGED="$CHANGED$PENDING"
 fi
 sync
 
 CHANGED="GL.iNet's system no longer starts. Run the installer again, or put GL.iNet's firmware back
-through its recovery (hold reset while powering on)."
+through its recovery (hold reset while powering on).$PENDING"
 say "Writing the boot partition..."
 dd if="$TMP/boot.img" of="$BOOT_DEV" bs=1M conv=fsync 2> /dev/null || die "writing the boot partition failed"
 sync

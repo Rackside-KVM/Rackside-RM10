@@ -3,6 +3,7 @@
 [Unit]
 Description=Erase the settings of the firmware the device came with
 RequiresMountsFor=/userdata
+ConditionPathIsMountPoint=/userdata
 ConditionPathExists=/userdata/system/erase-stock-settings
 
 [Service]

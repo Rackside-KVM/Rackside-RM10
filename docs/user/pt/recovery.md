@@ -20,7 +20,9 @@ configurações de rede, o nome do aparelho e o fuso horário, o PIN da tela fro
 e as suas chaves, o console serial, a chave da mídia virtual, as configurações de atualização, o token do
 GitHub e a contagem de códigos de aprovação errados (e a espera que ela causou). As chaves de host SSH do
 aparelho e a chave e o certificado HTTPS dele também vão, para que quem teve acesso antes não possa se
-passar pelo aparelho. Os registros e as duas cópias do sistema ficam.
+passar pelo aparelho. Os registros e as duas cópias do sistema ficam. Se você escolheu `keep` na instalação, as configurações do
+firmware da GL.iNet também ficam. Para apagar, entre por SSH como root e rode
+`/usr/libexec/rm10/erase-stock-settings`.
 
 - **Pela web**: **System**, **Factory reset**.
 - **Pelo botão**: segure o botão de reset por 10 segundos. A tela frontal faz a contagem regressiva;

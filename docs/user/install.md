@@ -33,10 +33,11 @@ What it changes and what it keeps:
   and the device stays on GL.iNet's firmware.
 - The settings of GL.iNet's firmware are not carried over: Rackside OS starts as after a factory reset.
 - Those settings stay on the data partition: its passwords, Wi-Fi networks, SSH keys, the link to GL.iNet's
-  cloud, and its logs. The installer asks what to do with them:
-  - `keep`: they stay, and come back if you return to GL.iNet's firmware.
-  - `erase`: Rackside OS deletes them at its first start. This cannot be undone. Files you put on the virtual
-    media drive are not touched.
+  cloud, and its logs in `/userdata/log`. The installer asks what to do with them:
+  - `keep`: they stay, and come back if you return to GL.iNet's firmware, unless its firmware file erases the
+    data partition (not tested yet).
+  - `erase`: Rackside OS deletes them at its first start. This cannot be undone. If you return to GL.iNet's
+    firmware, it starts with its default settings. Files you put on the virtual media drive are not touched.
 - A factory reset of Rackside OS does not erase the settings you kept. To erase them later, log in over SSH
   as root and run `/usr/libexec/rm10/erase-stock-settings`.
 - To read the installer before it runs, download it first (`curl -fsSLO https://rackside-kvm.github.io/install.sh`),

@@ -33,8 +33,8 @@ class EraseStockSettingsTest(unittest.TestCase):
     def there(self, name: str) -> bool:
         return os.path.lexists(os.path.join(self.data, name))
 
-    def run_script(self, path: str = "") -> subprocess.CompletedProcess:
-        env = {"RESET_ROOT": self.tmp, "PATH": path + os.environ["PATH"]}
+    def run_script(self, path: str = "", mounts: str = "") -> subprocess.CompletedProcess:
+        env = {"RESET_ROOT": self.tmp, "RESET_MOUNTS": mounts, "PATH": path + os.environ["PATH"]}
         return subprocess.run(["sh", SCRIPT], env=env, capture_output=True, text=True, check=False)
 
     def test_the_stock_settings_go_and_nothing_else(self) -> None:
@@ -59,6 +59,27 @@ class EraseStockSettingsTest(unittest.TestCase):
         env = {"RESET_ROOT": self.tmp, "RESET_REBOOT": "true", "PATH": os.environ["PATH"]}
         subprocess.run(["sh", reset], env=env, capture_output=True, check=True)
         self.assertTrue(self.there(MARKER))
+        for name in STOCK:
+            self.assertTrue(self.there(name), name)
+
+    def test_without_the_partition_it_fails_and_says_so(self) -> None:
+        self.put(*STOCK, MARKER)
+        mounts = os.path.join(self.tmp, "mounts")
+        with open(mounts, "w") as file:
+            file.write("/dev/root / squashfs ro 0 0\n")
+        run = self.run_script(mounts=mounts)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("is not mounted", run.stderr)
+        self.assertTrue(self.there(MARKER))
+        with open(mounts, "a") as file:
+            file.write(f"/dev/mmcblk0p8 {self.data} ext4 rw 0 0\n")
+        self.assertEqual(self.run_script(mounts=mounts).returncode, 0)
+        self.assertFalse(self.there(MARKER))
+
+    def test_with_nothing_there_it_says_so(self) -> None:
+        run = self.run_script()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("nothing to erase", run.stdout)
 
     def test_a_link_is_removed_and_not_followed(self) -> None:
         # One of the folders is a link, and another holds a link: what they point to stays.
@@ -94,7 +115,8 @@ class EraseStockSettingsTest(unittest.TestCase):
     def test_the_unit_runs_it_at_boot_when_the_installer_asked(self) -> None:
         with open(os.path.join(SYSTEMD, "system", "rm10-erase-stock-settings.service")) as file:
             unit = file.read().splitlines()
-        for line in ("RequiresMountsFor=/userdata", "ConditionPathExists=/userdata/" + MARKER, "Type=oneshot",
+        for line in ("RequiresMountsFor=/userdata", "ConditionPathIsMountPoint=/userdata",
+                     "ConditionPathExists=/userdata/" + MARKER, "Type=oneshot",
                      "ExecStart=/usr/libexec/rm10/erase-stock-settings", "WantedBy=multi-user.target"):
             self.assertIn(line, unit)
         with open(os.path.join(SYSTEMD, "system-preset", "20-rm10.preset")) as file:

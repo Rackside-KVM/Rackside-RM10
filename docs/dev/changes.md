@@ -388,8 +388,8 @@ a plain shell script that the website publishes as `install.sh`. In order, it:
    them at its first start);
 5. writes the system image to `/userdata` and our `boot.img` last, reads `boot.img` back, and restarts.
 
-It writes nothing else (with `erase`, also the marker that asks for it). GL.iNet's `rootfs` stays on the eMMC, unused, and GL.iNet's recovery can put its
-firmware back at any time.
+It writes nothing else (with `erase`, also the marker that asks for it). GL.iNet's `rootfs` stays on the
+eMMC, unused, and GL.iNet's recovery can put its firmware back at any time.
 
 No release carries a vendor-format install file. That format needs the vendor's loader, a GL.iNet build
 of GPL U-Boot with no published source, which the project cannot redistribute.
