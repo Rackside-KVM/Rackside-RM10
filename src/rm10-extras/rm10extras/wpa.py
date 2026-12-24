@@ -134,13 +134,22 @@ class Wpa:
         sock.setblocking(False)
         return (sock, path)
 
+    async def _recv(self, sock: socket.socket, timeout: float) -> bytes:
+        """The next datagram from wpa_supplicant; anything from another sender is dropped."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            (data, addr) = await asyncio.wait_for(loop.sock_recvfrom(sock, 65536), max(0.0, deadline - loop.time()))
+            if addr == self.ctrl_path:
+                return data
+
     async def request(self, cmd: str, timeout: float = 5.0) -> str:
         loop = asyncio.get_running_loop()
         (sock, path) = self._open()
         try:
             await loop.sock_sendall(sock, cmd.encode())
             while True:
-                data = await asyncio.wait_for(loop.sock_recv(sock, 65536), timeout)
+                data = await self._recv(sock, timeout)
                 if not data.startswith(b"<"):  # Skip unsolicited events
                     return data.decode("utf-8", "replace")
         except TimeoutError as ex:
@@ -245,7 +254,7 @@ class Monitor:
         loop = asyncio.get_running_loop()
         await loop.sock_sendall(self.__sock, b"ATTACH")
         while True:
-            reply = await asyncio.wait_for(loop.sock_recv(self.__sock, 65536), 5)
+            reply = await self.__wpa._recv(self.__sock, 5)  # pylint: disable=protected-access
             if not reply.startswith(b"<"):
                 break
         if reply.strip() != b"OK":
@@ -255,9 +264,8 @@ class Monitor:
 
     async def next(self, timeout: float) -> (str | None):
         assert self.__sock is not None
-        loop = asyncio.get_running_loop()
         try:
-            data = await asyncio.wait_for(loop.sock_recv(self.__sock, 65536), timeout)
+            data = await self.__wpa._recv(self.__sock, timeout)  # pylint: disable=protected-access
         except TimeoutError:
             return None
         text = data.decode("utf-8", "replace")

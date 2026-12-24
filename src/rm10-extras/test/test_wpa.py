@@ -58,6 +58,8 @@ class WpaSocketTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             server = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             server.bind(os.path.join(tmp, "wlan0"))
+            server.settimeout(2)
+            other = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             local = os.path.join(tmp, "c")
             os.mkdir(local)
             wpa = Wpa(ctrl_dir=tmp, local_dir=local)
@@ -66,10 +68,14 @@ class WpaSocketTest(unittest.TestCase):
             async def run() -> str:
                 task = asyncio.ensure_future(wpa.request("PING", timeout=2))
                 await asyncio.sleep(0.1)
-                (names,) = (os.listdir(local),)
-                modes.append(stat.S_IMODE(os.stat(os.path.join(local, names[0])).st_mode))
+                (name,) = os.listdir(local)
+                modes.append(stat.S_IMODE(os.stat(os.path.join(local, name)).st_mode))
                 (data, addr) = server.recvfrom(100)
                 self.assertEqual(data, b"PING")
+                try:  # Linux refuses it (the socket is connected); if it gets through, it must be dropped
+                    other.sendto(b"OK\n", addr)
+                except OSError:
+                    pass
                 server.sendto(b"PONG\n", addr)
                 return await task
 
@@ -77,6 +83,7 @@ class WpaSocketTest(unittest.TestCase):
                 self.assertEqual(asyncio.run(run()), "PONG\n")
             finally:
                 server.close()
+                other.close()
             self.assertEqual(modes, [0o602])
             self.assertEqual(os.listdir(local), [])
 

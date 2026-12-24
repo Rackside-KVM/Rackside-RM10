@@ -17,7 +17,8 @@ ExecStartPre=-+/usr/libexec/rm10-extras/sys-apply sweep
 ExecStartPre=-+/usr/libexec/rm10-extras/sys-apply install-cancel
 ExecStart=/usr/bin/python3 -m rm10extras
 # Client sockets for wpa_supplicant's replies (the netdev group may talk to it). wpa_supplicant has no
-# CAP_DAC_OVERRIDE, so it needs the "other" search bit to reach them; the folder cannot be listed.
+# CAP_DAC_OVERRIDE, so it needs the "other" search bit to reach them; the folder cannot be listed. The
+# default umask (0022) keeps "other" from writing a socket until it is connected (rm10extras/wpa.py).
 RuntimeDirectory=rm10-extras/wpa
 RuntimeDirectoryMode=0711
 Restart=always
