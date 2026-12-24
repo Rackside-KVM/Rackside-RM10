@@ -1,5 +1,7 @@
 /* The network page: PiKVM's start window (start.css) with the parts the canvas adds. */
 
+/* PiKVM's main.css stops the body from scrolling (its KVM page fills the window); these pages are longer. */
+body { overflow: auto; }
 div.start.net { width: 800px; max-width: 100%; }
 a.net-index { display: inline-block; margin-top: 4px; color: #9cc0de; text-decoration: none; }
 .net h1 { margin: 0; font-size: 22px; color: white; }
