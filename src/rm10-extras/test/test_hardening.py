@@ -96,6 +96,14 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(unit.get("RuntimeDirectoryMode"), "0711")
         self.assertTrue(int(unit.get("UMask", "0022"), 8) & 0o002, "the umask must keep \"other\" from writing")
 
+    def test_the_control_folder_is_the_one_the_pages_use(self) -> None:
+        # rm10extras/wpa.py drops replies that do not come from /run/wpa_supplicant/<interface>.
+        for path in (("os", "board", "rm10", "rootfs-overlay", "usr", "libexec", "rm10", "network-state"),
+                     ("src", "rm10-extras", "helpers", "net-apply")):
+            with self.subTest(path=path[-1]):
+                self.assertIn("ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev", read(ROOT, *path))
+        self.assertIn('ctrl_dir: str = "/run/wpa_supplicant"', read(ROOT, "src", "rm10-extras", "rm10extras", "wpa.py"))
+
     def test_no_option_that_needs_a_namespace(self) -> None:
         for unit, (path, _caps) in DROP_INS.items():
             with self.subTest(unit=unit):

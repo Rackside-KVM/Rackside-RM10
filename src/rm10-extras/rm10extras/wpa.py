@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import hmac
 import itertools
+import logging
 import os
 import socket
 
@@ -142,6 +143,7 @@ class Wpa:
             (data, addr) = await asyncio.wait_for(loop.sock_recvfrom(sock, 65536), max(0.0, deadline - loop.time()))
             if addr == self.ctrl_path:
                 return data
+            logging.warning("Dropped a datagram on a Wi-Fi control socket from %r, not %s", addr, self.ctrl_path)
 
     async def request(self, cmd: str, timeout: float = 5.0) -> str:
         loop = asyncio.get_running_loop()

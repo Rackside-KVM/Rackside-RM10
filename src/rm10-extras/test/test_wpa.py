@@ -72,10 +72,9 @@ class WpaSocketTest(unittest.TestCase):
                 modes.append(stat.S_IMODE(os.stat(os.path.join(local, name)).st_mode))
                 (data, addr) = server.recvfrom(100)
                 self.assertEqual(data, b"PING")
-                try:  # Linux refuses it (the socket is connected); if it gets through, it must be dropped
-                    other.sendto(b"OK\n", addr)
-                except OSError:
-                    pass
+                if sys.platform.startswith("linux"):  # a connected socket takes datagrams from its peer alone
+                    with self.assertRaises(PermissionError):
+                        other.sendto(b"OK\n", addr)
                 server.sendto(b"PONG\n", addr)
                 return await task
 
@@ -86,6 +85,25 @@ class WpaSocketTest(unittest.TestCase):
                 other.close()
             self.assertEqual(modes, [0o602])
             self.assertEqual(os.listdir(local), [])
+
+
+    def test_replies_from_another_sender_are_dropped(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            server.bind(os.path.join(tmp, "wlan0"))
+            other = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            client.bind(os.path.join(tmp, "c"))  # not connected: anyone may write to it
+            client.setblocking(False)
+            wpa = Wpa(ctrl_dir=tmp)
+            try:
+                other.sendto(b"OK\n", os.path.join(tmp, "c"))
+                server.sendto(b"PONG\n", os.path.join(tmp, "c"))
+                with self.assertLogs(level="WARNING"):
+                    self.assertEqual(asyncio.run(wpa._recv(client, 2)), b"PONG\n")  # pylint: disable=protected-access
+            finally:
+                for sock in (server, other, client):
+                    sock.close()
 
 
 if __name__ == "__main__":
