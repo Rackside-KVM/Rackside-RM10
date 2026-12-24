@@ -156,8 +156,7 @@ if [ "$stock" = erase ]; then
 	true > "$ERASE_MARK" || die "could not write $ERASE_MARK"
 	PENDING="
 The erase you asked for stays pending: the next start of @NAME@ erases GL.iNet's settings, also if
-@NAME@ is installed another way."
-	CHANGED="$CHANGED$PENDING"
+@NAME@ is installed another way, unless you answer keep when you run the installer again."
 fi
 sync
 
