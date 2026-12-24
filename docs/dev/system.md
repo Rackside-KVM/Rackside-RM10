@@ -45,7 +45,8 @@ front screen. The KVM (kvmd, video, web) comes in at phase 3.
   the Wi-Fi networks, the cable, the name, the time zone, the authorized SSH keys and SSH's switch, and the
   device's SSH host keys and HTTPS key and certificate (a previous owner with root could have copied them;
   `ssh-keys` and `kvmd-state` make new ones at the next start, and clients warn of the changed key). What
-  stays is the system and the logs. Afterwards the web interface asks for a
+  stays is the system, the logs, and the vendor settings if they were kept at install (a pending
+  erase of them stays pending: the reset leaves the marker). Afterwards the web interface asks for a
   new password with the code from the front screen. The development image keeps the authorized SSH keys
   (`/usr/lib/rm10/factory-reset.conf`, host keys included) and restarts with a plain `reboot-self` like any image (`systemctl reboot`, then `reboot -f`; never a reboot into `recovery`, which holds the vendor's system). `factory-reset --dry-run` lists what would go. `factory-reset` has no `set -e`: a step that fails is tried once more, then logged to the journal (`factory-reset: could not erase ...`), and the rest goes on, and it always ends in the restart (a plain `reboot -f` if `reboot-self` fails, never into the recovery partition). A step that fails for a password, key, token or PIN also goes to the kernel log and to `/userdata/system/reset-incomplete`, and the front screen shows "Reset not finished" for the first 30 s of each start until a reset completes and removes the file. There is no redirection on a special builtin (`: >`), which ends a POSIX shell such as dash when it fails, so the front screen never waits on "Erasing" for good; the screen also gives up after 60 s ([front-screen.md](front-screen.md)). Flashing the
   firmware itself remains with GL.iNet's U-Boot recovery mode.
@@ -102,13 +103,22 @@ works as on a stock device.
 - **Install** from the vendor firmware: `install.sh` (`scripts/installer`), run as root over SSH on
   GL.iNet's system, checks the model (`RK_MODEL=RM10` in `/etc/version`), the partition names, the
   release's signature and each file's SHA-256, then writes `a.squashfs` and `state` (`active=a`) in
-  `/userdata/system/os` and our `boot.img` to `boot` (last, read back), and restarts. It writes nothing
-  else: the vendor's `rootfs` stays, and `/init` never boots it.
+  `/userdata/system/os` and our `boot.img` to `boot` (last, read back), and restarts. Besides those it
+  writes only the marker below: the vendor's `rootfs` stays, and `/init` never boots it.
+- **Vendor settings**: the vendor's system leaves `/userdata/overlay` (its `/etc`, `/root` and `/var`),
+  `/userdata/backup_config` and `/userdata/log` behind. The installer asks `keep` or `erase`. It cannot
+  erase them itself, because the running system is mounted on them, so `erase` leaves
+  `/userdata/system/erase-stock-settings`, written before the boot partition (`keep` removes an old one).
+  On our system `rm10-erase-stock-settings.service` runs `/usr/libexec/rm10/erase-stock-settings` while the
+  marker is there. The marker goes only when all three are gone, so a failure is tried again at the next
+  start. The script also runs by hand, and fails if `/userdata` is not mounted. The rest of `/userdata` (the
+  vendor firmware's calibration and test files, `media`, `update.img`) is not touched.
 - **Install file** (for your own device only, not published): `scripts/install-image.sh` goes through the
   vendor's U-Boot web recovery, which stores it in
   `/userdata/update.img`, writes the recovery command in `misc` (offset 16 KiB) and starts the vendor's
   `recovery` partition; its `updateEngine` writes our `boot.img` to `boot` and our system image to
-  `rootfs`. On the next start, the initramfs finds one of our images there (it mounts and has `os-slot`)
+  `rootfs`. A marker left by an `erase` answer of `install.sh` is honoured by the system installed this way
+  too. On the next start, the initramfs finds one of our images there (it mounts and has `os-slot`)
   that it has not copied yet (`os/from-rootfs`: its mkfs time and size), copies it to the slot that is not
   active and makes it active, deleting `/userdata/update.img` first so a full `/userdata` does not stop the
   copy. The vendor's rootfs is noted and left alone (only when it mounted: a passing failure is tried

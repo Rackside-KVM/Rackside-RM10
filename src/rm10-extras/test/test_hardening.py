@@ -84,6 +84,26 @@ class SandboxTest(unittest.TestCase):
                     self.assertEqual(opts.get(key), "yes", key)
                 self.assertTrue(opts.get("RestrictAddressFamilies", "").startswith("AF_"))
 
+    def test_wpa_supplicant_can_answer_the_pages(self) -> None:
+        # Without CAP_DAC_OVERRIDE it reaches the pages' reply sockets only through the "other" bits: the folder
+        # must be searchable, and the umask must not let "other" write a socket before it is connected.
+        self.assertNotIn("CAP_DAC_OVERRIDE", DROP_INS["wpa_supplicant@"][1])
+        unit = {}
+        for line in directives(read(ROOT, "os", "package", "rm10-extras", "rm10-extras.service")):
+            key, _sep, value = line.partition("=")
+            unit[key] = value
+        self.assertEqual(unit.get("RuntimeDirectory"), "rm10-extras/wpa")
+        self.assertEqual(unit.get("RuntimeDirectoryMode"), "0711")
+        self.assertTrue(int(unit.get("UMask", "0022"), 8) & 0o002, "the umask must keep \"other\" from writing")
+
+    def test_the_control_folder_is_the_one_the_pages_use(self) -> None:
+        # rm10extras/wpa.py drops replies that do not come from /run/wpa_supplicant/<interface>.
+        for path in (("os", "board", "rm10", "rootfs-overlay", "usr", "libexec", "rm10", "network-state"),
+                     ("src", "rm10-extras", "helpers", "net-apply")):
+            with self.subTest(path=path[-1]):
+                self.assertIn("ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev", read(ROOT, *path))
+        self.assertIn('ctrl_dir: str = "/run/wpa_supplicant"', read(ROOT, "src", "rm10-extras", "rm10extras", "wpa.py"))
+
     def test_no_option_that_needs_a_namespace(self) -> None:
         for unit, (path, _caps) in DROP_INS.items():
             with self.subTest(unit=unit):

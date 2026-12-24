@@ -1,0 +1,14 @@
+# The installer leaves the marker when the owner chooses to erase the settings of the firmware the device came with
+# (that firmware was running then, with them mounted). The script removes it once they are gone.
+[Unit]
+Description=Erase the settings of the firmware the device came with
+RequiresMountsFor=/userdata
+ConditionPathIsMountPoint=/userdata
+ConditionPathExists=/userdata/system/erase-stock-settings
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rm10/erase-stock-settings
+
+[Install]
+WantedBy=multi-user.target

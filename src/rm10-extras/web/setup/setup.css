@@ -1,5 +1,5 @@
 /* The first password page: one window in PiKVM's colors (the canvas board WebSetup). */
-body { margin: 0; background: #36393f; }
+body { margin: 0; background: #36393f; overflow: auto; }
 .setup { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
 .setup-box {
 	width: 440px; max-width: 100%; box-sizing: border-box; padding: 18px 22px 20px; background: #484b51;

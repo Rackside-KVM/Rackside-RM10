@@ -19,7 +19,8 @@ network settings, device name and time zone, the front screen PIN, HDMI output
 privacy, SSH and its keys, the serial console, the virtual media switch, the update settings and GitHub token,
 and the count of wrong approval codes (and any wait it caused). The device's own SSH host keys and its HTTPS
 key and certificate go too, so whoever had access before cannot pass for the device. The logs and both system
-copies stay.
+copies stay. If you chose `keep` when you installed, the settings of GL.iNet's firmware stay too. To erase
+them, log in over SSH as root and run `/usr/libexec/rm10/erase-stock-settings`.
 
 - **From the web**: System, **Factory reset**.
 - **With the button**: hold the reset button for 10 seconds. The front screen counts down; letting go
@@ -89,6 +90,10 @@ logo at every start and the guide while you hold reset, which come from the syst
 partition), so the official firmware can always
 be flashed back: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
 (GL.iNet documentation).
+
+The vendor firmware's settings come back only if you chose `keep` when you installed
+([Install](install.md)) and did not erase them later. GL.iNet's firmware file may also erase the data
+partition, and the settings with it.
 
 ## A device that does not start at all
 

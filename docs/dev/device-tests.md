@@ -235,7 +235,9 @@ last line of `dmesg` say which, and its drop-in is the one file to relax.
   the encoder's CPU with the earlier build).
 - [ ] **Wi-Fi AP and msd:** from the front screen start the own Wi-Fi (`rm10-ap`): the phone joins, opens the
   setup page and the page loads. Then, in the KVM page, mount an image as virtual media on the target and
-  read it there. `wlan0` (station) still comes up at boot and reconnects (`wpa_supplicant@wlan0`).
+  read it there. `wlan0` (station) still comes up at boot and reconnects (`wpa_supplicant@wlan0`). The web
+  Network page and the front screen show the Wi-Fi state and can scan, and "By phone" goes to its next step
+  when the phone joins (both talk to `wpa_supplicant` through `rm10extras/wpa.py`).
 - [x] **Nodes:** `ls -lL /dev/hidg* /dev/kvmd-video /dev/kvmd-video-subdev /dev/shm/kvmd::*`: `hidg*` and the
   video node are `crw------- kvmd kvmd`; the subdevice `crw-rw---- root kvmd-media-read`; the sinks
   `-rw-rw---- kvmd kvmd-media-read`. `su -s /bin/sh kvmd-nginx -c 'head -c1 /dev/hidg0'` is refused, and so are

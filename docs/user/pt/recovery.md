@@ -20,7 +20,9 @@ configurações de rede, o nome do aparelho e o fuso horário, o PIN da tela fro
 e as suas chaves, o console serial, a chave da mídia virtual, as configurações de atualização, o token do
 GitHub e a contagem de códigos de aprovação errados (e a espera que ela causou). As chaves de host SSH do
 aparelho e a chave e o certificado HTTPS dele também vão, para que quem teve acesso antes não possa se
-passar pelo aparelho. Os registros e as duas cópias do sistema ficam.
+passar pelo aparelho. Os registros e as duas cópias do sistema ficam. Se você escolheu `keep` na
+instalação, as configurações do firmware da GL.iNet também ficam. Para apagar, entre por SSH como root e rode
+`/usr/libexec/rm10/erase-stock-settings`.
 
 - **Pela web**: **System**, **Factory reset**.
 - **Pelo botão**: segure o botão de reset por 10 segundos. A tela frontal faz a contagem regressiva;
@@ -76,6 +78,10 @@ O Rackside OS nunca muda o U-Boot do fabricante nem o modo de recuperação dele
 U-Boot mostra, o logo a cada inicialização e o guia enquanto você segura o reset, que vêm da partição
 `boot` do próprio sistema), então dá sempre para gravar o firmware oficial de volta: [How to unbrick KVM via U-Boot](https://docs.gl-inet.com/kvm/en/faq/how_to_unbrick_kvm_via_u-boot/)
 (documentação da GL.iNet).
+
+As configurações do firmware do fabricante só voltam se você escolheu `keep` na instalação
+([Instalação](install.md)) e não apagou depois. O arquivo de firmware da GL.iNet também pode apagar a
+partição de dados, e as configurações junto.
 
 ## Um aparelho que não liga de jeito nenhum
 

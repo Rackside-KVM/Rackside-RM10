@@ -384,11 +384,12 @@ a plain shell script that the website publishes as `install.sh`. In order, it:
 1. checks the model (`RK_MODEL=RM10`), the chip and the partition layout;
 2. downloads the newest release that has an image;
 3. checks the manifest's signature with the key built into the script, then each file's SHA-256;
-4. asks for `yes`;
+4. asks for `yes`, then whether to `keep` or `erase` GL.iNet's settings (with `erase`, our system deletes
+   them at its first start);
 5. writes the system image to `/userdata` and our `boot.img` last, reads `boot.img` back, and restarts.
 
-It writes nothing else. GL.iNet's `rootfs` stays on the eMMC, unused, and GL.iNet's recovery can put its
-firmware back at any time.
+It writes nothing else (with `erase`, also the marker that asks for it). GL.iNet's `rootfs` stays on the
+eMMC, unused, and GL.iNet's recovery can put its firmware back at any time.
 
 No release carries a vendor-format install file. That format needs the vendor's loader, a GL.iNet build
 of GPL U-Boot with no published source, which the project cannot redistribute.
