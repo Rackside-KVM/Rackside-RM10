@@ -122,10 +122,11 @@ class Wpa:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         try:
             sock.bind(path)
-            # wpa_supplicant runs as root without CAP_DAC_OVERRIDE, so it can answer only through the file's
-            # "other" bits. Connected to it, the socket takes datagrams from wpa_supplicant alone.
-            os.chmod(path, 0o602)
             sock.connect(self.ctrl_path)
+            # wpa_supplicant runs as root without CAP_DAC_OVERRIDE, so it can answer only through the file's
+            # "other" bits. Opened only once connected: from then on the socket takes datagrams from
+            # wpa_supplicant alone, so nobody else can slip in a reply.
+            os.chmod(path, 0o602)
         except OSError as ex:
             sock.close()
             _unlink(path)
