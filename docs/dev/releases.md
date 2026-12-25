@@ -10,17 +10,19 @@
 - **Release** (`.github/workflows/release.yml`): after green CI on `main`, semantic-release reads the
   commits since the last tag. `feat` bumps the minor, `fix` and `perf` the patch, a breaking change the
   major (in the 0.x series, `feat` bumps the minor). It creates the tag `vX.Y.Z` and the GitHub release
-  with the notes, as a draft: the Image workflow publishes it once the signed image is on it, so no release
-  is ever public without one (and marks it latest only when no newer release is out). Once it is
+  with the notes, as a draft: the Image workflow publishes it once the signed image is on it, so no
+  release is ever public without one (and marks it latest only when no newer release is out). Once it is
   published, the Image workflow's `comment` job (`scripts/release-comments.sh`) links it on each pull
   request it carries and on each issue those pull requests close; semantic-release itself comments on
   nothing, as it would link a draft. A release carries every commit since the newest published release
   before it, so the changes of a draft whose image failed come with the next one. Only a run that
   publishes the release comments: building an already published tag again by hand does not. Releases
-  published out of order can give a pull request two comments, one per release. Commits that are only `docs`, `ci`, `test`, `chore` and `refactor` do not produce a
-  release. The tools it runs are pinned by `.github/release/package-lock.json` (installed with `npm ci
-  --ignore-scripts`). To update them, change the versions in `.github/release/package.json`, run
-  `npm install --package-lock-only --ignore-scripts` in `.github/release`, and commit both files.
+  published out of order can give a pull request two comments, one per release. If `comment` fails,
+  "Re-run failed jobs" posts only the missing comments (a new run of the whole workflow would skip them,
+  as the release is published by then). Commits that are only `docs`, `ci`, `test`, `chore` and `refactor`
+  do not produce a release. The tools it runs are pinned by `.github/release/package-lock.json` (installed
+  with `npm ci --ignore-scripts`). To update them, change the versions in `.github/release/package.json`,
+  run `npm install --package-lock-only --ignore-scripts` in `.github/release`, and commit both files.
 - **Version in the image**: `scripts/build-os.sh` reads `git describe`. On the tag's commit,
   `VERSION_ID=X.Y.Z` in os-release; N commits after it, `X.Y.(Z+1)-dev.N`, a pre-release of the next
   patch, so it sorts after the tag (as `X.Y.Z-dev.N` it would sort before, and the updater would offer the
@@ -29,11 +31,11 @@
 - **Image in the release** (`.github/workflows/image.yml`): when Release makes a tag, the Image workflow
   builds the image from that tag on an arm64 runner (`scripts/build-os.sh all legal-info`), signs it and
   attaches it to the release with `scripts/release-image.sh`. It is a complete system built only from
-  public sources and this repository; nothing in it comes from the vendor image. Four jobs (and `comment`, above): `tag` finds
-  the tag and the commit it points at (on `main`), and each job that builds or signs checks out that commit, never the
-  tag name; `build` has no secrets and a read-only token, since it runs the build scripts of every
-  package; `prepare` (no secret, not in the environment `release`) refuses links and special files in the
-  build's output, reads the image and the sources (`release-image.sh --no-sign`: unsquashfs, the dev-image
+  public sources and this repository; nothing in it comes from the vendor image. Four jobs (and `comment`,
+  above): `tag` finds the tag and the commit it points at (on `main`), and each job that builds or signs
+  checks out that commit, never the tag name; `build` has no secrets and a read-only token, since it
+  runs the build scripts of every package; `prepare` (no secret, not in the environment `release`)
+  refuses links and special files in the build's output, reads the image and the sources (`release-image.sh --no-sign`: unsquashfs, the dev-image
   checks, the sources archive) and uploads the finished files as the artifact `release`; `sign`, in the
   environment `release` that only `main` can use, holds the key. A crafted image can run code only in
   `build` and `prepare`, where there is no key to read. `sign` runs no tool on the image. First it checks

@@ -58,8 +58,10 @@ $mark" > /dev/null; then
 }
 
 # One loop at the top level: a failed gh for any commit stops the run (in a pipe, only the last one would).
+# rev-list on its own line: a failure inside a for list would not stop the run.
+commits=$(git rev-list "$prev..$sha")
 prs=
-for c in $(git rev-list "$prev..$sha"); do
+for c in $commits; do
 	prs+=" $(gh api "repos/$repo/commits/$c/pulls" \
 		--jq ".[] | select(.merged_at != null and .base.ref == \"main\" and (.base.repo.full_name | ascii_downcase) == (\"$repo\" | ascii_downcase)) | .number")"
 done
@@ -75,5 +77,5 @@ for pr in $prs; do
 done
 
 echo "$posted comments posted, $failed failed."
-# A re-run posts only the missing ones (the mark), so a failure turns the job red.
+# Red, so it is run again: "Re-run failed jobs" posts only the missing ones (the mark).
 [ "$failed" = 0 ]

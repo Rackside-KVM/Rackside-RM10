@@ -100,9 +100,16 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           [ "$upload" = true ] && echo "upload=true" >> "$GITHUB_OUTPUT" || echo "upload=false" >> "$GITHUB_OUTPUT"
           # Comments only for a release this run publishes: a published one built again by hand already
-          # had its turn (a read-only token does not see drafts, so a draft fails this view).
-          if [ "$upload" = true ] && ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "announce=true" >> "$GITHUB_OUTPUT"
+          # had its turn. GitHub answers 404 for a tag whose release is a draft; any other error stops here.
+          if [ "$upload" = true ]; then
+            if draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .draft 2> "$RUNNER_TEMP/err"); then
+              [ "$draft" = true ] && echo "announce=true" >> "$GITHUB_OUTPUT"
+            elif grep -q 'HTTP 404' "$RUNNER_TEMP/err"; then
+              echo "announce=true" >> "$GITHUB_OUTPUT"
+            else
+              cat "$RUNNER_TEMP/err" >&2
+              exit 1
+            fi
           fi
 
   build:
