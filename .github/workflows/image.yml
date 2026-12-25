@@ -4,7 +4,8 @@ name: Image
 # release. semantic-release makes each release as a draft (.releaserc.json), so no one sees a release
 # without its image: it is published here, once the signed files are on it.
 #
-# Four jobs, so the signing key never shares a machine with anything that reads the build's output:
+# Four jobs, so the signing key never shares a machine with anything that reads the build's output
+# (a fifth, comment, then links the published release on its pull requests and issues):
 # - tag: finds the release tag semantic-release just made (or takes the one given by hand), and the
 #   commit it points at, which every later job checks out (by commit, never by the tag name).
 # - build: Buildroot on an arm64 runner, natively. It runs the build scripts of every package in the
@@ -303,3 +304,28 @@ jobs:
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
           echo "Published $TAG (latest: $latest)."
+
+  comment:
+    needs: [tag, sign]
+    if: needs.tag.outputs.upload == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Only now: the release is published, so a link in a comment never points at a draft. No secret, and
+    # nothing from the build reaches this job.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      # main, not the tag: the script is the current one even when an older tag is built again by hand.
+      # fetch-depth 0 brings the tags, to find what the release carries.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Comment on the pull requests and issues
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          SHA: ${{ needs.tag.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-comments.sh "$TAG" "$SHA"

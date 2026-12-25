@@ -21,7 +21,8 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Only the tag and the release: no comments or labels on issues and pull requests (.releaserc.json).
+    # Only the tag and the release: no comments or labels here (.releaserc.json). The release is still a draft,
+    # so the Image workflow comments on its pull requests and issues once it publishes it.
     permissions:
       contents: write
     steps:
