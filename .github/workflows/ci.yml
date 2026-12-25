@@ -1,4 +1,4 @@
-name: CI
+name: 🧪 CI
 
 # The fast checks of each push: the extras' Python tests and the screen's unit tests. The image itself
 # (Buildroot, 1 to 3 hours) is built for each release by image.yml.
@@ -16,29 +16,31 @@ concurrency:
 
 jobs:
   tests:
+    name: 🧪 Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: 📥 Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Extras (Python)
+      - name: 🐍 Extras (Python)
         working-directory: src/rm10-extras
         run: python3 -B -m unittest discover -s test
-      - name: Extras as the image build runs them (a copy of the folder alone, the list from rm10-extras.mk)
+      - name: 🐍 Extras as the image build runs them (a copy of the folder alone, the list from rm10-extras.mk)
         run: |
           tests=$(grep -o 'test/test_[a-z_]*\.py' os/package/rm10-extras/rm10-extras.mk)
           [ -n "$tests" ]
           cp -r src/rm10-extras "$RUNNER_TEMP/rm10-extras"
           cd "$RUNNER_TEMP/rm10-extras"
           for t in $tests; do python3 -B "$t"; done
-      - name: Front screen (unit tests)
+      - name: 📟 Front screen (unit tests)
         working-directory: src/rm10-screen
         run: make test BUILD=/tmp/screen-build
-      - name: Front screen (unit tests under sanitizers, as the parsers of root's files read untrusted text)
+      - name: 🧼 Front screen (unit tests under sanitizers, as the parsers of root's files read untrusted text)
         working-directory: src/rm10-screen
         run: make test BUILD=/tmp/screen-build-asan CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
-      - name: sudoers files of the packages (syntax, with classic sudo)
+      - name: 🔐 sudoers files of the packages (syntax, with classic sudo)
         run: |
           set -eu
           # One syntax error in a sudoers file makes sudo refuse every rule, extras' auth-apply included, which would
@@ -58,7 +60,7 @@ jobs:
               n=$((n + 1))
             done
             [ "$n" -gt 0 ]'
-      - name: lt86102d (warnings as errors, EDID tests under sanitizers)
+      - name: 🔌 lt86102d (warnings as errors, EDID tests under sanitizers)
         working-directory: src/lt86102d
         run: |
           set -eu
@@ -67,7 +69,7 @@ jobs:
           "$RUNNER_TEMP/edid_test" test/edid-capture.hex test/edid-monitor-4k.hex test/edid-4k-expected.hex
           cc -O2 -fsanitize=address,undefined -fno-sanitize-recover=all -o "$RUNNER_TEMP/edid_write_test" test/edid_write_test.c
           "$RUNNER_TEMP/edid_write_test" test/edid-capture.hex
-      - name: Front screen (the whole app and the desktop simulator, compiled against LVGL)
+      - name: 🏗️ Front screen (the whole app and the desktop simulator, compiled against LVGL)
         run: |
           set -eu
           # LVGL as the image build fetches it: version and hash from os/package/lvgl, checked here.
@@ -83,7 +85,7 @@ jobs:
           # The app's own files build with -Wall -Wextra (the Makefile) and -Werror here; LVGL's are built quietly.
           make -C src/rm10-screen -j"$(nproc)" CFLAGS="-O2 -g -Werror" LVGL_DIR="$RUNNER_TEMP/lvgl" \
             BUILD="$RUNNER_TEMP/screen-full" all sim
-      - name: ustreamer patches (apply, build, and the preview scaler under sanitizers)
+      - name: 🎥 ustreamer patches (apply, build, and the preview scaler under sanitizers)
         run: |
           set -eu
           U="$RUNNER_TEMP/ustreamer"

@@ -1,4 +1,4 @@
-name: Image
+name: 📦 Image
 
 # Builds the image of each release from its tag, signs it, attaches it to the release and publishes the
 # release. semantic-release makes each release as a draft (.releaserc.json), so no one sees a release
@@ -30,7 +30,8 @@ on:
   # Only after a Release run on main of this repository (checked in the tag job), and it builds only a tag
   # that is on main: no code from a fork or a pull request reaches these jobs.
   workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: [Release]
+    # The exact name of release.yml, emoji included: another name and no image is built.
+    workflows: ["🚀 Release"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -55,6 +56,7 @@ env:
 
 jobs:
   tag:
+    name: 🏷️ Tag
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -69,11 +71,13 @@ jobs:
       upload: ${{ steps.t.outputs.upload }}
       announce: ${{ steps.t.outputs.announce }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: 📥 Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: t
+      - name: 🏷️ Find the tag
+        id: t
         env:
           EVENT: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
@@ -113,6 +117,7 @@ jobs:
           fi
 
   build:
+    name: 🏗️ Build
     needs: tag
     if: needs.tag.outputs.tag != ''
     runs-on: ubuntu-24.04-arm
@@ -120,19 +125,20 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Free disk space
+      - name: 🧹 Free disk space
         run: |
           # The build takes about 20 GB: drop toolchains the runner image carries and the build does not use.
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache \
             /usr/local/share/boost /usr/share/swift /usr/local/julia* /opt/microsoft /opt/google
           df -h /
           [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -ge 30 ] || { echo "Less than 30 GB free." >&2; exit 1; }
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: 📥 Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.tag.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Podman
+      - name: 🦭 Podman
         id: volume
         run: |
           command -v podman > /dev/null || { sudo apt-get -qq update && sudo apt-get -qq install -y podman > /dev/null; }
@@ -144,13 +150,14 @@ jobs:
       # cache here: the build job is untrusted and the build would trust whatever a past build left in it,
       # so each release compiles from clean. The cache starts over when Buildroot or its container changes
       # (scripts/build-os.sh).
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: ♻️ Restore the download cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: dl
         with:
           path: ${{ steps.volume.outputs.dir }}/dl
           key: dl-${{ hashFiles('scripts/build-os.sh', 'os/configs/rm10_defconfig', 'os/package/**') }}
           restore-keys: dl-
-      - name: Build
+      - name: 🏗️ Build
         id: build
         run: |
           # The full log goes to a file (it is uploaded only when the build fails); the job log shows the
@@ -160,12 +167,13 @@ jobs:
           log=$RUNNER_TEMP/build.log
           scripts/build-os.sh all legal-info 2>&1 | tee "$log" | grep --line-buffered '^>>>' \
             || { tail -n 300 "$log"; exit 1; }
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: 💾 Save the download cache
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: steps.dl.outputs.cache-hit != 'true' && !cancelled()
         with:
           path: ${{ steps.volume.outputs.dir }}/dl
           key: ${{ steps.dl.outputs.cache-primary-key }}
-      - name: Collect
+      - name: 📤 Collect
         run: |
           out=$RUNNER_TEMP/out
           mkdir -p "$out"
@@ -173,14 +181,16 @@ jobs:
             cp -a /b/out/legal-info /b/out/images/rootfs.squashfs /b/out/images/boot.img /o/
           sha256sum "$out/rootfs.squashfs" "$out/boot.img"
           tar -C "$out" -cf "$RUNNER_TEMP/image.tar" .
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: ⬆️ Upload the image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: image
           path: ${{ runner.temp }}/image.tar
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: 🪵 Upload the build log
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: build-log
@@ -188,6 +198,7 @@ jobs:
           retention-days: 7
 
   prepare:
+    name: 🧰 Prepare
     needs: [tag, build]
     if: needs.tag.outputs.upload == 'true'
     runs-on: ubuntu-24.04
@@ -200,18 +211,20 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Tools
+      - name: 🧰 Tools
         run: apt-get -qq update && apt-get -qq install -y --no-install-recommends ca-certificates git squashfs-tools python3 perl > /dev/null
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: 📥 Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.tag.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - name: ⬇️ Download the image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: image
           path: ${{ runner.temp }}
-      - name: Prepare
+      - name: 📝 Prepare
         env:
           TAG: ${{ needs.tag.outputs.tag }}
           SHA: ${{ needs.tag.outputs.sha }}
@@ -231,7 +244,8 @@ jobs:
           python3 -I scripts/verify-release.py "$out" "$TAG" "$SHA"
       # Only the finished files. The name is taken by this job: an artifact called "release" made by the
       # build job would make this upload fail (v4 does not overwrite), and sign would never run.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: ⬆️ Upload the release files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release
           path: ${{ runner.temp }}/release
@@ -240,6 +254,7 @@ jobs:
           if-no-files-found: error
 
   sign:
+    name: ✍️ Sign and publish
     needs: [tag, prepare]
     if: needs.tag.outputs.upload == 'true'
     runs-on: ubuntu-24.04
@@ -256,14 +271,15 @@ jobs:
       # Not pinned to package versions (Debian removes old ones from the mirror at each point release, so a
       # pin would break the workflow); the container image is pinned by digest and apt checks the signed
       # archive. Nothing here parses the image: python3 reads the manifest and hashes files, openssl signs it.
-      - name: Tools
+      - name: 🧰 Tools
         run: apt-get -qq update && apt-get -qq install -y --no-install-recommends ca-certificates git openssl python3 gh > /dev/null
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: 📥 Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.tag.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Tag
+      - name: 🏷️ Tag
         env:
           TAG: ${{ needs.tag.outputs.tag }}
           SHA: ${{ needs.tag.outputs.sha }}
@@ -271,19 +287,20 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           [ "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA" ] || { echo "$TAG no longer points at $SHA." >&2; exit 1; }
           git merge-base --is-ancestor "$SHA" origin/main || { echo "$SHA is not on main." >&2; exit 1; }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - name: ⬇️ Download the release files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release
           path: ${{ runner.temp }}/release
       # Before the key exists, and without it: what the artifact holds is the output of a job that read the
       # build's output. Plain files only, the manifest's version the tag's, size and SHA-256 recomputed.
-      - name: Verify
+      - name: 🔍 Verify
         env:
           TAG: ${{ needs.tag.outputs.tag }}
           SHA: ${{ needs.tag.outputs.sha }}
         run: python3 -I scripts/verify-release.py "$RUNNER_TEMP/release" "$TAG" "$SHA"
       # The only step with the secret. It touches no file of the artifact but manifest.json.
-      - name: Sign
+      - name: ✍️ Sign
         env:
           RELEASE_KEY_B64: ${{ secrets.RELEASE_KEY_B64 }}
         run: |
@@ -296,7 +313,7 @@ jobs:
           unset RELEASE_KEY_B64
           RELEASE_KEY=$key scripts/release-image.sh --sign "$RUNNER_TEMP/release"
           cat "$RUNNER_TEMP/release/manifest.json"
-      - name: Upload
+      - name: 🚀 Upload
         env:
           TAG: ${{ needs.tag.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
@@ -321,6 +338,7 @@ jobs:
           echo "Published $TAG (latest: $latest)."
 
   comment:
+    name: 💬 Comment
     needs: [tag, sign]
     if: needs.tag.outputs.announce == 'true'
     runs-on: ubuntu-24.04
@@ -334,11 +352,12 @@ jobs:
     steps:
       # The run's commit, not the tag's: main, since sign (environment release) runs only for main. The
       # script is the current one even for an older tag. fetch-depth 0 brings the tags.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: 📥 Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Comment on the pull requests and issues
+      - name: 💬 Comment on the pull requests and issues
         env:
           TAG: ${{ needs.tag.outputs.tag }}
           SHA: ${{ needs.tag.outputs.sha }}
