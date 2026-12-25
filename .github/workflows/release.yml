@@ -1,4 +1,4 @@
-name: Release
+name: 🚀 Release
 
 # semantic-release reads the Conventional Commits since the last tag (feat: minor, fix: patch, a breaking
 # change: major), then makes the tag and the GitHub release with the notes. It runs after CI passes on main.
@@ -6,7 +6,8 @@ name: Release
 on:
   # Only push runs of CI on main make a release (the job's if).
   workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: [CI]
+    # The exact name of ci.yml, emoji included: another name and no release runs.
+    workflows: ["🧪 CI"]
     types: [completed]
     branches: [main]
 
@@ -18,29 +19,33 @@ concurrency:
 
 jobs:
   release:
+    name: 🏷️ Tag and draft release
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Only the tag and the release: no comments or labels on issues and pull requests (.releaserc.json).
+    # Only the tag and the release: no comments or labels here (.releaserc.json). The release is still a draft,
+    # so the Image workflow comments on its pull requests and issues once it publishes it.
     permissions:
       contents: write
     steps:
       # Pinned by commit: this job holds a write token.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: 📥 Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           # semantic-release pushes the tag with GITHUB_TOKEN itself; no credential is left in .git.
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - name: 🟢 Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       # From the lockfile, with no install scripts: this job holds a write token, so no package comes in that
       # the lockfile does not name (npx would resolve the dependencies' ranges on every run).
-      - name: Install semantic-release
+      - name: 📦 Install semantic-release
         working-directory: .github/release
         run: npm ci --ignore-scripts
       # From the repository root: semantic-release looks for .releaserc.json in the working directory only.
-      - name: semantic-release
+      - name: 🚀 semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/release/node_modules/.bin/semantic-release
