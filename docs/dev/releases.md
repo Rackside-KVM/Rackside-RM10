@@ -14,7 +14,10 @@
   is ever public without one (and marks it latest only when no newer release is out). Once it is
   published, the Image workflow's `comment` job (`scripts/release-comments.sh`) links it on each pull
   request it carries and on each issue those pull requests close; semantic-release itself comments on
-  nothing, as it would link a draft. Commits that are only `docs`, `ci`, `test`, `chore` and `refactor` do not produce a
+  nothing, as it would link a draft. A release carries every commit since the newest published release
+  before it, so the changes of a draft whose image failed come with the next one. Only a run that
+  publishes the release comments: building an already published tag again by hand does not. Releases
+  published out of order can give a pull request two comments, one per release. Commits that are only `docs`, `ci`, `test`, `chore` and `refactor` do not produce a
   release. The tools it runs are pinned by `.github/release/package-lock.json` (installed with `npm ci
   --ignore-scripts`). To update them, change the versions in `.github/release/package.json`, run
   `npm install --package-lock-only --ignore-scripts` in `.github/release`, and commit both files.
@@ -26,8 +29,8 @@
 - **Image in the release** (`.github/workflows/image.yml`): when Release makes a tag, the Image workflow
   builds the image from that tag on an arm64 runner (`scripts/build-os.sh all legal-info`), signs it and
   attaches it to the release with `scripts/release-image.sh`. It is a complete system built only from
-  public sources and this repository; nothing in it comes from the vendor image. Four jobs: `tag` finds
-  the tag and the commit it points at (on `main`), and every later job checks out that commit, never the
+  public sources and this repository; nothing in it comes from the vendor image. Four jobs (and `comment`, above): `tag` finds
+  the tag and the commit it points at (on `main`), and each job that builds or signs checks out that commit, never the
   tag name; `build` has no secrets and a read-only token, since it runs the build scripts of every
   package; `prepare` (no secret, not in the environment `release`) refuses links and special files in the
   build's output, reads the image and the sources (`release-image.sh --no-sign`: unsquashfs, the dev-image

@@ -5,7 +5,9 @@
 #   so a comment never points at a draft. The release carries every commit since the newest published
 #   release before it (a release whose image failed is still a draft, and its changes come with this one).
 #   Each commit's merged pull request into main gets a comment, and so does each issue of this repository
-#   the pull request closes. A hidden mark per tag keeps a run made again from commenting twice.
+#   the pull request closes. A hidden mark per tag keeps a run made again from commenting twice. Releases
+#   published out of order (or a draft built again by hand later) can give one pull request two comments,
+#   one per release, both true.
 #   DRY_RUN=1 prints the comments instead of posting them. Needs gh, with GH_TOKEN, and the tags in git.
 set -eu
 set -o pipefail
@@ -19,9 +21,10 @@ grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+' <<< "$tag" || { echo "Not a release tag: $ta
 url=$(gh release view "$tag" --repo "$repo" --json url,isDraft --jq 'select(.isDraft | not) | .url')
 [ -n "$url" ] || { echo "$tag is not published: no comments." >&2; exit 1; }
 
-prev=$(gh release list --repo "$repo" --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' \
-	| grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | grep -vxF "$tag" \
-	| { cat; echo "$tag"; } | sort -V | grep -B1 -xF "$tag" | grep -vxF "$tag" || true)
+# Into a variable first: a failed gh stops the run here, and is never read as "no release before".
+published=$(gh release list --repo "$repo" --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+grep -qxF "$tag" <<< "$published" || { echo "$tag is not in the list of published releases." >&2; exit 1; }
+prev=$(grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' <<< "$published" | sort -V | grep -B1 -xF "$tag" | grep -vxF "$tag" || true)
 [ -n "$prev" ] || { echo "No published release before $tag: no comments."; exit 0; }
 echo "$tag ($url) carries $prev..$sha."
 
@@ -32,7 +35,9 @@ failed=0
 comment() { # <number> <text>
 	# Into a variable, not a pipe: grep -q would close it early, and a failed gh must stop the run, not
 	# read as "no comment yet".
-	bodies=$(gh api --paginate "repos/$repo/issues/$1/comments" --jq '.[].body')
+	# Only the bot's own comments: anyone could write the mark on a public pull request.
+	bodies=$(gh api --paginate "repos/$repo/issues/$1/comments" \
+		--jq '.[] | select(.user.login == "github-actions[bot]") | .body')
 	if grep -qF "$mark" <<< "$bodies"; then
 		echo "#$1: already has the comment."
 		return
@@ -52,10 +57,13 @@ $mark" > /dev/null; then
 	fi
 }
 
-prs=$(git rev-list "$prev..$sha" | while read -r c; do
-	gh api "repos/$repo/commits/$c/pulls" \
-		--jq '.[] | select(.merged_at != null and .base.ref == "main") | .number'
-done | sort -nu)
+# One loop at the top level: a failed gh for any commit stops the run (in a pipe, only the last one would).
+prs=
+for c in $(git rev-list "$prev..$sha"); do
+	prs+=" $(gh api "repos/$repo/commits/$c/pulls" \
+		--jq ".[] | select(.merged_at != null and .base.ref == \"main\" and (.base.repo.full_name | ascii_downcase) == (\"$repo\" | ascii_downcase)) | .number")"
+done
+prs=$(tr ' ' '\n' <<< "$prs" | grep -E '^[0-9]+$' | sort -nu || true)
 
 for pr in $prs; do
 	comment "$pr" "Released in [$tag]($url)."
@@ -67,3 +75,5 @@ for pr in $prs; do
 done
 
 echo "$posted comments posted, $failed failed."
+# A re-run posts only the missing ones (the mark), so a failure turns the job red.
+[ "$failed" = 0 ]
