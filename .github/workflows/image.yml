@@ -107,7 +107,7 @@ jobs:
           # had its turn. GitHub answers 404 for a tag whose release is a draft; any other error stops here.
           if [ "$upload" = true ]; then
             if draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .draft 2> "$RUNNER_TEMP/err"); then
-              [ "$draft" = true ] && echo "announce=true" >> "$GITHUB_OUTPUT"
+              if [ "$draft" = true ]; then echo "announce=true" >> "$GITHUB_OUTPUT"; fi
             elif grep -q 'HTTP 404' "$RUNNER_TEMP/err"; then
               echo "announce=true" >> "$GITHUB_OUTPUT"
             else

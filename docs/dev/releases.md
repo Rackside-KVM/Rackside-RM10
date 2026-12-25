@@ -35,8 +35,8 @@
   above): `tag` finds the tag and the commit it points at (on `main`), and each job that builds or signs
   checks out that commit, never the tag name; `build` has no secrets and a read-only token, since it
   runs the build scripts of every package; `prepare` (no secret, not in the environment `release`)
-  refuses links and special files in the build's output, reads the image and the sources (`release-image.sh --no-sign`: unsquashfs, the dev-image
-  checks, the sources archive) and uploads the finished files as the artifact `release`; `sign`, in the
+  refuses links and special files in the build's output, reads the image and the sources
+  (`release-image.sh --no-sign`: unsquashfs, the dev-image checks, the sources archive) and uploads the finished files as the artifact `release`; `sign`, in the
   environment `release` that only `main` can use, holds the key. A crafted image can run code only in
   `build` and `prepare`, where there is no key to read. `sign` runs no tool on the image. First it checks
   the tag still points at the commit, then `scripts/verify-release.py` (in steps with no secret in their
