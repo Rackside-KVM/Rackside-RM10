@@ -293,6 +293,8 @@ static void read_hdmi(struct state *st)
 		st->hdmi_signal = true;
 		st->hdmi_width = (int)t.bt.width;
 		st->hdmi_height = (int)t.bt.height;
+		hdmi_real_size(&st->hdmi_width, &st->hdmi_height, (int)V4L2_DV_BT_FRAME_WIDTH(&t.bt),
+			       (int)V4L2_DV_BT_FRAME_HEIGHT(&t.bt));
 		st->hdmi_hz = refresh_hz(t.bt.pixelclock, (int)V4L2_DV_BT_FRAME_WIDTH(&t.bt),
 					 (int)V4L2_DV_BT_FRAME_HEIGHT(&t.bt));
 	}

@@ -236,6 +236,9 @@ bool wifi_password_ok(enum wifi_sec sec, const char *password);
 void tail_copy(char *dst, size_t len, const char *text, int max);
 /* Refresh in Hz, rounded, from a pixel clock and the total (visible plus blanking) frame size; 0 when unknown. */
 int refresh_hz(unsigned long long pixelclock, int total_w, int total_h);
+/* 4K60 in 4:2:0 has two pixels in each clock, and the capture chip reports it as 1920x2160: with those totals (60
+ * and 50 Hz) it is 3840x2160. Any other size stays. */
+void hdmi_real_size(int *w, int *h, int total_w, int total_h);
 /* The word of the colorimetry file ("bt2020\n" and so on); unknown for anything else, and for NULL. */
 enum color_word color_parse(const char *text);
 /*

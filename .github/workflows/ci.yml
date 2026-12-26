@@ -111,3 +111,35 @@ jobs:
             -I"$U/src/libs" -o "$RUNNER_TEMP/test_packed420" \
             patches/ustreamer/test/test_packed420.c "$U/src/libs/packed420.c" -lm
           "$RUNNER_TEMP/test_packed420"
+
+  # What the device runs is the NEON half of the 4:2:0 unpacker, which the job above cannot build
+  tests-arm64:
+    name: 🦾 Tests (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: 🎥 The 4:2:0 unpacker, its NEON against the plain arithmetic, under sanitizers
+        run: |
+          set -eu
+          U="$RUNNER_TEMP/ustreamer"
+          COMMIT="$(sed -n 's/^PIKVM_USTREAMER_VERSION = //p' os/package/pikvm-ustreamer/pikvm-ustreamer.mk)"
+          [ -n "$COMMIT" ]
+          git clone --quiet --filter=blob:none https://github.com/pikvm/ustreamer.git "$U"
+          git -C "$U" checkout --quiet "$COMMIT"
+          [ "$(git -C "$U" rev-parse HEAD)" = "$COMMIT" ]
+          for p in patches/ustreamer/*.patch; do
+            git -C "$U" apply "$GITHUB_WORKSPACE/$p"
+          done
+          build() {
+            cc -std=gnu17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+              -I"$U/src/libs" "$@"
+          }
+          build -U__ARM_NEON -Dus_packed420_to_nv12=scalar_to_nv12 -c "$U/src/libs/packed420.c" \
+            -o "$RUNNER_TEMP/scalar.o"
+          build -DWITH_SCALAR -o "$RUNNER_TEMP/test_packed420" patches/ustreamer/test/test_packed420.c \
+            "$U/src/libs/packed420.c" "$RUNNER_TEMP/scalar.o" -lm
+          "$RUNNER_TEMP/test_packed420"

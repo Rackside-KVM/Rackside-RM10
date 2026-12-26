@@ -128,6 +128,20 @@ static void test_formats(void)
 	CHECK(refresh_hz(148500000ULL, 2200, 1125) == 60);
 	CHECK(refresh_hz(594000000ULL, 4400, 2250) == 60);
 	CHECK(refresh_hz(0, 2200, 1125) == 0 && refresh_hz(148500000ULL, 0, 1125) == 0);
+	{
+		int w = 1920, h = 2160; /* 4K60 in 4:2:0, at 60 and at 50 Hz */
+		hdmi_real_size(&w, &h, 2200, 2250);
+		CHECK(w == 3840 && h == 2160 && refresh_hz(297000000ULL, 2200, 2250) == 60);
+		w = 1920;
+		hdmi_real_size(&w, &h, 2640, 2250);
+		CHECK(w == 3840 && h == 2160);
+		w = 1920; /* a screen that is really this tall has other totals */
+		hdmi_real_size(&w, &h, 2080, 2222);
+		CHECK(w == 1920 && h == 2160);
+		h = 1080;
+		hdmi_real_size(&w, &h, 2200, 1125);
+		CHECK(w == 1920 && h == 1080);
+	}
 	CHECK(hdmi_out_open(0, true) && !hdmi_out_open(2, false) && hdmi_out_open(3, false) && !hdmi_out_open(3, true));
 	CHECK(jpeg_scale_denom(3840, 2160, 320, 180) == 8);
 	CHECK(jpeg_scale_denom(1920, 1080, 320, 180) == 4);

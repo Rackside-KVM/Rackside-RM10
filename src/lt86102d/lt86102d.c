@@ -741,6 +741,15 @@ static bool sink_takes_4k60_420(const struct cea *c)
 	return false;
 }
 
+/* HDMI 1.4's or HDMI 2.0's block says the sink carries 300 MHz. */
+static bool sink_takes_300mhz(const struct cea *c)
+{
+	for (int n = 0; n < c->nblocks; n++)
+		if (is_hf_vsdb(&c->b[n]) || (is_hdmi_vsdb(&c->b[n]) && c->b[n].len >= 7 && c->b[n].data[6] >= 0x3c))
+			return true;
+	return false;
+}
+
 static bool sink_takes_1080p120(const struct cea *c)
 {
 	for (int n = 0; n < c->nblocks; n++)
@@ -773,18 +782,34 @@ static bool add_4k60_420(struct cea *c)
 	return true;
 }
 
+/* 1080p120 in the capture chip's formats, and the 300 MHz it needs, which an EDID without 4K does not declare.
+ * False, with nothing changed, when there is no room. */
 static bool add_1080p120(struct cea *c)
 {
-	for (int n = 0; n < c->nblocks; n++)
-		if (c->b[n].tag == 0x40 && c->b[n].len < 31 && cea_size(c) < 127) {
-			c->b[n].data[c->b[n].len++] = VIC_1080P120;
-			return true;
+	struct cea t = *c;
+	bool added = false, clock = false;
+	for (int n = 0; n < t.nblocks; n++) {
+		struct cea_block *b = &t.b[n];
+		if (!added && b->tag == 0x40 && b->len < 31) {
+			b->data[b->len++] = VIC_1080P120;
+			added = true;
+		} else if (!clock && is_hdmi_vsdb(b)) {
+			while (b->len < 7)
+				b->data[b->len++] = 0;
+			if (b->data[6] < 0x3c)
+				b->data[6] = 0x3c;
+			clock = true;
 		}
-	return false;
+	}
+	if (!added || !clock || cea_size(&t) > 127)
+		return false;
+	*c = t;
+	return true;
 }
 
-/* The range limits of block 0 with room for the fast modes: 120 Hz, 135 kHz and 600 MHz (4K60's pixels). */
-static void widen_range(uint8_t block0[128])
+/* The range limits of block 0 with room for the fast modes: 120 Hz, 135 kHz and the clock in tens of MHz, 60
+ * for 4K60's pixels or 30 for 1080p120. */
+static void widen_range(uint8_t block0[128], uint8_t clock)
 {
 	for (int i = 0x36; i <= 0x6c; i += 18) {
 		uint8_t *d = block0 + i;
@@ -794,16 +819,16 @@ static void widen_range(uint8_t block0[128])
 			d[6] = 120;
 		if (d[8] < 140)
 			d[8] = 140;
-		if (d[9] < 60)
-			d[9] = 60;
+		if (d[9] < clock)
+			d[9] = clock;
 	}
 	edid_checksum(block0);
 }
 
 /*
  * Builds the EDID for the computer from the capture chip's EDID. allow_4k keeps 4K30 and declares
- * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed. fast adds the fast modes to
- * 4K30's, those the monitor takes. mon, the loop-out monitor's EDID (two blocks) or NULL, brings its HDR when
+ * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed. fast adds the fast modes the
+ * monitor takes: 4K60 only next to 4K30, 1080p120 also for a monitor without 4K. mon, the loop-out monitor's EDID (two blocks) or NULL, brings its HDR when
  * it has one; *hdr says whether it did.
  */
 static int build_rx_edid(const uint8_t cap[256], bool allow_4k, bool fast, const uint8_t *mon, uint8_t out[256],
@@ -861,14 +886,14 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, bool fast, const
 		}
 		edid_checksum(out);
 	}
-	if (fast && allow_4k) {
+	if (fast && (allow_4k || mon)) {
 		struct cea m;
 		if (mon)
 			cea_parse(mon + 128, &m);
-		bool k4 = (!mon || sink_takes_4k60_420(&m)) && add_4k60_420(&c);
-		bool p120 = (!mon || sink_takes_1080p120(&m)) && add_1080p120(&c);
+		bool k4 = allow_4k && (!mon || sink_takes_4k60_420(&m)) && add_4k60_420(&c);
+		bool p120 = (!mon || (sink_takes_1080p120(&m) && sink_takes_300mhz(&m))) && add_1080p120(&c);
 		if (k4 || p120)
-			widen_range(out);
+			widen_range(out, k4 ? 60 : 30);
 		logmsg(LOG_INFO, "fast modes: 4K60 %s, 1080p120 %s", k4 ? "offered" : "not offered",
 		       p120 ? "offered" : "not offered");
 	}
@@ -1093,7 +1118,7 @@ static int tx_mask(void)
 
 struct state {
 	unsigned mask;             /* connected TX ports */
-	bool fast;                 /* the setting of the fast modes the EDID was made with */
+	bool fast;                 /* the setting of the fast modes the EDID was made with; false before the first */
 	bool have_rx_edid;
 	bool edid_failing;         /* the last EDID from the capture chip could not be read or used */
 	uint8_t rx_edid[256];
@@ -1113,7 +1138,7 @@ struct state {
 static void refresh_edid(struct state *s, bool force)
 {
 	uint8_t cap[256], mon[256], rx[256];
-	s->fast = fast_modes();
+	const bool fast = fast_modes();
 	int cap_blocks = (s->mask & (1u << PORT_CAPTURE)) ? read_sink_edid(PORT_CAPTURE, cap) : 0;
 	bool monitor = s->mask & (1u << PORT_MONITOR);
 	int mon_blocks = monitor ? read_sink_edid(PORT_MONITOR, mon) : 0;
@@ -1139,7 +1164,7 @@ static void refresh_edid(struct state *s, bool force)
 	} else {
 		bool allow_4k = !monitor || (mon_blocks == 2 && sink_takes_4k30(mon, mon_blocks));
 		bool hdr = false;
-		if (build_rx_edid(cap, allow_4k, s->fast, (monitor && mon_blocks == 2) ? mon : NULL, rx, &hdr)) {
+		if (build_rx_edid(cap, allow_4k, fast, (monitor && mon_blocks == 2) ? mon : NULL, rx, &hdr)) {
 			if (!s->edid_failing)
 				logmsg(LOG_ERR, "cannot build EDID from the capture chip's EDID");
 			s->edid_failing = true;
@@ -1148,6 +1173,7 @@ static void refresh_edid(struct state *s, bool force)
 			memcpy(rx, s->rx_edid, 256); /* a write is due (hot-plug may be low): the last one */
 		} else {
 			s->edid_failing = false;
+			s->fast = fast;              /* not before: poll_edid tries again until one has the setting */
 			if (monitor)
 				logmsg(LOG_INFO, "monitor %s 4K30, HDR %s", allow_4k ? "accepts" : "does not accept",
 				       hdr ? "passed to the computer" : "not offered");

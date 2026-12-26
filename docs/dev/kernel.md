@@ -347,9 +347,10 @@ From the first line of a frame to its H.264, on the device, 120 to 600 frames ea
 | 1080p60 | 28 / 31 ms | 17.4 / 17.9 ms | 16.0 |
 | 4K30 | 67 / 84 ms | 33.7 / 42 ms | 32.0 |
 | 4K60 (4:2:0, sent as 1080p60) | none | 18.4 / 19.6 ms | 16.0 |
+| 1080p120 | none | 9.5 / 10.2 ms | 8.0 |
 
 - **It does not tear.** Each buffer was painted white before it went back to the driver, and the encoded
-  frames searched for white lines: none in 600 frames of 1080p60 and 120 of 4K30. With the timing taken out, as a control,
+  frames searched for white lines: none in 600 frames of 1080p60, 120 of 4K30, 240 of 4K60 and 360 of 1080p120. With the timing taken out, as a control,
   58 of 60 frames had them.
 - The encoder's time depends on the size alone: 0.4 ms plus 2.6 ms a megapixel, at its 550 MHz. It is bound
   by its own clock: a faster memory or CPU changes nothing.
@@ -359,6 +360,10 @@ From the first line of a frame to its H.264, on the device, 120 to 600 frames ea
   CPU does not cache (4 ms), and a big frame was encoded twice.
 - **Patch `0012`.** With `wait_line`, when no buffer was free the driver gave away the one it was still writing to,
   and again at the next frame and at the stop (a warning of `vb2_buffer_done` in the log). It now drops that frame.
+
+The rest of the way, for Direct H.264: the server gives the frame to the client 3 ms after it is ready, and the page draws it
+5 ms after receiving it (it was 14 ms at 1080p120, when the page kept the older of two frames, `patches/kvmd` 0008).
+The network and the viewer's screen are not in these numbers.
 
 `80-latency.conf` limits what waits unsent in a TCP connection to 128 kB: with the default it could be megabytes, seconds of video.
 

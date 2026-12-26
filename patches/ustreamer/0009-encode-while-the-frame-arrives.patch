@@ -15,6 +15,12 @@ first line, 12 of them after the last one. Now:
   encoder reads the picture from top to bottom, faster than it arrives, so
   it is behind the capture at every line. JPEG, the raw sink and the preview
   wait for the last line. Without the early hand-over nothing waits;
+- the timings are not trusted alone. Each buffer goes to the driver with a
+  mark in its last line, and a frame with the mark still there is not whole:
+  a source that stopped in the middle, a driver short of buffers, a late
+  interrupt. It is waited for, and dropped if it never comes. An H.264 frame
+  whose encoding got ahead of the capture is not sent: it is encoded again,
+  as a keyframe, and the log tells how many there were;
 - the search for a keyframe reads the copy of the packet: the encoder's own
   buffer is not cached, and reading 60 kB of it a byte at a time took 4 ms;
 - a frame that came out too big is not encoded a second time, which doubled
@@ -22,97 +28,299 @@ first line, 12 of them after the last one. Now:
 - the bit budget of a frame uses the rate the encoder really gets: the
   source's (up to 120) over what the FPS limit leaves out. A limit counts with
   the source's rate too, not with the frames of the last second: 61 of them
-  halved a stream limited to 60.
+  halved a stream limited to 60;
+- the threads that make JPEG leave the CPU to the others (nice 10).
 
 Measured on the RM10, from the first line of the frame to its H.264 ready:
 1080p60 28 to 17.4 ms (median) and 31 to 17.9 ms (95%), of which 16 ms are
 the frame arriving; 4K30 67 to 33.7 ms.
 ---
- src/libs/capture.c     | 14 +++++++++++++-
- src/libs/capture.h     |  3 +++
- src/libs/tools.h       | 18 ++++++++++++++----
- src/ustreamer/m2m.c    | 11 +++++++++++
- src/ustreamer/m2m.h    |  1 +
- src/ustreamer/mpp.c    | 29 +++++++++++++++++++++--------
- src/ustreamer/mpp.h    |  1 +
- src/ustreamer/stream.c | 40 ++++++++++++++++++++++++++++++++++++----
- src/ustreamer/stream.h |  3 +++
- 9 files changed, 103 insertions(+), 17 deletions(-)
+ src/libs/capture.c      | 129 ++++++++++++++++++++++++++++++++++++++++++++----
+ src/libs/capture.h      |   6 +++
+ src/libs/threading.h    |  20 ++++++++
+ src/libs/tools.h        |  33 +++++++++++--
+ src/ustreamer/m2m.c     |  22 +++++++++
+ src/ustreamer/m2m.h     |   2 +
+ src/ustreamer/mpp.c     |  35 ++++++++++---
+ src/ustreamer/mpp.h     |   2 +
+ src/ustreamer/stream.c  |  81 ++++++++++++++++++++++++++----
+ src/ustreamer/stream.h  |   4 ++
+ src/ustreamer/workers.c |   1 +
+ 11 files changed, 303 insertions(+), 32 deletions(-)
 
 diff --git a/src/libs/capture.c b/src/libs/capture.c
-index f53642c..55007d4 100644
+index f53642c..e32055c 100644
 --- a/src/libs/capture.c
 +++ b/src/libs/capture.c
-@@ -247,6 +247,7 @@ int us_capture_open(us_capture_s *cap) {
+@@ -90,6 +90,15 @@ static const struct {
+ 	{"USERPTR",	V4L2_MEMORY_USERPTR},
+ };
+ 
++// A buffer goes to the driver with this many bytes of a pattern in its last line. While they are there, the
++// line has not arrived, whatever the timings say. After so many frames in a row without it, they are trusted
++#define _MARK_SIZE		((uz)64)
++#define _MARK_BYTE(x_i)	((u8)((x_i) * 151 + 93))
++#define _MARK_PATIENCE	((uint)30)
++
++static int _capture_queue_buffer(const us_capture_s *cap, struct v4l2_buffer *buf);
++static bool _capture_hwbuf_is_whole(const us_capture_s *cap, us_capture_hwbuf_s *hw);
++static bool _capture_hwbuf_wait_whole(const us_capture_s *cap, us_capture_hwbuf_s *hw);
+ static int _capture_wait_buffer(us_capture_s *cap);
+ static int _v4l2_consume_event(int fd);
+ static void _v4l2_buffer_copy(const struct v4l2_buffer *src, struct v4l2_buffer *dest);
+@@ -247,6 +256,8 @@ int us_capture_open(us_capture_s *cap) {
  	if (_capture_open_check_cap(cap) < 0) {
  		goto error;
  	}
 +	run->fill_time = 0;
++	atomic_store(&run->never_whole, 0);
  	if (_capture_apply_resolution(cap, cap->width, cap->height, cap->run->hz)) {
  		goto error;
  	}
-@@ -505,8 +506,9 @@ int us_capture_hwbuf_grab(us_capture_s *cap, us_capture_hwbuf_s **hw) {
+@@ -458,7 +469,7 @@ int us_capture_hwbuf_grab(us_capture_s *cap, us_capture_hwbuf_s **hw) {
+ 			broken = !_capture_is_buffer_valid(cap, &new, FRAME_DATA(new));
+ 			if (broken) {
+ 				_LOG_DEBUG("Releasing HW buffer=%u (broken frame) ...", new.index);
+-				if (us_xioctl(run->fd, VIDIOC_QBUF, &new) < 0) {
++				if (_capture_queue_buffer(cap, &new) < 0) {
+ 					_LOG_PERROR("Can't release HW buffer=%u (broken frame)", new.index);
+ 					return -1;
+ 				}
+@@ -467,7 +478,7 @@ int us_capture_hwbuf_grab(us_capture_s *cap, us_capture_hwbuf_s **hw) {
+ 			}
+ 
+ 			if (buf_got) {
+-				if (us_xioctl(run->fd, VIDIOC_QBUF, &buf) < 0) {
++				if (_capture_queue_buffer(cap, &buf) < 0) {
+ 					_LOG_PERROR("Can't release HW buffer=%u (skipped frame)", buf.index);
+ 					return -1;
+ 				}
+@@ -505,8 +516,13 @@ int us_capture_hwbuf_grab(us_capture_s *cap, us_capture_hwbuf_s **hw) {
  	(*hw)->raw.stride = run->stride;
  	(*hw)->raw.online = true;
  	_v4l2_buffer_copy(&buf, &(*hw)->buf);
 -	(*hw)->raw.grab_begin_ts = (ldf)((buf.timestamp.tv_sec * (u64)1000) + (buf.timestamp.tv_usec / 1000)) / 1000;
 +	(*hw)->raw.grab_begin_ts = buf.timestamp.tv_sec + (ldf)buf.timestamp.tv_usec / 1000000;
  	(*hw)->raw.grab_end_ts = us_get_now_monotonic();
++	if ((*hw)->raw.grab_begin_ts > (*hw)->raw.grab_end_ts) {
++		(*hw)->raw.grab_begin_ts = (*hw)->raw.grab_end_ts; // rkcif's clock counts the time the system slept too
++	}
 +	(*hw)->filled_ts = (run->fill_time > 0 ? (*hw)->raw.grab_begin_ts + run->fill_time : 0);
++	atomic_store(&(*hw)->whole, false);
  
  	_LOG_DEBUG("Grabbed HW buffer=%u: bytesused=%u, grab_begin_ts=%.3Lf, grab_end_ts=%.3Lf, latency=%.3Lf, skipped=%u",
  		buf.index,
-@@ -540,6 +542,12 @@ void us_capture_hwbuf_decref(us_capture_hwbuf_s *hw) {
+@@ -523,7 +539,7 @@ int us_capture_hwbuf_release(const us_capture_s *cap, us_capture_hwbuf_s *hw) {
+ 	US_A(atomic_load(&hw->refs) == 0);
+ 	const uint i = hw->buf.index;
+ 	_LOG_DEBUG("Releasing HW buffer=%u ...", i);
+-	if (us_xioctl(cap->run->fd, VIDIOC_QBUF, &hw->buf) < 0) {
++	if (_capture_queue_buffer(cap, &hw->buf) < 0) {
+ 		_LOG_PERROR("Can't release HW buffer=%u", i);
+ 		return -1;
+ 	}
+@@ -540,6 +556,89 @@ void us_capture_hwbuf_decref(us_capture_hwbuf_s *hw) {
  	atomic_fetch_sub(&hw->refs, 1);
  }
  
-+void us_capture_hwbuf_wait_filled(const us_capture_hwbuf_s *hw) {
++bool us_capture_hwbuf_wait_filled(const us_capture_s *cap, us_capture_hwbuf_s *hw) {
 +	// For those who read the whole picture at once. With the driver's early hand-over (wait_line of rkcif)
-+	// its last lines may still be on their way; without it this returns immediately.
++	// its last lines may still be on their way; without it this returns immediately. False: they never came,
++	// as when the source stops in the middle of a frame, and the picture must not be shown.
 +	us_sleep_until_monotonic(hw->filled_ts + 0.0005);
++	return _capture_hwbuf_wait_whole(cap, hw);
++}
++
++bool us_capture_hwbuf_was_there(const us_capture_s *cap, us_capture_hwbuf_s *hw, ldf from_ts, ldf to_ts) {
++	// Whether an encoder that read the picture from top to bottom between these moments was always behind it
++	(void)from_ts;
++	return (hw->filled_ts <= to_ts && _capture_hwbuf_is_whole(cap, hw));
++}
++
++static u8 *_capture_hwbuf_get_mark(const us_capture_s *cap, const us_capture_hwbuf_s *hw) {
++	// NULL if the frames of this capture are not marked
++	const us_capture_runtime_s *const run = cap->run;
++	u8 *const data = hw->raw.data;
++#	ifdef __aarch64__ // Where the cache can be told to forget it, see us_dcache_flush()
++	if (
++		data != NULL
++		&& run->fill_time > 0
++		&& run->width >= _MARK_SIZE * 2
++		&& cap->io_method == V4L2_MEMORY_MMAP
++		&& (run->format == V4L2_PIX_FMT_NV12 || run->format == V4L2_PIX_FMT_NV16)
++		&& atomic_load(&run->never_whole) < _MARK_PATIENCE
++	) {
++		const uz end = (uz)data + (uz)run->stride * (run->height - 1) + run->width;
++		return (u8 *)(end / _MARK_SIZE * _MARK_SIZE - _MARK_SIZE);
++	}
++#	else
++	(void)run;
++	(void)data;
++#	endif
++	return NULL;
++}
++
++static int _capture_queue_buffer(const us_capture_s *cap, struct v4l2_buffer *buf) {
++	u8 *const mark = _capture_hwbuf_get_mark(cap, &cap->run->bufs[buf->index]);
++	if (mark != NULL) {
++		for (uint i = 0; i < _MARK_SIZE; ++i) {
++			mark[i] = _MARK_BYTE(i);
++		}
++		us_dcache_flush(mark, _MARK_SIZE);
++	}
++	return us_xioctl(cap->run->fd, VIDIOC_QBUF, buf);
++}
++
++static bool _capture_hwbuf_is_whole(const us_capture_s *cap, us_capture_hwbuf_s *hw) {
++	if (atomic_load(&hw->whole)) {
++		return true;
++	}
++	const u8 *const mark = _capture_hwbuf_get_mark(cap, hw);
++	if (mark != NULL) {
++		us_dcache_flush(mark, _MARK_SIZE);
++		bool there = false;
++		for (uint i = _MARK_SIZE - 16; i < _MARK_SIZE; ++i) {
++			there = (there || mark[i] != _MARK_BYTE(i));
++		}
++		if (!there) {
++			return false;
++		}
++		atomic_store(&cap->run->never_whole, 0);
++	}
++	atomic_store(&hw->whole, true);
++	return true;
++}
++
++static bool _capture_hwbuf_wait_whole(const us_capture_s *cap, us_capture_hwbuf_s *hw) {
++	us_capture_runtime_s *const run = cap->run;
++	const ldf deadline_ts = us_get_now_monotonic() + run->fill_time + 0.01;
++	while (!_capture_hwbuf_is_whole(cap, hw)) {
++		if (us_get_now_monotonic() > deadline_ts) {
++			if (atomic_fetch_add(&run->never_whole, 1) + 1 == _MARK_PATIENCE) {
++				_LOG_ERROR("The last line of %u frames was not seen, trusting the timings from now on", _MARK_PATIENCE);
++			}
++			return false;
++		}
++		usleep(200);
++	}
++	return true;
 +}
 +
  int _capture_wait_buffer(us_capture_s *cap) {
  	us_capture_runtime_s *const run = cap->run;
  
-@@ -1079,6 +1087,10 @@ static int _capture_open_subdev_timings(us_capture_s *cap, bool apply) {
+@@ -1041,6 +1140,14 @@ static int _capture_open_subdev_timings(us_capture_s *cap, bool apply) {
+ 
+ 	const us_capture_runtime_s *const run = cap->run;
+ 
++	if (apply) { // First: a change from here on is an event, not a mix of two modes
++		struct v4l2_event_subscription sub = {.type = V4L2_EVENT_SOURCE_CHANGE};
++		_LOG_DEBUG("Subscribing to V4L2_EVENT_SOURCE_CHANGE on subdevice ...");
++		if (us_xioctl(run->subdev_fd, VIDIOC_SUBSCRIBE_EVENT, &sub) < 0) {
++			_LOG_INFO("Subdevice can't report source changes, relying on capture timeouts");
++		}
++	}
++
+ 	// Its format may be the last one seen even with no signal. QUERY_DV_TIMINGS on the subdevice, when
+ 	// the bridge implements it, says whether there is one; without it, the format alone decides.
+ 	struct v4l2_dv_timings dv = {0};
+@@ -1079,12 +1186,14 @@ static int _capture_open_subdev_timings(us_capture_s *cap, bool apply) {
  	if (_capture_apply_resolution(cap, fmt.format.width, fmt.format.height, hz) < 0) {
  		return -1;
  	}
+-
+-	struct v4l2_event_subscription sub = {.type = V4L2_EVENT_SOURCE_CHANGE};
+-	_LOG_DEBUG("Subscribing to V4L2_EVENT_SOURCE_CHANGE on subdevice ...");
+-	if (us_xioctl(run->subdev_fd, VIDIOC_SUBSCRIBE_EVENT, &sub) < 0) {
+-		_LOG_INFO("Subdevice can't report source changes, relying on capture timeouts");
 +	if (dv.type == V4L2_DV_BT_656_1120 && !dv.bt.interlaced && dv.bt.pixelclock > 0) {
++		if (dv.bt.width != fmt.format.width || dv.bt.height != fmt.format.height) {
++			return US_ERROR_NO_SYNC; // It changed between the two questions
++		}
 +		// The bridge starts a frame with its first visible line, so the last one is there after the visible lines
 +		cap->run->fill_time = (ldf)dv.bt.height * V4L2_DV_BT_FRAME_WIDTH(&dv.bt) / dv.bt.pixelclock;
-+	}
+ 	}
++
+ 	return 0;
+ }
  
- 	struct v4l2_event_subscription sub = {.type = V4L2_EVENT_SOURCE_CHANGE};
- 	_LOG_DEBUG("Subscribing to V4L2_EVENT_SOURCE_CHANGE on subdevice ...");
+@@ -1432,7 +1541,7 @@ static int _capture_open_queue_buffers(us_capture_s *cap) {
+ 		}
+ 
+ 		_LOG_DEBUG("Calling us_xioctl(VIDIOC_QBUF) for buffer=%u ...", i);
+-		if (us_xioctl(run->fd, VIDIOC_QBUF, &buf) < 0) {
++		if (_capture_queue_buffer(cap, &buf) < 0) {
+ 			_LOG_PERROR("Can't VIDIOC_QBUF");
+ 			return -1;
+ 		}
 diff --git a/src/libs/capture.h b/src/libs/capture.h
-index fb3ded5..c189819 100644
+index fb3ded5..5be2c5e 100644
 --- a/src/libs/capture.h
 +++ b/src/libs/capture.h
-@@ -49,6 +49,7 @@ typedef struct {
+@@ -49,6 +49,8 @@ typedef struct {
  	us_frame_s			raw;
  	struct v4l2_buffer	buf;
  	int					dma_fd;
 +	ldf					filled_ts; // When its last line is there; the driver may hand it over before
++	atomic_bool			whole; // The last line was seen in the memory
  	bool				grabbed;
  	atomic_int			refs;
  } us_capture_hwbuf_s;
-@@ -65,6 +66,7 @@ typedef struct {
+@@ -65,6 +67,8 @@ typedef struct {
  	uint				format;
  	uint				stride;
  	float				hz;
 +	ldf					fill_time; // From the start of a frame to its last line, 0 if unknown
++	atomic_uint			never_whole; // Frames in a row whose last line was not seen
  	uint				jpeg_quality;
  	uz					raw_size;
  	uint				n_bufs;
-@@ -119,3 +121,4 @@ int us_capture_hwbuf_release(const us_capture_s *cap, us_capture_hwbuf_s *hw);
+@@ -119,3 +123,5 @@ int us_capture_hwbuf_release(const us_capture_s *cap, us_capture_hwbuf_s *hw);
  
  void us_capture_hwbuf_incref(us_capture_hwbuf_s *hw);
  void us_capture_hwbuf_decref(us_capture_hwbuf_s *hw);
-+void us_capture_hwbuf_wait_filled(const us_capture_hwbuf_s *hw);
++bool us_capture_hwbuf_wait_filled(const us_capture_s *cap, us_capture_hwbuf_s *hw);
++bool us_capture_hwbuf_was_there(const us_capture_s *cap, us_capture_hwbuf_s *hw, ldf from_ts, ldf to_ts);
+diff --git a/src/libs/threading.h b/src/libs/threading.h
+index e9bd761..8c669c6 100644
+--- a/src/libs/threading.h
++++ b/src/libs/threading.h
+@@ -27,6 +27,10 @@
+ #include <signal.h>
+ 
+ #include <sys/syscall.h>
++#ifdef __linux__
++#	include <sched.h>
++#	include <sys/resource.h>
++#endif
+ 
+ #include <pthread.h>
+ #ifdef WITH_PTHREAD_NP
+@@ -90,6 +94,22 @@ INLINE void us_thread_set_name(const char *name) {
+ }
+ #endif
+ 
++INLINE void us_thread_set_urgent(void) {
++	// For a thread that sleeps until a moment and must wake up at it. The system may not allow it, and then
++	// it is one more thread.
++#	ifdef __linux__
++	struct sched_param param = {.sched_priority = 1};
++	pthread_setschedparam(pthread_self(), SCHED_RR, &param);
++#	endif
++}
++
++INLINE void us_thread_set_patient(void) {
++	// For a thread with a lot to do, that should leave the CPU to the others when they need it
++#	ifdef __linux__
++	setpriority(PRIO_PROCESS, syscall(SYS_gettid), 10); // On Linux it is the thread's
++#	endif
++}
++
+ INLINE void us_thread_get_name(char *name) { // Always required for logging
+ #ifdef WITH_PTHREAD_NP
+ 	int retval = -1;
 diff --git a/src/libs/tools.h b/src/libs/tools.h
-index d35e1c7..fffd953 100644
+index d35e1c7..c92842a 100644
 --- a/src/libs/tools.h
 +++ b/src/libs/tools.h
 @@ -133,10 +133,10 @@ INLINE void us_get_now(clockid_t clk_id, time_t *sec, long *msec) {
@@ -130,7 +338,7 @@ index d35e1c7..fffd953 100644
  }
  
  INLINE u64 us_get_now_monotonic_u64(void) {
-@@ -157,6 +157,16 @@ INLINE ldf us_get_now_real(void) {
+@@ -157,6 +157,31 @@ INLINE ldf us_get_now_real(void) {
  	return (ldf)sec + ((ldf)msec) / 1000;
  }
  
@@ -144,17 +352,43 @@ index d35e1c7..fffd953 100644
 +	}
 +}
 +
++INLINE void us_dcache_flush(const void *data, uz size) {
++	// Writes back the changed lines of the CPU's cache and forgets them all, for memory shared with a device.
++	// Linux lets a program do this on ARM64; the ioctl for a part of a DMA buffer (DMA_BUF_IOCTL_SYNC_PARTIAL)
++	// says yes for a V4L2 buffer and does nothing.
++#	ifdef __aarch64__
++	for (uz at = (uz)data & ~(uz)63; at < (uz)data + size; at += 64) {
++		__asm__ volatile("dc civac, %0" : : "r" (at) : "memory");
++	}
++	__asm__ volatile("dsb sy" : : : "memory");
++#	else
++	(void)data;
++	(void)size;
++#	endif
++}
++
  INLINE void us_ld_to_timespec(ldf ld, struct timespec *ts) {
  	ts->tv_sec = (long)ld;
  	ts->tv_nsec = (ld - ts->tv_sec) * 1000000000L;
 diff --git a/src/ustreamer/m2m.c b/src/ustreamer/m2m.c
-index 6a721cd..d283a6c 100644
+index 6a721cd..a15c115 100644
 --- a/src/ustreamer/m2m.c
 +++ b/src/ustreamer/m2m.c
-@@ -115,6 +115,17 @@ void us_m2m_encoder_destroy(us_m2m_encoder_s *enc) {
+@@ -115,6 +115,28 @@ void us_m2m_encoder_destroy(us_m2m_encoder_s *enc) {
  	free(enc);
  }
  
++ldf us_m2m_encoder_get_read_ts(const us_m2m_encoder_s *enc, const us_frame_s *dest) {
++#	ifdef WITH_MPP
++	if (enc->mpp != NULL) {
++		return us_mpp_encoder_get_read_ts(enc->mpp);
++	}
++#	else
++	(void)enc;
++#	endif
++	return dest->encode_end_ts;
++}
++
 +void us_m2m_encoder_set_rate(us_m2m_encoder_s *enc, float hz) {
 +#	ifdef WITH_MPP
 +	if (enc->mpp != NULL) {
@@ -170,17 +404,18 @@ index 6a721cd..d283a6c 100644
  	us_m2m_encoder_runtime_s *const run = enc->run;
  
 diff --git a/src/ustreamer/m2m.h b/src/ustreamer/m2m.h
-index 61d3ee8..62ffd23 100644
+index 61d3ee8..c5f5e61 100644
 --- a/src/ustreamer/m2m.h
 +++ b/src/ustreamer/m2m.h
-@@ -75,4 +75,5 @@ us_m2m_encoder_s *us_m2m_mjpeg_encoder_init(const char *name, const char *path,
+@@ -75,4 +75,6 @@ us_m2m_encoder_s *us_m2m_mjpeg_encoder_init(const char *name, const char *path,
  us_m2m_encoder_s *us_m2m_jpeg_encoder_init(const char *name, const char *path, uint quality);
  void us_m2m_encoder_destroy(us_m2m_encoder_s *enc);
  
++ldf us_m2m_encoder_get_read_ts(const us_m2m_encoder_s *enc, const us_frame_s *dest); // When it had read the source
 +void us_m2m_encoder_set_rate(us_m2m_encoder_s *enc, float hz); // Of the source; only MPP uses it
  int us_m2m_encoder_compress(us_m2m_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key);
 diff --git a/src/ustreamer/mpp.c b/src/ustreamer/mpp.c
-index 4051053..4ead1a9 100644
+index 4051053..53224c1 100644
 --- a/src/ustreamer/mpp.c
 +++ b/src/ustreamer/mpp.c
 @@ -20,6 +20,7 @@
@@ -191,15 +426,16 @@ index 4051053..4ead1a9 100644
  
  #include <linux/videodev2.h>
  
-@@ -38,6 +39,7 @@
+@@ -38,6 +39,8 @@
  struct us_mpp_encoder_s {
  	uint			bitrate; // bps
  	uint			gop;
 +	uint			fps; // Of the source, 0 if unknown
++	ldf				read_ts; // When the last picture was read to its end
  
  	MppCtx			ctx;
  	MppApi			*mpi;
-@@ -51,6 +53,7 @@ struct us_mpp_encoder_s {
+@@ -51,6 +54,7 @@ struct us_mpp_encoder_s {
  	uint	p_height;
  	uint	p_stride;
  	uint	p_format;
@@ -207,7 +443,7 @@ index 4051053..4ead1a9 100644
  	bool	ready;
  	bool	failed;
  	int		last_online;
-@@ -123,11 +126,12 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+@@ -123,11 +127,12 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
  		|| enc->p_width != src->width
  		|| enc->p_height != src->height
  		|| enc->p_stride != src->stride
@@ -221,7 +457,7 @@ index 4051053..4ead1a9 100644
  			return -1; // Already tried with this geometry
  		}
  		_mpp_encoder_cleanup(enc);
-@@ -136,6 +140,7 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+@@ -136,6 +141,7 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
  			enc->failed = true;
  			enc->p_width = src->width;
  			enc->p_height = src->height;
@@ -229,7 +465,11 @@ index 4051053..4ead1a9 100644
  			return -1;
  		}
  	}
-@@ -186,7 +191,7 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+@@ -183,10 +189,11 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+ 		_LOG_ERROR("encode_get_packet() failed: %d", ret);
+ 		goto error;
+ 	}
++	enc->read_ts = us_get_now_monotonic(); // Before the copy: the hardware is done
  	const u8 *data = mpp_packet_get_pos(packet);
  	const uz size = mpp_packet_get_length(packet);
  	us_frame_set_data(dest, data, size);
@@ -238,10 +478,14 @@ index 4051053..4ead1a9 100644
  	dest->gop = enc->gop;
  	mpp_packet_deinit(&packet);
  
-@@ -205,13 +210,16 @@ error:
+@@ -205,13 +212,20 @@ error:
  	return -1;
  }
  
++ldf us_mpp_encoder_get_read_ts(const us_mpp_encoder_s *enc) {
++	return enc->read_ts;
++}
++
 +void us_mpp_encoder_set_rate(us_mpp_encoder_s *enc, float hz) {
 +	enc->fps = (hz >= 1 && hz <= 240 ? lroundf(hz) : 0);
 +}
@@ -258,7 +502,7 @@ index 4051053..4ead1a9 100644
  
  #	define CHECK(x_call, x_what) { \
  			const MPP_RET m_ret = (x_call); \
-@@ -244,12 +252,13 @@ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame)
+@@ -244,12 +258,13 @@ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame)
  	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_num", fps);
  	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_denom", 1);
  	mpp_enc_cfg_set_s32(cfg, "rc:gop", enc->gop);
@@ -274,7 +518,7 @@ index 4051053..4ead1a9 100644
  	mpp_enc_cfg_set_s32(cfg, "h264:cabac_en", 0);
  	mpp_enc_cfg_set_s32(cfg, "h264:trans8x8", 0);
  
-@@ -263,6 +272,7 @@ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame)
+@@ -263,6 +278,7 @@ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame)
  	enc->p_width = frame->width;
  	enc->p_height = frame->height;
  	enc->p_stride = frame->stride;
@@ -282,7 +526,7 @@ index 4051053..4ead1a9 100644
  	enc->p_format = frame->format;
  	enc->ready = true;
  	enc->failed = false;
-@@ -408,8 +418,11 @@ static int _rgb24_to_nv12(const us_frame_s *src, us_frame_s *dest) {
+@@ -408,8 +424,11 @@ static int _rgb24_to_nv12(const us_frame_s *src, us_frame_s *dest) {
  static bool _has_idr(const u8 *data, uz size) {
  	for (uz i = 0; i + 3 < size; ++i) {
  		if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
@@ -296,29 +540,44 @@ index 4051053..4ead1a9 100644
  			i += 2;
  		}
 diff --git a/src/ustreamer/mpp.h b/src/ustreamer/mpp.h
-index 026d5a4..0fe6171 100644
+index 026d5a4..de94d05 100644
 --- a/src/ustreamer/mpp.h
 +++ b/src/ustreamer/mpp.h
-@@ -28,4 +28,5 @@ typedef struct us_mpp_encoder_s us_mpp_encoder_s;
+@@ -28,4 +28,6 @@ typedef struct us_mpp_encoder_s us_mpp_encoder_s;
  
  us_mpp_encoder_s *us_mpp_h264_encoder_init(uint bitrate, uint gop);
  void us_mpp_encoder_destroy(us_mpp_encoder_s *enc);
++ldf us_mpp_encoder_get_read_ts(const us_mpp_encoder_s *enc);
 +void us_mpp_encoder_set_rate(us_mpp_encoder_s *enc, float hz);
  int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key);
 diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
-index 15102c7..0072cda 100644
+index 15102c7..7b60cab 100644
 --- a/src/ustreamer/stream.c
 +++ b/src/ustreamer/stream.c
-@@ -96,6 +96,8 @@ static void _stream_drm_ensure_no_signal(us_stream_s *stream);
+@@ -95,7 +95,9 @@ static void _stream_drm_ensure_no_signal(us_stream_s *stream);
+ #endif
  static void _stream_expose_jpeg(us_stream_s *stream, const us_frame_s *frame);
  static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame);
- static void _stream_encode_expose_h264(us_stream_s *stream, const us_frame_s *frame, bool force_key);
+-static void _stream_encode_expose_h264(us_stream_s *stream, const us_frame_s *frame, bool force_key);
++static void _stream_encode_expose_h264(us_stream_s *stream, us_capture_hwbuf_s *hw, const us_frame_s *frame, bool force_key);
 +static uint _stream_get_take(const us_stream_s *stream, uint fps_limit);
-+static void _stream_pace_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw);
++static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw);
  static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients);
  static void _stream_set_governor(us_stream_s *stream, bool active);
  
-@@ -390,8 +392,7 @@ static void *_jpeg_thread(void *v_ctx) {
+@@ -289,6 +291,11 @@ void us_stream_loop(us_stream_s *stream) {
+ 		DELETE_WORKER(jpeg_ctx);
+ #		undef DELETE_WORKER
+ 
++		if (run->h264_late > 0) {
++			US_LOG_INFO("H264: %u frames were encoded again, the encoder had got ahead of the capture", run->h264_late);
++			run->h264_late = 0;
++		}
++
+ 		for (uint i = 0; i < n_releasers; ++i) {
+ 			US_THREAD_JOIN(releasers[i].tid);
+ 			us_queue_destroy(releasers[i].q);
+@@ -390,8 +397,7 @@ static void *_jpeg_thread(void *v_ctx) {
  		}
  
  		if (stream->desired_fps > 0) {
@@ -328,31 +587,40 @@ index 15102c7..0072cda 100644
  			if (step < take) {
  				US_LOG_DEBUG("JPEG: Passed encoding for FPS limit: step=%u, take=%u", step, take);
  				++step;
-@@ -416,6 +417,7 @@ static void *_jpeg_thread(void *v_ctx) {
+@@ -416,6 +422,10 @@ static void *_jpeg_thread(void *v_ctx) {
  		grab_after_ts = now_ts + fluency_delay;
  		US_LOG_VERBOSE("JPEG: Fluency: delay=%.03Lf, grab_after=%.03Lf", fluency_delay, grab_after_ts);
  
-+		us_capture_hwbuf_wait_filled(hw);
++		if (!us_capture_hwbuf_wait_filled(stream->cap, hw)) {
++			us_capture_hwbuf_decref(hw);
++			continue;
++		}
  		job->hw = hw;
  		us_workers_pool_assign(stream->enc->run->pool, wr);
  		US_LOG_DEBUG("JPEG: Assigned new frame in buffer=%d to worker=%s", hw->buf.index, wr->name);
-@@ -434,6 +436,7 @@ static void *_raw_thread(void *v_ctx) {
+@@ -434,7 +444,9 @@ static void *_raw_thread(void *v_ctx) {
  		}
  
  		if (us_memsink_server_check(ctx->stream->raw_sink, NULL)) {
-+			us_capture_hwbuf_wait_filled(hw);
- 			us_memsink_server_put(ctx->stream->raw_sink, &hw->raw, false);
+-			us_memsink_server_put(ctx->stream->raw_sink, &hw->raw, false);
++			if (us_capture_hwbuf_wait_filled(ctx->stream->cap, hw)) {
++				us_memsink_server_put(ctx->stream->raw_sink, &hw->raw, false);
++			}
  		} else {
  			US_LOG_VERBOSE("RAW: Passed publishing because nobody is watching");
-@@ -454,6 +457,7 @@ static void *_preview_thread(void *v_ctx) {
+ 		}
+@@ -454,7 +466,9 @@ static void *_preview_thread(void *v_ctx) {
  			continue;
  		}
  
-+		us_capture_hwbuf_wait_filled(hw);
- 		us_preview_publish(ctx->stream->preview, &hw->raw);
+-		us_preview_publish(ctx->stream->preview, &hw->raw);
++		if (us_preview_has_client(ctx->stream->preview) && us_capture_hwbuf_wait_filled(ctx->stream->cap, hw)) {
++			us_preview_publish(ctx->stream->preview, &hw->raw);
++		}
  		us_capture_hwbuf_decref(hw);
  	}
-@@ -483,9 +487,9 @@ static void *_h264_thread(void *v_ctx) {
+ 	return NULL;
+@@ -483,9 +497,9 @@ static void *_h264_thread(void *v_ctx) {
  		if (stream->desired_fps > 0 && (fps_limit == 0 || stream->desired_fps < fps_limit)) {
  			fps_limit = stream->desired_fps;
  		}
@@ -364,28 +632,65 @@ index 15102c7..0072cda 100644
  			if (step < take) {
  				US_LOG_DEBUG("H264: Passed encoding for FPS limit: step=%u, take=%u", step, take);
  				++step;
-@@ -495,6 +499,7 @@ static void *_h264_thread(void *v_ctx) {
+@@ -495,7 +509,9 @@ static void *_h264_thread(void *v_ctx) {
  			}
  		}
  
-+		_stream_pace_h264(ctx->stream, hw);
- 		_stream_encode_expose_h264(ctx->stream, &hw->raw, false);
+-		_stream_encode_expose_h264(ctx->stream, &hw->raw, false);
++		if (_stream_pace_h264(ctx->stream, hw)) {
++			_stream_encode_expose_h264(ctx->stream, hw, &hw->raw, false);
++		}
  
  	decref:
-@@ -828,7 +833,12 @@ static void _stream_encode_expose_h264(us_stream_s *stream, const us_frame_s *fr
+ 		us_capture_hwbuf_decref(hw);
+@@ -729,7 +745,7 @@ static int _stream_init_loop(us_stream_s *stream) {
+ 				_stream_update_captured_fpsi(stream, run->blank->raw, false);
+ 				_stream_expose_jpeg(stream, run->blank->jpeg);
+ 				_stream_expose_raw(stream, run->blank->raw);
+-				_stream_encode_expose_h264(stream, run->blank->raw, true);
++				_stream_encode_expose_h264(stream, NULL, run->blank->raw, true);
+ 
+ #				ifdef WITH_V4P
+ 				_stream_drm_ensure_no_signal(stream);
+@@ -809,7 +825,10 @@ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame) {
+ 	}
+ }
+ 
+-static void _stream_encode_expose_h264(us_stream_s *stream, const us_frame_s *frame, bool force_key) {
++static void _stream_encode_expose_h264(
++	us_stream_s *stream, us_capture_hwbuf_s *hw, const us_frame_s *frame, bool force_key) {
++	// @hw is the buffer of @frame, NULL for a picture that is not from the capture
++
+ 	if (stream->h264_sink == NULL) {
+ 		return;
+ 	}
+@@ -828,7 +847,25 @@ static void _stream_encode_expose_h264(us_stream_s *stream, const us_frame_s *fr
  		run->h264_key_requested = false;
  		force_key = true;
  	}
 +	us_m2m_encoder_set_rate(run->h264_enc, stream->cap->run->hz / US_MAX(run->h264_take, 1u));
  	if (!us_m2m_encoder_compress(run->h264_enc, frame, run->h264_dest, force_key)) {
-+		const ldf took = run->h264_dest->encode_end_ts - run->h264_dest->encode_begin_ts;
-+		if (run->h264_fastest <= 0 || took < run->h264_fastest) {
-+			run->h264_fastest = took;
++		const ldf begin_ts = run->h264_dest->encode_begin_ts;
++		const ldf read_ts = us_m2m_encoder_get_read_ts(run->h264_enc, run->h264_dest);
++		if (run->h264_fastest <= 0 || read_ts - begin_ts < run->h264_fastest) {
++			run->h264_fastest = read_ts - begin_ts;
++		}
++		if (hw != NULL && !us_capture_hwbuf_was_there(stream->cap, hw, begin_ts, read_ts)) {
++			// The encoder got to a line before the line was there: nobody sees this one. It is what the next
++			// frame would be made from, so what comes after it is a keyframe, this same picture if it is whole.
++			run->h264_late += 1;
++			if (
++				!us_capture_hwbuf_wait_filled(stream->cap, hw)
++				|| us_m2m_encoder_compress(run->h264_enc, frame, run->h264_dest, true)
++			) {
++				run->h264_key_requested = true;
++				return;
++			}
 +		}
  		us_memsink_wants_s wants = {0};
  		meta.online = !us_memsink_server_put(stream->h264_sink, run->h264_dest, &wants);
  		run->h264_key_requested = wants.key;
-@@ -838,6 +848,28 @@ done:
+@@ -838,6 +875,30 @@ done:
  	us_fpsi_update(run->http->h264_fpsi, meta.online, &meta);
  }
  
@@ -397,11 +702,12 @@ index 15102c7..0072cda 100644
 +	return US_MAX((uint)ceilf(fps / fps_limit - 0.1), 1u);
 +}
 +
-+static void _stream_pace_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw) {
++static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
 +	// The driver can hand a frame over while it is still arriving (wait_line of rkcif). The encoder reads it
 +	// from top to bottom, faster than it arrives, so it may start early as long as it ends after the last line:
 +	// then it is behind the capture at every line. How long it takes depends on the size of the picture and
-+	// hardly on what is in it, so the shortest encoding seen gives the moment to start.
++	// hardly on what is in it, so the shortest encoding seen gives the moment to start. Whether it really was
++	// behind is checked after it. False: the frame will never be whole.
 +	us_stream_runtime_s *const run = stream->run;
 +	const uint size = hw->raw.width * hw->raw.height;
 +	if (run->h264_paced_size != size) {
@@ -409,24 +715,38 @@ index 15102c7..0072cda 100644
 +		run->h264_fastest = 0; // The first frame waits for its last line
 +	}
 +	us_sleep_until_monotonic(hw->filled_ts + 0.001 - run->h264_fastest);
++	return true;
 +}
 +
  static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients) {
  	if (stream->exit_on_no_clients == 0) {
  		return;
 diff --git a/src/ustreamer/stream.h b/src/ustreamer/stream.h
-index f9b81ad..6b08d29 100644
+index f9b81ad..e579405 100644
 --- a/src/ustreamer/stream.h
 +++ b/src/ustreamer/stream.h
-@@ -69,6 +69,9 @@ typedef struct {
+@@ -69,6 +69,10 @@ typedef struct {
  	us_frame_s			*h264_tmp_src;
  	us_frame_s			*h264_dest;
  	bool				h264_key_requested;
 +	ldf					h264_fastest; // The shortest encoding so far, 0 if none
 +	uint				h264_take; // One frame in this many goes to the encoder (the FPS limit)
 +	uint				h264_paced_size; // The picture it is for
++	uint				h264_late; // Frames the encoder overtook the capture in
  
  	us_blank_s			*blank;
  
+diff --git a/src/ustreamer/workers.c b/src/ustreamer/workers.c
+index e1810dd..31b51dc 100644
+--- a/src/ustreamer/workers.c
++++ b/src/ustreamer/workers.c
+@@ -160,6 +160,7 @@ static void *_worker_thread(void *v_worker) {
+ 	us_worker_s *const wr = v_worker;
+ 
+ 	US_THREAD_SETTLE("%s", wr->name);
++	us_thread_set_patient();
+ 	US_LOG_DEBUG("Hello! I am a worker %s ^_^", wr->name);
+ 
+ 	while (!atomic_load(&wr->pool->stop)) {
 -- 
 2.50.1

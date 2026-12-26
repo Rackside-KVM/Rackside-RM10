@@ -288,6 +288,12 @@ int refresh_hz(unsigned long long pixelclock, int total_w, int total_h)
 	return (int)((pixelclock + frame / 2) / frame);
 }
 
+void hdmi_real_size(int *w, int *h, int total_w, int total_h)
+{
+	if (*w == 1920 && *h == 2160 && (total_w == 2200 || total_w == 2640) && total_h == 2250)
+		*w = 3840;
+}
+
 bool hdmi_out_open(int mode, bool watched)
 {
 	return mode == 0 || (mode == 3 && !watched);

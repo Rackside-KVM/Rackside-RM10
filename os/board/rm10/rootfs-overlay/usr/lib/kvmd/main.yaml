@@ -74,6 +74,8 @@ ipmi:
         file: /userdata/system/kvmd/ipmipasswd
 
 vnc:
+    # A VNC client sets the limit for everybody when it connects: none, as above
+    desired_fps: 0
     auth:
         vncauth:
             file: /userdata/system/kvmd/vncpasswd

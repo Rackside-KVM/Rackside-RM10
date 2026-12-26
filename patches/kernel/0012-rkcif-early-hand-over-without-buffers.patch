@@ -1,18 +1,23 @@
-Capture, early hand-over (wait_line): never give away the buffer that is being written.
+Capture, early hand-over (wait_line): what happens when the application is slow to give buffers back.
 
 With wait_line set, a frame's buffer goes to the application when that line arrives, and the slot takes a
-free one. With no free buffer the driver first puts the buffer of the other slot in both. If none came
-back by the next frame, it gave that buffer away as well and still kept it in both slots: the DMA went on
-writing to it while the application read it, the next frame gave the same one a second time, and the stop
-once more (the warning of vb2_buffer_done, videobuf2-core.c:1067, at the end of every stream that stopped
-taking frames before the driver did).
+free one. With no free buffer the driver first puts the buffer of the other slot in both. From there:
 
-Now that frame is dropped and the buffer stays, until the application gives one back.
+- If none came back by the next frame, it gave that buffer away as well and still kept it in both slots: the
+  DMA went on writing to it while the application read it, the next frame gave the same one a second time,
+  and the stop once more (the warning of vb2_buffer_done, videobuf2-core.c:1067, at the end of every stream
+  that stopped taking frames before the driver did). Now that frame is dropped and the buffer stays.
+- When a buffer came back it went to a slot without telling the hardware, whose register had been written at
+  the end of that slot's last frame. The frame went to the old buffer, which the application might have by
+  then, and the application got the new one, with nothing written. Now it goes to the slot that comes next,
+  and to its register.
+- Two shortages in a row stopped the DMA, but not the line interrupts, which went on giving away buffers
+  nobody wrote to. Now the DMA stays on, writing to the buffer that is kept.
 
 diff --git a/drivers/media/platform/rockchip/cif/capture.c b/drivers/media/platform/rockchip/cif/capture.c
 --- a/drivers/media/platform/rockchip/cif/capture.c
 +++ b/drivers/media/platform/rockchip/cif/capture.c
-@@ -3773,10 +3773,11 @@
+@@ -3773,12 +3773,13 @@
  			if (stream->lack_buf_cnt < 2)
  				stream->lack_buf_cnt++;
  		} else {
@@ -20,11 +25,101 @@ diff --git a/drivers/media/platform/rockchip/cif/capture.c b/drivers/media/platf
 -				ret = -EINVAL;
 -			else
 -				ret = 0;
+-			if (stream->lack_buf_cnt < 2)
+-				stream->lack_buf_cnt++;
 +			/*
 +			 * One buffer left, in both slots: the DMA goes on writing to
 +			 * it, so it cannot be given away. This frame is dropped.
++			 * lack_buf_cnt stays at 1: 2 would stop the DMA, and the line
++			 * interrupts go on giving away buffers without it.
 +			 */
 +			ret = -EINVAL;
- 			if (stream->lack_buf_cnt < 2)
- 				stream->lack_buf_cnt++;
  		}
+ 	}
+ 	spin_unlock_irqrestore(&stream->vbq_lock, flags);
+@@ -3823,7 +3824,6 @@
+ 		else if (stream->frame_phase == CIF_CSI_FRAME1_READY)
+ 			buffer = stream->next_buf;
+ 	}
+-	spin_unlock_irqrestore(&stream->vbq_lock, flags);
+ 	if (buffer) {
+ 		buff_addr_y = buffer->buff_addr[RKCIF_PLANE_Y];
+ 		buff_addr_cbcr = buffer->buff_addr[RKCIF_PLANE_CBCR];
+@@ -3863,6 +3863,8 @@
+ 		dev->err_state |= (RKCIF_ERR_ID0_NOT_BUF << stream->id);
+ 		dev->irq_stats.not_active_buf_cnt[stream->id]++;
+ 	}
++	/* Not before: a buffer that comes back may change this same slot */
++	spin_unlock_irqrestore(&stream->vbq_lock, flags);
+ 
+ 	return ret;
+ }
+@@ -6393,23 +6395,51 @@
+ 			v4l2_dbg(3, rkcif_debug, &stream->cifdev->v4l2_dev,
+ 				 "%s %d, is_wake_up %d, frame_idx %d\n",
+ 				 __func__, __LINE__, stream->is_line_wake_up, stream->frame_idx);
+-			if (stream->curr_buf == stream->next_buf) {
+-				if (stream->frame_phase_cache == CIF_CSI_FRAME0_READY) {
+-					stream->curr_buf = list_first_entry(&stream->buf_head,
+-									    struct rkcif_buffer, queue);
+-					v4l2_dbg(3, rkcif_debug, &dev->v4l2_dev,
+-						 "%s %d, stream[%d] buf idx %d\n",
+-						 __func__, __LINE__, stream->id, stream->curr_buf->vb.vb2_buf.index);
+-					if (stream->curr_buf)
+-						list_del(&stream->curr_buf->queue);
+-				} else if (stream->frame_phase_cache == CIF_CSI_FRAME1_READY) {
+-					stream->next_buf = list_first_entry(&stream->buf_head,
+-									    struct rkcif_buffer, queue);
+-					v4l2_dbg(4, rkcif_debug, &dev->v4l2_dev,
+-						 "%s %d, stream[%d] buf idx %d\n",
+-						 __func__, __LINE__, stream->id, stream->next_buf->vb.vb2_buf.index);
+-					if (stream->next_buf)
+-						list_del(&stream->next_buf->queue);
++			if (stream->curr_buf == stream->next_buf &&
++			    !list_empty(&stream->buf_head)) {
++				/*
++				 * One buffer is in both slots. The free one goes to the
++				 * slot that comes next, the one whose frame ended last. Its
++				 * register was written at that end, with the other buffer.
++				 * The slot being written now keeps what it has.
++				 */
++				bool is_csi = (mbus_cfg->type == V4L2_MBUS_CSI2_DPHY ||
++					       mbus_cfg->type == V4L2_MBUS_CSI2_CPHY ||
++					       mbus_cfg->type == V4L2_MBUS_CCP2);
++
++				buffer = list_first_entry(&stream->buf_head,
++							  struct rkcif_buffer, queue);
++				list_del(&buffer->queue);
++				if (stream->frame_phase & CIF_CSI_FRAME0_READY) {
++					stream->curr_buf = buffer;
++					frm_addr_y = is_csi ?
++						     get_reg_index_of_frm0_y_addr(channel_id) :
++						     get_dvp_reg_index_of_frm0_y_addr(channel_id);
++					frm_addr_uv = is_csi ?
++						      get_reg_index_of_frm0_uv_addr(channel_id) :
++						      get_dvp_reg_index_of_frm0_uv_addr(channel_id);
++				} else {
++					stream->next_buf = buffer;
++					frm_addr_y = is_csi ?
++						     get_reg_index_of_frm1_y_addr(channel_id) :
++						     get_dvp_reg_index_of_frm1_y_addr(channel_id);
++					frm_addr_uv = is_csi ?
++						      get_reg_index_of_frm1_uv_addr(channel_id) :
++						      get_dvp_reg_index_of_frm1_uv_addr(channel_id);
++				}
++				buff_addr_y = buffer->buff_addr[RKCIF_PLANE_Y];
++				buff_addr_cbcr = buffer->buff_addr[RKCIF_PLANE_CBCR];
++				if (capture_info->mode == RKMODULE_MULTI_DEV_COMBINE_ONE) {
++					rkcif_write_buff_addr_multi_dev_combine(stream,
++										frm_addr_y,
++										frm_addr_uv,
++										buff_addr_y,
++										buff_addr_cbcr,
++										false);
++				} else {
++					rkcif_write_register(dev, frm_addr_y, buff_addr_y);
++					if (stream->cif_fmt_out->fmt_type != CIF_FMT_TYPE_RAW)
++						rkcif_write_register(dev, frm_addr_uv, buff_addr_cbcr);
+ 				}
+ 				stream->is_buf_active = true;
+ 			}

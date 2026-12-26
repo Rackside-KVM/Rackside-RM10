@@ -6,6 +6,11 @@
 #include <string.h>
 #include "packed420.h"
 
+#ifdef WITH_SCALAR
+// The same file built without NEON (-U__ARM_NEON -Dus_packed420_to_nv12=scalar_to_nv12)
+void scalar_to_nv12(const u8 *src, uint src_stride, u8 *dest, uint dest_stride, uint from, uint lines);
+#endif
+
 #define W US_PACKED420_WIDTH
 #define SH US_PACKED420_SRC_HEIGHT
 #define DH US_PACKED420_HEIGHT
@@ -74,6 +79,25 @@ int main(void) {
 		us_packed420_to_nv12(src, src_stride, again, dest_stride, line, 120);
 	}
 	CHECK(!memcmp(dest, again, dest_size));
+
+#	ifdef WITH_SCALAR
+	// The vector instructions give what the plain arithmetic gives, also for values no picture has
+	scalar_to_nv12(src, src_stride, again, dest_stride, 0, SH);
+	CHECK(!memcmp(dest, again, dest_size));
+	u8 *const noise = malloc(src_size);
+	CHECK(noise != NULL);
+	uint32_t seed = 1;
+	for (uz i = 0; i < src_size; ++i) {
+		seed = seed * 1664525 + 1013904223;
+		const u8 value = seed >> 24;
+		noise[i] = (i / src_stride % 16 < 8 ? value : (value & 1 ? 255 : 0)); // The ends of the range too
+	}
+	us_packed420_to_nv12(noise, src_stride, dest, dest_stride, 0, SH);
+	scalar_to_nv12(noise, src_stride, again, dest_stride, 0, SH);
+	CHECK(!memcmp(dest, again, dest_size));
+	free(noise);
+	printf("compared with the plain arithmetic\n");
+#	endif
 
 	// Black, white and values no picture has: the ends of the range hold
 	memset(src, 16, (uz)src_stride * SH);

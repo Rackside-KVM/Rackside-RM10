@@ -236,10 +236,43 @@ int main(int argc, char **argv)
 		if (!sink_takes_4k60_420(&c) || !sink_takes_1080p120(&c) || !find_ext(&c, 0x06)) { puts("fast modes not offered with this monitor"); fails++; }
 		if (!block_sum_ok(out) || !block_sum_ok(out + 128)) { puts("fast modes and HDR broke the EDID"); fails++; }
 
-		/* A monitor with neither (the capture chip's own EDID), and one limited to 165 MHz: nothing changes. */
+		/* A monitor with neither (the capture chip's own EDID): nothing changes. */
 		if (build_rx_edid(cap, true, true, cap, out, NULL) || memcmp(out, ref, 256)) { puts("fast modes offered to a monitor without them"); fails++; }
-		build_rx_edid(cap, false, false, mon, out, NULL);
-		if (build_rx_edid(cap, false, true, mon, m2, NULL) || memcmp(out, m2, 256)) { puts("fast modes offered above 165 MHz"); fails++; }
+
+		/* A monitor without 4K that takes 1080p120: that one alone, with its clock and no 4K format. */
+		if (build_rx_edid(cap, false, true, mon, out, NULL)) { puts("1080p120 without 4K: no EDID"); fails++; }
+		cea_parse(out + 128, &c);
+		if (!sink_takes_1080p120(&c) || !sink_takes_300mhz(&c) || sink_takes_4k60_420(&c) || find_ext(&c, 0x0e) ||
+		    sink_takes_4k30(out, 2)) {
+			puts("1080p120 without 4K: not that alone"); fails++;
+		}
+		for (int n = 0; n < c.nblocks; n++)
+			for (int k = 0; c.b[n].tag == 0x40 && k < c.b[n].len; k++)
+				if (vic_above_165mhz(svd_vic(c.b[n].data[k])) && svd_vic(c.b[n].data[k]) != 63) {
+					puts("1080p120 without 4K: another format above 165 MHz"); fails++;
+				}
+		for (int i = 0x36; i <= 0x6c; i += 18)
+			if (!out[i] && !out[i + 1] && out[i + 3] == 0xfd && (out[i + 6] < 120 || out[i + 8] < 135 || out[i + 9] != 30)) {
+				puts("1080p120 without 4K: wrong range limits"); fails++;
+			}
+		if (!block_sum_ok(out) || !block_sum_ok(out + 128)) { puts("1080p120 without 4K broke the EDID"); fails++; }
+
+		/* One limited to 165 MHz, whatever formats it lists, and one that could not be read: nothing changes. */
+		struct cea slow;
+		uint8_t m165[256];
+		memcpy(m165, mon, 256);
+		cea_parse(m165 + 128, &slow);
+		for (int n = 0; n < slow.nblocks; n++) {
+			if (is_hdmi_vsdb(&slow.b[n]) && slow.b[n].len >= 7)
+				slow.b[n].data[6] = 0x21;
+			if (is_hf_vsdb(&slow.b[n]))
+				slow.b[n].data[0] = 0;       /* some other vendor's */
+		}
+		if (cea_build(&slow, m165 + 128)) { puts("could not build the 165 MHz fixture"); fails++; }
+		build_rx_edid(cap, false, false, m165, out, NULL);
+		if (build_rx_edid(cap, false, true, m165, m2, NULL) || memcmp(out, m2, 256)) { puts("fast modes offered above 165 MHz"); fails++; }
+		build_rx_edid(cap, false, false, NULL, out, NULL);
+		if (build_rx_edid(cap, false, true, NULL, m2, NULL) || memcmp(out, m2, 256)) { puts("fast modes offered to an unknown monitor"); fails++; }
 
 		/* The map of 4:2:0 formats: empty means every format, a bit off means not that one. */
 		struct cea f = { .nblocks = 2, .b = { { 0x40, 3, { 16, 97, 63 } }, { 0xe0, 2, { 0x0f, 0x05 } } } };
