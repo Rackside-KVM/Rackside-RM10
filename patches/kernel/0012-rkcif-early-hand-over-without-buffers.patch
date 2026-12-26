@@ -13,6 +13,9 @@ free one. With no free buffer the driver first puts the buffer of the other slot
   and to its register.
 - Two shortages in a row stopped the DMA, but not the line interrupts, which went on giving away buffers
   nobody wrote to. Now the DMA stays on, writing to the buffer that is kept.
+- The slot of each line interrupt came from counting them, from the start of the stream. An interrupt that
+  comes together with an error is dropped with it, and from then on every frame was given away one frame late, while
+  the DMA was about to write to it again. Now the end of the last frame says which slot it is.
 
 diff --git a/drivers/media/platform/rockchip/cif/capture.c b/drivers/media/platform/rockchip/cif/capture.c
 --- a/drivers/media/platform/rockchip/cif/capture.c
@@ -54,7 +57,7 @@ diff --git a/drivers/media/platform/rockchip/cif/capture.c b/drivers/media/platf
  
  	return ret;
  }
-@@ -6393,23 +6395,51 @@
+@@ -6393,24 +6395,52 @@
  			v4l2_dbg(3, rkcif_debug, &stream->cifdev->v4l2_dev,
  				 "%s %d, is_wake_up %d, frame_idx %d\n",
  				 __func__, __LINE__, stream->is_line_wake_up, stream->frame_idx);
@@ -106,7 +109,7 @@ diff --git a/drivers/media/platform/rockchip/cif/capture.c b/drivers/media/platf
 +					frm_addr_uv = is_csi ?
 +						      get_reg_index_of_frm1_uv_addr(channel_id) :
 +						      get_dvp_reg_index_of_frm1_uv_addr(channel_id);
-+				}
+ 				}
 +				buff_addr_y = buffer->buff_addr[RKCIF_PLANE_Y];
 +				buff_addr_cbcr = buffer->buff_addr[RKCIF_PLANE_CBCR];
 +				if (capture_info->mode == RKMODULE_MULTI_DEV_COMBINE_ONE) {
@@ -120,6 +123,24 @@ diff --git a/drivers/media/platform/rockchip/cif/capture.c b/drivers/media/platf
 +					rkcif_write_register(dev, frm_addr_y, buff_addr_y);
 +					if (stream->cif_fmt_out->fmt_type != CIF_FMT_TYPE_RAW)
 +						rkcif_write_register(dev, frm_addr_uv, buff_addr_cbcr);
- 				}
++				}
  				stream->is_buf_active = true;
  			}
+ 		}
+@@ -12927,7 +12957,16 @@
+ 	struct rkcif_device *cif_dev = stream->cifdev;
+ 	int ret = 0;
+ 
++	/*
++	 * The slot being written is not the one whose frame ended last. The
++	 * count alone would stay wrong for the rest of the stream after one lost
++	 * interrupt: those that come with an error are dropped with it.
++	 */
+ 	mode = stream->line_int_cnt % 2;
++	if (stream->frame_phase == (mode ? CIF_CSI_FRAME0_READY : CIF_CSI_FRAME1_READY)) {
++		stream->line_int_cnt++;
++		mode = stream->line_int_cnt % 2;
++	}
+ 	if (mode) {
+ 		if (stream->curr_buf)
+ 			active_buf = stream->curr_buf;

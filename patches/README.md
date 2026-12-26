@@ -151,8 +151,9 @@ user is not in is refused.
 frame arrives, with the driver giving the buffer at line 64 (`wait_line`, set at boot by
 `usr/lib/tmpfiles.d/60-capture.conf`). A mark in the last line of each buffer says whether the frame is whole, and
 a frame the encoder got ahead of is encoded again. `0010-4k60-in-420.patch`, on top of it, makes 1080p60 out of 4K60 in YCbCr
-4:2:0. How they work and the numbers: [docs/dev/kernel.md](../docs/dev/kernel.md). Test: `ustreamer/test/test_packed420.c`
-(on arm64 it also compares the NEON half with the plain arithmetic, `WITH_SCALAR`; the CI has a job for it).
+4:2:0. `0011-queue-is-empty.patch` is a bug of upstream's: the threads that want the newest frame took the oldest. How they work and the numbers: [docs/dev/kernel.md](../docs/dev/kernel.md). Test: `ustreamer/test/test_packed420.c`
+(on arm64 it also compares the NEON half with the plain arithmetic, `WITH_SCALAR`) and `ustreamer/test/test_whole.c`
+(the marks, only on arm64). The CI has an arm64 job for them.
 
 ## kvmd
 

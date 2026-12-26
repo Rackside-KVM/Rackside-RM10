@@ -369,8 +369,12 @@ client on the device itself:
 - **Patch `0012`.** With `wait_line`, the driver mishandled an application slow to give buffers back (a busy CPU).
   It gave away the buffer it was writing to, and the same one again at the next frame; a buffer that came back went
   into a slot without its register, so the frame was written to the old one and the application got the new one,
-  empty; and a second shortage stopped the DMA while the line interrupts went on giving buffers away. Found by the paint test with an
+  empty; and a second shortage stopped the DMA while the line interrupts went on giving buffers away. The slot of each line
+  interrupt also came from counting them, so one lost interrupt would shift every frame after it (by reading the code, not
+  seen); now the end of the last frame says it. The first three were found by the paint test with an
   MJPEG viewer open: 87 of 300 frames were white. Now a frame is dropped and the next one is right.
+- **A buffer nobody wanted** (an FPS limit, or MJPEG alone) goes back to the driver only after its last line: that line would
+  erase the mark the buffer takes with it, and the next frame would look whole from the start.
 - **Who gets the CPU.** The thread that unpacks 4K60 has the lowest real-time priority (`kvmd.service.d/10-video.conf` allows it):
   without it, it woke up to 6 ms late and one frame in 15 was encoded twice; with it, none in 900. The one that feeds the encoder has it too, and the
   threads that make JPEG have nice 10. `--buffers=8` in `main.yaml`: with 5, one MJPEG viewer held every buffer and

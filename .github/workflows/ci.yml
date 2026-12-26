@@ -112,7 +112,8 @@ jobs:
             patches/ustreamer/test/test_packed420.c "$U/src/libs/packed420.c" -lm
           "$RUNNER_TEMP/test_packed420"
 
-  # What the device runs is the NEON half of the 4:2:0 unpacker, which the job above cannot build
+  # What the device runs is the NEON half of the 4:2:0 unpacker, and the marks are only on arm64: the job above
+  # cannot build either
   tests-arm64:
     name: 🦾 Tests (arm64)
     runs-on: ubuntu-24.04-arm
@@ -122,7 +123,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: 🎥 The 4:2:0 unpacker, its NEON against the plain arithmetic, under sanitizers
+      - name: 🎥 The 4:2:0 unpacker (its NEON against the plain arithmetic) and the marks of whole frames, under sanitizers
         run: |
           set -eu
           U="$RUNNER_TEMP/ustreamer"
@@ -143,3 +144,9 @@ jobs:
           build -DWITH_SCALAR -o "$RUNNER_TEMP/test_packed420" patches/ustreamer/test/test_packed420.c \
             "$U/src/libs/packed420.c" "$RUNNER_TEMP/scalar.o" -lm
           "$RUNNER_TEMP/test_packed420"
+          # -I src alone: libs has a signal.h of its own
+          L="$U/src/libs"
+          cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src" -o "$RUNNER_TEMP/test_whole" patches/ustreamer/test/test_whole.c \
+            "$L/chip.c" "$L/controls.c" "$L/frame.c" "$L/logging.c" "$L/media.c" "$L/packed420.c" -lm -lpthread
+          "$RUNNER_TEMP/test_whole"
