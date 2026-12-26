@@ -407,22 +407,28 @@ the decoded frames compared with what was painted, 1080p60 at 20 Mbps:
 
 - **It is not slower.** 17.8 ms from the first line of a frame to its H.264 at 4K60, against 18.5 of the encoder: the lines are
   compared with what the viewer has while they arrive, an eighth of the picture at a time. A frame of a still picture has
-  14 bytes, and of a dithered one 5.8 kB, against 35 kB. `ustreamer` uses about a third of a core more.
+  14 bytes, and of a dithered one 5.8 kB, against 35 kB. `ustreamer` uses about a third of a core more, at that input.
 - **Exact means the capture's pixels**: 8 bits, and colour at half the resolution (4:2:0). At 4K60, the 1080p picture made of it.
 - **Who writes a frame.** The encoder makes the first one, the ones that a viewer asks for and everything while more moves than fits
   in the bit rate. After 0.3 s with less than that, `ustreamer` goes on from the encoder's last frame and replaces what it made by the
   exact pixels, within the bit rate: 1.5 s for a whole picture at 1080p. A frame may take 3 times its share of the bit rate, and
   15 frames' share in a row; then it is the encoder's turn, with a keyframe, because it does not know what the viewers have. When
-  that was soon, the next wait is longer, up to 3 s, so that something that moves by fits and starts does not cost a keyframe each time.
+  that was soon, or a frame begun here had to be given up, the next wait is longer, up to 3 s, so that something that moves by fits
+  and starts does not cost a keyframe or a late frame each time.
 - **Noise is not a change.** macOS dithers: every pixel moves by a level or so in every frame, by up to 4 after 4K60 is unpacked.
   Sent as it is that would be the whole picture 60 times a second. A macroblock with no pixel off by more than 4 and
-  whose mean stays within 0.75 (2 for colour; the dithering moves it by 0.4 and 1.8 at most) is noise: it was sent exactly once,
-  and then comes back with an eighth of the bit rate. If its difference is the same in two frames it is not noise, and it is sent.
+  whose mean stays within 1.25 (3.25 for colour) is noise: it was sent exactly once, and then comes back with an eighth of the
+  bit rate. On a real desktop the mean of a flat area moves by up to 1 (3 for colour), where the whole area goes from one level to
+  the next at once, and goes back some frames later. If the difference stays the same for half a second it is not noise, and it is sent.
+- **A low bit rate stays with the encoder.** The whole picture has to become exact within 10 s of it: 2.5 Mbps at 1080p, 10 at 4K.
 - **A lost frame matters more.** Before, a keyframe every half second hid it. The frames of a memory sink now have consecutive
-  numbers, and a reader that sees a gap asks for a keyframe, until it comes.
-- Only streams it knows are continued: one slice, CAVLC, one reference frame, 4:2:0, 8 bits. For any other the encoder makes every frame.
-- The test (`patches/ustreamer/test/test_exact264.c`) writes 400 frames with everything above, and FFmpeg has to see the same
-  pixels. Apple's decoder was checked too, with the device's stream.
+  numbers, and a reader that sees a gap asks for a keyframe, until it comes. Behind the sink, VNC and Direct H.264 have a queue for
+  each client, and one that had to leave frames out gets nothing more until a keyframe (`patches/kvmd` 0009). They ask for it when
+  the client can take it, and `ustreamer` makes at most two a second for all of them.
+- Only streams it knows are continued: CAVLC, one reference frame, 4:2:0, 8 bits. For any other the encoder makes every frame.
+- The tests (`patches/ustreamer/test`): `test_exact264.c` writes the changes of a screen, and streams of random sizes, changes and
+  encoders, and FFmpeg has to see the same pixels; the numbers of the frames, which FFmpeg does not mind, are checked there.
+  `test_exact264flow.c` is who writes each frame. Apple's decoder was checked too, with the device's stream.
 
 ## 4K at 60 Hz (patch `0013`, `patches/ustreamer` 0010, `lt86102d`, 2026-12-26)
 

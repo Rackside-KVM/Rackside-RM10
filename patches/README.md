@@ -160,7 +160,8 @@ a frame the encoder got ahead of is encoded again. `0010-4k60-in-420.patch`, on 
 `0012-memsink-tell-a-missed-frame.patch`: a reader of a memory sink knows when it missed a frame, and asks for a keyframe.
 `0013-exact-pixels-while-little-moves.patch` (`--h264-exact`): while little of the picture changes, ustreamer writes the H.264 frames
 itself, with the pixels as they are. How and the numbers: [docs/dev/kernel.md](../docs/dev/kernel.md). Test:
-`ustreamer/test/test_exact264.c`, whose stream FFmpeg has to decode to the same pixels.
+`ustreamer/test/test_exact264.c`, whose streams FFmpeg has to decode to the same pixels, `test_exact264flow.c` (who writes each
+frame) and `test_memsink_gap.c`.
 
 ## kvmd
 
@@ -174,6 +175,7 @@ On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated w
 | `0004` | Reconnects the USB when the attached image is of another type (CD or flash drive): the computer only reads the type on connect |
 | `0007` | Loads `share/js/hdr.js` (from `rm10-extras`) on the KVM page: the "HDR input" switch under Video mode, and the picture redrawn on the browser's GPU (HDR, or converted to SDR) |
 | `0008` | Direct H.264 on the web shows the newest frame when two come between refreshes of the screen; it showed the older one |
+| `0009` | A viewer that missed an H.264 frame (VNC, Direct H.264) waits for a keyframe; its picture stayed wrong until one came by chance |
 
 The original kvmd asks for Python 3.14 and uses features from 3.13 on: it does not run on the vendor
 image's Python 3.12. The system assembly (phase 4) needs Python 3.14.

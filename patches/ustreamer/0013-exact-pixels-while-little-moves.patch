@@ -12,7 +12,9 @@ the bitrate. See src/libs/exact264.h.
 
 The encoder makes the first frame, the ones a viewer asks for, and everything
 while a lot moves. After frames from here its next one is a keyframe, because it
-does not know what the viewers have.
+does not know what the viewers have. Who makes each one is in
+src/libs/exact264flow.h. Keyframes that the viewers ask for are made at most twice
+a second, however many of them ask.
 
 The noise of a source that dithers (macOS moves every pixel by a level or so in
 every frame) is told apart from a change by the mean of each macroblock.
@@ -21,14 +23,18 @@ The frame is compared and written while it arrives, some lines at a time.
 ---
  src/libs/capture.c      |  36 +++
  src/libs/capture.h      |   2 +
- src/libs/exact264.c     | 740 ++++++++++++++++++++++++++++++++++++++++++++++++
- src/libs/exact264.h     | 101 +++++++
+ src/libs/exact264.c     | 754 ++++++++++++++++++++++++++++++++++++++++++++++++
+ src/libs/exact264.h     | 106 +++++++
+ src/libs/exact264flow.c | 137 +++++++++
+ src/libs/exact264flow.h |  70 +++++
  src/ustreamer/options.c |   5 +
- src/ustreamer/stream.c  | 107 +++++++
- src/ustreamer/stream.h  |  12 +
- 7 files changed, 1003 insertions(+)
+ src/ustreamer/stream.c  |  89 +++++-
+ src/ustreamer/stream.h  |   6 +
+ 9 files changed, 1204 insertions(+), 1 deletion(-)
  create mode 100644 src/libs/exact264.c
  create mode 100644 src/libs/exact264.h
+ create mode 100644 src/libs/exact264flow.c
+ create mode 100644 src/libs/exact264flow.h
 
 diff --git a/src/libs/capture.c b/src/libs/capture.c
 index 8599bbb..68eb1e5 100644
@@ -113,10 +119,10 @@ index 924d458..965a445 100644
  bool us_capture_hwbuf_is_unpacked(const us_capture_s *cap, const us_capture_hwbuf_s *hw, ldf ago);
 diff --git a/src/libs/exact264.c b/src/libs/exact264.c
 new file mode 100644
-index 0000000..8c014f5
+index 0000000..42d0029
 --- /dev/null
 +++ b/src/libs/exact264.c
-@@ -0,0 +1,740 @@
+@@ -0,0 +1,754 @@
 +/*****************************************************************************
 +#                                                                            #
 +#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
@@ -233,6 +239,7 @@ index 0000000..8c014f5
 +	free(ex->ref);
 +	free(ex->state);
 +	free(ex->print);
++	free(ex->same);
 +	free(ex->pcm);
 +	free(ex->sample);
 +	free(ex);
@@ -280,10 +287,12 @@ index 0000000..8c014f5
 +		free(ex->ref);
 +		free(ex->state);
 +		free(ex->print);
++		free(ex->same);
 +		free(ex->pcm);
 +		US_CALLOC(ex->ref, mbs * _MB_SIZE);
 +		US_CALLOC(ex->state, mbs);
 +		US_CALLOC(ex->print, mbs);
++		US_CALLOC(ex->same, mbs);
 +		US_CALLOC(ex->pcm, mb_width);
 +		ex->mb_width = mb_width;
 +		ex->mb_height = mb_height;
@@ -303,6 +312,7 @@ index 0000000..8c014f5
 +	}
 +	memset(ex->state, 0, mbs);
 +	memset(ex->print, 0, mbs * sizeof(*ex->print));
++	memset(ex->same, 0, mbs);
 +	ex->held = 0;
 +}
 +
@@ -312,8 +322,8 @@ index 0000000..8c014f5
 +		&& raw->format == V4L2_PIX_FMT_NV12
 +		&& raw->width % 2 == 0 && raw->height % 2 == 0
 +		&& raw->used >= (uz)raw->stride * raw->height * 3 / 2
-+		&& ex->sps_mb_width == (raw->width + _MB - 1) / _MB
-+		&& ex->sps_mb_height == (raw->height + _MB - 1) / _MB
++		&& ex->sps_width == raw->width
++		&& ex->sps_height == raw->height
 +	);
 +}
 +
@@ -413,12 +423,15 @@ index 0000000..8c014f5
 +	u8 *const state = &ex->state[mb];
 +	const uint diff = US_MAX(_judge_luma(delta_y), _judge_chroma(delta_c));
 +
-+	bool settled = false;
-+	if (diff == _NOISE) {
-+		const u32 print = _get_print(delta_y, delta_c);
-+		settled = (ex->print[mb] == print);
-+		ex->print[mb] = print;
++	const u32 print = (diff == _NOISE ? _get_print(delta_y, delta_c) : 0);
++	u8 *const same = &ex->same[mb];
++	if (print == 0 || print != ex->print[mb]) {
++		*same = 0;
++	} else if (*same < US_EXACT264_NOISE_FRAMES) {
++		++*same;
 +	}
++	ex->print[mb] = print;
++	const bool settled = (*same == US_EXACT264_NOISE_FRAMES);
 +
 +	// Pixels nobody has seen yet go first, then the ones that are not exact, once. Those that keep moving a
 +	// little after that are noise, and come back a few at a time.
@@ -521,9 +534,16 @@ index 0000000..8c014f5
 +	ex->poc_bits = _read_ue(rd) + 4;
 +	_read_ue(rd); // max_num_ref_frames
 +	_read(rd, 1);
-+	ex->sps_mb_width = _read_ue(rd) + 1;
-+	ex->sps_mb_height = _read_ue(rd) + 1;
++	ex->sps_width = (_read_ue(rd) + 1) * _MB;
++	ex->sps_height = (_read_ue(rd) + 1) * _MB;
 +	const bool progressive = _read(rd, 1);
++	_read(rd, 1); // direct_8x8_inference_flag
++	if (_read(rd, 1)) { // The macroblocks go past the edges of the picture: left, right, top, bottom
++		const uint across = _read_ue(rd) + _read_ue(rd);
++		const uint down = _read_ue(rd) + _read_ue(rd);
++		ex->sps_width -= US_MIN(across * 2, ex->sps_width);
++		ex->sps_height -= US_MIN(down * 2, ex->sps_height);
++	}
 +	return (!rd->over && progressive && ex->frame_num_bits <= 16 && ex->poc_bits <= 16);
 +}
 +
@@ -859,10 +879,10 @@ index 0000000..8c014f5
 +}
 diff --git a/src/libs/exact264.h b/src/libs/exact264.h
 new file mode 100644
-index 0000000..0d4007d
+index 0000000..fd97fc8
 --- /dev/null
 +++ b/src/libs/exact264.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,106 @@
 +/*****************************************************************************
 +#                                                                            #
 +#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
@@ -894,11 +914,15 @@ index 0000000..0d4007d
 +// be a keyframe: it does not know what the viewer has.
 +
 +// What is a change, and what is the noise of a source that dithers: macOS moves every pixel by a level or so in
-+// every frame, and up to 4 once it is unpacked from 4K60 (packed420.h), but the mean of a macroblock hardly
-+// moves (0.4 in Y and 1.8 in Cb and Cr at most, measured). Noise is not sent again at once, only a little at a time.
++// every frame, and up to 4 once it is unpacked from 4K60 (packed420.h). The mean of a macroblock moves less, by 1 in
++// Y and 3 in Cb and Cr where a flat area goes from one level to the next all at once (measured). Noise is not sent
++// again at once, only a little at a time.
 +#define US_EXACT264_NOISE_MOST	4
-+#define US_EXACT264_NOISE_Y		0.75
-+#define US_EXACT264_NOISE_C		2
++#define US_EXACT264_NOISE_Y		1.25
++#define US_EXACT264_NOISE_C		3.25
++
++// A difference that stays the same for this many frames is not noise. Dithering repeats itself, but sooner.
++#define US_EXACT264_NOISE_FRAMES	30
 +
 +typedef struct {
 +	u8		*data;
@@ -917,8 +941,8 @@ index 0000000..0d4007d
 +	// What the encoder's stream is like, and where it is
 +	bool	known;
 +	bool	sps_ok;
-+	uint	sps_mb_width;
-+	uint	sps_mb_height;
++	uint	sps_width;	// Of what is shown
++	uint	sps_height;
 +	uint	frame_num_bits;
 +	uint	poc_bits;
 +	uint	frame_num;
@@ -926,7 +950,8 @@ index 0000000..0d4007d
 +
 +	u8		*ref;		// NV12 of whole macroblocks. With HELD: what the viewer has; without: what the encoder was given
 +	u8		*state;		// Of each macroblock
-+	u32		*print;		// Of how each differed from @ref in the last frame. The same again: it is not noise
++	u32		*print;		// Of how each differed from @ref in the last frame, 0 if it did not
++	u8		*same;		// For how many frames it has been the same
 +	uint	held;		// How many the viewer has as @ref
 +	uint	roll;		// The next one to be sent again for its noise
 +
@@ -964,6 +989,225 @@ index 0000000..0d4007d
 +// A frame may be given up: what the viewer has is not known after that, until the next us_exact264_take().
 +uz us_exact264_add(us_exact264_s *ex, const us_frame_s *raw, uint from, uint to);
 +void us_exact264_end(us_exact264_s *ex, us_frame_s *dest);
+diff --git a/src/libs/exact264flow.c b/src/libs/exact264flow.c
+new file mode 100644
+index 0000000..184a442
+--- /dev/null
++++ b/src/libs/exact264flow.c
+@@ -0,0 +1,137 @@
++/*****************************************************************************
++#                                                                            #
++#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
++#                                                                            #
++#    Copyright (C) 2018-2024  Maxim Devaev <mdevaev@gmail.com>               #
++#                                                                            #
++#    Exact pixels in the H.264 stream while little moves, added to           #
++#    uStreamer in 2026 by Bruno Tomassetti Couto.                            #
++#                                                                            #
++#    This program is free software: you can redistribute it and/or modify    #
++#    it under the terms of the GNU General Public License as published by    #
++#    the Free Software Foundation, either version 3 of the License, or       #
++#    (at your option) any later version.                                     #
++#                                                                            #
++*****************************************************************************/
++
++#include "exact264flow.h"
++
++#include "types.h"
++#include "tools.h"
++#include "logging.h"
++#include "frame.h"
++#include "exact264.h"
++
++
++#define _MB			((uint)16)
++#define _MB_COST	((uz)390) // I_PCM and what goes around it
++
++
++static bool _fits(const us_frame_s *raw, ldf budget, float fps);
++
++
++us_exact264_flow_s *us_exact264_flow_init(void) {
++	us_exact264_flow_s *flow;
++	US_CALLOC(flow, 1);
++	flow->ex = us_exact264_init();
++	return flow;
++}
++
++void us_exact264_flow_destroy(us_exact264_flow_s *flow) {
++	us_exact264_destroy(flow->ex);
++	free(flow);
++}
++
++void us_exact264_flow_reset(us_exact264_flow_s *flow) {
++	flow->on = false;
++	flow->calm = 0;
++	flow->late = 0;
++	flow->whole = false;
++}
++
++bool us_exact264_flow_needs_key(const us_exact264_flow_s *flow) {
++	return flow->sent;
++}
++
++void us_exact264_flow_encoded(
++	us_exact264_flow_s *flow, const us_frame_s *packet, const us_frame_s *raw, ldf budget, float fps) {
++
++	us_exact264_s *const ex = flow->ex;
++	if (flow->run > 0 || flow->failed) {
++		// Coming back costs a keyframe, and a frame that was begun here a late one. When it was soon, as with
++		// something that moves by fits and starts, the next time waits longer
++		const float patience = (flow->run < fps * 2 ? flow->patience * 2 : 0);
++		flow->patience = US_MIN(patience, 3);
++		flow->calm = 0;
++	}
++	flow->patience = US_MAX(flow->patience, 0.3);
++	flow->on = false;
++	flow->failed = false;
++	flow->run = 0;
++	flow->debt = 0;
++	flow->sent = (flow->sent && !packet->key); // It was told to make a keyframe: if it did not, the next one is
++	us_exact264_follow(ex, packet);
++	if (flow->sent || raw == NULL || !us_exact264_can(ex, raw)) {
++		flow->calm = 0;
++		return;
++	}
++	const ldf all = (ldf)raw->width * raw->height * 3 / 2;
++	const bool calm = (us_exact264_activity(ex, raw) * all <= budget);
++	flow->calm = (calm ? flow->calm + 1 : 0);
++	if (flow->calm >= fps * flow->patience && _fits(raw, budget, fps)) {
++		us_exact264_take(ex, raw);
++		flow->on = true;
++	}
++}
++
++bool us_exact264_flow_begin(us_exact264_flow_s *flow, us_frame_s *dest, const us_frame_s *raw, ldf budget) {
++	if (!flow->on) {
++		return false;
++	}
++	flow->on = false; // Until us_exact264_flow_end()
++	if (!us_exact264_can(flow->ex, raw)) {
++		return false;
++	}
++	flow->budget = budget;
++	flow->debt = US_MAX(flow->debt - budget, (ldf)0);
++	const ldf left = US_MIN(budget - flow->debt, (ldf)US_EXACT264_FLOW_MOST / 3);
++	us_exact264_begin(flow->ex, dest, US_MAX(left, (ldf)0));
++	return true;
++}
++
++bool us_exact264_flow_add(us_exact264_flow_s *flow, const us_frame_s *raw, uint from, uint to) {
++	// A lot moves: a burst is fine, but not many of them in a row
++	const ldf most = US_MIN(US_MIN(flow->budget * 3, flow->budget * 15 - flow->debt), (ldf)US_EXACT264_FLOW_MOST);
++	for (uint next; from < to; from = next) { // Not much more than that is written for nothing
++		next = US_MIN(from + _MB * 2, to);
++		if (us_exact264_add(flow->ex, raw, from, next) > most) {
++			us_exact264_flow_give_up(flow, false);
++			return false;
++		}
++	}
++	return true;
++}
++
++void us_exact264_flow_end(us_exact264_flow_s *flow, us_frame_s *dest) {
++	us_exact264_end(flow->ex, dest);
++	flow->debt += dest->used;
++	flow->on = true;
++	flow->sent = true;
++	flow->run += 1;
++	flow->frames += 1;
++	flow->late = 0;
++}
++
++void us_exact264_flow_give_up(us_exact264_flow_s *flow, bool late) {
++	flow->failed = true;
++	flow->late += late;
++	if (flow->late >= 3 && !flow->whole) {
++		US_LOG_INFO("H264: The lines of a frame come later than the timings say, waiting for whole frames");
++		flow->whole = true;
++	}
++}
++
++static bool _fits(const us_frame_s *raw, ldf budget, float fps) {
++	const ldf all = (ldf)raw->width * raw->height * 3 / 2;
++	return (budget >= _MB_COST && all <= budget * fps * US_EXACT264_FLOW_WHOLE);
++}
+diff --git a/src/libs/exact264flow.h b/src/libs/exact264flow.h
+new file mode 100644
+index 0000000..7e21eae
+--- /dev/null
++++ b/src/libs/exact264flow.h
+@@ -0,0 +1,70 @@
++/*****************************************************************************
++#                                                                            #
++#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
++#                                                                            #
++#    Copyright (C) 2018-2024  Maxim Devaev <mdevaev@gmail.com>               #
++#                                                                            #
++#    Exact pixels in the H.264 stream while little moves, added to           #
++#    uStreamer in 2026 by Bruno Tomassetti Couto.                            #
++#                                                                            #
++#    This program is free software: you can redistribute it and/or modify    #
++#    it under the terms of the GNU General Public License as published by    #
++#    the Free Software Foundation, either version 3 of the License, or       #
++#    (at your option) any later version.                                     #
++#                                                                            #
++*****************************************************************************/
++
++#pragma once
++
++#include "types.h"
++#include "frame.h"
++#include "exact264.h"
++
++// Who makes each frame of the H.264 stream, the encoder or exact264.h, and how much of the bit rate it may take.
++//
++// After every frame of the encoder: us_exact264_flow_encoded(). For the next one: us_exact264_flow_begin(), then
++// us_exact264_flow_add() with its lines, and us_exact264_flow_end(). When one of them says false, the frame is the
++// encoder's, and a keyframe if us_exact264_flow_needs_key().
++
++// The whole picture has to become exact within this many seconds of the bit rate, or the encoder keeps it
++#define US_EXACT264_FLOW_WHOLE	10
++
++// Bytes of a frame, at the very most: a viewer behind a slow network has a queue to fit it in
++#define US_EXACT264_FLOW_MOST	((uz)1000000)
++
++typedef struct {
++	us_exact264_s	*ex;
++
++	bool	on;			// The next frame can be written here
++	bool	sent;		// The last one was, and the encoder has made no keyframe since: it does not know what the viewers have
++	bool	failed;		// The last one was begun here and given up
++	uint	calm;		// Frames of the encoder in a row with little change
++	float	patience;	// Seconds of them before writing here
++	uint	run;		// Frames in a row written here
++	uint	frames;		// All of them
++	ldf		debt;		// Bytes sent above the bit rate and not made up for yet
++
++	ldf		budget;		// Of the frame being written
++	uint	late;		// Frames in a row that were read before they were there
++	bool	whole;		// The timings do not tell when a line is there: each frame has to be whole before it is read
++} us_exact264_flow_s;
++
++
++us_exact264_flow_s *us_exact264_flow_init(void);
++void us_exact264_flow_destroy(us_exact264_flow_s *flow);
++
++// The capture was opened again, or its picture has another size.
++void us_exact264_flow_reset(us_exact264_flow_s *flow);
++
++bool us_exact264_flow_needs_key(const us_exact264_flow_s *flow);
++
++// The encoder's frame @packet is with the viewers. @raw is the picture it was made from, NULL if it is not from the
++// capture; @budget is how many bytes a frame has at the bit rate, @fps how many frames a second.
++void us_exact264_flow_encoded(us_exact264_flow_s *flow, const us_frame_s *packet, const us_frame_s *raw, ldf budget, float fps);
++
++bool us_exact264_flow_begin(us_exact264_flow_s *flow, us_frame_s *dest, const us_frame_s *raw, ldf budget);
++bool us_exact264_flow_add(us_exact264_flow_s *flow, const us_frame_s *raw, uint from, uint to);
++void us_exact264_flow_end(us_exact264_flow_s *flow, us_frame_s *dest);
++
++// The frame will not be finished here. @late: some of it was read before it was there.
++void us_exact264_flow_give_up(us_exact264_flow_s *flow, bool late);
 diff --git a/src/ustreamer/options.c b/src/ustreamer/options.c
 index db03a05..4f0a1b0 100644
 --- a/src/ustreamer/options.c
@@ -1002,49 +1246,53 @@ index db03a05..4f0a1b0 100644
  	SAY("    --h264-boost  ────────────────── Increase encoder performance on PiKVM V4. Default: disabled.\n");
  	SAY("    --sink-group <name>  ──────────── Group of the JPEG, RAW and H264 sinks, which this process must belong to.");
 diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
-index dfa43dc..9ee9580 100644
+index dfa43dc..6378031 100644
 --- a/src/ustreamer/stream.c
 +++ b/src/ustreamer/stream.c
-@@ -99,6 +99,9 @@ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame);
+@@ -99,6 +99,10 @@ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame);
  static void _stream_encode_expose_h264(us_stream_s *stream, us_capture_hwbuf_s *hw, const us_frame_s *frame, bool force_key);
  static uint _stream_get_take(const us_stream_s *stream, uint fps_limit);
  static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw);
 +static bool _stream_expose_exact_h264(us_stream_s *stream, us_capture_hwbuf_s *hw);
-+static void _stream_follow_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw);
++static void _stream_note_h264_key(us_stream_s *stream, bool wanted);
++static float _stream_get_h264_fps(const us_stream_s *stream);
 +static ldf _stream_get_h264_budget(const us_stream_s *stream);
  static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients);
  static void _stream_set_governor(us_stream_s *stream, bool active);
  
-@@ -171,6 +174,9 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -171,6 +175,9 @@ void us_stream_loop(us_stream_s *stream) {
  
  		run->h264_tmp_src = us_frame_init();
  		run->h264_dest = us_frame_init();
 +		if (stream->h264_exact) {
-+			run->h264_exact = us_exact264_init();
++			run->h264_exact = us_exact264_flow_init();
 +		}
  	}
  
  	while (!_stream_init_loop(stream)) {
-@@ -299,6 +305,10 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -299,6 +306,13 @@ void us_stream_loop(us_stream_s *stream) {
  			US_LOG_INFO("H264: %u frames were encoded again, the encoder had got ahead of the capture", run->h264_late);
  			run->h264_late = 0;
  		}
-+		if (run->h264_exact_frames > 0) {
-+			US_LOG_INFO("H264: %u frames were written with their exact pixels", run->h264_exact_frames);
-+			run->h264_exact_frames = 0;
++		if (run->h264_exact != NULL) {
++			if (run->h264_exact->frames > 0) {
++				US_LOG_INFO("H264: %u frames were written with their exact pixels", run->h264_exact->frames);
++				run->h264_exact->frames = 0;
++			}
++			us_exact264_flow_reset(run->h264_exact);
 +		}
  
  		for (uint i = 0; i < n_releasers; ++i) {
  			US_THREAD_JOIN(releasers[i].tid);
-@@ -320,6 +330,7 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -320,6 +334,7 @@ void us_stream_loop(us_stream_s *stream) {
  	US_DELETE(run->h264_enc, us_m2m_encoder_destroy);
  	US_DELETE(run->h264_tmp_src, us_frame_destroy);
  	US_DELETE(run->h264_dest, us_frame_destroy);
-+	US_DELETE(run->h264_exact, us_exact264_destroy);
++	US_DELETE(run->h264_exact, us_exact264_flow_destroy);
  }
  
  void us_stream_loop_break(us_stream_s *stream) {
-@@ -531,6 +542,9 @@ static void *_h264_thread(void *v_ctx) {
+@@ -531,6 +546,9 @@ static void *_h264_thread(void *v_ctx) {
  			}
  		}
  
@@ -1054,157 +1302,129 @@ index dfa43dc..9ee9580 100644
  		if (_stream_pace_h264(ctx->stream, hw)) {
  			_stream_encode_expose_h264(ctx->stream, hw, &hw->raw, false);
  		}
-@@ -872,6 +886,9 @@ static void _stream_encode_expose_h264(
+@@ -872,6 +890,9 @@ static void _stream_encode_expose_h264(
  		run->h264_key_requested = false;
  		force_key = true;
  	}
-+	if (run->h264_exact_sent) {
++	if (run->h264_exact != NULL && us_exact264_flow_needs_key(run->h264_exact)) {
 +		force_key = true;
 +	}
  	us_m2m_encoder_set_rate(run->h264_enc, stream->cap->run->hz / US_MAX(run->h264_take, 1u));
  	if (!us_m2m_encoder_compress(run->h264_enc, frame, run->h264_dest, force_key)) {
  		const ldf begin_ts = run->h264_dest->encode_begin_ts;
-@@ -898,6 +915,7 @@ static void _stream_encode_expose_h264(
+@@ -897,7 +918,12 @@ static void _stream_encode_expose_h264(
+ 		}
  		us_memsink_wants_s wants = {0};
  		meta.online = !us_memsink_server_put(stream->h264_sink, run->h264_dest, &wants);
- 		run->h264_key_requested = wants.key;
-+		_stream_follow_h264(stream, hw);
+-		run->h264_key_requested = wants.key;
++		_stream_note_h264_key(stream, wants.key);
++		if (run->h264_exact != NULL) {
++			us_exact264_flow_encoded(
++				run->h264_exact, run->h264_dest, (hw != NULL ? &hw->raw : NULL),
++				_stream_get_h264_budget(stream), _stream_get_h264_fps(stream));
++		}
  	}
  
  done:
-@@ -922,6 +940,7 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
+@@ -922,6 +948,9 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
  	const uint size = hw->raw.width * hw->raw.height;
  	if (run->h264_paced_size != size) {
  		run->h264_paced_size = size;
-+		run->h264_exact_whole = false;
++		if (run->h264_exact != NULL) {
++			us_exact264_flow_reset(run->h264_exact);
++		}
  		run->h264_fastest = 0;
  		run->h264_timed = 0;
  	}
-@@ -935,6 +954,94 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
+@@ -935,6 +964,64 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
  	return true;
  }
  
 +static bool _stream_expose_exact_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
-+	// Writes the frame here instead of in the encoder (see exact264.h). False: the encoder has to make it
++	// Writes the frame here instead of in the encoder (see exact264flow.h). False: the encoder has to make it
 +	us_stream_runtime_s *const run = stream->run;
-+	if (!run->h264_exact_on) {
-+		return false;
-+	}
-+	const ldf budget = _stream_get_h264_budget(stream);
-+	run->h264_exact_debt = US_MAX(run->h264_exact_debt - budget, (ldf)0);
-+
-+	run->h264_exact_on = false;
-+	if (run->h264_key_requested || !us_exact264_can(run->h264_exact, &hw->raw)) {
-+		return false;
-+	}
++	us_exact264_flow_s *const flow = run->h264_exact;
 +	us_frame_s *const dest = run->h264_dest;
++	if (flow == NULL || run->h264_key_requested) {
++		return false;
++	}
++	if (!us_exact264_flow_begin(flow, dest, &hw->raw, _stream_get_h264_budget(stream))) {
++		return false;
++	}
 +	us_frame_encoding_begin(&hw->raw, dest, V4L2_PIX_FMT_H264);
-+	us_exact264_begin(run->h264_exact, dest, US_MAX(budget - run->h264_exact_debt, (ldf)0));
 +	const uint height = hw->raw.height;
-+	const uint strip = (run->h264_exact_whole ? height : (height / 8 + 15) / 16 * 16);
++	const uint strip = (flow->whole ? height : (height / 8 + 15) / 16 * 16);
 +	for (uint from = 0; from < height; from += strip) { // While it arrives
 +		const uint to = US_MIN(from + strip, height);
 +		const int there = us_capture_hwbuf_wait_lines(stream->cap, hw, from, to);
-+		if (there != 0 && from > 0) {
-+			run->h264_exact_whole = true; // The timings do not tell when a line is there: no more of this
++		if (there < 0 || (there > 0 && from > 0)) {
++			us_exact264_flow_give_up(flow, (there > 0));
 +			return false;
-+		} else if (there < 0) {
-+			return false; // The encoder's way knows what to do with it
 +		}
-+		const uz used = us_exact264_add(run->h264_exact, &hw->raw, from, to);
-+		if (used > budget * 3 || run->h264_exact_debt + used > budget * 15) {
-+			return false; // A lot moves. A burst is fine, but not many of them in a row
++		if (!us_exact264_flow_add(flow, &hw->raw, from, to)) {
++			return false;
 +		}
 +	}
-+	us_exact264_end(run->h264_exact, dest);
++	us_exact264_flow_end(flow, dest);
 +	dest->gop = stream->h264_gop;
 +	us_frame_encoding_end(dest);
-+	run->h264_exact_debt += dest->used;
-+	run->h264_exact_on = true;
-+	run->h264_exact_sent = true;
-+	run->h264_exact_run += 1;
-+	run->h264_exact_frames += 1;
 +
 +	us_fpsi_meta_s meta = {.online = false};
 +	us_memsink_wants_s wants = {0};
 +	meta.online = !us_memsink_server_put(stream->h264_sink, dest, &wants);
-+	run->h264_key_requested = wants.key;
++	_stream_note_h264_key(stream, wants.key);
 +	us_fpsi_update(run->http->h264_fpsi, meta.online, &meta);
 +	return true;
 +}
 +
-+static void _stream_follow_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw) {
-+	// The encoder's frame is with the viewers. When little has moved for a while, the next one is written here
++static void _stream_note_h264_key(us_stream_s *stream, bool wanted) {
++	// The frame in h264_dest is with the viewers, and one of them may want a keyframe. It is for all of them, and the
++	// exact pixels begin again after it: not more than twice a second, however many ask and however often
 +	us_stream_runtime_s *const run = stream->run;
-+	us_exact264_s *const ex = run->h264_exact;
-+	if (ex == NULL) {
-+		return;
++	const ldf now_ts = us_get_now_monotonic();
++	if (run->h264_dest->key) {
++		run->h264_key_ts = now_ts;
++		run->h264_key_wanted = false;
 +	}
-+	const float fps = (stream->cap->run->hz > 0 ? stream->cap->run->hz : 60) / US_MAX(run->h264_take, 1u);
-+	if (run->h264_exact_sent) {
-+		// Coming back costs a keyframe. When it was soon, as with something that moves by fits and starts, the next
-+		// time waits longer
-+		const float patience = (run->h264_exact_run < fps * 2 ? run->h264_exact_patience * 2 : 0);
-+		run->h264_exact_patience = US_MIN(patience, 3);
-+		run->h264_exact_calm = 0;
-+	}
-+	run->h264_exact_patience = US_MAX(run->h264_exact_patience, 0.3);
-+	run->h264_exact_on = false;
-+	run->h264_exact_sent = false;
-+	run->h264_exact_run = 0;
-+	run->h264_exact_debt = 0;
-+	us_exact264_follow(ex, run->h264_dest);
-+	if (hw == NULL || !us_exact264_can(ex, &hw->raw)) {
-+		run->h264_exact_calm = 0;
-+		return;
-+	}
-+	const ldf all = (ldf)hw->raw.width * hw->raw.height * 3 / 2;
-+	const bool calm = (us_exact264_activity(ex, &hw->raw) * all <= _stream_get_h264_budget(stream));
-+	run->h264_exact_calm = (calm ? run->h264_exact_calm + 1 : 0);
-+	if (run->h264_exact_calm >= fps * run->h264_exact_patience) {
-+		us_exact264_take(ex, &hw->raw);
-+		run->h264_exact_on = true;
-+	}
++	run->h264_key_wanted = (run->h264_key_wanted || wanted);
++	run->h264_key_requested = (run->h264_key_wanted && run->h264_key_ts + 0.5 <= now_ts);
++}
++
++static float _stream_get_h264_fps(const us_stream_s *stream) {
++	return (stream->cap->run->hz > 0 ? stream->cap->run->hz : 60) / US_MAX(stream->run->h264_take, 1u);
 +}
 +
 +static ldf _stream_get_h264_budget(const us_stream_s *stream) { // Bytes of a frame at the bit rate
-+	const float hz = (stream->cap->run->hz > 0 ? stream->cap->run->hz : 60);
-+	return (ldf)stream->h264_bitrate * 1000 / 8 * US_MAX(stream->run->h264_take, 1u) / hz;
++	return (ldf)stream->h264_bitrate * 1000 / 8 / _stream_get_h264_fps(stream);
 +}
 +
  static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients) {
  	if (stream->exit_on_no_clients == 0) {
  		return;
 diff --git a/src/ustreamer/stream.h b/src/ustreamer/stream.h
-index 08126f7..7de0f3e 100644
+index 08126f7..f5c9878 100644
 --- a/src/ustreamer/stream.h
 +++ b/src/ustreamer/stream.h
 @@ -33,6 +33,7 @@
  #include "../libs/ring.h"
  #include "../libs/frame.h"
  #include "../libs/memsink.h"
-+#include "../libs/exact264.h"
++#include "../libs/exact264flow.h"
  #include "../libs/capture.h"
  #include "../libs/fpsi.h"
  #ifdef WITH_V4P
-@@ -75,6 +76,16 @@ typedef struct {
+@@ -75,6 +76,10 @@ typedef struct {
  	uint				h264_paced_size; // The picture it is for
  	uint				h264_late; // Frames the encoder overtook the capture in
  
-+	us_exact264_s		*h264_exact; // NULL: every frame is the encoder's
-+	bool				h264_exact_on; // The next frame can be written here
-+	bool				h264_exact_sent; // The last frame was: the encoder does not know what the viewers have
-+	uint				h264_exact_calm; // Frames in a row with little change
-+	bool				h264_exact_whole; // Not while the frame arrives
-+	float				h264_exact_patience; // Seconds of them before writing here
-+	uint				h264_exact_run; // Frames in a row written here
-+	uint				h264_exact_frames;
-+	ldf					h264_exact_debt; // Bytes sent above the bit rate and not made up for yet
++	us_exact264_flow_s	*h264_exact; // NULL: every frame is the encoder's
++	bool				h264_key_wanted; // By a viewer, who has not got it yet
++	ldf					h264_key_ts; // When the viewers got the last one
 +
  	us_blank_s			*blank;
  
  	us_fpsi_meta_s		notify_meta;
-@@ -107,6 +118,7 @@ typedef struct {
+@@ -107,6 +112,7 @@ typedef struct {
  	uint			h264_gop;
  	char			*h264_m2m_path;
  	bool			h264_boost;

@@ -117,10 +117,21 @@ jobs:
           cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
             -I"$U/src" -o "$RUNNER_TEMP/test_exact264" patches/ustreamer/test/test_exact264.c \
             "$L/exact264.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
-          "$RUNNER_TEMP/test_exact264" "$RUNNER_TEMP/x.h264" "$RUNNER_TEMP/x.nv12"
-          ffmpeg -v error -xerror -i "$RUNNER_TEMP/x.h264" -fps_mode passthrough -pix_fmt nv12 -f rawvideo \
-            "$RUNNER_TEMP/seen.nv12"
-          cmp "$RUNNER_TEMP/seen.nv12" "$RUNNER_TEMP/x.nv12"
+          for seed in "" $(seq 1 60); do
+            "$RUNNER_TEMP/test_exact264" "$RUNNER_TEMP/x.h264" "$RUNNER_TEMP/x.nv12" ${seed:+"$seed"}
+            ffmpeg -v error -xerror -y -i "$RUNNER_TEMP/x.h264" -fps_mode passthrough -pix_fmt nv12 -f rawvideo \
+              "$RUNNER_TEMP/seen.nv12"
+            cmp "$RUNNER_TEMP/seen.nv12" "$RUNNER_TEMP/x.nv12"
+          done
+          # Which frames it writes itself, and what a reader does that missed one
+          cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src" -o "$RUNNER_TEMP/test_exact264flow" patches/ustreamer/test/test_exact264flow.c \
+            "$L/exact264flow.c" "$L/exact264.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
+          "$RUNNER_TEMP/test_exact264flow"
+          cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src" -o "$RUNNER_TEMP/test_memsink_gap" patches/ustreamer/test/test_memsink_gap.c \
+            "$L/memsinksh.c" "$L/logging.c" -lm -lpthread
+          "$RUNNER_TEMP/test_memsink_gap"
 
   # What the device runs is the NEON half of the 4:2:0 unpacker, and the marks are only on arm64: the job above
   # cannot build either
@@ -166,7 +177,9 @@ jobs:
             cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
               ${flag:+"$flag"} -I"$U/src" -o "$RUNNER_TEMP/test_exact264" patches/ustreamer/test/test_exact264.c \
               "$L/exact264.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
-            "$RUNNER_TEMP/test_exact264" "$RUNNER_TEMP/$with.h264" "$RUNNER_TEMP/$with.nv12"
+            mkdir "$RUNNER_TEMP/$with"
+            for seed in "" $(seq 1 60); do
+              "$RUNNER_TEMP/test_exact264" "$RUNNER_TEMP/$with/$seed.h264" "$RUNNER_TEMP/$with/$seed.nv12" ${seed:+"$seed"}
+            done
           done
-          cmp "$RUNNER_TEMP/neon.h264" "$RUNNER_TEMP/plain.h264"
-          cmp "$RUNNER_TEMP/neon.nv12" "$RUNNER_TEMP/plain.nv12"
+          diff -r "$RUNNER_TEMP/neon" "$RUNNER_TEMP/plain"
