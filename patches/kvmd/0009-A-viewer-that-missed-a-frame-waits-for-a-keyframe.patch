@@ -10,7 +10,8 @@ the ones that were left out; the stream has none now while little moves.
   round trip above 180 ms, and said nothing: the picture stayed wrong. They wait
   now, and the sender joins them. When the first one has waited half a second they
   are dropped, and nothing is sent until a keyframe. Not sooner than that: a round
-  trip of 0.4 s would only get keyframes, and so would everybody else.
+  trip of 0.4 s would only get keyframes, and so would everybody else. For the
+  little that a still picture takes (256 KiB) it is two seconds.
 - The media server emptied the queue of a client that was late, and went on with
   frames made from the ones it had thrown away. It waits for the keyframe too, also
   after the memory sink was opened again. A keyframe that finds the queue full is
@@ -21,9 +22,9 @@ the ones that were left out; the stream has none now while little moves.
   the byte of the ping.
 ---
  kvmd/apps/media/server.py        | 27 ++++++++++++++++++++++-----
- kvmd/apps/vnc/server.py          | 24 ++++++++++++++++++++++--
+ kvmd/apps/vnc/server.py          | 29 +++++++++++++++++++++++++++--
  web/share/js/kvm/stream_media.js |  4 ++--
- 3 files changed, 46 insertions(+), 9 deletions(-)
+ 3 files changed, 51 insertions(+), 9 deletions(-)
 
 diff --git a/kvmd/apps/media/server.py b/kvmd/apps/media/server.py
 index d9de3fb..a2b486e 100644
@@ -86,7 +87,7 @@ index d9de3fb..a2b486e 100644
  
              except StreamerError as ex:
 diff --git a/kvmd/apps/vnc/server.py b/kvmd/apps/vnc/server.py
-index 70a1670..81469c8 100644
+index 70a1670..1f408cb 100644
 --- a/kvmd/apps/vnc/server.py
 +++ b/kvmd/apps/vnc/server.py
 @@ -21,6 +21,7 @@
@@ -97,18 +98,19 @@ index 70a1670..81469c8 100644
  import asyncio
  import socket
  import dataclasses
-@@ -121,7 +122,10 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
+@@ -121,7 +122,11 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
          self.__kvmd_ws: (KvmdClientWs | None) = None
  
          self.__fb_q: "asyncio.Queue[dict]" = asyncio.Queue()
 +        self.__fb_q_ts = 0.0
++        self.__fb_q_size = 0
          self.__fb_has_key = False
 +        self.__fb_missed = False
 +        self.__fb_waits = False
  
          self.__clipboard = ""
  
-@@ -228,7 +232,8 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
+@@ -228,7 +233,8 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
                  async with streamer.reading() as read_frame:
                      while True:
                          # 3600 = 30fps * 60 * 2m
@@ -118,7 +120,7 @@ index 70a1670..81469c8 100644
  
                          if frame["format"] == StreamerFormats.H264:
                              if frame["key"] or frame["gop"] > 0:
-@@ -272,8 +277,21 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
+@@ -272,8 +278,25 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
      async def __queue_frame(self, frame: (dict | str)) -> None:
          if isinstance(frame, str):
              frame = await self.__make_text_frame(frame)
@@ -126,8 +128,10 @@ index 70a1670..81469c8 100644
 +        if frame["format"] == StreamerFormats.H264:
 +            # Each frame is made from the one before: they all wait, and the sender joins them.
 +            # When the first of them is too old, nothing is right until a keyframe, which is asked
-+            # for when the client can take it: it is for all the viewers.
-+            if self.__fb_q.qsize() > 0 and self.__fb_q_ts + 0.5 < time.monotonic():
++            # for when the client can take it: it is for all the viewers. The little that a still
++            # picture takes is soon sent, and may wait for a client that is far away.
++            max_age = (0.5 if self.__fb_q_size > 262144 else 2)
++            if self.__fb_q.qsize() > 0 and self.__fb_q_ts + max_age < time.monotonic():
 +                while not self.__fb_q.empty():
 +                    self.__fb_q.get_nowait()
 +                self.__fb_missed = True
@@ -138,10 +142,12 @@ index 70a1670..81469c8 100644
              self.__fb_q.get_nowait()
 +        if self.__fb_q.qsize() == 0:  # The sender takes all of them at once
 +            self.__fb_q_ts = time.monotonic()
++            self.__fb_q_size = 0
++        self.__fb_q_size += len(frame["data"])
          self.__fb_q.put_nowait(frame)
  
      async def __make_text_frame(self, text: str) -> dict:
-@@ -288,7 +306,9 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
+@@ -288,7 +311,9 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
          last: (dict | None) = None
          async for _ in self._send_fb_allowed():
              while True:

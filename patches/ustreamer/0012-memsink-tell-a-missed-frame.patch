@@ -13,14 +13,15 @@ second. The Janus plugin does the same when its own queue is full.
 A keyframe is for all the readers, and there are as few as possible: one that was
 asked for before a keyframe is that keyframe, and a reader does not ask for
 another one while it takes it. The writer makes at most two a second.
+A reader that asks for nothing (ustreamer-dump) does not undo another one's wish.
 ---
  janus/src/plugin.c     |  1 +
  python/src/ustreamer.c |  7 ++++---
- src/libs/memsink.c     | 19 +++++++++++++------
+ src/libs/memsink.c     | 16 ++++++++++------
  src/libs/memsink.h     |  2 ++
  src/libs/memsinksh.c   | 27 +++++++++++++++++++++++++++
  src/libs/memsinksh.h   | 21 +++++++++++++++++++++
- 6 files changed, 68 insertions(+), 9 deletions(-)
+ 6 files changed, 65 insertions(+), 9 deletions(-)
 
 diff --git a/janus/src/plugin.c b/janus/src/plugin.c
 index d85fb74..3fb4d54 100644
@@ -62,7 +63,7 @@ index 0850a8e..2ee50aa 100644
  	if (flock(self->fd, LOCK_UN) < 0) {
  		return PyErr_SetFromErrno(PyExc_OSError);
 diff --git a/src/libs/memsink.c b/src/libs/memsink.c
-index 5ef10b5..05d6678 100644
+index 5ef10b5..ca7ef62 100644
 --- a/src/libs/memsink.c
 +++ b/src/libs/memsink.c
 @@ -67,6 +67,7 @@ us_memsink_s *us_memsink_init_opened(
@@ -100,27 +101,25 @@ index 5ef10b5..05d6678 100644
  	sink->last_readed_id = sink->mem->id;
  	us_frame_set_data(frame, us_memsinksh_get_data(sink->mem), sink->mem->used);
  	US_FRAME_COPY_META(sink->mem, frame);
-@@ -289,14 +295,15 @@ int us_memsink_client_get(
+@@ -288,15 +294,13 @@ int us_memsink_client_get(
+ 		}
  	}
  
++	const bool key = sink->mem->wants.key; // Of another client
  	if (w_put != NULL) {
 -		const bool key = sink->mem->wants.key;
-+		const bool key = sink->mem->wants.key; // Of another client
  		memcpy(&sink->mem->wants, w_put, sizeof(us_memsink_wants_s));
 -		if (key) {
 -			sink->mem->wants.key = key;
 -		}
-+		sink->mem->wants.key = key;
  	} else {
  		US_MEMSET_ZERO(sink->mem->wants);
  	}
-+	if (needs_key) {
-+		sink->mem->wants.key = true;
-+	}
++	sink->mem->wants.key = (key || needs_key);
  
  done:
  	if (us_memsink_server_x_unlock(sink) < 0) {
-@@ -370,7 +377,7 @@ int us_memsink_server_x_put(us_memsink_s *sink, const us_frame_s *frame) {
+@@ -370,7 +374,7 @@ int us_memsink_server_x_put(us_memsink_s *sink, const us_frame_s *frame) {
  		sink->mem->used = 0;
  	}
  

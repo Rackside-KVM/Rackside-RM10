@@ -130,7 +130,7 @@ jobs:
           "$RUNNER_TEMP/test_exact264flow"
           cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
             -I"$U/src" -o "$RUNNER_TEMP/test_memsink_gap" patches/ustreamer/test/test_memsink_gap.c \
-            "$L/memsinksh.c" "$L/logging.c" -lm -lpthread
+            "$L/memsink.c" "$L/memsinksh.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
           "$RUNNER_TEMP/test_memsink_gap"
 
   # What the device runs is the NEON half of the 4:2:0 unpacker, and the marks are only on arm64: the job above

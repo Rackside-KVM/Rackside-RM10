@@ -8,6 +8,8 @@
 #include <linux/videodev2.h>
 
 #include "libs/types.h"
+#include "libs/frame.h"
+#include "libs/memsink.h"
 #include "libs/memsinksh.h"
 
 static us_memsink_shared_s mem = {.format = V4L2_PIX_FMT_H264};
@@ -48,6 +50,37 @@ static int joins(int viewers) { // Keyframes in 1.3 s, for viewers that come one
 	return made;
 }
 
+static bool heard(bool quiet_last) { // A real sink: whether the writer hears one reader when another asks for nothing
+	us_memsink_s *const writer = us_memsink_init_opened("writer", "test::gap::h264", true, 0600, true, 10, 1);
+	us_memsink_s *const asks = us_memsink_init_opened("asks", "test::gap::h264", false, 0, false, 0, 1);
+	us_memsink_s *const quiet = us_memsink_init_opened("quiet", "test::gap::h264", false, 0, false, 0, 1);
+	if (writer == NULL || asks == NULL || quiet == NULL) return false;
+	us_frame_s *const frame = us_frame_init(), *const got = us_frame_init();
+	us_frame_set_data(frame, (const u8*)"frame", 5);
+	frame->format = V4L2_PIX_FMT_H264;
+	const us_memsink_wants_s wants = {.key = true};
+	us_memsink_wants_s seen = {0};
+	for (int n = 0; n < 4; ++n) { // The first ones are for the readers to be known
+		seen.key = false;
+		us_memsink_server_put(writer, frame, &seen);
+		if (!quiet_last) us_memsink_client_get(quiet, got, NULL, NULL);
+		us_memsink_client_get(asks, got, NULL, &wants);
+		if (quiet_last) us_memsink_client_get(quiet, got, NULL, NULL);
+	}
+	const bool ok = (seen.key && got->used == 5);
+	frame->key = true; // They get it, and nobody asks any more
+	us_memsink_server_put(writer, frame, &seen);
+	us_memsink_client_get(asks, got, NULL, &wants);
+	us_memsink_client_get(quiet, got, NULL, NULL);
+	us_memsink_server_put(writer, frame, &seen);
+	us_frame_destroy(frame);
+	us_frame_destroy(got);
+	us_memsink_destroy(quiet);
+	us_memsink_destroy(asks);
+	us_memsink_destroy(writer);
+	return (ok && !seen.key);
+}
+
 #define CHECK(x) { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); return 1; } }
 
 int main(void) {
@@ -77,6 +110,9 @@ int main(void) {
 
 	CHECK(joins(1) == 1);	// One that comes: one keyframe
 	CHECK(joins(3) == 2);	// Three in 80 ms: one for the first, and one half a second later for the others
+
+	CHECK(heard(false));
+	CHECK(heard(true));
 
 	{ // However many ask and however often
 		us_memsink_keys_s keys = {0};
