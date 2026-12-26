@@ -106,6 +106,8 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
   the web shows 1920x1080 at 60 and at 120 frames a second, and the front screen says 3840×2160 60Hz. Back to 4K30: HDR can be turned on.
   With a 1080p monitor of 120 Hz or more and no 4K: only 1080p120 is added.
   From 4K30 with HDR to 4K60, the front screen never says 60Hz and HDR together.
+- [x] **From one mode to another**: 60 Hz, 30 Hz, 60, 30, HDR on, 60: the monitor shows each one, never "out of range" or black
+  (2026-12-26, AORUS FO32U2P, `lt86102d` with `MONITOR_OFF_MS`; before it, 60 to 30 Hz and HDR on failed).
 - [ ] **1440p60.** With a monitor that lists 2560x1440 at 60 Hz (241.5 MHz), a computer that offers it (a Mac only when the
   monitor has no 4K) shows it on the monitor and on the web, without HDR and with it, and the front screen says
   2560×1440 60Hz. With a 1440p monitor and no 4K it is there too.

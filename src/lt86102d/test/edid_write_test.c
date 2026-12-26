@@ -2,14 +2,26 @@
 #define LT86102D_TEST
 #define ioctl test_ioctl
 #define nanosleep test_nanosleep
+#define clock_gettime test_clock_gettime
 #include "../lt86102d.c"
 #undef ioctl
 #undef nanosleep
+#undef clock_gettime
 #include <assert.h>
 
 static uint8_t sink[256], monitor[256], published[256], selected, offset, pos, port;
 static uint8_t hpd;
 static int writes, fail_pos = -1, raised, fail_88, fail_read;
+static uint8_t irq, to_capture, to_monitor;
+static uint64_t clock_ms = 100000;
+static unsigned total;             /* pixels in a line of the input, 0 without a picture */
+
+int test_clock_gettime(clockid_t id, struct timespec *t)
+{
+	(void)id;
+	*t = (struct timespec){ (time_t)(clock_ms / 1000), (long)(clock_ms % 1000) * 1000000 };
+	return 0;
+}
 
 int test_nanosleep(const struct timespec *t, struct timespec *rem)
 {
@@ -49,6 +61,9 @@ int test_ioctl(int fd, unsigned long request, ...)
 		} else {
 			assert(m[1].len == 1);
 			*out = reg == 0xe7 ? 1 : reg == 0xf7 ? 0xa0 : 0;
+			if (selected == 0x60 && reg == 0x1a) *out = irq;
+			if (selected == 0x60 && reg == 0x35) *out = (uint8_t)(total >> 8);
+			if (selected == 0x60 && reg == 0x36) *out = (uint8_t)total;
 		}
 		return 2;
 	}
@@ -56,6 +71,8 @@ int test_ioctl(int fd, unsigned long request, ...)
 	uint8_t val = m[0].buf[1];
 	if (selected == 0x60 && reg == 0x47 && val == 0x70) raised++;
 	if (selected == 0x60 && reg == 0x47) hpd = val;
+	if (selected == 0x60 && reg == 0xa7) to_capture = val;
+	if (selected == 0x60 && reg == 0xc7) to_monitor = val;
 	if (reg == 0xff) selected = val;
 	if (selected == 0x70 && reg == 0xa6) offset = val;
 	if (selected == 0x70 && reg == 0xa3 && val >= 0x70) port = (uint8_t)((val - 0x70) / 2);
@@ -276,6 +293,44 @@ int main(int argc, char **argv)
 		refresh_edid(&s, false);
 		assert(block_sum_ok(published) && !sink_takes_4k30(published, 2));
 	}
-	puts("PASS EDID write failures: retry, limit, cache fallback, port gone, late failure; a monitor on the output");
+
+	/* Another mode of the computer: the capture chip has it at once, the monitor after a time without a signal that it
+	 * cannot miss, however soon the input is back. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		privacy_file = "/nonexistent";
+		watch_path = NULL;
+		tx_all_off();
+		clock_ms += 60000;
+		total = 4400;
+		assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x3b); /* off for long: no wait */
+		for (int change = 0; change < 3; change++) {
+			irq = 0x20;
+			assert(handle_irq() && to_capture == 0x1b && to_monitor == 0x1b);
+			irq = 0;
+			for (int ms = 0; ms < MONITOR_OFF_MS; ms += 400) {
+				/* a second interrupt while it is off does not start the time again */
+				assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x1b);
+				if (ms == 800) {
+					irq = 0x20;
+					assert(handle_irq());
+					irq = 0;
+				}
+				clock_ms += 400;
+			}
+			assert(update_outputs(&s) && to_monitor == 0x3b);
+			clock_ms += 500;
+			assert(update_outputs(&s) && to_monitor == 0x3b);
+		}
+		total = 0;                       /* no picture for longer than that: it is back at once */
+		assert(!update_outputs(&s) && to_monitor == 0x1b);
+		clock_ms += 5000;
+		total = 4400;
+		assert(update_outputs(&s) && to_monitor == 0x3b);
+		s.mask = 1u << PORT_CAPTURE;     /* unplugged, and never on without a monitor */
+		clock_ms += 60000;
+		assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x1b);
+	}
+	puts("PASS EDID write failures: retry, limit, cache fallback, port gone, late failure; a monitor on the output; its time off at another mode");
 	return 0;
 }

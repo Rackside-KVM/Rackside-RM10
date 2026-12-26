@@ -145,6 +145,8 @@ that recording the register sequences were worked out and rewritten as
   (1080p120, 1440p60), so the monitor always gets a picture;
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - tunes the receiver equaliser as the vendor program did, without its race between threads;
+- keeps the monitor's output off for 2 s at least when the computer changes the mode: with two modes of the same clock
+  (4K30 and 4K60, or HDR on and off) a monitor may not notice the change, and says "out of range";
 - (until 2026-12-13 it also wrote an identity from a web page into the EDID; removed, see section 9)
 - closes the loop-out for privacy. In mode 3 it does so while someone watches, by watching the
   `ustreamer` socket (`-w`), instead of waiting for signals from another root program.

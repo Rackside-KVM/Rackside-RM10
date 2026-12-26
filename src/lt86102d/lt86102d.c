@@ -62,6 +62,9 @@
 #define PORT_MONITOR  3            /* TX3: HDMI loop-out */
 
 #define CYCLE_MS      500          /* status poll period */
+/* How long the monitor's output stays off at least, each time it goes off. 4K30 and 4K60 in 4:2:0 have the same clock,
+ * and a monitor whose input is only gone for an instant goes on with the timings of the other one: "out of range". */
+#define MONITOR_OFF_MS 2000
 
 static int verbose;
 static unsigned hpd_low_ms = 4000;  /* shorter pulses make macOS re-read the EDID but keep its mode */
@@ -215,8 +218,19 @@ static void bank(uint8_t b) { wr(0xff, b); }
 /* ---------------------------------------------------------------------------------------------- */
 /* Chip blocks */
 
+static bool monitor_on;            /* the monitor's output, and when it went off */
+static uint64_t monitor_off_at;
+
+static void monitor_is(bool on)
+{
+	if (monitor_on && !on)
+		monitor_off_at = now_ms();
+	monitor_on = on;
+}
+
 static void tx_all_off(void)
 {
+	monitor_is(false);
 	bank(0x60);
 	wr(0x97, 0x1b); wr(0xa7, 0x1b); wr(0xb7, 0x1b); wr(0xc7, 0x1b);
 }
@@ -1291,12 +1305,13 @@ static bool update_outputs(const struct state *s)
 	wr(0x0a, 0xff);
 	msleep(100);
 	unsigned htotal = (unsigned)rd(0x35) << 8 | rd(0x36);
-	bool allowed = loopout_allowed();
+	bool allowed = loopout_allowed() && (monitor_on || now_ms() - monitor_off_at >= MONITOR_OFF_MS);
 	if (htotal > 500) {
+		monitor_is((s->mask & (1u << PORT_MONITOR)) && allowed);
 		wr(0x97, 0x5b);
 		wr(0xa7, (s->mask & (1u << PORT_CAPTURE)) ? 0x3b : 0x1b);
 		wr(0xb7, 0x1b);
-		wr(0xc7, ((s->mask & (1u << PORT_MONITOR)) && allowed) ? 0x3b : 0x1b);
+		wr(0xc7, monitor_on ? 0x3b : 0x1b);
 	} else {
 		tx_all_off();
 	}
