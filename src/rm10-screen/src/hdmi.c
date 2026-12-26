@@ -173,6 +173,9 @@ static void update_input(const struct state *st)
 	enum range range;
 	uint32_t ink, now = lv_tick_get();
 
+	/* The word goes unknown for a second or so while the input locks again; the badge stays through it. It counts from
+	 * the reading itself, not from the last picture, which stays below. */
+	range = range_badge_update(&hd.badge, st, now);
 	/* No signal counts after 1.5 s without it, as in the app; until then the last picture stays. */
 	if (on) {
 		hd.off_since = 0;
@@ -193,8 +196,6 @@ static void update_input(const struct state *st)
 	if (on || (hd.sent_at && lv_tick_get() - hd.sent_at > SENT_MS))
 		hd.sent_at = 0;
 	sent = hd.sent_at != 0;
-	/* The word goes unknown for a second or so while the input locks again; the badge stays through it. */
-	range = range_badge_update(&hd.badge, st, now);
 	lv_obj_set_hidden(hd.range, !on || range == RANGE_NONE);
 	if (on && range != RANGE_NONE) {
 		lv_label_set_text(hd.range, range_text(range));

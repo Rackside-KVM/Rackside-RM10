@@ -42,9 +42,10 @@ grey `SDR` for any other known word; home says the same after the rate. The app
 reads `/sys/bus/i2c/devices/1-002b/colorimetry` in its 1 s timer (`sources_poll_fast`): the read is cached
 in the kernel and does no I2C, and a missing file (an older kernel) reads as unknown, so no badge. The word
 goes `unknown` for 0.5 to 1.5 s while the input locks again after a mode change; `range_badge_update` in
-`logic.c` keeps the badge through up to `RANGE_KEEP_MS` (3 s) of `unknown` and changes it at once for another
-known word. `color_parse` and the rule have unit tests. The simulator draws `HdmiHdr`, `HdmiHdrRelock` and
-`MainWide` (home with the longest strip).
+`logic.c` keeps the badge through up to `RANGE_KEEP_MS` (3 s) of `unknown`, changes it at once for another
+known word, and takes it out at once when the size or the rate is another one: the word was the old mode's.
+`color_parse` and the rule have unit tests. The simulator draws `HdmiHdr`, `HdmiHdrRelock` and `MainWide`
+(home with the longest strip).
 
 **Who is watching.** From the streamer state in kvmd: MJPEG clients, plus one when the H.264 output
 (WebRTC through Janus) has any client. kvmd does not count WebRTC clients one by one, so two browsers over
