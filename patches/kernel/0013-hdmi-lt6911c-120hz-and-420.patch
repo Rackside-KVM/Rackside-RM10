@@ -12,7 +12,8 @@ it the colours are known in this mode too.
 
 The chip's firmware sets its colour conversion by the AVI InfoFrame and has nothing for Y = 3. When that
 InfoFrame was there before it locked, the registers kept their power-up values, no conversion, and the
-picture came without its colours. The driver sets them as the firmware does for RGB (0xa055 = 0xfc).
+picture came without its colours. While the InfoFrame says so, the driver sets them as the firmware does
+for RGB (0xa055 = 0xfc).
 
 diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
 --- a/drivers/media/i2c/lt6911c.c
@@ -105,7 +106,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  	{ 79, 1680, 720, 24 }, { 80, 1680, 720, 25 }, { 81, 1680, 720, 30 },
  	{ 82, 1680, 720, 50 }, { 83, 1680, 720, 60 },
  	{ 86, 2560, 1080, 24 }, { 87, 2560, 1080, 25 }, { 88, 2560, 1080, 30 },
-@@ -703,21 +723,75 @@ static const struct {
+@@ -703,21 +723,85 @@ static const struct {
  	{ 105, 3840, 2160, 30 },
  };
  
@@ -129,7 +130,8 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
 + * as they were, at power-up with no conversion, and the picture comes without
 + * its colours. They are set here as for RGB, which is how the chip takes this
 + * mode and what who captures it undoes. Called with the registers open and the
-+ * firmware on; for any other mode the firmware sets them itself.
++ * firmware on. Only while the InfoFrame says 4:2:0: for any other the firmware
++ * sets them itself, and before there is one it takes the source for RGB.
 + */
 +static void lt6911c_csc_420(struct v4l2_subdev *sd)
 +{
@@ -146,6 +148,9 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
 +	int i;
 +	u8 val;
 +
++	val = lt6911c_rd_fw(sd, AVI_PB1, &err);
++	if (err || ((val >> 5) & 3) != 3)
++		return;
 +	for (i = 0; i < ARRAY_SIZE(csc); i++) {
 +		val = lt6911c_rd_fw(sd, csc[i].reg, &err);
 +		if (err)
@@ -154,6 +159,12 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
 +			continue;
 +		i2c_wr8(sd, csc[i].reg, csc[i].val);
 +		set = true;
++		/* The next look at the status tries again */
++		val = lt6911c_rd_fw(sd, csc[i].reg, &err);
++		if (err || val != csc[i].val) {
++			v4l2_warn(sd, "4:2:0: the colour conversion could not be set\n");
++			return;
++		}
 +	}
 +	if (set)
 +		v4l2_info(sd, "4:2:0: the colour conversion was not set, set now\n");
@@ -184,7 +195,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  	for (i = 0; i < ARRAY_SIZE(lt6911c_vics); i++)
  		if (lt6911c_vics[i].vic == avi[3])
  			return lt6911c_vics[i].width == bt->width &&
-@@ -765,9 +839,10 @@ static bool lt6911c_avi_seen(struct v4l2_subdev *sd, c
+@@ -765,9 +849,10 @@ static bool lt6911c_avi_seen(struct v4l2_subdev *sd, c
  /*
   * 1: the firmware still says its output runs. 0: it no longer does. -EAGAIN:
   * not read. With avi, the AVI InfoFrame is read in the same window, while
@@ -197,7 +208,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  {
  	int err = 0;
  	u8 status;
-@@ -779,6 +854,8 @@ static int lt6911c_fw_on(struct v4l2_subdev *sd, u8 *a
+@@ -779,6 +864,8 @@ static int lt6911c_fw_on(struct v4l2_subdev *sd, u8 *a
  	/* Not while the firmware is not locked: it would lose the lock. */
  	if (avi && !err && status == FW_STATUS_ON)
  		*avi_ok = !i2c_rd(sd, AVI_PB1, avi, AVI_LEN);
@@ -206,7 +217,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  	lt6911c_i2c_disable(sd);
  	if (err)
  		return -EAGAIN;
-@@ -828,10 +905,14 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd
+@@ -828,10 +915,14 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd
  	after = lt6911c_rd_fw(sd, FW_STATUS, &err);
  	/*
  	 * The only other registers read: the source's AVI InfoFrame, once and
@@ -223,7 +234,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  	lt6911c_i2c_disable(sd);
  	if (err)
  		return -EAGAIN;
-@@ -841,12 +922,12 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd
+@@ -841,12 +932,12 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd
  		  width, height, htotal, vtotal, clock, fps, status, after);
  	/*
  	 * The firmware moved on while it was read, or a frame no source sends:
@@ -238,7 +249,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  		return -EAGAIN;
  
  	std = lt6911c_standard_mode(width, height, htotal, vtotal, clock);
-@@ -875,7 +956,7 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd
+@@ -875,7 +966,7 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd
  		bt->vfrontporch = vb / 4;
  		bt->vsync = vb / 4;
  		bt->vbackporch = vb - 2 * (vb / 4);
@@ -247,7 +258,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  		    !v4l2_valid_dv_timings(timings, &lt6911c_timings_cap,
  					   NULL, NULL))
  			return -EAGAIN;
-@@ -925,6 +1006,7 @@ static void lt6911c_delayed_work_res_change(struct wor
+@@ -925,6 +1016,7 @@ static void lt6911c_delayed_work_res_change(struct wor
  	u8 avi[AVI_LEN];
  	bool avi_ok = false;
  	bool changed = false, again = false, verify, kept = false, want_avi;
@@ -255,7 +266,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  	unsigned long delay = FW_RETRY_MS;
  	unsigned int seq;
  	int ret;
-@@ -933,12 +1015,13 @@ static void lt6911c_delayed_work_res_change(struct wor
+@@ -933,12 +1025,13 @@ static void lt6911c_delayed_work_res_change(struct wor
  	seq = lt6911c->seq;
  	verify = lt6911c->verify && !lt6911c->nosignal;
  	want_avi = verify && lt6911c->avi_left;

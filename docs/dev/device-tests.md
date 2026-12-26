@@ -103,7 +103,7 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
   API.
 - [ ] **4K60 and 1080p120.** With a 4K60 monitor on the HDMI output the computer
   offers 3840x2160 at 60 Hz and 1920x1080 at 120 Hz; look at the monitor in both (picture, colours, no drop-outs in 10 minutes),
-  the web shows 1920x1080 at 60 and at 120 frames a second, and the front screen says 3840 × 2160 60 Hz. Back to 4K30: HDR can be turned on.
+  the web shows 1920x1080 at 60 and at 120 frames a second, and the front screen says 3840×2160 60Hz. Back to 4K30: HDR can be turned on.
   With a 1080p monitor of 120 Hz or more and no 4K: only 1080p120 is added.
 - [ ] **A console** as the source: 1080p60, 4K60 and 1080p120, chosen on the console. A console may protect its picture
   (HDCP) in some applications: those stay black here, as in any capture.

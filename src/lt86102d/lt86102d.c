@@ -8,8 +8,9 @@
  * taken from I2C traces of that program.
  *
  * EDID policy: the computer gets the capture chip's own EDID. 4K30 stays in it when no monitor is
- * on the loop-out or when the monitor accepts 4K30; otherwise the EDID is limited to 1080p, so the
- * monitor never receives a signal it cannot show. The EDID is rewritten only when it changes.
+ * on the loop-out or when the monitor accepts 4K30; otherwise the EDID is limited to 165 MHz (1080p60), so the
+ * monitor never receives a signal it cannot show. The faster modes the monitor lists are added to either: 4K60 in
+ * 4:2:0, 1080p120 and 1440p60. The EDID is rewritten only when it changes.
  *
  * HDR: when the monitor declares HDR, the computer also gets the monitor's HDR and colorimetry blocks
  * (not its deep colour: see add_hdr), and decides itself whether to send HDR; the device only passes the
@@ -878,7 +879,7 @@ static void widen_range(uint8_t block0[128], uint8_t hz, uint8_t clock)
 /*
  * Builds the EDID for the computer from the capture chip's EDID. allow_4k keeps 4K30 and declares
  * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed. The fast modes the monitor takes
- * are added: 4K60 only next to 4K30, 1080p120 also for a monitor without 4K. mon, the loop-out monitor's
+ * are added: 4K60 only next to 4K30, 1080p120 and 1440p60 also for a monitor without 4K. mon, the loop-out monitor's
  * EDID (two blocks) or NULL, brings its HDR when it has one; *hdr says whether it did.
  */
 static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *mon, uint8_t out[256], bool *hdr)

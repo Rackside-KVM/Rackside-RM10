@@ -320,6 +320,10 @@ int main(int argc, char **argv)
 		    dtd_khz(out + 0x36) > 165000 || !block_sum_ok(out) || !block_sum_ok(out + 128)) {
 			puts("1440p monitor: not 1440p60 alone"); fails++;
 		}
+		for (int i = 0x36; i <= 0x6c; i += 18)       /* 241.5 MHz: 250 in the range limits */
+			if (!out[i] && !out[i + 1] && out[i + 3] == 0xfd && out[i + 9] != 25) {
+				printf("1440p monitor: range limits of %d0 MHz\n", out[i + 9]); fails++;
+			}
 
 		/* One limited to 165 MHz, whatever formats it lists, and one that could not be read: nothing changes. */
 		struct cea slow;

@@ -231,25 +231,6 @@ static void read_temp(struct state *st)
 	st->temp_c = (atoi(buf) + 500) / 1000;
 }
 
-void sources_poll_fast(struct state *st)
-{
-	char buf[64];
-
-	/* The time zone can change (Display > Time zone, the web page): tzset rereads /etc/localtime, which
-	 * localtime_r alone does not. */
-	tzset();
-	st->now = time(NULL);
-	read_line("/proc/uptime", buf, sizeof(buf));
-	st->uptime_s = strtol(buf, NULL, 10);
-	if (gethostname(st->host, sizeof(st->host)))
-		st->host[0] = '\0';
-	st->host[sizeof(st->host) - 1] = '\0';
-	read_network(st);
-	read_temp(st);
-	read_line(COLORIMETRY_FILE, buf, sizeof(buf));  /* No file (an older kernel): unknown, no badge */
-	st->hdmi_color = color_parse(buf);
-}
-
 /* The HDMI capture chip's subdevice, found by name (its number depends on probe order). */
 static int open_capture(void)
 {
@@ -280,11 +261,16 @@ static int open_capture(void)
 	return open(path, O_RDWR | O_CLOEXEC);
 }
 
-/* The chip reports the input's timings even while nobody is watching. */
+/* The chip reports the input's timings even while nobody is watching. The colours in the same reading: they are
+ * shown together. */
 static void read_hdmi(struct state *st)
 {
 	struct v4l2_dv_timings t = { 0 };
 	int fd = open_capture();
+	char buf[64];
+
+	read_line(COLORIMETRY_FILE, buf, sizeof(buf));  /* No file (an older kernel): unknown, no badge */
+	st->hdmi_color = color_parse(buf);
 
 	st->hdmi_signal = false;
 	if (fd < 0)
@@ -435,9 +421,26 @@ static bool port_listens(int port)
 	return ok;
 }
 
+void sources_poll_fast(struct state *st)
+{
+	char buf[64];
+
+	/* The time zone can change (Display > Time zone, the web page): tzset rereads /etc/localtime, which
+	 * localtime_r alone does not. */
+	tzset();
+	st->now = time(NULL);
+	read_line("/proc/uptime", buf, sizeof(buf));
+	st->uptime_s = strtol(buf, NULL, 10);
+	if (gethostname(st->host, sizeof(st->host)))
+		st->host[0] = '\0';
+	st->host[sizeof(st->host) - 1] = '\0';
+	read_network(st);
+	read_temp(st);
+	read_hdmi(st);
+}
+
 void sources_poll_slow(struct state *st)
 {
-	read_hdmi(st);
 	read_hdmi_out(st);
 	take_kvmd(st);
 	if (!st->web_ready)
