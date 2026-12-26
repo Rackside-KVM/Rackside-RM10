@@ -419,7 +419,7 @@ the decoded frames compared with what was painted, 1080p60 at 20 Mbps:
   Sent as it is that would be the whole picture 60 times a second. A macroblock with no pixel off by more than 4 and
   whose mean stays within 1.25 (3.25 for colour) is noise: it was sent exactly once, and then comes back with an eighth of the
   bit rate. On a real desktop the mean of a flat area moves by up to 1 (3 for colour), where the whole area goes from one level to
-  the next at once, and goes back some frames later. If the difference stays the same for half a second it is not noise, and it is sent.
+  the next at once, and goes back some frames later. If the difference stays the same for 30 frames (half a second at 60 fps) it is not noise, and it is sent.
 - **A low bit rate stays with the encoder.** The whole picture has to become exact within 10 s of it: 2.5 Mbps at 1080p, 10 at 4K.
 - **A lost frame matters more.** Before, a keyframe every half second hid it. The frames of a memory sink now have consecutive
   numbers, and a reader that sees a gap asks for a keyframe, until it comes. Behind the sink, VNC and Direct H.264 have a queue for

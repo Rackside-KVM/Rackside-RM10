@@ -1,5 +1,5 @@
-// A reader of a memory sink that missed a frame asks for a keyframe (patches/ustreamer 0012): until it comes, and not
-// more than twice a second.
+// Who asks for a keyframe through a memory sink, and when it is made (patches/ustreamer 0012). A reader that missed a
+// frame asks until it comes, and not more than twice a second; one that comes costs the others one keyframe.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,13 +13,39 @@
 static us_memsink_shared_s mem = {.format = V4L2_PIX_FMT_H264};
 static us_memsink_gap_s gap;
 
-static bool read_frame(u64 id, bool key) { // Whether the reader asks for a keyframe before it takes this one
+static bool read_wanting(u64 id, bool key, bool wanted) { // Whether it asks for a keyframe before it takes this one
 	static u64 last = 0;
 	mem.id = id;
 	mem.key = key;
-	const bool asks = us_memsinksh_needs_key(&mem, last, &gap);
+	const bool asks = us_memsinksh_needs_key(&mem, last, wanted, &gap);
 	last = id;
 	return asks;
+}
+
+static bool read_frame(u64 id, bool key) { return read_wanting(id, key, false); }
+
+static int joins(int viewers) { // Keyframes in 1.3 s, for viewers that come one after the other
+	us_memsink_keys_s keys = {.made_ts = 0};
+	us_memsink_gap_s gaps[4] = {0};
+	us_memsink_shared_s sink = {.format = V4L2_PIX_FMT_H264, .id = 1000};
+	bool has[4] = {0}, next = false; // Whether a viewer has got its keyframe, and whether the next frame is one
+	int made = 0;
+	for (int n = 0; n < 130; ++n) {
+		++sink.id;
+		sink.key = next;
+		made += sink.key;
+		const bool wanted = sink.wants.key;
+		if (sink.key) sink.wants.key = false; // As us_memsink_server_x_put()
+		next = us_memsinksh_makes_key(&keys, sink.key, wanted);
+		for (int i = 0; i < viewers; ++i) {
+			if (n < 10 + i * 4) continue;
+			if (us_memsinksh_needs_key(&sink, sink.id - 1, !has[i], &gaps[i])) sink.wants.key = true;
+			has[i] = (has[i] || sink.key);
+		}
+		usleep(10000);
+	}
+	for (int i = 0; i < viewers; ++i) if (!has[i]) return -1;
+	return made;
 }
 
 #define CHECK(x) { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); return 1; } }
@@ -39,8 +65,32 @@ int main(void) {
 	CHECK(!read_frame(25, true));	// Missed some, but this one does not need them
 	usleep(520000);
 	CHECK(!read_frame(26, false));
+
+	CHECK(read_wanting(27, false, true));	// It wants one, and asks in every frame until it is there
+	CHECK(read_wanting(28, false, true));
+	CHECK(!read_wanting(29, true, true));	// This is the one
+	CHECK(read_wanting(30, false, true));	// Another one comes
+	CHECK(!read_frame(31, true));
+
 	mem.format = V4L2_PIX_FMT_JPEG;	// Each picture is whole
-	CHECK(!read_frame(40, false));
-	puts("missed frames: ok");
+	CHECK(!read_wanting(40, false, true));
+
+	CHECK(joins(1) == 1);	// One that comes: one keyframe
+	CHECK(joins(3) == 2);	// Three in 80 ms: one for the first, and one half a second later for the others
+
+	{ // However many ask and however often
+		us_memsink_keys_s keys = {0};
+		CHECK(!us_memsinksh_makes_key(&keys, false, false));
+		CHECK(us_memsinksh_makes_key(&keys, false, true));
+		CHECK(us_memsinksh_makes_key(&keys, false, false));	// The encoder did not make it
+		CHECK(!us_memsinksh_makes_key(&keys, true, true));	// Who asked has got it
+		CHECK(!us_memsinksh_makes_key(&keys, false, true));	// Too soon
+		usleep(520000);
+		CHECK(us_memsinksh_makes_key(&keys, false, false));	// But not forgotten
+		CHECK(!us_memsinksh_makes_key(&keys, true, false));
+		usleep(520000);
+		CHECK(!us_memsinksh_makes_key(&keys, false, false));	// Nobody asks
+	}
+	puts("missed frames and keyframes: ok");
 	return 0;
 }

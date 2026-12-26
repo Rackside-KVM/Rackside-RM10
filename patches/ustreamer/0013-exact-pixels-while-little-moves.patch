@@ -25,12 +25,12 @@ The frame is compared and written while it arrives, some lines at a time.
  src/libs/capture.h      |   2 +
  src/libs/exact264.c     | 754 ++++++++++++++++++++++++++++++++++++++++++++++++
  src/libs/exact264.h     | 106 +++++++
- src/libs/exact264flow.c | 141 +++++++++
+ src/libs/exact264flow.c | 142 +++++++++
  src/libs/exact264flow.h |  70 +++++
  src/ustreamer/options.c |   5 +
- src/ustreamer/stream.c  |  89 +++++-
- src/ustreamer/stream.h  |   6 +
- 9 files changed, 1208 insertions(+), 1 deletion(-)
+ src/ustreamer/stream.c  |  75 ++++-
+ src/ustreamer/stream.h  |   5 +
+ 9 files changed, 1194 insertions(+), 1 deletion(-)
  create mode 100644 src/libs/exact264.c
  create mode 100644 src/libs/exact264.h
  create mode 100644 src/libs/exact264flow.c
@@ -991,10 +991,10 @@ index 0000000..fd97fc8
 +void us_exact264_end(us_exact264_s *ex, us_frame_s *dest);
 diff --git a/src/libs/exact264flow.c b/src/libs/exact264flow.c
 new file mode 100644
-index 0000000..510f65b
+index 0000000..cbed13c
 --- /dev/null
 +++ b/src/libs/exact264flow.c
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,142 @@
 +/*****************************************************************************
 +#                                                                            #
 +#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
@@ -1134,7 +1134,8 @@ index 0000000..510f65b
 +
 +static bool _fits(const us_frame_s *raw, ldf budget, float fps) {
 +	const ldf all = (ldf)raw->width * raw->height * 3 / 2;
-+	return (budget >= _MB_COST && all <= budget * fps * US_EXACT264_FLOW_WHOLE);
++	const ldf each = US_MIN(budget, (ldf)US_EXACT264_FLOW_MOST / 3); // As in us_exact264_flow_begin()
++	return (budget >= _MB_COST && all <= each * fps * US_EXACT264_FLOW_WHOLE);
 +}
 diff --git a/src/libs/exact264flow.h b/src/libs/exact264flow.h
 new file mode 100644
@@ -1250,21 +1251,20 @@ index db03a05..4f0a1b0 100644
  	SAY("    --h264-boost  ────────────────── Increase encoder performance on PiKVM V4. Default: disabled.\n");
  	SAY("    --sink-group <name>  ──────────── Group of the JPEG, RAW and H264 sinks, which this process must belong to.");
 diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
-index dfa43dc..6378031 100644
+index dfa43dc..aa493dc 100644
 --- a/src/ustreamer/stream.c
 +++ b/src/ustreamer/stream.c
-@@ -99,6 +99,10 @@ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame);
+@@ -99,6 +99,9 @@ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame);
  static void _stream_encode_expose_h264(us_stream_s *stream, us_capture_hwbuf_s *hw, const us_frame_s *frame, bool force_key);
  static uint _stream_get_take(const us_stream_s *stream, uint fps_limit);
  static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw);
 +static bool _stream_expose_exact_h264(us_stream_s *stream, us_capture_hwbuf_s *hw);
-+static void _stream_note_h264_key(us_stream_s *stream, bool wanted);
 +static float _stream_get_h264_fps(const us_stream_s *stream);
 +static ldf _stream_get_h264_budget(const us_stream_s *stream);
  static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients);
  static void _stream_set_governor(us_stream_s *stream, bool active);
  
-@@ -171,6 +175,9 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -171,6 +174,9 @@ void us_stream_loop(us_stream_s *stream) {
  
  		run->h264_tmp_src = us_frame_init();
  		run->h264_dest = us_frame_init();
@@ -1274,7 +1274,7 @@ index dfa43dc..6378031 100644
  	}
  
  	while (!_stream_init_loop(stream)) {
-@@ -299,6 +306,13 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -299,6 +305,13 @@ void us_stream_loop(us_stream_s *stream) {
  			US_LOG_INFO("H264: %u frames were encoded again, the encoder had got ahead of the capture", run->h264_late);
  			run->h264_late = 0;
  		}
@@ -1288,7 +1288,7 @@ index dfa43dc..6378031 100644
  
  		for (uint i = 0; i < n_releasers; ++i) {
  			US_THREAD_JOIN(releasers[i].tid);
-@@ -320,6 +334,7 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -320,6 +333,7 @@ void us_stream_loop(us_stream_s *stream) {
  	US_DELETE(run->h264_enc, us_m2m_encoder_destroy);
  	US_DELETE(run->h264_tmp_src, us_frame_destroy);
  	US_DELETE(run->h264_dest, us_frame_destroy);
@@ -1296,7 +1296,7 @@ index dfa43dc..6378031 100644
  }
  
  void us_stream_loop_break(us_stream_s *stream) {
-@@ -531,6 +546,9 @@ static void *_h264_thread(void *v_ctx) {
+@@ -531,6 +545,9 @@ static void *_h264_thread(void *v_ctx) {
  			}
  		}
  
@@ -1306,7 +1306,7 @@ index dfa43dc..6378031 100644
  		if (_stream_pace_h264(ctx->stream, hw)) {
  			_stream_encode_expose_h264(ctx->stream, hw, &hw->raw, false);
  		}
-@@ -872,6 +890,9 @@ static void _stream_encode_expose_h264(
+@@ -872,6 +889,9 @@ static void _stream_encode_expose_h264(
  		run->h264_key_requested = false;
  		force_key = true;
  	}
@@ -1316,12 +1316,12 @@ index dfa43dc..6378031 100644
  	us_m2m_encoder_set_rate(run->h264_enc, stream->cap->run->hz / US_MAX(run->h264_take, 1u));
  	if (!us_m2m_encoder_compress(run->h264_enc, frame, run->h264_dest, force_key)) {
  		const ldf begin_ts = run->h264_dest->encode_begin_ts;
-@@ -897,7 +918,12 @@ static void _stream_encode_expose_h264(
+@@ -897,7 +917,12 @@ static void _stream_encode_expose_h264(
  		}
  		us_memsink_wants_s wants = {0};
  		meta.online = !us_memsink_server_put(stream->h264_sink, run->h264_dest, &wants);
 -		run->h264_key_requested = wants.key;
-+		_stream_note_h264_key(stream, wants.key);
++		run->h264_key_requested = us_memsinksh_makes_key(&run->h264_keys, run->h264_dest->key, wants.key);
 +		if (run->h264_exact != NULL) {
 +			us_exact264_flow_encoded(
 +				run->h264_exact, run->h264_dest, (hw != NULL ? &hw->raw : NULL),
@@ -1330,7 +1330,7 @@ index dfa43dc..6378031 100644
  	}
  
  done:
-@@ -922,6 +948,9 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
+@@ -922,6 +947,9 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
  	const uint size = hw->raw.width * hw->raw.height;
  	if (run->h264_paced_size != size) {
  		run->h264_paced_size = size;
@@ -1340,7 +1340,7 @@ index dfa43dc..6378031 100644
  		run->h264_fastest = 0;
  		run->h264_timed = 0;
  	}
-@@ -935,6 +964,64 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
+@@ -935,6 +963,51 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
  	return true;
  }
  
@@ -1376,22 +1376,9 @@ index dfa43dc..6378031 100644
 +	us_fpsi_meta_s meta = {.online = false};
 +	us_memsink_wants_s wants = {0};
 +	meta.online = !us_memsink_server_put(stream->h264_sink, dest, &wants);
-+	_stream_note_h264_key(stream, wants.key);
++	run->h264_key_requested = us_memsinksh_makes_key(&run->h264_keys, run->h264_dest->key, wants.key);
 +	us_fpsi_update(run->http->h264_fpsi, meta.online, &meta);
 +	return true;
-+}
-+
-+static void _stream_note_h264_key(us_stream_s *stream, bool wanted) {
-+	// The frame in h264_dest is with the viewers, and one of them may want a keyframe. It is for all of them, and the
-+	// exact pixels begin again after it: not more than twice a second, however many ask and however often
-+	us_stream_runtime_s *const run = stream->run;
-+	const ldf now_ts = us_get_now_monotonic();
-+	if (run->h264_dest->key) {
-+		run->h264_key_ts = now_ts;
-+		run->h264_key_wanted = false;
-+	}
-+	run->h264_key_wanted = (run->h264_key_wanted || wanted);
-+	run->h264_key_requested = (run->h264_key_wanted && run->h264_key_ts + 0.5 <= now_ts);
 +}
 +
 +static float _stream_get_h264_fps(const us_stream_s *stream) {
@@ -1406,7 +1393,7 @@ index dfa43dc..6378031 100644
  	if (stream->exit_on_no_clients == 0) {
  		return;
 diff --git a/src/ustreamer/stream.h b/src/ustreamer/stream.h
-index 08126f7..f5c9878 100644
+index 08126f7..83f5d0f 100644
 --- a/src/ustreamer/stream.h
 +++ b/src/ustreamer/stream.h
 @@ -33,6 +33,7 @@
@@ -1417,18 +1404,17 @@ index 08126f7..f5c9878 100644
  #include "../libs/capture.h"
  #include "../libs/fpsi.h"
  #ifdef WITH_V4P
-@@ -75,6 +76,10 @@ typedef struct {
+@@ -75,6 +76,9 @@ typedef struct {
  	uint				h264_paced_size; // The picture it is for
  	uint				h264_late; // Frames the encoder overtook the capture in
  
 +	us_exact264_flow_s	*h264_exact; // NULL: every frame is the encoder's
-+	bool				h264_key_wanted; // By a viewer, who has not got it yet
-+	ldf					h264_key_ts; // When the viewers got the last one
++	us_memsink_keys_s	h264_keys;
 +
  	us_blank_s			*blank;
  
  	us_fpsi_meta_s		notify_meta;
-@@ -107,6 +112,7 @@ typedef struct {
+@@ -107,6 +111,7 @@ typedef struct {
  	uint			h264_gop;
  	char			*h264_m2m_path;
  	bool			h264_boost;

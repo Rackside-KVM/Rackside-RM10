@@ -222,6 +222,50 @@ int main(void) {
 		CHECK(until(s, true, 400) >= 18);
 		stop(s);
 	}
+	{ // Something that moves every now and then is not calm: the frames without it do not add up
+		screen_s *s = start(20000, 60);
+		for (int n = 0; n < 300; ++n) {
+			if (n % 12 == 0) for (uz i = 0; i < SIZE; ++i) s->raw.data[i] = rnd();
+			CHECK(!step(s));
+		}
+		CHECK(until(s, true, 60) > 5);
+		stop(s);
+	}
+	{ // Another size, and nobody said so: not one line of it is written from here
+		screen_s *s = start(20000, 60);
+		CHECK(until(s, true, 60) > 0);
+		us_frame_s other = s->raw;
+		other.width = W - 16;
+		CHECK(!us_exact264_flow_begin(s->flow, &s->dest, &other, s->budget));
+		stop(s);
+	}
+	{ // Two late ones before the capture is opened again and two after it are not four in a row
+		screen_s *s = start(20000, 60);
+		for (int k = 0; k < 2; ++k) {
+			s->late = 2;
+			while (s->late > 0) { step(s); CHECK(s->frame < 4000); }
+			CHECK(!s->flow->whole);
+			us_exact264_flow_reset(s->flow);
+		}
+		stop(s);
+	}
+	{ // What was written too much is the encoder's to make up for: it does not count when it is here again
+		screen_s *s = start(20000, 60);
+		CHECK(until(s, true, 60) > 0);
+		fill(s, 150);
+		CHECK(step(s) && s->flow->debt > s->budget * 1.5);
+		s->wants = true;
+		CHECK(!step(s) && s->flow->debt == 0);
+		stop(s);
+	}
+	{ // So few frames that, with the limit that each one has, the picture would take more than 10 s to be exact
+		screen_s *s = start(20000, 0.3);
+		CHECK(until(s, true, 60) == -1);
+		stop(s);
+		s = start(20000, 1);
+		CHECK(until(s, true, 60) > 0);
+		stop(s);
+	}
 	puts("who writes each frame: ok");
 	return 0;
 }
