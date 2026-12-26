@@ -59,7 +59,7 @@ With **Auto**, when the computer says nothing (no signal, or the second or so wh
 after a change), the page keeps what it was showing. If a computer sends HDR but does not say so, or the
 picture looks too dark and strong, use **On** or **Off**.
 
-The front screen shows an **HDR** badge next to the resolution on **HDMI input** while the computer sends HDR.
+The front screen says **HDR** or **SDR**, whichever the computer sends, at home and next to the resolution on **HDMI input**.
 
 - Turning HDR on or off on the computer makes the picture go away for a second or two. If the KVM page
   stays without a picture, after a few seconds the device makes the computer send it again, and the

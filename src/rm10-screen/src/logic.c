@@ -122,6 +122,23 @@ void format_hdmi(char *buf, size_t len, const struct state *st, enum lang lang)
 		snprintf(buf, len, "%s", lang == LANG_PT ? "SEM SINAL" : "NO SIGNAL");
 }
 
+void format_hdmi_full(char *buf, size_t len, const struct state *st, enum range r, enum lang lang)
+{
+	size_t n;
+
+	if (!st->hdmi_signal || st->hdmi_width <= 0 || st->hdmi_height <= 0) {
+		format_hdmi(buf, len, st, lang);
+		return;
+	}
+	snprintf(buf, len, "%d×%d", st->hdmi_width, st->hdmi_height);
+	n = strlen(buf);
+	if (st->hdmi_hz > 0)
+		snprintf(buf + n, len - n, " %dHz", st->hdmi_hz);
+	n = strlen(buf);
+	if (r != RANGE_NONE)
+		snprintf(buf + n, len - n, " %s", range_text(r));
+}
+
 void format_link(char *buf, size_t len, int mbps)
 {
 	if (mbps <= 0)
@@ -583,24 +600,26 @@ enum color_word color_parse(const char *text)
 	return COLOR_UNKNOWN;
 }
 
-bool hdr_badge_update(struct hdr_badge *b, enum color_word word, uint32_t now)
+enum range range_badge_update(struct range_badge *b, enum color_word word, uint32_t now)
 {
-	if (word == COLOR_BT2020) {
-		b->on = true;
+	if (word != COLOR_UNKNOWN) {
+		b->shown = word == COLOR_BT2020 ? RANGE_HDR : RANGE_SDR;
 		b->unknown = false;
-	} else if (word != COLOR_UNKNOWN) {
-		b->on = false;
-		b->unknown = false;
-	} else if (b->on) {
+	} else if (b->shown != RANGE_NONE) {
 		if (!b->unknown) {
 			b->unknown = true;
 			b->unknown_since = now;
-		} else if (now - b->unknown_since >= HDR_KEEP_MS) {
-			b->on = false;
+		} else if (now - b->unknown_since >= RANGE_KEEP_MS) {
+			b->shown = RANGE_NONE;
 			b->unknown = false;
 		}
 	}
-	return b->on;
+	return b->shown;
+}
+
+const char *range_text(enum range r)
+{
+	return r == RANGE_HDR ? "HDR" : r == RANGE_SDR ? "SDR" : "";
 }
 
 static bool all_in(const char *s, size_t min, size_t max, bool (*ok)(char))

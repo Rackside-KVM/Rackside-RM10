@@ -11,6 +11,7 @@ static struct {
 	lv_obj_t *brand, *web_chip, *date, *time;
 	lv_obj_t *net_key, *net_value, *bars, *bar[4], *cable, *net_led, *temp, *up;
 	lv_obj_t *strip_on, *ip, *hdmi_led, *hdmi, *watch, *watching;
+	struct range_badge range;
 	lv_obj_t *strip_off, *hdmi_led_off, *hdmi_off;
 } m;
 
@@ -241,8 +242,9 @@ static void update_main(const struct state *st)
 	lv_obj_set_hidden(m.strip_on, !online);
 	lv_obj_set_hidden(m.strip_off, online);
 	format_hdmi(buf, sizeof(buf), st, i18n_get());
+	lv_label_set_text(m.hdmi_off, buf);          /* no room for more beside the way to set up the network */
+	format_hdmi_full(buf, sizeof(buf), st, range_badge_update(&m.range, st->hdmi_color, lv_tick_get()), i18n_get());
 	lv_label_set_text(m.hdmi, buf);
-	lv_label_set_text(m.hdmi_off, buf);
 	ui_led_set(m.hdmi_led, st->hdmi_signal ? LED_GREEN : LED_OFF);
 	ui_led_set(m.hdmi_led_off, st->hdmi_signal ? LED_GREEN : LED_OFF);
 	lv_label_set_text(m.ip, st->address);

@@ -78,7 +78,17 @@ static void test_formats(void)
 	CHECK_STR(buf, "5 h 12 min");
 	format_hdmi(buf, sizeof(buf), &st, LANG_PT);
 	CHECK_STR(buf, "HDMI 3840×2160");
+	st.hdmi_hz = 60;
+	format_hdmi_full(buf, sizeof(buf), &st, RANGE_HDR, LANG_EN);
+	CHECK_STR(buf, "3840×2160 60Hz HDR");
+	format_hdmi_full(buf, sizeof(buf), &st, RANGE_NONE, LANG_EN);
+	CHECK_STR(buf, "3840×2160 60Hz");
+	st.hdmi_hz = 0;
+	format_hdmi_full(buf, sizeof(buf), &st, RANGE_SDR, LANG_EN);
+	CHECK_STR(buf, "3840×2160 SDR");
 	st.hdmi_signal = false;
+	format_hdmi_full(buf, sizeof(buf), &st, RANGE_SDR, LANG_PT);
+	CHECK_STR(buf, "SEM SINAL");
 	format_hdmi(buf, sizeof(buf), &st, LANG_EN);
 	CHECK_STR(buf, "NO SIGNAL");
 	format_hdmi(buf, sizeof(buf), &st, LANG_PT);
@@ -1141,9 +1151,9 @@ static void test_http_status(void)
 	CHECK(http_status_line((const unsigned char *)"XTTP/1.0 200 OK", 15) == -1);
 }
 
-static void test_hdr_badge(void)
+static void test_range_badge(void)
 {
-	struct hdr_badge b = { 0 };
+	struct range_badge b = { 0 };
 
 	CHECK(color_parse("bt2020\n") == COLOR_BT2020);
 	CHECK(color_parse("bt2020") == COLOR_BT2020);
@@ -1154,34 +1164,41 @@ static void test_hdr_badge(void)
 	CHECK(color_parse("") == COLOR_UNKNOWN && color_parse(NULL) == COLOR_UNKNOWN);
 	CHECK(color_parse("bt2020x") == COLOR_UNKNOWN && color_parse("BT2020") == COLOR_UNKNOWN);
 
-	/* Only bt2020 lights it, and a known other word turns it off at once. */
-	CHECK(!hdr_badge_update(&b, COLOR_BT709, 1000));
-	CHECK(hdr_badge_update(&b, COLOR_BT2020, 2000));
-	CHECK(!hdr_badge_update(&b, COLOR_BT601, 3000));
-	CHECK(hdr_badge_update(&b, COLOR_BT2020, 4000));
-	CHECK(!hdr_badge_update(&b, COLOR_SRGB, 5000));
+	/* bt2020 is HDR and any other known word SDR, at once. */
+	CHECK(range_badge_update(&b, COLOR_BT709, 1000) == RANGE_SDR);
+	CHECK(range_badge_update(&b, COLOR_BT2020, 2000) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_BT601, 3000) == RANGE_SDR);
+	CHECK(range_badge_update(&b, COLOR_BT2020, 4000) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_SRGB, 5000) == RANGE_SDR);
 
 	/* A relock: unknown for a while, then the word comes back; the badge stays through it. */
-	CHECK(hdr_badge_update(&b, COLOR_BT2020, 10000));
-	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 11000));
-	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 12999));
-	CHECK(hdr_badge_update(&b, COLOR_BT2020, 13000));
-	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 14000));  /* the 3 s count starts again at each unknown */
-	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 16999));
+	CHECK(range_badge_update(&b, COLOR_BT2020, 10000) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 11000) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 12999) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_BT2020, 13000) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 14000) == RANGE_HDR);  /* the 3 s count starts again at each unknown */
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 16999) == RANGE_HDR);
 	/* ... and out after 3 s of unknown */
-	CHECK(!hdr_badge_update(&b, COLOR_UNKNOWN, 17000));
-	CHECK(!hdr_badge_update(&b, COLOR_UNKNOWN, 17500));
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 17000) == RANGE_NONE);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 17500) == RANGE_NONE);
 	/* unknown never lights it */
-	CHECK(!hdr_badge_update(&b, COLOR_UNKNOWN, 18000));
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 18000) == RANGE_NONE);
 	/* The relock that comes back as another word: off at once */
-	CHECK(hdr_badge_update(&b, COLOR_BT2020, 20000));
-	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 21000));
-	CHECK(!hdr_badge_update(&b, COLOR_BT709, 22000));
+	CHECK(range_badge_update(&b, COLOR_BT2020, 20000) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 21000) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_BT709, 22000) == RANGE_SDR);
 	/* The tick wrapping around 2^32 ms does not change the count */
-	CHECK(hdr_badge_update(&b, COLOR_BT2020, 0xFFFFFF00u));
-	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u));
-	CHECK(hdr_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 2900));
-	CHECK(!hdr_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 3000));
+	CHECK(range_badge_update(&b, COLOR_BT2020, 0xFFFFFF00u) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 2900) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 3000) == RANGE_NONE);
+	/* SDR is kept and goes the same way */
+	CHECK(range_badge_update(&b, COLOR_BT709, 50000) == RANGE_SDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 51000) == RANGE_SDR);
+	CHECK(range_badge_update(&b, COLOR_BT2020, 52000) == RANGE_HDR);
+	CHECK(range_badge_update(&b, COLOR_BT709, 53000) == RANGE_SDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 54000) == RANGE_SDR);
+	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 57000) == RANGE_NONE);
 }
 
 /* The web request screen: what the file may hold, what shows and when. */
@@ -2010,7 +2027,7 @@ int main(void)
 	test_wifi_qr();
 	test_zones();
 	test_blank();
-	test_hdr_badge();
+	test_range_badge();
 	test_texts();
 	test_web_parse();
 	test_web_format();

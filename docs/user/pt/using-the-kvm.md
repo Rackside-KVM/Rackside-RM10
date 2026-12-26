@@ -59,8 +59,8 @@ Com **Auto**, quando o computador não diz nada (sem sinal, ou o segundo e pouco
 novo depois de uma mudança), a página mantém o que mostrava. Se um computador manda HDR mas não avisa, ou a
 imagem fica escura e forte demais, use **On** ou **Off**.
 
-A tela frontal mostra uma etiqueta **HDR** ao lado da resolução em **Entrada HDMI** enquanto o computador
-manda HDR.
+A tela frontal mostra **HDR** ou **SDR**, o que o computador manda, na tela inicial e ao lado da resolução em
+**Entrada HDMI**.
 
 - Ligar ou desligar o HDR no computador faz a imagem sumir por um ou dois segundos. Se a página do KVM
   ficar sem imagem, depois de alguns segundos o aparelho faz o computador mandar de novo, e a tela do

@@ -16,12 +16,12 @@ struct ui_preview_ops ui_preview_ops;
 
 static struct {
 	lv_obj_t *signal_led, *signal, *res, *hz, *watch_led, *watching, *out, *preview, *preview_label;
-	lv_obj_t *res_row, *hdr, *nosig, *nosig_head, *nosig_line, *icon_preview, *icon_wake;
+	lv_obj_t *res_row, *range, *nosig, *nosig_head, *nosig_line, *icon_preview, *icon_wake;
 	bool can_preview, have;
 	uint32_t sent_at;           /* when Wake was pressed, 0 when not lately */
 	uint32_t off_since;         /* when the signal went, 0 while there is one */
 	bool was_on;
-	struct hdr_badge badge;     /* HDR: the computer sends bt2020; kept through a relock */
+	struct range_badge badge;   /* HDR when the computer sends bt2020; kept through a relock */
 	struct state last;
 } hd;
 
@@ -108,16 +108,15 @@ static void build_input(void)
 	hd.res = ui_label(res, fonts.big, C_INK, 0, "");
 	hd.hz = ui_label(res, fonts.mono16, C_MUTED, 0, "");
 	lv_obj_set_style_pad_bottom(hd.hz, 7, 0);
-	/* HDR, at the row's right edge (canvas board Hdmi). The same word in both languages, as on monitors. */
-	hd.hdr = ui_label(res, fonts.label, C_AMBER, 2, "HDR");
-	lv_obj_set_floating(hd.hdr, true);
-	lv_obj_set_align(hd.hdr, LV_ALIGN_TOP_RIGHT);   /* its height is set beside "Hz", see place_hdr */
-	lv_obj_set_style_border_color(hd.hdr, lv_color_hex(C_AMBER), 0);
-	lv_obj_set_style_border_width(hd.hdr, 1, 0);
-	lv_obj_set_style_radius(hd.hdr, 6, 0);
-	lv_obj_set_style_pad_hor(hd.hdr, 8, 0);
-	lv_obj_set_style_pad_ver(hd.hdr, 3, 0);
-	lv_obj_set_hidden(hd.hdr, true);
+	/* HDR or SDR, at the row's right edge (canvas board Hdmi). */
+	hd.range = ui_label(res, fonts.label, C_AMBER, 2, "HDR");
+	lv_obj_set_floating(hd.range, true);
+	lv_obj_set_align(hd.range, LV_ALIGN_TOP_RIGHT);   /* its height is set beside "Hz", see place_range */
+	lv_obj_set_style_border_width(hd.range, 1, 0);
+	lv_obj_set_style_radius(hd.range, 6, 0);
+	lv_obj_set_style_pad_hor(hd.range, 8, 0);
+	lv_obj_set_style_pad_ver(hd.range, 3, 0);
+	lv_obj_set_hidden(hd.range, true);
 
 	/* No signal: what it may be, or that Wake went out. */
 	hd.nosig = ui_box(content);
@@ -155,22 +154,23 @@ static void build_input(void)
 
 	ui_register(SCR_HDMI, scr);
 }
-/* The badge stands on the same line as "30 Hz": the row is as tall as the big digits, so centring it on the row
+/* The badge stands on the same line as "30Hz": the row is as tall as the big digits, so centring it on the row
  * put it above the hertz, which sit at the bottom. Centred on the hertz text (its box less its bottom padding). */
-static void place_hdr(void)
+static void place_range(void)
 {
 	int32_t text_h;
 
 	lv_obj_update_layout(hd.res_row);
 	text_h = lv_obj_get_height(hd.hz) - lv_obj_get_style_pad_bottom(hd.hz, 0);
-	lv_obj_set_y(hd.hdr, lv_obj_get_y(hd.hz) + text_h / 2 - lv_obj_get_height(hd.hdr) / 2);
+	lv_obj_set_y(hd.range, lv_obj_get_y(hd.hz) + text_h / 2 - lv_obj_get_height(hd.range) / 2);
 }
 
 
 static void update_input(const struct state *st)
 {
 	char buf[48];
-	bool on = st->hdmi_signal && st->hdmi_width > 0, sent, lit, hdr;
+	bool on = st->hdmi_signal && st->hdmi_width > 0, sent, lit;
+	enum range range;
 	uint32_t ink, now = lv_tick_get();
 
 	/* No signal counts after 1.5 s without it, as in the app; until then the last picture stays. */
@@ -194,10 +194,14 @@ static void update_input(const struct state *st)
 		hd.sent_at = 0;
 	sent = hd.sent_at != 0;
 	/* The word goes unknown for a second or so while the input locks again; the badge stays through it. */
-	hdr = hdr_badge_update(&hd.badge, st->hdmi_color, now ? now : 1) && on;
-	lv_obj_set_hidden(hd.hdr, !hdr);
-	if (hdr)
-		place_hdr();
+	range = range_badge_update(&hd.badge, st->hdmi_color, now);
+	lv_obj_set_hidden(hd.range, !on || range == RANGE_NONE);
+	if (on && range != RANGE_NONE) {
+		lv_label_set_text(hd.range, range_text(range));
+		lv_obj_set_style_text_color(hd.range, lv_color_hex(range == RANGE_HDR ? C_AMBER : C_MUTED), 0);
+		lv_obj_set_style_border_color(hd.range, lv_color_hex(range == RANGE_HDR ? C_AMBER : C_MUTED), 0);
+		place_range();
+	}
 
 	ui_led_set(hd.signal_led, on ? LED_GREEN : LED_OFF);
 	lv_label_set_text(hd.signal, tx(on ? T_SIGNAL : T_NO_SIGNAL));
@@ -207,7 +211,7 @@ static void update_input(const struct state *st)
 		snprintf(buf, sizeof(buf), "—");
 	lv_label_set_text(hd.res, buf);
 	if (on && st->hdmi_hz > 0)
-		snprintf(buf, sizeof(buf), "%d Hz", st->hdmi_hz);
+		snprintf(buf, sizeof(buf), "%dHz", st->hdmi_hz);
 	else
 		buf[0] = '\0';
 	lv_label_set_text(hd.hz, buf);
@@ -258,7 +262,7 @@ static void update_input(const struct state *st)
 		lv_label_set_text(pv.h, "");
 	}
 	if (on && st->hdmi_hz > 0)
-		snprintf(buf, sizeof(buf), "%d Hz", st->hdmi_hz);
+		snprintf(buf, sizeof(buf), "%dHz", st->hdmi_hz);
 	else
 		buf[0] = '\0';
 	lv_label_set_text(pv.hz, buf);

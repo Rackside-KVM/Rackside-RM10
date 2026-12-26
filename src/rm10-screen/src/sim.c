@@ -187,7 +187,7 @@ int main(int argc, char **argv)
 		.temp_c = 57, .temp_known = true, .hdmi_signal = true,
 		.hdmi_width = 3840, .hdmi_height = 2160, .watching = 1,
 		.os_version = "0.10.0-dev.12", .build = "f784024+", .serial = "0123456789ABCDEF",
-		.model = "GL-RM10", .hdmi_hz = 60, .hdmi_out_known = true, .hdmi_out_open = false, .video_ready = false, .web_ready = false, .uptime_s = 3 * 86400 + 4 * 3600,
+		.model = "GL-RM10", .hdmi_hz = 60, .hdmi_color = COLOR_BT709, .hdmi_out_known = true, .hdmi_out_open = false, .video_ready = false, .web_ready = false, .uptime_s = 3 * 86400 + 4 * 3600,
 	};
 	static const struct {
 		const char *name;
@@ -345,6 +345,19 @@ int main(int argc, char **argv)
 		/* HDR: the computer sends bt2020 (3840x2160 at 30 Hz, as the canvas board). */
 		st.hdmi_color = COLOR_BT2020;
 		st.hdmi_hz = 30;
+		/* Home with the longest strip: the address, the rate, HDR and a dozen watching. */
+		{
+			struct state wide = st;
+
+			snprintf(wide.address, sizeof(wide.address), "192.168.100.187");
+			wide.hdmi_hz = 120;
+			wide.watching = 12;
+			ui_show(SCR_MAIN);
+			ui_update(&wide);
+			settle();
+			snprintf(path, sizeof(path), "%s/MainWide-%s.bmp", argv[2], lang_code((enum lang)lang));
+			write_bmp(path);
+		}
 		ui_show(SCR_HDMI);
 		ui_update(&st);
 		settle();
