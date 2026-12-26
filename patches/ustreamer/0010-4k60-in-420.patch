@@ -28,7 +28,7 @@ frame of 3840x2160, and there are 16.7.
  create mode 100644 src/libs/packed420.h
 
 diff --git a/src/libs/capture.c b/src/libs/capture.c
-index a2d9256..97b93a8 100644
+index cf273e7..8599bbb 100644
 --- a/src/libs/capture.c
 +++ b/src/libs/capture.c
 @@ -38,6 +38,7 @@
@@ -123,7 +123,7 @@ index a2d9256..97b93a8 100644
  	_LOG_DEBUG("Grabbed HW buffer=%u: bytesused=%u, grab_begin_ts=%.3Lf, grab_end_ts=%.3Lf, latency=%.3Lf, skipped=%u",
  		buf.index,
  		buf.bytesused,
-@@ -567,20 +600,83 @@ bool us_capture_hwbuf_wait_filled(const us_capture_s *cap, us_capture_hwbuf_s *h
+@@ -570,20 +603,83 @@ bool us_capture_hwbuf_wait_filled(const us_capture_s *cap, us_capture_hwbuf_s *h
  	// its last lines may still be on their way; without it this returns immediately. False: they never came,
  	// as when the source stops in the middle of a frame, and the picture must not be shown.
  	us_sleep_until_monotonic(hw->filled_ts + 0.0005);
@@ -209,7 +209,7 @@ index a2d9256..97b93a8 100644
  #	ifdef __aarch64__ // Where the cache can be told to forget it, see us_dcache_flush()
  	if (
  		data != NULL
-@@ -1202,6 +1298,18 @@ static int _capture_open_subdev_timings(us_capture_s *cap, bool apply) {
+@@ -1205,6 +1301,18 @@ static int _capture_open_subdev_timings(us_capture_s *cap, bool apply) {
  		}
  		// The bridge starts a frame with its first visible line, so the last one is there after the visible lines
  		cap->run->fill_time = (ldf)dv.bt.height * V4L2_DV_BT_FRAME_WIDTH(&dv.bt) / dv.bt.pixelclock;
@@ -228,7 +228,7 @@ index a2d9256..97b93a8 100644
  	}
  
  	return 0;
-@@ -1250,6 +1358,7 @@ static int _capture_open_media_format(const us_capture_s *cap, const us_media_pa
+@@ -1253,6 +1361,7 @@ static int _capture_open_media_format(const us_capture_s *cap, const us_media_pa
  
  static int _capture_open_format(us_capture_s *cap, bool first) {
  	us_capture_runtime_s *const run = cap->run;
@@ -236,7 +236,7 @@ index a2d9256..97b93a8 100644
  
  	const uint stride = us_align_size(run->width, 32) << 1;
  
-@@ -1258,21 +1367,21 @@ static int _capture_open_format(us_capture_s *cap, bool first) {
+@@ -1261,21 +1370,21 @@ static int _capture_open_format(us_capture_s *cap, bool first) {
  	if (run->capture_mplane) {
  		fmt.fmt.pix_mp.width = run->width;
  		fmt.fmt.pix_mp.height = run->height;
@@ -261,7 +261,7 @@ index a2d9256..97b93a8 100644
  	if (us_xioctl(run->fd, VIDIOC_S_FMT, &fmt) < 0) {
  		_LOG_PERROR("Can't set device format");
  		return -1;
-@@ -1301,9 +1410,9 @@ static int _capture_open_format(us_capture_s *cap, bool first) {
+@@ -1304,9 +1413,9 @@ static int _capture_open_format(us_capture_s *cap, bool first) {
  	_LOG_INFO("Using resolution: %ux%u", run->width, run->height);
  
  	// Check format
@@ -273,7 +273,7 @@ index a2d9256..97b93a8 100644
  			_format_to_string_supported(FMT(pixelformat)));
  
  		const char *format_str;
-@@ -1596,6 +1705,51 @@ static void _capture_open_mc_hint(const us_capture_s *cap) {
+@@ -1599,6 +1708,51 @@ static void _capture_open_mc_hint(const us_capture_s *cap) {
  	}
  }
  
@@ -570,7 +570,7 @@ index 0000000..1e59343
 +// CPU's cache: the lines of the source are dropped from it first, and those of the destination written back.
 +void us_packed420_to_nv12(const u8 *src, uint src_stride, u8 *dest, uint dest_stride, uint from, uint lines);
 diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
-index 2061192..32eba4d 100644
+index b260eb1..dfa43dc 100644
 --- a/src/ustreamer/stream.c
 +++ b/src/ustreamer/stream.c
 @@ -76,6 +76,7 @@ typedef struct {
@@ -605,7 +605,7 @@ index 2061192..32eba4d 100644
  #		undef DELETE_WORKER
  
  		if (run->h264_late > 0) {
-@@ -356,6 +360,21 @@ done:
+@@ -354,6 +358,21 @@ done:
  	return NULL;
  }
  
@@ -627,7 +627,7 @@ index 2061192..32eba4d 100644
  static void *_jpeg_thread(void *v_ctx) {
  	US_THREAD_SETTLE("str_jpeg")
  	_worker_context_s *ctx = v_ctx;
-@@ -745,6 +764,9 @@ static int _stream_init_loop(us_stream_s *stream) {
+@@ -743,6 +762,9 @@ static int _stream_init_loop(us_stream_s *stream) {
  					width = stream->cap->width;
  					height = stream->cap->height;
  				}
@@ -637,7 +637,7 @@ index 2061192..32eba4d 100644
  				us_blank_draw(run->blank, blank_reason, width, height);
  
  				_stream_update_captured_fpsi(stream, run->blank->raw, false);
-@@ -909,6 +931,9 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
+@@ -907,6 +929,9 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
  		return us_capture_hwbuf_wait_filled(stream->cap, hw);
  	}
  	us_sleep_until_monotonic(hw->filled_ts + 0.001 - run->h264_fastest);

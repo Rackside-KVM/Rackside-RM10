@@ -353,8 +353,8 @@ client on the device itself:
 (The three middle columns of 4K30 were taken with the clocks held at their highest, the rest as the system runs.)
 
 - **It does not tear.** Each buffer was painted white before it went back to the driver, and the encoded
-  frames searched for white lines: none in 600 frames each of 1080p60, 4K30 and 1080p120 and 1,170 of 4K60 (there the encoder's
-  own buffer was painted too), half of them with an MJPEG viewer open. With the timing taken out, as a control, 58 of 60
+  frames searched for white lines: none in over 7,000 frames of 1080p60, 1080p120, 4K30 and 4K60 (there the encoder's own buffer
+  was painted too), with and without an MJPEG viewer, with an FPS limit, MJPEG alone, and with the source cut five times. With the timing taken out, as a control, 58 of 60
   frames had them.
 - The encoder's time depends on the size alone: 0.4 ms plus 2.6 ms a megapixel, at its 550 MHz. It is bound
   by its own clock: a faster memory or CPU changes nothing.

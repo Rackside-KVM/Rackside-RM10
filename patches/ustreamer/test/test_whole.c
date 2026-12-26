@@ -1,6 +1,7 @@
 // The mark in the last line of each buffer: a frame is whole only when that line arrived. capture.c as it is, with
 // this file playing the driver. Only on arm64, where the marks are (elsewhere the timings decide alone)
 #include <stdio.h>
+#include <pthread.h>
 #include <sys/ioctl.h>
 __attribute__((noipa)) int driver(unsigned long req, void *arg);
 #define ioctl(x_fd, x_req, x_arg) ((void)(x_fd), driver(x_req, x_arg))
@@ -27,6 +28,13 @@ static void lines(uint from, uint to, u8 value) { // What the DMA does
 	us_dcache_flush(buf.raw.data + from * W, (to - from) * W);
 }
 
+static void *rest_of_the_frame(void *arg) { // Its last lines, when their time comes
+	(void)arg;
+	us_sleep_until_monotonic(buf.filled_ts);
+	lines(H / 2, H, 50);
+	return NULL;
+}
+
 static void next_frame(us_capture_s *cap) { // Back to the driver, and handed over again as its first lines arrive
 	CHECK(_capture_queue_buffer(cap, &buf.buf) == 0);
 	atomic_store(&buf.whole, false);
@@ -36,7 +44,7 @@ static void next_frame(us_capture_s *cap) { // Back to the driver, and handed ov
 }
 
 int main(void) {
-	us_g_log_level = -1;
+	us_g_log_level = 0;
 	us_capture_s *const cap = us_capture_init();
 	us_capture_runtime_s *const run = cap->run;
 	cap->io_method = V4L2_MEMORY_MMAP;
@@ -66,13 +74,28 @@ int main(void) {
 	CHECK(us_capture_hwbuf_wait_filled(cap, &buf));
 	CHECK(atomic_load(&run->never_whole) == 0);
 
+	next_frame(cap); // Nobody wants this one: it is released while it arrives
+	pthread_t dma;
+	US_A(!pthread_create(&dma, NULL, rest_of_the_frame, NULL));
+	CHECK(us_capture_hwbuf_release(cap, &buf) == 0);
+	US_A(!pthread_join(dma, NULL));
+	atomic_store(&buf.whole, false); // And of the next one, only half comes
+	atomic_store(&buf.missed, false);
+	buf.filled_ts = us_get_now_monotonic();
+	lines(0, H / 2, 100);
+	CHECK(!us_capture_hwbuf_wait_filled(cap, &buf));
+
+	next_frame(cap);
+	lines(0, H, 200);
+	CHECK(us_capture_hwbuf_wait_filled(cap, &buf));
+
 	for (uint i = 0; i < _MARK_PATIENCE; ++i) { // Marks that nobody ever erases: the timings again, not a black screen
 		next_frame(cap);
 		CHECK(!us_capture_hwbuf_wait_filled(cap, &buf));
 	}
 	next_frame(cap);
 	CHECK(us_capture_hwbuf_wait_filled(cap, &buf));
-	CHECK(queued == 4 + _MARK_PATIENCE);
+	CHECK(queued == 7 + _MARK_PATIENCE);
 
 	free(buf.raw.data);
 	run->bufs = NULL;
