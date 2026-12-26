@@ -27,6 +27,8 @@ Click on it and your keyboard and mouse control that computer.
 - For games, choose 60 Hz: the monitor gets 4K whole, and the browser gets 1080p at 60 frames per second. For text
   in the browser or for HDR, choose 4K at 30 Hz, which reaches the browser in 4K.
 - If the monitor goes dark in a mode, choose another one from the KVM page.
+- While little moves on the screen (reading, typing, moving the mouse), the browser shows exactly what the device captures, with no
+  blur from compression. When a lot moves, as in a video, the picture is compressed, and it becomes exact again a moment after it stops.
 - On a slow network, lower **FPS limit** or the bit rate in the video settings. A still screen uses little of your network, and a
   moving one as much as it needs, up to the bit rate set in the video settings.
 - The eye on the device's front screen counts who is watching.

@@ -27,6 +27,8 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 - Para jogos, escolha 60 Hz: o monitor recebe o 4K inteiro, e o navegador recebe 1080p a 60 quadros por segundo.
   Para texto no navegador ou para HDR, escolha 4K a 30 Hz, que chega ao navegador em 4K.
 - Se o monitor apagar em um modo, escolha outro pela página do KVM.
+- Enquanto pouca coisa se mexe na tela (ler, digitar, mover o mouse), o navegador mostra exatamente o que o aparelho captura, sem
+  borrão de compressão. Quando muita coisa se mexe, como num vídeo, a imagem é comprimida, e volta a ficar exata logo depois que para.
 - Numa rede lenta, baixe o **FPS limit** ou a taxa nas configurações de vídeo. Uma tela parada usa pouco da sua rede, e uma em
   movimento usa o que precisar, até a taxa definida nas configurações de vídeo.
 - O olho na tela frontal do aparelho conta quem está assistindo.

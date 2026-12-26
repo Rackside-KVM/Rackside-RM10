@@ -1,0 +1,1217 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 -0300
+Subject: [PATCH] h264: exact pixels while little moves
+
+A hardware encoder is never exact, and spends the bitrate even on a picture that
+does not change. With --h264-exact, while little of the picture changes ustreamer
+writes the frames itself, in the encoder's stream and for the same decoders: what
+did not change is skipped, what did carries its pixels as they are (I_PCM, in the
+standard since 2003). What the encoder made is replaced by the exact pixels within
+the bitrate. See src/libs/exact264.h.
+
+The encoder makes the first frame, the ones a viewer asks for, and everything
+while a lot moves. After frames from here its next one is a keyframe, because it
+does not know what the viewers have.
+
+The noise of a source that dithers (macOS moves every pixel by a level or so in
+every frame) is told apart from a change by the mean of each macroblock.
+
+The frame is compared and written while it arrives, some lines at a time.
+---
+ src/libs/capture.c      |  36 +++
+ src/libs/capture.h      |   2 +
+ src/libs/exact264.c     | 740 ++++++++++++++++++++++++++++++++++++++++++++++++
+ src/libs/exact264.h     | 101 +++++++
+ src/ustreamer/options.c |   5 +
+ src/ustreamer/stream.c  | 107 +++++++
+ src/ustreamer/stream.h  |  12 +
+ 7 files changed, 1003 insertions(+)
+ create mode 100644 src/libs/exact264.c
+ create mode 100644 src/libs/exact264.h
+
+diff --git a/src/libs/capture.c b/src/libs/capture.c
+index 8599bbb..68eb1e5 100644
+--- a/src/libs/capture.c
++++ b/src/libs/capture.c
+@@ -561,6 +561,7 @@ int us_capture_hwbuf_grab(us_capture_s *cap, us_capture_hwbuf_s **hw) {
+ 		}
+ 		atomic_store(&(*hw)->unpacked, 0);
+ 		atomic_store(&(*hw)->unpack_failed, false);
++		(*hw)->unpacked_late = false;
+ 	}
+ 
+ 	_LOG_DEBUG("Grabbed HW buffer=%u: bytesused=%u, grab_begin_ts=%.3Lf, grab_end_ts=%.3Lf, latency=%.3Lf, skipped=%u",
+@@ -616,6 +617,40 @@ bool us_capture_hwbuf_wait_filled(const us_capture_s *cap, us_capture_hwbuf_s *h
+ 	return _capture_hwbuf_wait_whole(cap, hw);
+ }
+ 
++int us_capture_hwbuf_wait_lines(const us_capture_s *cap, us_capture_hwbuf_s *hw, uint from, uint to) {
++	// For those who read the picture (NV12) while it arrives, some lines at a time from the first one. With the last
++	// ones: 1 if they came later than the timings say, and the ones before may have been read too early; -1 if they
++	// never came.
++	const us_frame_s *const raw = &hw->raw;
++	int retval = 0;
++	if (hw->packed.data != NULL) {
++		const uint lines = (uz)US_PACKED420_SRC_HEIGHT * to / raw->height;
++		const ldf deadline_ts = hw->filled_ts + 0.1;
++		while (atomic_load(&hw->unpacked) < lines) {
++			if (atomic_load(&hw->unpack_failed) || us_get_now_monotonic() > deadline_ts) {
++				return -1;
++			}
++			usleep(200);
++		}
++		// Unpacked again after all, see us_capture_hwbuf_unpack()
++		return (to == raw->height && hw->unpacked_late ? 1 : 0);
++	}
++	const ldf fill_time = cap->run->fill_time;
++	if (fill_time > 0) {
++		us_sleep_until_monotonic(raw->grab_begin_ts + fill_time * to / raw->height + 0.0003);
++	}
++	if (to == raw->height && !_capture_hwbuf_is_whole(cap, hw)) {
++		if (!_capture_hwbuf_wait_whole(cap, hw)) {
++			return -1;
++		}
++		retval = 1;
++		from = 0;
++	}
++	us_dcache_flush(raw->data + (uz)raw->stride * from, (uz)raw->stride * (to - from));
++	us_dcache_flush(raw->data + (uz)raw->stride * (raw->height + from / 2), (uz)raw->stride * (to - from) / 2);
++	return retval;
++}
++
+ bool us_capture_hwbuf_was_there(const us_capture_s *cap, us_capture_hwbuf_s *hw, ldf from_ts, ldf to_ts) {
+ 	// Whether an encoder that read the picture from top to bottom between these moments, or later, was always
+ 	// behind it
+@@ -648,6 +683,7 @@ void us_capture_hwbuf_unpack(const us_capture_s *cap, us_capture_hwbuf_s *hw) {
+ 				atomic_store(&hw->unpack_failed, true);
+ 				return;
+ 			}
++			hw->unpacked_late = true;
+ 			for (uint again = 0; again < strip; ++again) {
+ 				_capture_hwbuf_unpack_strip(cap, hw, again);
+ 			}
+diff --git a/src/libs/capture.h b/src/libs/capture.h
+index 924d458..965a445 100644
+--- a/src/libs/capture.h
++++ b/src/libs/capture.h
+@@ -57,6 +57,7 @@ typedef struct {
+ 	int					packed_dma_fd;
+ 	atomic_uint			unpacked; // Its lines already in raw
+ 	atomic_bool			unpack_failed; // They will not all be
++	bool				unpacked_late; // They were unpacked twice, the first time too early
+ 	ldf					strips_ts[US_PACKED420_STRIPS]; // When each strip of them was there
+ 	bool				grabbed;
+ 	atomic_int			refs;
+@@ -132,6 +133,7 @@ int us_capture_hwbuf_release(const us_capture_s *cap, us_capture_hwbuf_s *hw);
+ void us_capture_hwbuf_incref(us_capture_hwbuf_s *hw);
+ void us_capture_hwbuf_decref(us_capture_hwbuf_s *hw);
+ bool us_capture_hwbuf_wait_filled(const us_capture_s *cap, us_capture_hwbuf_s *hw);
++int us_capture_hwbuf_wait_lines(const us_capture_s *cap, us_capture_hwbuf_s *hw, uint from, uint to);
+ bool us_capture_hwbuf_was_there(const us_capture_s *cap, us_capture_hwbuf_s *hw, ldf from_ts, ldf to_ts);
+ void us_capture_hwbuf_unpack(const us_capture_s *cap, us_capture_hwbuf_s *hw);
+ bool us_capture_hwbuf_is_unpacked(const us_capture_s *cap, const us_capture_hwbuf_s *hw, ldf ago);
+diff --git a/src/libs/exact264.c b/src/libs/exact264.c
+new file mode 100644
+index 0000000..8c014f5
+--- /dev/null
++++ b/src/libs/exact264.c
+@@ -0,0 +1,740 @@
++/*****************************************************************************
++#                                                                            #
++#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
++#                                                                            #
++#    Copyright (C) 2018-2024  Maxim Devaev <mdevaev@gmail.com>               #
++#                                                                            #
++#    Exact pixels in the H.264 stream while little moves, added to           #
++#    uStreamer in 2026 by Bruno Tomassetti Couto.                            #
++#                                                                            #
++#    This program is free software: you can redistribute it and/or modify    #
++#    it under the terms of the GNU General Public License as published by    #
++#    the Free Software Foundation, either version 3 of the License, or       #
++#    (at your option) any later version.                                     #
++#                                                                            #
++*****************************************************************************/
++
++
++
++#include "exact264.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++#include <linux/videodev2.h>
++
++#include "tools.h"
++
++#ifdef __ARM_NEON
++#	include <arm_neon.h>
++#endif
++
++
++#define _MB			((uint)16)
++#define _MB_LUMA	((uint)(_MB * _MB))
++#define _MB_SIZE	((uint)(_MB_LUMA * 3 / 2))
++#define _MB_COST	((uint)(_MB_SIZE + 6)) // In the stream, with its header
++
++// The lines looked at by us_exact264_activity(), one in this many
++#define _SAMPLE_STEP	((uint)16)
++
++enum {
++	_HELD	= 1 << 0,	// The viewer has exactly what is in @ref
++	_FINE	= 1 << 1,	// ... and it was exact when it was sent, not only within _FLAT_NEAR
++};
++
++enum {
++	_SAME = 0,
++	_NOISE,
++	_CHANGED,
++};
++
++// A macroblock that is this close to being the end of its neighbour is first sent as that, and then exactly
++#define _FLAT_NEAR	((uint)1)
++
++#define _AHEAD		128	// How far to fetch
++
++typedef struct { // The differences of a macroblock, of Y or of CbCr
++	u8	most[16];
++	s16	sum[8];		// Of the pixels 0 and 8, 1 and 9, ...
++} _delta_s;
++
++typedef struct {
++	const u8	*data;
++	uz			size;
++	uz			pos; // In bits
++	bool		over;
++} _reader_s;
++
++// A macroblock: 16 lines of Y, then 8 of CbCr
++typedef struct {
++	u8 y[_MB_LUMA];
++	u8 uv[_MB_LUMA / 2];
++} _block_s;
++
++
++static void _add_block(
++	us_exact264_s *ex, const us_frame_s *raw, uint mx, uint my,
++	const _delta_s *delta_y, const _delta_s *delta_c);
++
++static const u8 *_find_nal(const u8 *data, const u8 *end, uz *size);
++static bool _read_sps(us_exact264_s *ex, _reader_s *rd);
++static bool _read_pps(_reader_s *rd);
++static bool _read_slice(us_exact264_s *ex, _reader_s *rd, uint nal);
++
++static uint _read(_reader_s *rd, uint count);
++static uint _read_ue(_reader_s *rd);
++static void _read_se(_reader_s *rd);
++
++static void _put_byte(us_exact264_writer_s *wr, u8 byte);
++static void _put_bytes(us_exact264_writer_s *wr, const u8 *data, uint size);
++static void _put(us_exact264_writer_s *wr, u32 value, uint count);
++static void _put_ue(us_exact264_writer_s *wr, u32 value);
++static void _put_align(us_exact264_writer_s *wr);
++
++static void _look_lines(const u8 *a, uint a_stride, const u8 *b, uint b_stride, uint width, uint lines, _delta_s *deltas);
++static inline uint _get_most(const _delta_s *delta);
++static inline uint _judge_luma(const _delta_s *delta);
++static inline uint _judge_chroma(const _delta_s *delta);
++static inline u32 _get_print(const _delta_s *delta_y, const _delta_s *delta_c);
++static void _load(const us_exact264_s *ex, const us_frame_s *raw, uint mx, uint my, _block_s *block);
++static void _keep(us_exact264_s *ex, uint mx, uint my, const _block_s *block);
++static bool _predict(const us_exact264_s *ex, uint mx, uint my, const _block_s *block, bool exact, _block_s *pred, uint *luma, uint *chroma);
++static void _put_continued(us_exact264_writer_s *wr, uint mx, uint my, const u8 *pcm, uint luma, uint chroma);
++static void _put_pixels(us_exact264_writer_s *wr, const _block_s *block);
++
++
++us_exact264_s *us_exact264_init(void) {
++	us_exact264_s *ex;
++	US_CALLOC(ex, 1);
++	return ex;
++}
++
++void us_exact264_destroy(us_exact264_s *ex) {
++	free(ex->ref);
++	free(ex->state);
++	free(ex->print);
++	free(ex->pcm);
++	free(ex->sample);
++	free(ex);
++}
++
++void us_exact264_follow(us_exact264_s *ex, const us_frame_s *packet) {
++	if (ex->state != NULL) {
++		memset(ex->state, 0, (uz)ex->mb_width * ex->mb_height);
++	}
++	ex->held = 0;
++	ex->known = false;
++
++	const u8 *const end = packet->data + packet->used;
++	uz size = 0;
++	for (const u8 *nal = _find_nal(packet->data, end, &size); nal != NULL; nal = _find_nal(nal, end, &size)) {
++		// The parameters and the header of a slice are short. Without the bytes that keep start codes away
++		u8 head[128];
++		uint used = 0;
++		uint zeros = 0;
++		for (uz i = 1; i < size && used < sizeof(head); ++i) {
++			if (zeros >= 2 && nal[i] == 3) {
++				zeros = 0;
++				continue;
++			}
++			zeros = (nal[i] == 0 ? zeros + 1 : 0);
++			head[used++] = nal[i];
++		}
++		_reader_s rd = {.data = head, .size = used};
++		switch (nal[0] & 0x1F) {
++			case 7: ex->sps_ok = _read_sps(ex, &rd); break;
++			case 8: ex->sps_ok = (ex->sps_ok && _read_pps(&rd)); break;
++			case 1:
++			case 5:
++				ex->known = (ex->sps_ok && _read_slice(ex, &rd, nal[0]));
++				return; // One slice a picture; a second one makes no difference here
++		}
++	}
++}
++
++void us_exact264_take(us_exact264_s *ex, const us_frame_s *raw) {
++	const uint mb_width = (raw->width + _MB - 1) / _MB;
++	const uint mb_height = (raw->height + _MB - 1) / _MB;
++	const uz mbs = (uz)mb_width * mb_height;
++	if (ex->mb_width != mb_width || ex->mb_height != mb_height || ex->ref == NULL) {
++		free(ex->ref);
++		free(ex->state);
++		free(ex->print);
++		free(ex->pcm);
++		US_CALLOC(ex->ref, mbs * _MB_SIZE);
++		US_CALLOC(ex->state, mbs);
++		US_CALLOC(ex->print, mbs);
++		US_CALLOC(ex->pcm, mb_width);
++		ex->mb_width = mb_width;
++		ex->mb_height = mb_height;
++		ex->roll = 0;
++	}
++	ex->width = raw->width;
++	ex->height = raw->height;
++
++	const uint stride = mb_width * _MB;
++	for (uint y = 0; y < raw->height; ++y) {
++		memcpy(ex->ref + (uz)stride * y, raw->data + (uz)raw->stride * y, raw->width);
++	}
++	u8 *const ref_uv = ex->ref + mbs * _MB_LUMA;
++	const u8 *const raw_uv = raw->data + (uz)raw->stride * raw->height;
++	for (uint y = 0; y < raw->height / 2; ++y) {
++		memcpy(ref_uv + (uz)stride * y, raw_uv + (uz)raw->stride * y, raw->width);
++	}
++	memset(ex->state, 0, mbs);
++	memset(ex->print, 0, mbs * sizeof(*ex->print));
++	ex->held = 0;
++}
++
++bool us_exact264_can(const us_exact264_s *ex, const us_frame_s *raw) {
++	return (
++		ex->known
++		&& raw->format == V4L2_PIX_FMT_NV12
++		&& raw->width % 2 == 0 && raw->height % 2 == 0
++		&& raw->used >= (uz)raw->stride * raw->height * 3 / 2
++		&& ex->sps_mb_width == (raw->width + _MB - 1) / _MB
++		&& ex->sps_mb_height == (raw->height + _MB - 1) / _MB
++	);
++}
++
++float us_exact264_activity(us_exact264_s *ex, const us_frame_s *raw) {
++	const uint lines = raw->height / _SAMPLE_STEP;
++	const uint blocks = raw->width / _MB;
++	const bool sampled = (ex->sample != NULL && ex->sample_width == raw->width && ex->sample_height == raw->height);
++	if (!sampled) {
++		free(ex->sample);
++		US_CALLOC(ex->sample, US_MAX((uz)raw->width * lines, (uz)1));
++		ex->sample_width = raw->width;
++		ex->sample_height = raw->height;
++	}
++	uint changed = 0;
++	_delta_s deltas[blocks + 1];
++	for (uint i = 0; i < lines; ++i) {
++		const u8 *const line = raw->data + (uz)raw->stride * (i * _SAMPLE_STEP + _SAMPLE_STEP / 2);
++		u8 *const sample = ex->sample + (uz)raw->width * i;
++		_look_lines(line, 0, sample, 0, blocks * _MB, 1, deltas);
++		for (uint x = 0; x < blocks; ++x) {
++			changed += (_get_most(&deltas[x]) > US_EXACT264_NOISE_MOST);
++		}
++		memcpy(sample, line, raw->width);
++	}
++	return (sampled && lines > 0 && blocks > 0 ? (float)changed / (lines * blocks) : 1);
++}
++
++void us_exact264_begin(us_exact264_s *ex, us_frame_s *dest, uz budget) {
++	const uint mbs = ex->mb_width * ex->mb_height;
++	// A byte in two may need another one to keep start codes away, at the very worst. Only what is written is touched
++	us_frame_realloc_data(dest, (uz)mbs * _MB_COST * 3 / 2 + 64);
++
++	ex->frame_num = (ex->frame_num + 1) & ((1u << ex->frame_num_bits) - 1);
++	ex->poc = (ex->poc + 2) & ((1u << ex->poc_bits) - 1);
++
++	ex->wr = (us_exact264_writer_s){.data = dest->data};
++	us_exact264_writer_s *const wr = &ex->wr;
++	memcpy(wr->data, (const u8[]){0, 0, 0, 1, 0x41}, 5); // A slice others refer to
++	wr->used = 5;
++	_put_ue(wr, 0);		// first_mb_in_slice
++	_put_ue(wr, 0);		// slice_type: P
++	_put_ue(wr, 0);		// pic_parameter_set_id
++	_put(wr, ex->frame_num, ex->frame_num_bits);
++	_put(wr, ex->poc, ex->poc_bits);
++	_put(wr, 0, 3);		// num_ref_idx_active_override, ref_pic_list_modification, adaptive_ref_pic_marking
++	_put_ue(wr, 0);		// slice_qp_delta
++	_put_ue(wr, 1);		// disable_deblocking_filter_idc: it would change the pixels
++
++	memset(ex->pcm, 0, ex->mb_width);
++	ex->skipped = 0;
++	ex->all_held = (ex->held == mbs);
++	ex->budget = budget;
++	ex->slow = budget / 8;
++	ex->from = ex->roll;
++	ex->rolled = false;
++}
++
++uz us_exact264_add(us_exact264_s *ex, const us_frame_s *raw, uint from, uint to) {
++	const uint stride = ex->mb_width * _MB;
++	const u8 *const raw_uv = raw->data + (uz)raw->stride * raw->height;
++	const u8 *const ref_uv = ex->ref + (uz)stride * ex->mb_height * _MB;
++	_delta_s deltas_y[ex->mb_width];
++	_delta_s deltas_c[ex->mb_width];
++	for (uint y = from; y < to; y += _MB) {
++		_look_lines(
++			raw->data + (uz)raw->stride * y, raw->stride, ex->ref + (uz)stride * y, stride,
++			raw->width, US_MIN(_MB, raw->height - y), deltas_y);
++		_look_lines(
++			raw_uv + (uz)raw->stride * y / 2, raw->stride, ref_uv + (uz)stride * y / 2, stride,
++			raw->width, US_MIN(_MB / 2, (raw->height - y) / 2), deltas_c);
++		for (uint mx = 0; mx < ex->mb_width; ++mx) {
++			_add_block(ex, raw, mx, y / _MB, &deltas_y[mx], &deltas_c[mx]);
++		}
++	}
++	return ex->wr.used;
++}
++
++void us_exact264_end(us_exact264_s *ex, us_frame_s *dest) {
++	if (!ex->rolled) {
++		ex->roll = 0; // Nothing left after it: from the top
++	}
++	if (ex->skipped > 0) {
++		_put_ue(&ex->wr, ex->skipped);
++	}
++	_put(&ex->wr, 1, 1);
++	_put_align(&ex->wr);
++
++	dest->used = ex->wr.used;
++	dest->key = false;
++}
++
++static void _add_block(
++	us_exact264_s *ex, const us_frame_s *raw, uint mx, uint my,
++	const _delta_s *delta_y, const _delta_s *delta_c) {
++
++	const uint mb = ex->mb_width * my + mx;
++	u8 *const state = &ex->state[mb];
++	const uint diff = US_MAX(_judge_luma(delta_y), _judge_chroma(delta_c));
++
++	bool settled = false;
++	if (diff == _NOISE) {
++		const u32 print = _get_print(delta_y, delta_c);
++		settled = (ex->print[mb] == print);
++		ex->print[mb] = print;
++	}
++
++	// Pixels nobody has seen yet go first, then the ones that are not exact, once. Those that keep moving a
++	// little after that are noise, and come back a few at a time.
++	bool exact = true;
++	bool send = false;
++	bool in_budget = false;
++	bool in_slow = false;
++	if (diff == _CHANGED) {
++		exact = false;
++		send = true;
++	} else if (ex->budget >= _MB_COST) {
++		if (!(*state & _HELD)) {
++			exact = false;
++			send = in_budget = true;
++		} else if (diff != _SAME && ex->all_held) {
++			if (!(*state & _FINE) || settled) {
++				send = in_budget = true;
++			} else if (mb >= ex->from && ex->slow >= _MB_COST) {
++				send = in_slow = true;
++			}
++		}
++	}
++	if (!send) {
++		ex->pcm[mx] = 0;
++		++ex->skipped;
++		return;
++	}
++
++	us_exact264_writer_s *const wr = &ex->wr;
++	const uz before = wr->used;
++	_put_ue(wr, ex->skipped);
++	ex->skipped = 0;
++
++	_block_s block;
++	_block_s pred;
++	uint luma;
++	uint chroma;
++	_load(ex, raw, mx, my, &block);
++	if (_predict(ex, mx, my, &block, exact, &pred, &luma, &chroma)) {
++		_put_continued(wr, mx, my, ex->pcm, luma, chroma);
++		_keep(ex, mx, my, &pred);
++		ex->pcm[mx] = 0;
++	} else {
++		_put_pixels(wr, &block);
++		_keep(ex, mx, my, &block);
++		ex->pcm[mx] = 1;
++		exact = true;
++	}
++
++	ex->held += !(*state & _HELD);
++	*state = _HELD | (exact ? _FINE : 0);
++	const uz took = wr->used - before;
++	if (in_budget || in_slow) {
++		ex->budget -= US_MIN(ex->budget, took);
++	}
++	if (in_slow) {
++		ex->slow -= US_MIN(ex->slow, took);
++		ex->roll = mb + 1;
++		ex->rolled = true;
++	}
++}
++
++static const u8 *_find_nal(const u8 *data, const u8 *end, uz *size) {
++	// The next one after @data, without its start code
++	const u8 *start = NULL;
++	for (const u8 *at = data; at + 3 <= end; ++at) {
++		if (at[0] == 0 && at[1] == 0 && at[2] == 1) {
++			if (start != NULL) {
++				*size = at - start;
++				return start;
++			}
++			start = at + 3;
++			if (start < end && ((start[0] & 0x1F) == 1 || (start[0] & 0x1F) == 5)) {
++				*size = end - start; // The picture: nobody needs its end
++				return start;
++			}
++		}
++	}
++	*size = (start != NULL ? end - start : 0);
++	return (*size > 0 ? start : NULL);
++}
++
++static bool _read_sps(us_exact264_s *ex, _reader_s *rd) {
++	const uint profile = _read(rd, 8);
++	_read(rd, 16); // Constraints and level
++	if (_read_ue(rd) != 0) { // seq_parameter_set_id
++		return false;
++	}
++	if (profile == 100) {
++		if (_read_ue(rd) != 1 || _read_ue(rd) != 0 || _read_ue(rd) != 0 || _read(rd, 1) != 0 || _read(rd, 1) != 0) {
++			return false; // 4:2:0, 8 bits, no bypass and no scaling lists
++		}
++	} else if (profile != 66 && profile != 77) {
++		return false;
++	}
++	ex->frame_num_bits = _read_ue(rd) + 4;
++	if (_read_ue(rd) != 0) { // pic_order_cnt_type
++		return false;
++	}
++	ex->poc_bits = _read_ue(rd) + 4;
++	_read_ue(rd); // max_num_ref_frames
++	_read(rd, 1);
++	ex->sps_mb_width = _read_ue(rd) + 1;
++	ex->sps_mb_height = _read_ue(rd) + 1;
++	const bool progressive = _read(rd, 1);
++	return (!rd->over && progressive && ex->frame_num_bits <= 16 && ex->poc_bits <= 16);
++}
++
++static bool _read_pps(_reader_s *rd) {
++	if (_read_ue(rd) != 0 || _read_ue(rd) != 0) { // The ids
++		return false;
++	}
++	bool ok = !_read(rd, 1);		// CAVLC
++	ok = (!_read(rd, 1) && ok);		// No more about the order
++	ok = (_read_ue(rd) == 0 && ok);	// One slice group
++	ok = (_read_ue(rd) == 0 && ok);	// One reference, of each list
++	ok = (_read_ue(rd) == 0 && ok);
++	ok = (!_read(rd, 1) && ok);		// No weights
++	_read(rd, 2);
++	_read_se(rd);
++	_read_se(rd);
++	_read_se(rd);
++	ok = (_read(rd, 1) && ok);		// The deblocking filter can be turned off
++	ok = (!_read(rd, 1) && ok);		// Intra macroblocks may continue the skipped ones
++	ok = (!_read(rd, 1) && ok);		// No redundant pictures
++	return (ok && !rd->over);
++}
++
++static bool _read_slice(us_exact264_s *ex, _reader_s *rd, uint nal) {
++	if ((nal & 0x60) == 0) { // Nobody refers to it: the next one would not come after it
++		return false;
++	}
++	_read_ue(rd);
++	_read_ue(rd);
++	if (_read_ue(rd) != 0) {
++		return false;
++	}
++	ex->frame_num = _read(rd, ex->frame_num_bits);
++	if ((nal & 0x1F) == 5) {
++		_read_ue(rd); // idr_pic_id
++	}
++	ex->poc = _read(rd, ex->poc_bits);
++	return !rd->over;
++}
++
++static uint _read(_reader_s *rd, uint count) {
++	uint value = 0;
++	for (; count > 0; --count, ++rd->pos) {
++		if (rd->pos / 8 >= rd->size) {
++			rd->over = true;
++			return 0;
++		}
++		value = (value << 1) | ((rd->data[rd->pos / 8] >> (7 - rd->pos % 8)) & 1);
++	}
++	return value;
++}
++
++static uint _read_ue(_reader_s *rd) {
++	uint zeros = 0;
++	while (!rd->over && _read(rd, 1) == 0) {
++		if (++zeros > 16) {
++			rd->over = true;
++		}
++	}
++	return (rd->over ? 0 : (1u << zeros) - 1 + _read(rd, zeros));
++}
++
++static void _read_se(_reader_s *rd) {
++	_read_ue(rd);
++}
++
++static inline void _put_byte(us_exact264_writer_s *wr, u8 byte) {
++	if (wr->zeros >= 2 && byte <= 3) {
++		wr->data[wr->used++] = 3;
++		wr->zeros = 0;
++	}
++	wr->data[wr->used++] = byte;
++	wr->zeros = (byte == 0 ? wr->zeros + 1 : 0);
++}
++
++static void _put_bytes(us_exact264_writer_s *wr, const u8 *data, uint size) {
++	// Of whole bytes, a multiple of 16
++	for (uint i = 0; i < size; i += 16) {
++#		ifdef __ARM_NEON
++		const uint8x16_t part = vld1q_u8(data + i);
++		const bool plain = (vminvq_u8(part) > 3);
++#		else
++		bool plain = true;
++		for (uint n = 0; n < 16; ++n) {
++			plain = (plain && data[i + n] > 3);
++		}
++#		endif
++		if (plain) {
++			memcpy(wr->data + wr->used, data + i, 16);
++			wr->used += 16;
++			wr->zeros = 0;
++		} else {
++			for (uint n = 0; n < 16; ++n) {
++				_put_byte(wr, data[i + n]);
++			}
++		}
++	}
++}
++
++static inline void _put(us_exact264_writer_s *wr, u32 value, uint count) {
++	wr->bits = (wr->bits << count) | value;
++	wr->count += count;
++	while (wr->count >= 8) {
++		wr->count -= 8;
++		_put_byte(wr, (u8)(wr->bits >> wr->count));
++	}
++}
++
++static inline void _put_ue(us_exact264_writer_s *wr, u32 value) {
++	const uint bits = 32 - __builtin_clz(value + 1);
++	_put(wr, value + 1, bits * 2 - 1);
++}
++
++static inline void _put_align(us_exact264_writer_s *wr) {
++	if (wr->count > 0) {
++		_put(wr, 0, 8 - wr->count);
++	}
++}
++
++static void _look_lines(const u8 *a, uint a_stride, const u8 *b, uint b_stride, uint width, uint lines, _delta_s *deltas) {
++	memset(deltas, 0, sizeof(*deltas) * ((width + _MB - 1) / _MB));
++	for (uint y = 0; y < lines;) {
++		uint x = 0;
++		uint step = 1;
++#		ifdef __ARM_NEON
++		// Four lines at a time: the memory is the slow part, and then the sums
++		step = (y + 4 <= lines ? 4 : 1);
++		for (; x + _MB <= width; x += _MB) {
++			_delta_s *const delta = &deltas[x / _MB];
++			int16x8_t sum = vld1q_s16(delta->sum);
++			uint8x16_t most = vld1q_u8(delta->most);
++			for (uint n = 0; n < step; ++n) {
++				const u8 *const la = a + (uz)a_stride * n + x;
++				const u8 *const lb = b + (uz)b_stride * n + x;
++				if (x % 64 == 0) {
++					__builtin_prefetch(la + _AHEAD);
++					__builtin_prefetch(lb + _AHEAD);
++				}
++				const uint8x16_t pa = vld1q_u8(la);
++				const uint8x16_t pb = vld1q_u8(lb);
++				sum = vaddq_s16(sum, vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(pa), vget_low_u8(pb))));
++				sum = vaddq_s16(sum, vreinterpretq_s16_u16(vsubl_high_u8(pa, pb)));
++				most = vmaxq_u8(most, vabdq_u8(pa, pb));
++			}
++			vst1q_s16(delta->sum, sum);
++			vst1q_u8(delta->most, most);
++		}
++#		endif
++		for (uint n = 0; n < step; ++n, ++y, a += a_stride, b += b_stride) {
++			for (uint at = x; at < width; ++at) {
++				_delta_s *const delta = &deltas[at / _MB];
++				const int d = a[at] - b[at];
++				delta->sum[at % 8] += d;
++				delta->most[at % _MB] = US_MAX(delta->most[at % _MB], (u8)abs(d));
++			}
++		}
++	}
++}
++
++static inline uint _get_most(const _delta_s *delta) {
++#	ifdef __ARM_NEON
++	return vmaxvq_u8(vld1q_u8(delta->most));
++#	else
++	uint most = 0;
++	for (uint i = 0; i < 16; ++i) {
++		most = US_MAX(most, (uint)delta->most[i]);
++	}
++	return most;
++#	endif
++}
++
++static inline uint _judge_luma(const _delta_s *delta) {
++	const uint most = _get_most(delta);
++	const s16 *const of = delta->sum;
++	const int sum = of[0] + of[1] + of[2] + of[3] + of[4] + of[5] + of[6] + of[7];
++	if (most > US_EXACT264_NOISE_MOST || abs(sum) > (int)(US_EXACT264_NOISE_Y * _MB_LUMA)) {
++		return _CHANGED;
++	}
++	return (most > 0 ? _NOISE : _SAME);
++}
++
++static inline uint _judge_chroma(const _delta_s *delta) {
++	const uint most = _get_most(delta);
++	const s16 *const of = delta->sum;
++	const int cb = of[0] + of[2] + of[4] + of[6];
++	const int cr = of[1] + of[3] + of[5] + of[7];
++	if (most > US_EXACT264_NOISE_MOST || US_MAX(abs(cb), abs(cr)) > (int)(US_EXACT264_NOISE_C * _MB_LUMA / 4)) {
++		return _CHANGED;
++	}
++	return (most > 0 ? _NOISE : _SAME);
++}
++
++static inline u32 _get_print(const _delta_s *delta_y, const _delta_s *delta_c) {
++	u64 parts[4];
++	memcpy(parts, delta_y->sum, 16);
++	memcpy(parts + 2, delta_c->sum, 16);
++	u64 print = 0;
++	for (uint i = 0; i < 4; ++i) {
++		print = (print ^ parts[i]) * 0x9E3779B97F4A7C15ULL;
++		print ^= print >> 32;
++	}
++	return print;
++}
++
++static void _load(const us_exact264_s *ex, const us_frame_s *raw, uint mx, uint my, _block_s *block) {
++	// Past the edges, the last pixels again
++	const uint left = mx * _MB;
++	const uint width = US_MIN(_MB, ex->width - left);
++	const u8 *const raw_uv = raw->data + (uz)raw->stride * raw->height;
++	for (uint y = 0; y < _MB; ++y) {
++		const uint line = US_MIN(my * _MB + y, raw->height - 1);
++		u8 *const to = block->y + y * _MB;
++		memcpy(to, raw->data + (uz)raw->stride * line + left, width);
++		if (width < _MB) {
++			memset(to + width, to[width - 1], _MB - width);
++		}
++	}
++	for (uint y = 0; y < _MB / 2; ++y) {
++		const uint line = US_MIN(my * _MB / 2 + y, raw->height / 2 - 1);
++		u8 *const to = block->uv + y * _MB;
++		memcpy(to, raw_uv + (uz)raw->stride * line + left, width);
++		for (uint x = width; x < _MB; ++x) {
++			to[x] = to[x - 2];
++		}
++	}
++}
++
++static void _keep(us_exact264_s *ex, uint mx, uint my, const _block_s *block) {
++	const uint stride = ex->mb_width * _MB;
++	u8 *const ref = ex->ref + (uz)stride * my * _MB + mx * _MB;
++	u8 *const ref_uv = ex->ref + (uz)stride * ex->mb_height * _MB + (uz)stride * my * _MB / 2 + mx * _MB;
++	for (uint y = 0; y < _MB; ++y) {
++		memcpy(ref + (uz)stride * y, block->y + y * _MB, _MB);
++	}
++	for (uint y = 0; y < _MB / 2; ++y) {
++		memcpy(ref_uv + (uz)stride * y, block->uv + y * _MB, _MB);
++	}
++}
++
++static inline bool _continues(const u8 *a, const u8 *b, uint lines, bool exact, uint (*judge)(const _delta_s *delta)) {
++	_delta_s delta;
++	_look_lines(a, _MB, b, _MB, _MB, lines, &delta);
++	return (exact ? _get_most(&delta) == 0 : _get_most(&delta) <= _FLAT_NEAR && judge(&delta) != _CHANGED);
++}
++
++static bool _predict(
++	const us_exact264_s *ex, uint mx, uint my, const _block_s *block, bool exact,
++	_block_s *pred, uint *luma, uint *chroma) {
++
++	// Whether the macroblock only goes on with the last column of the one at the left or the last line of the
++	// one above, as empty parts of a screen do. A decoder does the same with what it has of them, so that has
++	// to be known.
++	const uint stride = ex->mb_width * _MB;
++	const u8 *const at = ex->ref + (uz)stride * my * _MB + mx * _MB;
++	const u8 *const at_uv = ex->ref + (uz)stride * ex->mb_height * _MB + (uz)stride * my * _MB / 2 + mx * _MB;
++	const u8 *const state = &ex->state[my * ex->mb_width + mx];
++	const bool left = (mx > 0 && (state[-1] & _HELD));
++	const bool above = (my > 0 && (*(state - ex->mb_width) & _HELD));
++
++	bool ok = false;
++	if (left) {
++		for (uint y = 0; y < _MB; ++y) {
++			memset(pred->y + y * _MB, *(at + (uz)stride * y - 1), _MB);
++		}
++		ok = _continues(block->y, pred->y, _MB, exact, _judge_luma);
++		*luma = 1;
++	}
++	if (!ok && above) {
++		for (uint y = 0; y < _MB; ++y) {
++			memcpy(pred->y + y * _MB, at - stride, _MB);
++		}
++		ok = _continues(block->y, pred->y, _MB, exact, _judge_luma);
++		*luma = 0;
++	}
++	if (!ok) {
++		return false;
++	}
++
++	ok = false;
++	if (left) {
++		for (uint y = 0; y < _MB / 2; ++y) {
++			for (uint x = 0; x < _MB; x += 2) {
++				memcpy(pred->uv + y * _MB + x, at_uv + (uz)stride * y - 2, 2);
++			}
++		}
++		ok = _continues(block->uv, pred->uv, _MB / 2, exact, _judge_chroma);
++		*chroma = 1;
++	}
++	if (!ok && above) {
++		for (uint y = 0; y < _MB / 2; ++y) {
++			memcpy(pred->uv + y * _MB, at_uv - stride, _MB);
++		}
++		ok = _continues(block->uv, pred->uv, _MB / 2, exact, _judge_chroma);
++		*chroma = 2;
++	}
++	return ok;
++}
++
++static void _put_continued(us_exact264_writer_s *wr, uint mx, uint my, const u8 *pcm, uint luma, uint chroma) {
++	// Intra_16x16 with nothing added to the prediction. How "nothing" is said depends on the neighbours: one with
++	// its pixels counts as 16 coefficients in each block, any other as none.
++	_put_ue(wr, 6 + luma);		// mb_type
++	_put_ue(wr, chroma);		// intra_chroma_pred_mode
++	_put_ue(wr, 0);				// mb_qp_delta
++	const uint left = (mx > 0 && pcm[mx - 1] ? 16 : 0);
++	const uint above = (my > 0 && pcm[mx] ? 16 : 0);
++	const uint coeffs = (mx > 0 && my > 0 ? (left + above + 1) / 2 : left + above);
++	if (coeffs >= 8) {
++		_put(wr, 3, 6);
++	} else {
++		_put(wr, 1, 1);
++	}
++}
++
++static void _put_pixels(us_exact264_writer_s *wr, const _block_s *block) {
++	_put_ue(wr, 30); // mb_type: I_PCM
++	_put_align(wr);
++	_put_bytes(wr, block->y, _MB_LUMA);
++	u8 planes[_MB_LUMA / 2]; // Cb, then Cr
++#	ifdef __ARM_NEON
++	for (uint y = 0; y < 8; ++y) {
++		const uint8x8x2_t line = vld2_u8(block->uv + y * _MB);
++		vst1_u8(planes + y * 8, line.val[0]);
++		vst1_u8(planes + 64 + y * 8, line.val[1]);
++	}
++#	else
++	for (uint i = 0; i < 64; ++i) {
++		planes[i] = block->uv[i * 2];
++		planes[64 + i] = block->uv[i * 2 + 1];
++	}
++#	endif
++	_put_bytes(wr, planes, sizeof(planes));
++}
+diff --git a/src/libs/exact264.h b/src/libs/exact264.h
+new file mode 100644
+index 0000000..0d4007d
+--- /dev/null
++++ b/src/libs/exact264.h
+@@ -0,0 +1,101 @@
++/*****************************************************************************
++#                                                                            #
++#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
++#                                                                            #
++#    Copyright (C) 2018-2024  Maxim Devaev <mdevaev@gmail.com>               #
++#                                                                            #
++#    Exact pixels in the H.264 stream while little moves, added to           #
++#    uStreamer in 2026 by Bruno Tomassetti Couto.                            #
++#                                                                            #
++#    This program is free software: you can redistribute it and/or modify    #
++#    it under the terms of the GNU General Public License as published by    #
++#    the Free Software Foundation, either version 3 of the License, or       #
++#    (at your option) any later version.                                     #
++#                                                                            #
++*****************************************************************************/
++
++#pragma once
++
++#include "types.h"
++#include "frame.h"
++
++// A hardware encoder is never exact, and spends the bit rate even on a picture that does not change. While
++// little of the picture changes, the frames can be written here instead, in the same stream and for the same
++// decoders: a macroblock that did not change is skipped, one that did carries its pixels as they are (I_PCM), or
++// is said to continue its neighbour when it does. Nothing is approximated, so what the viewer has is known.
++//
++// The encoder makes the first frame, and the ones with a lot of change. What it made is replaced by the
++// exact pixels little by little, within the bit rate. After frames from here the encoder's next one has to
++// be a keyframe: it does not know what the viewer has.
++
++// What is a change, and what is the noise of a source that dithers: macOS moves every pixel by a level or so in
++// every frame, and up to 4 once it is unpacked from 4K60 (packed420.h), but the mean of a macroblock hardly
++// moves (0.4 in Y and 1.8 in Cb and Cr at most, measured). Noise is not sent again at once, only a little at a time.
++#define US_EXACT264_NOISE_MOST	4
++#define US_EXACT264_NOISE_Y		0.75
++#define US_EXACT264_NOISE_C		2
++
++typedef struct {
++	u8		*data;
++	uz		used;
++	u64		bits;
++	uint	count;	// Of @bits not written yet, less than 8 between calls
++	uint	zeros;	// How many of the last bytes were zero
++} us_exact264_writer_s;
++
++typedef struct {
++	uint	width;
++	uint	height;
++	uint	mb_width;	// In macroblocks, 16x16
++	uint	mb_height;
++
++	// What the encoder's stream is like, and where it is
++	bool	known;
++	bool	sps_ok;
++	uint	sps_mb_width;
++	uint	sps_mb_height;
++	uint	frame_num_bits;
++	uint	poc_bits;
++	uint	frame_num;
++	uint	poc;
++
++	u8		*ref;		// NV12 of whole macroblocks. With HELD: what the viewer has; without: what the encoder was given
++	u8		*state;		// Of each macroblock
++	u32		*print;		// Of how each differed from @ref in the last frame. The same again: it is not noise
++	uint	held;		// How many the viewer has as @ref
++	uint	roll;		// The next one to be sent again for its noise
++
++	// The frame being written
++	us_exact264_writer_s	wr;
++	u8		*pcm;		// Which ones of the line above carried pixels. The last one is at the left
++	uint	skipped;
++	bool	all_held;
++	uz		budget;		// What is left for the pixels that are not exact yet
++	uz		slow;		// ... of it for noise
++	uint	from;		// @roll when it began
++	bool	rolled;
++
++	u8		*sample;	// Some lines of the last frame, by us_exact264_activity()
++	uint	sample_width;
++	uint	sample_height;
++} us_exact264_s;
++
++
++us_exact264_s *us_exact264_init(void);
++void us_exact264_destroy(us_exact264_s *ex);
++
++// A packet of the encoder goes to the viewers. After it nothing is held.
++void us_exact264_follow(us_exact264_s *ex, const us_frame_s *packet);
++// The picture of that packet.
++void us_exact264_take(us_exact264_s *ex, const us_frame_s *raw);
++
++// Whether the frames can be written here: NV12, and a stream this writer knows.
++bool us_exact264_can(const us_exact264_s *ex, const us_frame_s *raw);
++// How much of the picture changed since the last call, from a few lines: 0 to 1.
++float us_exact264_activity(us_exact264_s *ex, const us_frame_s *raw);
++// A frame: up to @budget bytes of it are for what is not exact yet, besides what changed.
++void us_exact264_begin(us_exact264_s *ex, us_frame_s *dest, uz budget);
++// Its lines, all of them in order, as they are there; @from is a multiple of 16. Returns the bytes written so far.
++// A frame may be given up: what the viewer has is not known after that, until the next us_exact264_take().
++uz us_exact264_add(us_exact264_s *ex, const us_frame_s *raw, uint from, uint to);
++void us_exact264_end(us_exact264_s *ex, us_frame_s *dest);
+diff --git a/src/ustreamer/options.c b/src/ustreamer/options.c
+index db03a05..4f0a1b0 100644
+--- a/src/ustreamer/options.c
++++ b/src/ustreamer/options.c
+@@ -133,6 +133,7 @@ enum _US_OPT_VALUES {
+ 	ADD_SINK(H264_SINK)
+ 	_O_H264_BITRATE,
+ 	_O_H264_GOP,
++	_O_H264_EXACT,
+ 	_O_H264_M2M_DEVICE,
+ 	_O_H264_BOOST,
+ 	_O_SINK_GROUP,
+@@ -254,6 +255,7 @@ static const struct option _LONG_OPTS[] = {
+ 	// Extra opts for H.264
+ 	{"h264-bitrate",			required_argument,	NULL,	_O_H264_BITRATE},
+ 	{"h264-gop",				required_argument,	NULL,	_O_H264_GOP},
++	{"h264-exact",				no_argument,		NULL,	_O_H264_EXACT},
+ 	{"h264-m2m-device",			required_argument,	NULL,	_O_H264_M2M_DEVICE},
+ 	{"h264-boost",				no_argument,		NULL,	_O_H264_BOOST},
+ 	{"sink-group",				required_argument,	NULL,	_O_SINK_GROUP},
+@@ -554,6 +556,7 @@ int us_options_parse(
+ #			undef ADD_SINK
+ 			case _O_H264_BITRATE:			OPT_NUMBER("--h264-bitrate", stream->h264_bitrate, 25, 20000, 0);
+ 			case _O_H264_GOP:				OPT_NUMBER("--h264-gop", stream->h264_gop, 0, 60, 0);
++			case _O_H264_EXACT:				OPT_SET(stream->h264_exact, true);
+ 			case _O_H264_M2M_DEVICE:		OPT_SET(stream->h264_m2m_path, optarg);
+ 			case _O_H264_BOOST:				OPT_SET(stream->h264_boost, true);
+ 			case _O_PREVIEW_SINK:			OPT_SET(preview_path, optarg);
+@@ -876,6 +879,8 @@ static void _help(
+ #	undef ADD_SINK
+ 	SAY("    --h264-bitrate <kbps>  ───────── H264 bitrate in Kbps. Default: %u.\n", stream->h264_bitrate);
+ 	SAY("    --h264-gop <N>  ──────────────── Interval between keyframes. Default: %u.\n", stream->h264_gop);
++	SAY("    --h264-exact  ────────────────── While little moves, send the exact pixels of the capture,");
++	SAY("                                     within the bitrate. Default: disabled.\n");
+ 	SAY("    --h264-m2m-device </dev/path>  ─ Path to V4L2 M2M encoder device. Default: auto select.\n");
+ 	SAY("    --h264-boost  ────────────────── Increase encoder performance on PiKVM V4. Default: disabled.\n");
+ 	SAY("    --sink-group <name>  ──────────── Group of the JPEG, RAW and H264 sinks, which this process must belong to.");
+diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
+index dfa43dc..9ee9580 100644
+--- a/src/ustreamer/stream.c
++++ b/src/ustreamer/stream.c
+@@ -99,6 +99,9 @@ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame);
+ static void _stream_encode_expose_h264(us_stream_s *stream, us_capture_hwbuf_s *hw, const us_frame_s *frame, bool force_key);
+ static uint _stream_get_take(const us_stream_s *stream, uint fps_limit);
+ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw);
++static bool _stream_expose_exact_h264(us_stream_s *stream, us_capture_hwbuf_s *hw);
++static void _stream_follow_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw);
++static ldf _stream_get_h264_budget(const us_stream_s *stream);
+ static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients);
+ static void _stream_set_governor(us_stream_s *stream, bool active);
+ 
+@@ -171,6 +174,9 @@ void us_stream_loop(us_stream_s *stream) {
+ 
+ 		run->h264_tmp_src = us_frame_init();
+ 		run->h264_dest = us_frame_init();
++		if (stream->h264_exact) {
++			run->h264_exact = us_exact264_init();
++		}
+ 	}
+ 
+ 	while (!_stream_init_loop(stream)) {
+@@ -299,6 +305,10 @@ void us_stream_loop(us_stream_s *stream) {
+ 			US_LOG_INFO("H264: %u frames were encoded again, the encoder had got ahead of the capture", run->h264_late);
+ 			run->h264_late = 0;
+ 		}
++		if (run->h264_exact_frames > 0) {
++			US_LOG_INFO("H264: %u frames were written with their exact pixels", run->h264_exact_frames);
++			run->h264_exact_frames = 0;
++		}
+ 
+ 		for (uint i = 0; i < n_releasers; ++i) {
+ 			US_THREAD_JOIN(releasers[i].tid);
+@@ -320,6 +330,7 @@ void us_stream_loop(us_stream_s *stream) {
+ 	US_DELETE(run->h264_enc, us_m2m_encoder_destroy);
+ 	US_DELETE(run->h264_tmp_src, us_frame_destroy);
+ 	US_DELETE(run->h264_dest, us_frame_destroy);
++	US_DELETE(run->h264_exact, us_exact264_destroy);
+ }
+ 
+ void us_stream_loop_break(us_stream_s *stream) {
+@@ -531,6 +542,9 @@ static void *_h264_thread(void *v_ctx) {
+ 			}
+ 		}
+ 
++		if (_stream_expose_exact_h264(stream, hw)) {
++			goto decref;
++		}
+ 		if (_stream_pace_h264(ctx->stream, hw)) {
+ 			_stream_encode_expose_h264(ctx->stream, hw, &hw->raw, false);
+ 		}
+@@ -872,6 +886,9 @@ static void _stream_encode_expose_h264(
+ 		run->h264_key_requested = false;
+ 		force_key = true;
+ 	}
++	if (run->h264_exact_sent) {
++		force_key = true;
++	}
+ 	us_m2m_encoder_set_rate(run->h264_enc, stream->cap->run->hz / US_MAX(run->h264_take, 1u));
+ 	if (!us_m2m_encoder_compress(run->h264_enc, frame, run->h264_dest, force_key)) {
+ 		const ldf begin_ts = run->h264_dest->encode_begin_ts;
+@@ -898,6 +915,7 @@ static void _stream_encode_expose_h264(
+ 		us_memsink_wants_s wants = {0};
+ 		meta.online = !us_memsink_server_put(stream->h264_sink, run->h264_dest, &wants);
+ 		run->h264_key_requested = wants.key;
++		_stream_follow_h264(stream, hw);
+ 	}
+ 
+ done:
+@@ -922,6 +940,7 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
+ 	const uint size = hw->raw.width * hw->raw.height;
+ 	if (run->h264_paced_size != size) {
+ 		run->h264_paced_size = size;
++		run->h264_exact_whole = false;
+ 		run->h264_fastest = 0;
+ 		run->h264_timed = 0;
+ 	}
+@@ -935,6 +954,94 @@ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
+ 	return true;
+ }
+ 
++static bool _stream_expose_exact_h264(us_stream_s *stream, us_capture_hwbuf_s *hw) {
++	// Writes the frame here instead of in the encoder (see exact264.h). False: the encoder has to make it
++	us_stream_runtime_s *const run = stream->run;
++	if (!run->h264_exact_on) {
++		return false;
++	}
++	const ldf budget = _stream_get_h264_budget(stream);
++	run->h264_exact_debt = US_MAX(run->h264_exact_debt - budget, (ldf)0);
++
++	run->h264_exact_on = false;
++	if (run->h264_key_requested || !us_exact264_can(run->h264_exact, &hw->raw)) {
++		return false;
++	}
++	us_frame_s *const dest = run->h264_dest;
++	us_frame_encoding_begin(&hw->raw, dest, V4L2_PIX_FMT_H264);
++	us_exact264_begin(run->h264_exact, dest, US_MAX(budget - run->h264_exact_debt, (ldf)0));
++	const uint height = hw->raw.height;
++	const uint strip = (run->h264_exact_whole ? height : (height / 8 + 15) / 16 * 16);
++	for (uint from = 0; from < height; from += strip) { // While it arrives
++		const uint to = US_MIN(from + strip, height);
++		const int there = us_capture_hwbuf_wait_lines(stream->cap, hw, from, to);
++		if (there != 0 && from > 0) {
++			run->h264_exact_whole = true; // The timings do not tell when a line is there: no more of this
++			return false;
++		} else if (there < 0) {
++			return false; // The encoder's way knows what to do with it
++		}
++		const uz used = us_exact264_add(run->h264_exact, &hw->raw, from, to);
++		if (used > budget * 3 || run->h264_exact_debt + used > budget * 15) {
++			return false; // A lot moves. A burst is fine, but not many of them in a row
++		}
++	}
++	us_exact264_end(run->h264_exact, dest);
++	dest->gop = stream->h264_gop;
++	us_frame_encoding_end(dest);
++	run->h264_exact_debt += dest->used;
++	run->h264_exact_on = true;
++	run->h264_exact_sent = true;
++	run->h264_exact_run += 1;
++	run->h264_exact_frames += 1;
++
++	us_fpsi_meta_s meta = {.online = false};
++	us_memsink_wants_s wants = {0};
++	meta.online = !us_memsink_server_put(stream->h264_sink, dest, &wants);
++	run->h264_key_requested = wants.key;
++	us_fpsi_update(run->http->h264_fpsi, meta.online, &meta);
++	return true;
++}
++
++static void _stream_follow_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw) {
++	// The encoder's frame is with the viewers. When little has moved for a while, the next one is written here
++	us_stream_runtime_s *const run = stream->run;
++	us_exact264_s *const ex = run->h264_exact;
++	if (ex == NULL) {
++		return;
++	}
++	const float fps = (stream->cap->run->hz > 0 ? stream->cap->run->hz : 60) / US_MAX(run->h264_take, 1u);
++	if (run->h264_exact_sent) {
++		// Coming back costs a keyframe. When it was soon, as with something that moves by fits and starts, the next
++		// time waits longer
++		const float patience = (run->h264_exact_run < fps * 2 ? run->h264_exact_patience * 2 : 0);
++		run->h264_exact_patience = US_MIN(patience, 3);
++		run->h264_exact_calm = 0;
++	}
++	run->h264_exact_patience = US_MAX(run->h264_exact_patience, 0.3);
++	run->h264_exact_on = false;
++	run->h264_exact_sent = false;
++	run->h264_exact_run = 0;
++	run->h264_exact_debt = 0;
++	us_exact264_follow(ex, run->h264_dest);
++	if (hw == NULL || !us_exact264_can(ex, &hw->raw)) {
++		run->h264_exact_calm = 0;
++		return;
++	}
++	const ldf all = (ldf)hw->raw.width * hw->raw.height * 3 / 2;
++	const bool calm = (us_exact264_activity(ex, &hw->raw) * all <= _stream_get_h264_budget(stream));
++	run->h264_exact_calm = (calm ? run->h264_exact_calm + 1 : 0);
++	if (run->h264_exact_calm >= fps * run->h264_exact_patience) {
++		us_exact264_take(ex, &hw->raw);
++		run->h264_exact_on = true;
++	}
++}
++
++static ldf _stream_get_h264_budget(const us_stream_s *stream) { // Bytes of a frame at the bit rate
++	const float hz = (stream->cap->run->hz > 0 ? stream->cap->run->hz : 60);
++	return (ldf)stream->h264_bitrate * 1000 / 8 * US_MAX(stream->run->h264_take, 1u) / hz;
++}
++
+ static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients) {
+ 	if (stream->exit_on_no_clients == 0) {
+ 		return;
+diff --git a/src/ustreamer/stream.h b/src/ustreamer/stream.h
+index 08126f7..7de0f3e 100644
+--- a/src/ustreamer/stream.h
++++ b/src/ustreamer/stream.h
+@@ -33,6 +33,7 @@
+ #include "../libs/ring.h"
+ #include "../libs/frame.h"
+ #include "../libs/memsink.h"
++#include "../libs/exact264.h"
+ #include "../libs/capture.h"
+ #include "../libs/fpsi.h"
+ #ifdef WITH_V4P
+@@ -75,6 +76,16 @@ typedef struct {
+ 	uint				h264_paced_size; // The picture it is for
+ 	uint				h264_late; // Frames the encoder overtook the capture in
+ 
++	us_exact264_s		*h264_exact; // NULL: every frame is the encoder's
++	bool				h264_exact_on; // The next frame can be written here
++	bool				h264_exact_sent; // The last frame was: the encoder does not know what the viewers have
++	uint				h264_exact_calm; // Frames in a row with little change
++	bool				h264_exact_whole; // Not while the frame arrives
++	float				h264_exact_patience; // Seconds of them before writing here
++	uint				h264_exact_run; // Frames in a row written here
++	uint				h264_exact_frames;
++	ldf					h264_exact_debt; // Bytes sent above the bit rate and not made up for yet
++
+ 	us_blank_s			*blank;
+ 
+ 	us_fpsi_meta_s		notify_meta;
+@@ -107,6 +118,7 @@ typedef struct {
+ 	uint			h264_gop;
+ 	char			*h264_m2m_path;
+ 	bool			h264_boost;
++	bool			h264_exact;
+ 
+ #	ifdef WITH_V4P
+ 	us_drm_s		*drm;
+-- 
+2.50.1
+

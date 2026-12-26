@@ -386,6 +386,44 @@ The network and the viewer's screen are not in these numbers.
 
 `80-latency.conf` limits what waits unsent in a TCP connection to 128 kB: with the default it could be megabytes, seconds of video.
 
+## Exact pixels while little moves (`patches/ustreamer` 0012 and 0013, 2026-12-26)
+
+The encoder is never exact, and on a picture that does not move it spends the whole bit rate to be up to 57 levels (of 255) away
+at the edges of letters. It has no lossless mode. H.264 does have a way to carry pixels as they are, `I_PCM`, in the part of the
+standard that every decoder has. While little moves, `ustreamer` writes the frames itself (`src/libs/exact264.c`), inside the
+encoder's stream: a macroblock (16x16) that did not change is skipped, one that did carries its pixels or says "like the one
+beside me". The client needs nothing new, and there is nothing to turn on (`--h264-exact` in `main.yaml`).
+
+A test picture painted over the capture (text, dithering, typing, a pointer, scrolling, a video of 640x360), 120 frames of each,
+the decoded frames compared with what was painted, 1080p60 at 20 Mbps:
+
+| | Encoder: the most a pixel is off, bit rate | Now | Frames written by `ustreamer` |
+| :--- | :--- | :--- | :--- |
+| Still | 55, 12.5 Mbps | 0 | all |
+| Still, with the dithering of macOS | 55, 21 Mbps | 4 (the dithering itself), 2.4 Mbps | all |
+| Typing | 54, 20 Mbps | 4 (the same), 2.5 Mbps | all |
+| A pointer moving | 55, 21 Mbps | 4 (the same), 3.2 Mbps | all |
+| Scrolling, a video | 57, 21 Mbps | the encoder's | none |
+
+- **It is not slower.** 17.8 ms from the first line of a frame to its H.264 at 4K60, against 18.5 of the encoder: the lines are
+  compared with what the viewer has while they arrive, an eighth of the picture at a time. A frame of a still picture has
+  14 bytes, and of a dithered one 5.8 kB, against 35 kB. `ustreamer` uses about a third of a core more.
+- **Exact means the capture's pixels**: 8 bits, and colour at half the resolution (4:2:0). At 4K60, the 1080p picture made of it.
+- **Who writes a frame.** The encoder makes the first one, the ones that a viewer asks for and everything while more moves than fits
+  in the bit rate. After 0.3 s with less than that, `ustreamer` goes on from the encoder's last frame and replaces what it made by the
+  exact pixels, within the bit rate: 1.5 s for a whole picture at 1080p. A frame may take 3 times its share of the bit rate, and
+  15 frames' share in a row; then it is the encoder's turn, with a keyframe, because it does not know what the viewers have. When
+  that was soon, the next wait is longer, up to 3 s, so that something that moves by fits and starts does not cost a keyframe each time.
+- **Noise is not a change.** macOS dithers: every pixel moves by a level or so in every frame, by up to 4 after 4K60 is unpacked.
+  Sent as it is that would be the whole picture 60 times a second. A macroblock with no pixel off by more than 4 and
+  whose mean stays within 0.75 (2 for colour; the dithering moves it by 0.4 and 1.8 at most) is noise: it was sent exactly once,
+  and then comes back with an eighth of the bit rate. If its difference is the same in two frames it is not noise, and it is sent.
+- **A lost frame matters more.** Before, a keyframe every half second hid it. The frames of a memory sink now have consecutive
+  numbers, and a reader that sees a gap asks for a keyframe, until it comes.
+- Only streams it knows are continued: one slice, CAVLC, one reference frame, 4:2:0, 8 bits. For any other the encoder makes every frame.
+- The test (`patches/ustreamer/test/test_exact264.c`) writes 400 frames with everything above, and FFmpeg has to see the same
+  pixels. Apple's decoder was checked too, with the device's stream.
+
 ## 4K at 60 Hz (patch `0013`, `patches/ustreamer` 0010, `lt86102d`, 2026-12-26)
 
 HDMI 2.0 has a way to send 4K60 in the clock of 4K30: YCbCr 4:2:0, two pixels in each clock. The splitter copies
@@ -403,7 +441,7 @@ That conversion was not always there. The chip's firmware sets it (`0xa050`, `0x
 locks, for RGB, 4:2:2 and 4:4:4, and does nothing for 4:2:0. If the InfoFrame has not come yet, it reads zero, which is RGB, and the
 picture is right. If it has, the registers stay as they were: `00 00 00` at power-up, no conversion, and the web was green and
 magenta until the next lock. The driver now sets the values for RGB (`00 fc 00`) in this mode, before it says there is a
-signal and again while it reads the InfoFrame, and says so in the log when it had to ("the colour conversion was not set"). The monitor never had this.
+signal and again while it reads the InfoFrame, only when the InfoFrame says 4:2:0, and says so in the log when it had to ("the colour conversion was not set"). The monitor never had this.
 
 The web does not get 3840x2160 at 60 because the encoder takes 22 ms for a frame of it, and there are 16.7. The MPP library's
 settings (search range, sub-pixel stages, prediction modes, filters) were tried one by one and together: 21 ms at best.
@@ -415,8 +453,8 @@ The EDID offers each one that the monitor takes, and the computer chooses, as wi
 4K30 stays the preferred mode, but a computer or console may still go to 4K60 by itself (macOS scores it higher).
 There the web has 1080p instead of 4K, and there is no HDR: 10 bits in 4:2:0 need 371 MHz, and the most seen through
 these chips is 297. For HDR at 60 Hz there is 2560x1440 (241.5 MHz, YCbCr 4:2:2), offered when the monitor lists it.
-Not seen yet: the picture on a monitor at 4K60 and at 1080p120 (the Mac and the capture chip had it; somebody has to look at the
-monitor), and a console as the source.
+Not seen yet: 1440p60 through these chips (a Mac hides it when the monitor has 4K), the picture on a monitor at 1080p120, and a console
+as the source.
 
 ## Front screen touch (2026-12-07)
 

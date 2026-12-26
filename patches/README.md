@@ -155,6 +155,13 @@ a frame the encoder got ahead of is encoded again. `0010-4k60-in-420.patch`, on 
 (on arm64 it also compares the NEON half with the plain arithmetic, `WITH_SCALAR`) and `ustreamer/test/test_whole.c`
 (the marks, only on arm64). The CI has an arm64 job for them.
 
+### Exact pixels while little moves (2026-12-26)
+
+`0012-memsink-tell-a-missed-frame.patch`: a reader of a memory sink knows when it missed a frame, and asks for a keyframe.
+`0013-exact-pixels-while-little-moves.patch` (`--h264-exact`): while little of the picture changes, ustreamer writes the H.264 frames
+itself, with the pixels as they are. How and the numbers: [docs/dev/kernel.md](../docs/dev/kernel.md). Test:
+`ustreamer/test/test_exact264.c`, whose stream FFmpeg has to decode to the same pixels.
+
 ## kvmd
 
 On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:
