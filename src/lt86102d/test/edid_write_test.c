@@ -8,6 +8,8 @@
 #undef nanosleep
 #undef clock_gettime
 #include <assert.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
 static uint8_t sink[256], monitor[256], published[256], selected, offset, pos, port;
 static uint8_t hpd;
@@ -83,6 +85,12 @@ int test_ioctl(int fd, unsigned long request, ...)
 		writes++;
 	}
 	return 1;
+}
+
+static void set_privacy(const char *mode)
+{
+	FILE *f = fopen(privacy_file, "w");
+	assert(f && fputs(mode, f) >= 0 && fclose(f) == 0);
 }
 
 int main(int argc, char **argv)
@@ -331,6 +339,61 @@ int main(int argc, char **argv)
 		clock_ms += 60000;
 		assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x1b);
 	}
-	puts("PASS EDID write failures: retry, limit, cache fallback, port gone, late failure; a monitor on the output; its time off at another mode");
+
+	/* The time off in numbers of its own: shorter, and a monitor misses it. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		clock_ms += 60000;
+		assert(update_outputs(&s) && to_monitor == 0x3b);
+		tx_all_off();
+		clock_ms += 1900;
+		assert(update_outputs(&s) && to_monitor == 0x1b);
+		clock_ms += 200;
+		assert(update_outputs(&s) && to_monitor == 0x3b);
+	}
+
+	/* Privacy closes the monitor's output at once, whether it was on or waiting, and no time opens it. The capture
+	 * chip keeps its picture. Mode 2 is closed always, mode 3 while a process holds the socket. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		char dir[] = "/tmp/lt86102d-test-XXXXXX", file_path[64];
+		struct sockaddr_un a = { .sun_family = AF_UNIX };
+		assert(mkdtemp(dir));
+		snprintf(file_path, sizeof(file_path), "%s/privacy", dir);
+		snprintf(a.sun_path, sizeof(a.sun_path), "%s/sock", dir);
+		privacy_file = file_path;
+		watch_path = a.sun_path;
+		for (int mode = 2; mode <= 3; mode++) {
+			int fd = -1;
+			set_privacy(mode == 2 ? "0" : "3");
+			clock_ms += 60000;
+			assert(update_outputs(&s) && to_monitor == 0x3b);
+			if (mode == 2) {
+				set_privacy("2");
+			} else {
+				fd = socket(AF_UNIX, SOCK_STREAM, 0);
+				assert(fd >= 0 && bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0);
+			}
+			assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x1b);
+			irq = 0x20;                  /* the computer changes its mode meanwhile */
+			assert(handle_irq());
+			irq = 0;
+			for (int ms = 0; ms < 60000; ms += 500) {
+				assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x1b);
+				clock_ms += 500;
+			}
+			if (mode == 2)
+				set_privacy("0");
+			else
+				close(fd);
+			assert(update_outputs(&s) && to_monitor == 0x3b);
+		}
+		unlink(a.sun_path);
+		unlink(file_path);
+		rmdir(dir);
+		privacy_file = "/nonexistent";
+		watch_path = NULL;
+	}
+	puts("PASS EDID write failures: retry, limit, cache fallback, port gone, late failure; a monitor on the output; its time off at another mode; privacy");
 	return 0;
 }

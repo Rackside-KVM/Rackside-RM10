@@ -408,8 +408,8 @@ the decoded frames compared with what was painted, 1080p60 at 20 Mbps:
 - **It is not slower.** 17.8 ms from the first line of a frame to its H.264 at 4K60, against 18.5 of the encoder: the lines are
   compared with what the viewer has while they arrive, an eighth of the picture at a time. A frame of a still picture has
   14 bytes, and of a dithered one 5.8 kB, against 35 kB. `ustreamer` uses about a third of a core more, at that input.
-- **On a real desktop** (a Mac at 4K60, dithering, 0.1% of the picture changing, 9 s): 507 of 540 frames exact, all but the first 0.55 s;
-  60.0 frames a second and none missing, 4.9 Mbps, 17.8 ms (p95 18.0). Of 22 of the exact ones, 20 had every value within the 4 levels of
+- **On a real desktop** (a Mac at 4K60, dithering, 0.1% of the picture changing, 9 s): 507 of 540 frames written by `ustreamer`, all but the first 0.55 s;
+  60.0 frames a second and none missing, 4.9 Mbps, 17.8 ms (p95 18.0). 22 of them were compared with the capture: 20 had every value within the 4 levels of
   the noise below, and 2, from the first second, were still being filled in. With a video in 13% of the picture the encoder makes nearly all of them, as above.
 - **Exact means the capture's pixels**: 8 bits, and colour at half the resolution (4:2:0). At 4K60, the 1080p picture made of it.
 - **Who writes a frame.** The encoder makes the first one, the ones that a viewer asks for and everything while more moves than fits
@@ -455,7 +455,8 @@ signal and again while it reads the InfoFrame, only when the InfoFrame says 4:2:
 The web does not get 3840x2160 at 60 because the encoder takes 22 ms for a frame of it, and there are 16.7. The MPP library's
 settings (search range, sub-pixel stages, prediction modes, filters) were tried one by one and together: 21 ms at best.
 
-1080p at 120 Hz has the same clock too. The driver used to refuse anything above 61 frames a second.
+1080p at 120 Hz has the same clock too. The driver used to refuse anything above 61 frames a second. With a Mac in that mode, in HDR,
+the streamer made 1077 frames in 9.0 s and missed 3; a Direct client had each one 13.5 ms after its first line (p95 19.9).
 
 The same clock has a trap: at a change between these modes, or with HDR on or off, the input was gone for less than a second, and the
 monitor (an AORUS FO32U2P) went on with the timings of the mode before: "out of range", or black. `lt86102d` now keeps the

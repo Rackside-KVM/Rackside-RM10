@@ -27,7 +27,7 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 - Para jogos, escolha 60 Hz: o monitor recebe o 4K inteiro, e o navegador recebe 1080p a 60 quadros por segundo.
   Para texto no navegador ou para HDR, escolha 4K a 30 Hz, que chega ao navegador em 4K. Para HDR a 60 Hz, escolha
   2560x1440, se o monitor tiver (um Mac não mostra essa opção quando o monitor é 4K).
-- Se o monitor apagar em um modo, escolha outro pela página do KVM.
+- O monitor fica escuro por alguns segundos a cada troca de modo. Se continuar escuro, escolha outro modo pela página do KVM.
 - Enquanto pouca coisa se mexe na tela (ler, digitar, mover o mouse), o navegador mostra exatamente o que o aparelho captura, sem
   borrão de compressão. Quando muita coisa se mexe, como num vídeo, a imagem é comprimida, e volta a ficar exata logo depois que para.
   Isso vale para H.264 (Direct e WebRTC), com bitrate de 3 Mbps ou mais em 1080p e 10 em 4K; o MJPEG é sempre comprimido.

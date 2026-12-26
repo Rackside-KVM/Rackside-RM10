@@ -27,7 +27,7 @@ Click on it and your keyboard and mouse control that computer.
 - For games, choose 60 Hz: the monitor gets 4K whole, and the browser gets 1080p at 60 frames per second. For text
   in the browser or for HDR, choose 4K at 30 Hz, which reaches the browser in 4K. For HDR at 60 Hz, choose
   2560x1440, if the monitor has it (a Mac does not list it when the monitor is a 4K one).
-- If the monitor goes dark in a mode, choose another one from the KVM page.
+- The monitor goes dark for a few seconds at each change of mode. If it stays dark, choose another mode from the KVM page.
 - While little moves on the screen (reading, typing, moving the mouse), the browser shows exactly what the device captures, with no
   blur from compression. When a lot moves, as in a video, the picture is compressed, and it becomes exact again a moment after it stops.
   This is for H.264 (Direct and WebRTC), with a bitrate of 3 Mbps or more for 1080p and 10 for 4K; MJPEG is always compressed.
