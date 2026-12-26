@@ -85,7 +85,7 @@ jobs:
           # The app's own files build with -Wall -Wextra (the Makefile) and -Werror here; LVGL's are built quietly.
           make -C src/rm10-screen -j"$(nproc)" CFLAGS="-O2 -g -Werror" LVGL_DIR="$RUNNER_TEMP/lvgl" \
             BUILD="$RUNNER_TEMP/screen-full" all sim
-      - name: 🎥 ustreamer patches (apply, build, and the preview scaler under sanitizers)
+      - name: 🎥 ustreamer patches (apply, build, and the preview scaler and the 4:2:0 unpacker under sanitizers)
         run: |
           set -eu
           U="$RUNNER_TEMP/ustreamer"
@@ -107,3 +107,7 @@ jobs:
             -I"$U/src/ustreamer" -o "$RUNNER_TEMP/test_scale" \
             patches/ustreamer/test/test_scale.c "$U/src/ustreamer/preview_scale.c"
           "$RUNNER_TEMP/test_scale"
+          cc -std=gnu17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src/libs" -o "$RUNNER_TEMP/test_packed420" \
+            patches/ustreamer/test/test_packed420.c "$U/src/libs/packed420.c" -lm
+          "$RUNNER_TEMP/test_packed420"

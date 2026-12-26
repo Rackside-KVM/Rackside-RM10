@@ -1,0 +1,397 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 -0300
+Subject: [PATCH] h264: encode the frame while its last lines arrive
+
+A frame waited for its last line, then for the CPU, before the encoder
+started: at 1080p60 the H.264 of a frame was ready 28 ms (median) after its
+first line, 12 of them after the last one. Now:
+
+- the capture's timings say when the last line of a frame arrives
+  (hw->filled_ts, from the subdevice's DV timings). With the early hand-over
+  of rkcif (wait_line in its sysfs folder) the driver gives the buffer when
+  the first lines are in it, and the encoding starts so that it ends 1 ms
+  after the last line, by the shortest encoding seen at that size. The
+  encoder reads the picture from top to bottom, faster than it arrives, so
+  it is behind the capture at every line. JPEG, the raw sink and the preview
+  wait for the last line. Without the early hand-over nothing waits;
+- the search for a keyframe reads the copy of the packet: the encoder's own
+  buffer is not cached, and reading 60 kB of it a byte at a time took 4 ms;
+- a frame that came out too big is not encoded a second time, which doubled
+  its time;
+- the bit budget of a frame uses the source's real rate (up to 120).
+
+Measured on the RM10, from the first line of the frame to its H.264 ready:
+1080p60 28 to 17.4 ms (median) and 31 to 17.9 ms (95%), of which 16 ms are
+the frame arriving; 4K30 67 to 33.7 ms.
+---
+ src/libs/capture.c     | 14 +++++++++++++-
+ src/libs/capture.h     |  3 +++
+ src/libs/tools.h       | 18 ++++++++++++++----
+ src/ustreamer/m2m.c    | 11 +++++++++++
+ src/ustreamer/m2m.h    |  1 +
+ src/ustreamer/mpp.c    | 29 +++++++++++++++++++++--------
+ src/ustreamer/mpp.h    |  1 +
+ src/ustreamer/stream.c | 24 ++++++++++++++++++++++++
+ src/ustreamer/stream.h |  2 ++
+ 9 files changed, 90 insertions(+), 13 deletions(-)
+
+diff --git a/src/libs/capture.c b/src/libs/capture.c
+index f53642c..55007d4 100644
+--- a/src/libs/capture.c
++++ b/src/libs/capture.c
+@@ -247,6 +247,7 @@ int us_capture_open(us_capture_s *cap) {
+ 	if (_capture_open_check_cap(cap) < 0) {
+ 		goto error;
+ 	}
++	run->fill_time = 0;
+ 	if (_capture_apply_resolution(cap, cap->width, cap->height, cap->run->hz)) {
+ 		goto error;
+ 	}
+@@ -505,8 +506,9 @@ int us_capture_hwbuf_grab(us_capture_s *cap, us_capture_hwbuf_s **hw) {
+ 	(*hw)->raw.stride = run->stride;
+ 	(*hw)->raw.online = true;
+ 	_v4l2_buffer_copy(&buf, &(*hw)->buf);
+-	(*hw)->raw.grab_begin_ts = (ldf)((buf.timestamp.tv_sec * (u64)1000) + (buf.timestamp.tv_usec / 1000)) / 1000;
++	(*hw)->raw.grab_begin_ts = buf.timestamp.tv_sec + (ldf)buf.timestamp.tv_usec / 1000000;
+ 	(*hw)->raw.grab_end_ts = us_get_now_monotonic();
++	(*hw)->filled_ts = (run->fill_time > 0 ? (*hw)->raw.grab_begin_ts + run->fill_time : 0);
+ 
+ 	_LOG_DEBUG("Grabbed HW buffer=%u: bytesused=%u, grab_begin_ts=%.3Lf, grab_end_ts=%.3Lf, latency=%.3Lf, skipped=%u",
+ 		buf.index,
+@@ -540,6 +542,12 @@ void us_capture_hwbuf_decref(us_capture_hwbuf_s *hw) {
+ 	atomic_fetch_sub(&hw->refs, 1);
+ }
+ 
++void us_capture_hwbuf_wait_filled(const us_capture_hwbuf_s *hw) {
++	// For those who read the whole picture at once. With the driver's early hand-over (wait_line of rkcif)
++	// its last lines may still be on their way; without it this returns immediately.
++	us_sleep_until_monotonic(hw->filled_ts + 0.0005);
++}
++
+ int _capture_wait_buffer(us_capture_s *cap) {
+ 	us_capture_runtime_s *const run = cap->run;
+ 
+@@ -1079,6 +1087,10 @@ static int _capture_open_subdev_timings(us_capture_s *cap, bool apply) {
+ 	if (_capture_apply_resolution(cap, fmt.format.width, fmt.format.height, hz) < 0) {
+ 		return -1;
+ 	}
++	if (dv.type == V4L2_DV_BT_656_1120 && !dv.bt.interlaced && dv.bt.pixelclock > 0) {
++		// The bridge starts a frame with its first visible line, so the last one is there after the visible lines
++		cap->run->fill_time = (ldf)dv.bt.height * V4L2_DV_BT_FRAME_WIDTH(&dv.bt) / dv.bt.pixelclock;
++	}
+ 
+ 	struct v4l2_event_subscription sub = {.type = V4L2_EVENT_SOURCE_CHANGE};
+ 	_LOG_DEBUG("Subscribing to V4L2_EVENT_SOURCE_CHANGE on subdevice ...");
+diff --git a/src/libs/capture.h b/src/libs/capture.h
+index fb3ded5..c189819 100644
+--- a/src/libs/capture.h
++++ b/src/libs/capture.h
+@@ -49,6 +49,7 @@ typedef struct {
+ 	us_frame_s			raw;
+ 	struct v4l2_buffer	buf;
+ 	int					dma_fd;
++	ldf					filled_ts; // When its last line is there; the driver may hand it over before
+ 	bool				grabbed;
+ 	atomic_int			refs;
+ } us_capture_hwbuf_s;
+@@ -65,6 +66,7 @@ typedef struct {
+ 	uint				format;
+ 	uint				stride;
+ 	float				hz;
++	ldf					fill_time; // From the start of a frame to its last line, 0 if unknown
+ 	uint				jpeg_quality;
+ 	uz					raw_size;
+ 	uint				n_bufs;
+@@ -119,3 +121,4 @@ int us_capture_hwbuf_release(const us_capture_s *cap, us_capture_hwbuf_s *hw);
+ 
+ void us_capture_hwbuf_incref(us_capture_hwbuf_s *hw);
+ void us_capture_hwbuf_decref(us_capture_hwbuf_s *hw);
++void us_capture_hwbuf_wait_filled(const us_capture_hwbuf_s *hw);
+diff --git a/src/libs/tools.h b/src/libs/tools.h
+index d35e1c7..fffd953 100644
+--- a/src/libs/tools.h
++++ b/src/libs/tools.h
+@@ -133,10 +133,10 @@ INLINE void us_get_now(clockid_t clk_id, time_t *sec, long *msec) {
+ }
+ 
+ INLINE ldf us_get_now_monotonic(void) {
+-	time_t sec;
+-	long msec;
+-	us_get_now(CLOCK_MONOTONIC, &sec, &msec);
+-	return (ldf)sec + ((ldf)msec) / 1000;
++	// Not rounded to milliseconds: the start of the encoding is timed against the capture
++	struct timespec ts;
++	US_A(!clock_gettime(CLOCK_MONOTONIC, &ts));
++	return (ldf)ts.tv_sec + (ldf)ts.tv_nsec / 1000000000;
+ }
+ 
+ INLINE u64 us_get_now_monotonic_u64(void) {
+@@ -157,6 +157,16 @@ INLINE ldf us_get_now_real(void) {
+ 	return (ldf)sec + ((ldf)msec) / 1000;
+ }
+ 
++INLINE void us_ld_to_timespec(ldf ld, struct timespec *ts);
++
++INLINE void us_sleep_until_monotonic(ldf ts) {
++	if (ts > us_get_now_monotonic()) {
++		struct timespec until;
++		us_ld_to_timespec(ts, &until);
++		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL) == EINTR);
++	}
++}
++
+ INLINE void us_ld_to_timespec(ldf ld, struct timespec *ts) {
+ 	ts->tv_sec = (long)ld;
+ 	ts->tv_nsec = (ld - ts->tv_sec) * 1000000000L;
+diff --git a/src/ustreamer/m2m.c b/src/ustreamer/m2m.c
+index 6a721cd..d283a6c 100644
+--- a/src/ustreamer/m2m.c
++++ b/src/ustreamer/m2m.c
+@@ -115,6 +115,17 @@ void us_m2m_encoder_destroy(us_m2m_encoder_s *enc) {
+ 	free(enc);
+ }
+ 
++void us_m2m_encoder_set_rate(us_m2m_encoder_s *enc, float hz) {
++#	ifdef WITH_MPP
++	if (enc->mpp != NULL) {
++		us_mpp_encoder_set_rate(enc->mpp, hz);
++	}
++#	else
++	(void)enc;
++	(void)hz;
++#	endif
++}
++
+ int us_m2m_encoder_compress(us_m2m_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key) {
+ 	us_m2m_encoder_runtime_s *const run = enc->run;
+ 
+diff --git a/src/ustreamer/m2m.h b/src/ustreamer/m2m.h
+index 61d3ee8..62ffd23 100644
+--- a/src/ustreamer/m2m.h
++++ b/src/ustreamer/m2m.h
+@@ -75,4 +75,5 @@ us_m2m_encoder_s *us_m2m_mjpeg_encoder_init(const char *name, const char *path,
+ us_m2m_encoder_s *us_m2m_jpeg_encoder_init(const char *name, const char *path, uint quality);
+ void us_m2m_encoder_destroy(us_m2m_encoder_s *enc);
+ 
++void us_m2m_encoder_set_rate(us_m2m_encoder_s *enc, float hz); // Of the source; only MPP uses it
+ int us_m2m_encoder_compress(us_m2m_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key);
+diff --git a/src/ustreamer/mpp.c b/src/ustreamer/mpp.c
+index 4051053..4ead1a9 100644
+--- a/src/ustreamer/mpp.c
++++ b/src/ustreamer/mpp.c
+@@ -20,6 +20,7 @@
+ 
+ #include <stdlib.h>
+ #include <string.h>
++#include <math.h>
+ 
+ #include <linux/videodev2.h>
+ 
+@@ -38,6 +39,7 @@
+ struct us_mpp_encoder_s {
+ 	uint			bitrate; // bps
+ 	uint			gop;
++	uint			fps; // Of the source, 0 if unknown
+ 
+ 	MppCtx			ctx;
+ 	MppApi			*mpi;
+@@ -51,6 +53,7 @@ struct us_mpp_encoder_s {
+ 	uint	p_height;
+ 	uint	p_stride;
+ 	uint	p_format;
++	uint	p_fps;
+ 	bool	ready;
+ 	bool	failed;
+ 	int		last_online;
+@@ -123,11 +126,12 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+ 		|| enc->p_width != src->width
+ 		|| enc->p_height != src->height
+ 		|| enc->p_stride != src->stride
++		|| enc->p_fps != enc->fps
+ 		// Between the no-signal frame and the capture: the rate control tuned
+ 		// on the still frame makes the first keyframe too big for the sink.
+ 		|| (enc->last_online >= 0 && enc->last_online != (int)src->online)
+ 	) {
+-		if (enc->failed && enc->p_width == src->width && enc->p_height == src->height) {
++		if (enc->failed && enc->p_width == src->width && enc->p_height == src->height && enc->p_fps == enc->fps) {
+ 			return -1; // Already tried with this geometry
+ 		}
+ 		_mpp_encoder_cleanup(enc);
+@@ -136,6 +140,7 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+ 			enc->failed = true;
+ 			enc->p_width = src->width;
+ 			enc->p_height = src->height;
++			enc->p_fps = enc->fps;
+ 			return -1;
+ 		}
+ 	}
+@@ -186,7 +191,7 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+ 	const u8 *data = mpp_packet_get_pos(packet);
+ 	const uz size = mpp_packet_get_length(packet);
+ 	us_frame_set_data(dest, data, size);
+-	dest->key = _has_idr(data, size);
++	dest->key = _has_idr(dest->data, size); // In the copy: the encoder's own buffer is not cached
+ 	dest->gop = enc->gop;
+ 	mpp_packet_deinit(&packet);
+ 
+@@ -205,13 +210,16 @@ error:
+ 	return -1;
+ }
+ 
++void us_mpp_encoder_set_rate(us_mpp_encoder_s *enc, float hz) {
++	enc->fps = (hz >= 1 && hz <= 240 ? lroundf(hz) : 0);
++}
++
+ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame) {
+ 	_LOG_INFO("Configuring encoder: %ux%u, stride=%u, bitrate=%u Kbps, gop=%u ...",
+ 		frame->width, frame->height, frame->stride, enc->bitrate / 1000, enc->gop);
+ 
+-	// The input rate is not known here; the rate control just needs a sane
+-	// value for its bit budget. HDMI capture tops at 4K30 and 1080p60.
+-	const int fps = (frame->height > 1080 ? 30 : 60);
++	// For the bit budget of a frame. HDMI capture tops at 4K30 and 1080p120.
++	const int fps = (enc->fps > 0 ? enc->fps : (frame->height > 1080 ? 30 : 60));
+ 
+ #	define CHECK(x_call, x_what) { \
+ 			const MPP_RET m_ret = (x_call); \
+@@ -244,12 +252,13 @@ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame)
+ 	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_num", fps);
+ 	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_denom", 1);
+ 	mpp_enc_cfg_set_s32(cfg, "rc:gop", enc->gop);
++	mpp_enc_cfg_set_s32(cfg, "rc:max_reenc_times", 0); // A second try to fit the size doubles the time
+ 
+ 	// Constrained Baseline, as the other ustreamer H.264 encoders and the
+-	// WebRTC clients expect it. Level 5.1 covers 4K30.
++	// WebRTC clients expect it. Level 5.1 covers 4K30 and 1080p120.
+ 	mpp_enc_cfg_set_s32(cfg, "codec:type", MPP_VIDEO_CodingAVC);
+ 	mpp_enc_cfg_set_s32(cfg, "h264:profile", 66);
+-	mpp_enc_cfg_set_s32(cfg, "h264:level", (frame->height > 1080 ? 51 : 41));
++	mpp_enc_cfg_set_s32(cfg, "h264:level", (frame->height > 1080 || fps > 60 ? 51 : 41));
+ 	mpp_enc_cfg_set_s32(cfg, "h264:cabac_en", 0);
+ 	mpp_enc_cfg_set_s32(cfg, "h264:trans8x8", 0);
+ 
+@@ -263,6 +272,7 @@ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame)
+ 	enc->p_width = frame->width;
+ 	enc->p_height = frame->height;
+ 	enc->p_stride = frame->stride;
++	enc->p_fps = enc->fps;
+ 	enc->p_format = frame->format;
+ 	enc->ready = true;
+ 	enc->failed = false;
+@@ -408,8 +418,11 @@ static int _rgb24_to_nv12(const us_frame_s *src, us_frame_s *dest) {
+ static bool _has_idr(const u8 *data, uz size) {
+ 	for (uz i = 0; i + 3 < size; ++i) {
+ 		if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+-			if ((data[i + 3] & 0x1F) == 5) {
++			const uint type = data[i + 3] & 0x1F;
++			if (type == 5) {
+ 				return true;
++			} else if (type == 1) { // All the slices of a picture are of the same kind
++				return false;
+ 			}
+ 			i += 2;
+ 		}
+diff --git a/src/ustreamer/mpp.h b/src/ustreamer/mpp.h
+index 026d5a4..0fe6171 100644
+--- a/src/ustreamer/mpp.h
++++ b/src/ustreamer/mpp.h
+@@ -28,4 +28,5 @@ typedef struct us_mpp_encoder_s us_mpp_encoder_s;
+ 
+ us_mpp_encoder_s *us_mpp_h264_encoder_init(uint bitrate, uint gop);
+ void us_mpp_encoder_destroy(us_mpp_encoder_s *enc);
++void us_mpp_encoder_set_rate(us_mpp_encoder_s *enc, float hz);
+ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key);
+diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
+index 15102c7..323ccfc 100644
+--- a/src/ustreamer/stream.c
++++ b/src/ustreamer/stream.c
+@@ -96,6 +96,7 @@ static void _stream_drm_ensure_no_signal(us_stream_s *stream);
+ static void _stream_expose_jpeg(us_stream_s *stream, const us_frame_s *frame);
+ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame);
+ static void _stream_encode_expose_h264(us_stream_s *stream, const us_frame_s *frame, bool force_key);
++static void _stream_pace_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw);
+ static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients);
+ static void _stream_set_governor(us_stream_s *stream, bool active);
+ 
+@@ -416,6 +417,7 @@ static void *_jpeg_thread(void *v_ctx) {
+ 		grab_after_ts = now_ts + fluency_delay;
+ 		US_LOG_VERBOSE("JPEG: Fluency: delay=%.03Lf, grab_after=%.03Lf", fluency_delay, grab_after_ts);
+ 
++		us_capture_hwbuf_wait_filled(hw);
+ 		job->hw = hw;
+ 		us_workers_pool_assign(stream->enc->run->pool, wr);
+ 		US_LOG_DEBUG("JPEG: Assigned new frame in buffer=%d to worker=%s", hw->buf.index, wr->name);
+@@ -434,6 +436,7 @@ static void *_raw_thread(void *v_ctx) {
+ 		}
+ 
+ 		if (us_memsink_server_check(ctx->stream->raw_sink, NULL)) {
++			us_capture_hwbuf_wait_filled(hw);
+ 			us_memsink_server_put(ctx->stream->raw_sink, &hw->raw, false);
+ 		} else {
+ 			US_LOG_VERBOSE("RAW: Passed publishing because nobody is watching");
+@@ -454,6 +457,7 @@ static void *_preview_thread(void *v_ctx) {
+ 			continue;
+ 		}
+ 
++		us_capture_hwbuf_wait_filled(hw);
+ 		us_preview_publish(ctx->stream->preview, &hw->raw);
+ 		us_capture_hwbuf_decref(hw);
+ 	}
+@@ -495,6 +499,7 @@ static void *_h264_thread(void *v_ctx) {
+ 			}
+ 		}
+ 
++		_stream_pace_h264(ctx->stream, hw);
+ 		_stream_encode_expose_h264(ctx->stream, &hw->raw, false);
+ 
+ 	decref:
+@@ -828,7 +833,12 @@ static void _stream_encode_expose_h264(us_stream_s *stream, const us_frame_s *fr
+ 		run->h264_key_requested = false;
+ 		force_key = true;
+ 	}
++	us_m2m_encoder_set_rate(run->h264_enc, stream->cap->run->hz);
+ 	if (!us_m2m_encoder_compress(run->h264_enc, frame, run->h264_dest, force_key)) {
++		const ldf took = run->h264_dest->encode_end_ts - run->h264_dest->encode_begin_ts;
++		if (run->h264_fastest <= 0 || took < run->h264_fastest) {
++			run->h264_fastest = took;
++		}
+ 		us_memsink_wants_s wants = {0};
+ 		meta.online = !us_memsink_server_put(stream->h264_sink, run->h264_dest, &wants);
+ 		run->h264_key_requested = wants.key;
+@@ -838,6 +848,20 @@ done:
+ 	us_fpsi_update(run->http->h264_fpsi, meta.online, &meta);
+ }
+ 
++static void _stream_pace_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw) {
++	// The driver can hand a frame over while it is still arriving (wait_line of rkcif). The encoder reads it
++	// from top to bottom, faster than it arrives, so it may start early as long as it ends after the last line:
++	// then it is behind the capture at every line. How long it takes depends on the size of the picture and
++	// hardly on what is in it, so the shortest encoding seen gives the moment to start.
++	us_stream_runtime_s *const run = stream->run;
++	const uint size = hw->raw.width * hw->raw.height;
++	if (run->h264_paced_size != size) {
++		run->h264_paced_size = size;
++		run->h264_fastest = 0; // The first frame waits for its last line
++	}
++	us_sleep_until_monotonic(hw->filled_ts + 0.001 - run->h264_fastest);
++}
++
+ static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients) {
+ 	if (stream->exit_on_no_clients == 0) {
+ 		return;
+diff --git a/src/ustreamer/stream.h b/src/ustreamer/stream.h
+index f9b81ad..bb8261a 100644
+--- a/src/ustreamer/stream.h
++++ b/src/ustreamer/stream.h
+@@ -69,6 +69,8 @@ typedef struct {
+ 	us_frame_s			*h264_tmp_src;
+ 	us_frame_s			*h264_dest;
+ 	bool				h264_key_requested;
++	ldf					h264_fastest; // The shortest encoding so far, 0 if none
++	uint				h264_paced_size; // The picture it is for
+ 
+ 	us_blank_s			*blank;
+ 
+-- 
+2.50.1

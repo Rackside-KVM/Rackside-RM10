@@ -1,0 +1,588 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 -0300
+Subject: [PATCH] capture: 4K60 in YCbCr 4:2:0 through an HDMI 1.4 bridge
+
+The bridge takes that signal for 1920x2160 in RGB and converts it to YCbCr,
+so its capture is not a picture. It is told by its exact totals (VIC 96 and
+97 at half the width), captured in NV16, which keeps every line of colour,
+and made into 1920x1080 NV12 on the CPU while it arrives (packed420.c, 6 ms
+of a core a frame), in memory of the DMA heap that the encoder reads. Every
+other part of ustreamer sees a 1920x1080 NV12 capture.
+
+1920x1080 and not 3840x2160: the encoder of the RV1126B needs 22 ms for a
+frame of 3840x2160, and there are 16.7.
+---
+ src/libs/capture.c     | 130 ++++++++++++++++++++++++++++++++++++--
+ src/libs/capture.h     |   6 ++
+ src/libs/packed420.c   | 167 +++++++++++++++++++++++++++++++++++++++++++++++++
+ src/libs/packed420.h   |  36 +++++++++++
+ src/ustreamer/stream.c |  21 +++++++
+ 5 files changed, 355 insertions(+), 5 deletions(-)
+ create mode 100644 src/libs/packed420.c
+ create mode 100644 src/libs/packed420.h
+
+diff --git a/src/libs/capture.c b/src/libs/capture.c
+index 55007d4..e12a097 100644
+--- a/src/libs/capture.c
++++ b/src/libs/capture.c
+@@ -38,6 +38,7 @@
+ 
+ #include <pthread.h>
+ #include <linux/videodev2.h>
++#include <linux/dma-heap.h>
+ #include <linux/media.h>
+ #include <linux/v4l2-subdev.h>
+ 
+@@ -49,6 +50,7 @@
+ #include "threading.h"
+ #include "frame.h"
+ #include "xioctl.h"
++#include "packed420.h"
+ #include "media.h"
+ #include "chip.h"
+ 
+@@ -73,6 +75,7 @@ static const struct {
+ 	{"UYVY",	V4L2_PIX_FMT_UYVY,		MEDIA_BUS_FMT_UYVY8_1X16},
+ 	{"YUV420",	V4L2_PIX_FMT_YUV420,	MEDIA_BUS_FMT_YUV8_1X24},
+ 	{"NV12",	V4L2_PIX_FMT_NV12,		0},
++	{"NV16",	V4L2_PIX_FMT_NV16,		0},
+ 	{"YVU420",	V4L2_PIX_FMT_YVU420,	0},
+ 	{"GREY",	V4L2_PIX_FMT_GREY,		MEDIA_BUS_FMT_Y8_1X8},
+ 	{"RGB565",	V4L2_PIX_FMT_RGB565,	MEDIA_BUS_FMT_RGB565_1X16},
+@@ -90,6 +93,12 @@ static const struct {
+ 	{"USERPTR",	V4L2_MEMORY_USERPTR},
+ };
+ 
++// 4:2:0 taken for RGB (packed420.h): the lines unpacked at a time, and how long after the last line
++// arrives the last strip is ready: the 0.3 ms it waits and the time a strip takes
++#define _UNPACK_STRIP	((uint)120)
++#define _UNPACK_LAG		0.001
++
++
+ static int _capture_wait_buffer(us_capture_s *cap);
+ static int _v4l2_consume_event(int fd);
+ static void _v4l2_buffer_copy(const struct v4l2_buffer *src, struct v4l2_buffer *dest);
+@@ -108,6 +117,7 @@ static int _capture_open_io_method_mmap(us_capture_s *cap);
+ static int _capture_open_io_method_userptr(us_capture_s *cap);
+ static int _capture_open_queue_buffers(us_capture_s *cap);
+ static int _capture_open_export_to_dma(us_capture_s *cap);
++static int _capture_open_unpacked(us_capture_s *cap);
+ static int _capture_apply_resolution(us_capture_s *cap, uint width, uint height, float hz);
+ static void _capture_open_mc_hint(const us_capture_s *cap);
+ 
+@@ -248,6 +258,7 @@ int us_capture_open(us_capture_s *cap) {
+ 		goto error;
+ 	}
+ 	run->fill_time = 0;
++	run->packed420 = false;
+ 	if (_capture_apply_resolution(cap, cap->width, cap->height, cap->run->hz)) {
+ 		goto error;
+ 	}
+@@ -285,6 +296,9 @@ int us_capture_open(us_capture_s *cap) {
+ 			goto error;
+ 		}
+ 	}
++	if (run->packed420 && _capture_open_unpacked(cap) < 0) {
++		goto error;
++	}
+ 	us_controls_apply(cap->ctl, cap->run->fd);
+ 
+ 	enum v4l2_buf_type type = run->capture_type;
+@@ -367,6 +381,12 @@ void us_capture_close(us_capture_s *cap) {
+ 
+ 			US_CLOSE_FD(hw->dma_fd);
+ 
++			if (hw->packed.data != NULL) {
++				US_CLOSE_FD(hw->packed_dma_fd);
++				if (munmap(hw->packed.data, hw->packed.allocated) < 0) {
++					_LOG_PERROR("Can't unmap packed HW buffer=%u", i);
++				}
++			}
+ 			if (cap->io_method == V4L2_MEMORY_MMAP) {
+ 				if (hw->raw.allocated > 0 && hw->raw.data != NULL) {
+ 					if (munmap(hw->raw.data, hw->raw.allocated) < 0) {
+@@ -510,6 +530,19 @@ int us_capture_hwbuf_grab(us_capture_s *cap, us_capture_hwbuf_s **hw) {
+ 	(*hw)->raw.grab_end_ts = us_get_now_monotonic();
+ 	(*hw)->filled_ts = (run->fill_time > 0 ? (*hw)->raw.grab_begin_ts + run->fill_time : 0);
+ 
++	if (run->packed420) {
++		us_frame_s *const raw = &(*hw)->raw;
++		raw->width = US_PACKED420_WIDTH;
++		raw->height = US_PACKED420_HEIGHT;
++		raw->format = V4L2_PIX_FMT_NV12;
++		raw->stride = US_PACKED420_WIDTH;
++		raw->used = raw->allocated;
++		if ((*hw)->filled_ts > 0) {
++			(*hw)->filled_ts += _UNPACK_LAG;
++		}
++		atomic_store(&(*hw)->unpacked, 0);
++	}
++
+ 	_LOG_DEBUG("Grabbed HW buffer=%u: bytesused=%u, grab_begin_ts=%.3Lf, grab_end_ts=%.3Lf, latency=%.3Lf, skipped=%u",
+ 		buf.index,
+ 		buf.bytesused,
+@@ -546,6 +579,35 @@ void us_capture_hwbuf_wait_filled(const us_capture_hwbuf_s *hw) {
+ 	// For those who read the whole picture at once. With the driver's early hand-over (wait_line of rkcif)
+ 	// its last lines may still be on their way; without it this returns immediately.
+ 	us_sleep_until_monotonic(hw->filled_ts + 0.0005);
++	if (hw->packed.data != NULL) {
++		const ldf deadline_ts = us_get_now_monotonic() + 0.1; // The one who unpacks may be on its way out
++		while (atomic_load(&hw->unpacked) < US_PACKED420_SRC_HEIGHT && us_get_now_monotonic() < deadline_ts) {
++			usleep(200);
++		}
++	}
++}
++
++void us_capture_hwbuf_unpack(const us_capture_s *cap, us_capture_hwbuf_s *hw) {
++	// Follows the lines as they arrive, a strip at a time
++	const us_capture_runtime_s *const run = cap->run;
++	for (uint line = 0; line < US_PACKED420_SRC_HEIGHT; line += _UNPACK_STRIP) {
++		if (run->fill_time > 0) {
++			const ldf share = (ldf)(line + _UNPACK_STRIP) / US_PACKED420_SRC_HEIGHT;
++			us_sleep_until_monotonic(hw->raw.grab_begin_ts + run->fill_time * share + 0.0003);
++		}
++		us_packed420_to_nv12(hw->packed.data, run->stride, hw->raw.data, hw->raw.stride, line, _UNPACK_STRIP);
++		atomic_store(&hw->unpacked, line + _UNPACK_STRIP);
++	}
++}
++
++bool us_capture_hwbuf_is_unpacked(const us_capture_hwbuf_s *hw, ldf ago) {
++	// Whether the unpacking is where it should have been @ago seconds before the frame is ready
++	if (hw->packed.data == NULL) {
++		return true;
++	}
++	const ldf fill_time = hw->filled_ts - _UNPACK_LAG - hw->raw.grab_begin_ts;
++	const ldf share = (fill_time > 0 ? 1 - ago / fill_time : 1);
++	return (atomic_load(&hw->unpacked) + _UNPACK_STRIP >= (share < 1 ? share : 1) * US_PACKED420_SRC_HEIGHT);
+ }
+ 
+ int _capture_wait_buffer(us_capture_s *cap) {
+@@ -1090,6 +1152,18 @@ static int _capture_open_subdev_timings(us_capture_s *cap, bool apply) {
+ 	if (dv.type == V4L2_DV_BT_656_1120 && !dv.bt.interlaced && dv.bt.pixelclock > 0) {
+ 		// The bridge starts a frame with its first visible line, so the last one is there after the visible lines
+ 		cap->run->fill_time = (ldf)dv.bt.height * V4L2_DV_BT_FRAME_WIDTH(&dv.bt) / dv.bt.pixelclock;
++		// Exactly VIC 97 (60 Hz) or 96 (50 Hz) at half the width, blanking included
++		cap->run->packed420 = (
++			dv.bt.width == US_PACKED420_WIDTH && dv.bt.height == US_PACKED420_SRC_HEIGHT
++			&& (V4L2_DV_BT_FRAME_WIDTH(&dv.bt) == 2200 || V4L2_DV_BT_FRAME_WIDTH(&dv.bt) == 2640)
++			&& V4L2_DV_BT_FRAME_HEIGHT(&dv.bt) == 2250
++			&& cap->io_method == V4L2_MEMORY_MMAP
++			&& cap->format == V4L2_PIX_FMT_NV12
++		);
++		if (cap->run->packed420) {
++			_LOG_INFO("The source sends 3840x2160 in YCbCr 4:2:0, unpacking it to %ux%u",
++				US_PACKED420_WIDTH, US_PACKED420_HEIGHT);
++		}
+ 	}
+ 
+ 	struct v4l2_event_subscription sub = {.type = V4L2_EVENT_SOURCE_CHANGE};
+@@ -1143,6 +1217,7 @@ static int _capture_open_media_format(const us_capture_s *cap, const us_media_pa
+ 
+ static int _capture_open_format(us_capture_s *cap, bool first) {
+ 	us_capture_runtime_s *const run = cap->run;
++	const uint format = (run->packed420 ? V4L2_PIX_FMT_NV16 : cap->format); // All of its colour lines are needed
+ 
+ 	const uint stride = us_align_size(run->width, 32) << 1;
+ 
+@@ -1151,21 +1226,21 @@ static int _capture_open_format(us_capture_s *cap, bool first) {
+ 	if (run->capture_mplane) {
+ 		fmt.fmt.pix_mp.width = run->width;
+ 		fmt.fmt.pix_mp.height = run->height;
+-		fmt.fmt.pix_mp.pixelformat = cap->format;
++		fmt.fmt.pix_mp.pixelformat = format;
+ 		fmt.fmt.pix_mp.field = V4L2_FIELD_ANY;
+ 		fmt.fmt.pix_mp.flags = 0;
+ 		fmt.fmt.pix_mp.num_planes = 1;
+ 	} else {
+ 		fmt.fmt.pix.width = run->width;
+ 		fmt.fmt.pix.height = run->height;
+-		fmt.fmt.pix.pixelformat = cap->format;
++		fmt.fmt.pix.pixelformat = format;
+ 		fmt.fmt.pix.field = V4L2_FIELD_ANY;
+ 		fmt.fmt.pix.bytesperline = stride;
+ 	}
+ 
+ 	// Set format
+ 	_LOG_DEBUG("Probing device format=%s, stride=%u, resolution=%ux%u ...",
+-		_format_to_string_supported(cap->format), stride, run->width, run->height);
++		_format_to_string_supported(format), stride, run->width, run->height);
+ 	if (us_xioctl(run->fd, VIDIOC_S_FMT, &fmt) < 0) {
+ 		_LOG_PERROR("Can't set device format");
+ 		return -1;
+@@ -1194,9 +1269,9 @@ static int _capture_open_format(us_capture_s *cap, bool first) {
+ 	_LOG_INFO("Using resolution: %ux%u", run->width, run->height);
+ 
+ 	// Check format
+-	if (FMT(pixelformat) != cap->format) {
++	if (FMT(pixelformat) != format) {
+ 		_LOG_ERROR("Could not obtain the requested format=%s; driver gave us %s",
+-			_format_to_string_supported(cap->format),
++			_format_to_string_supported(format),
+ 			_format_to_string_supported(FMT(pixelformat)));
+ 
+ 		const char *format_str;
+@@ -1489,6 +1564,51 @@ static void _capture_open_mc_hint(const us_capture_s *cap) {
+ 	}
+ }
+ 
++static int _capture_open_unpacked(us_capture_s *cap) {
++	// Memory for the pictures made from the packed ones. The others only see these.
++	us_capture_runtime_s *const run = cap->run;
++
++	const uz size = (uz)US_PACKED420_WIDTH * US_PACKED420_HEIGHT * 3 / 2;
++	const uz packed_size = (uz)run->stride * US_PACKED420_SRC_HEIGHT * 2;
++
++	const int heap_fd = open("/dev/dma_heap/system", O_RDWR | O_CLOEXEC);
++	if (heap_fd < 0) {
++		_LOG_PERROR("Can't open DMA heap");
++		return -1;
++	}
++	int retval = -1;
++	for (uint i = 0; i < run->n_bufs; ++i) {
++		us_capture_hwbuf_s *const hw = &run->bufs[i];
++		if (run->format != V4L2_PIX_FMT_NV16 || hw->raw.allocated < packed_size) {
++			_LOG_ERROR("The capture gave no NV16 of the size asked for, can't unpack it");
++			goto done;
++		}
++		struct dma_heap_allocation_data heap = {.len = size, .fd_flags = O_RDWR | O_CLOEXEC};
++		if (us_xioctl(heap_fd, DMA_HEAP_IOCTL_ALLOC, &heap) < 0) {
++			_LOG_PERROR("Can't allocate DMA memory for buffer=%u", i);
++			goto done;
++		}
++		void *const data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, heap.fd, 0);
++		if (data == MAP_FAILED) {
++			_LOG_PERROR("Can't map DMA memory for buffer=%u", i);
++			close(heap.fd);
++			goto done;
++		}
++		hw->packed.data = hw->raw.data;
++		hw->packed.allocated = hw->raw.allocated;
++		hw->packed_dma_fd = hw->dma_fd;
++		hw->raw.data = data;
++		hw->raw.allocated = size;
++		hw->dma_fd = heap.fd;
++		atomic_init(&hw->unpacked, 0);
++	}
++	retval = 0;
++
++done:
++	close(heap_fd);
++	return retval;
++}
++
+ static int _capture_apply_resolution(us_capture_s *cap, uint width, uint height, float hz) {
+ 	// Тут VIDEO_MIN_* не используются из-за странностей минимального разрешения при отсутствии сигнала
+ 	// у некоторых устройств, например TC358743
+diff --git a/src/libs/capture.h b/src/libs/capture.h
+index c189819..6ae54f8 100644
+--- a/src/libs/capture.h
++++ b/src/libs/capture.h
+@@ -50,6 +50,9 @@ typedef struct {
+ 	struct v4l2_buffer	buf;
+ 	int					dma_fd;
+ 	ldf					filled_ts; // When its last line is there; the driver may hand it over before
++	us_frame_s			packed; // What the bridge gave, when raw is made from it (see packed420.h)
++	int					packed_dma_fd;
++	atomic_uint			unpacked; // Its lines already in raw
+ 	bool				grabbed;
+ 	atomic_int			refs;
+ } us_capture_hwbuf_s;
+@@ -66,6 +69,7 @@ typedef struct {
+ 	uint				format;
+ 	uint				stride;
+ 	float				hz;
++	bool				packed420; // 4K60 in 4:2:0, taken by the bridge for 1920x2160 (see packed420.h)
+ 	ldf					fill_time; // From the start of a frame to its last line, 0 if unknown
+ 	uint				jpeg_quality;
+ 	uz					raw_size;
+@@ -122,3 +126,5 @@ int us_capture_hwbuf_release(const us_capture_s *cap, us_capture_hwbuf_s *hw);
+ void us_capture_hwbuf_incref(us_capture_hwbuf_s *hw);
+ void us_capture_hwbuf_decref(us_capture_hwbuf_s *hw);
+ void us_capture_hwbuf_wait_filled(const us_capture_hwbuf_s *hw);
++void us_capture_hwbuf_unpack(const us_capture_s *cap, us_capture_hwbuf_s *hw);
++bool us_capture_hwbuf_is_unpacked(const us_capture_hwbuf_s *hw, ldf ago);
+diff --git a/src/libs/packed420.c b/src/libs/packed420.c
+new file mode 100644
+index 0000000..7294293
+--- /dev/null
++++ b/src/libs/packed420.c
+@@ -0,0 +1,167 @@
++/*****************************************************************************
++#                                                                            #
++#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
++#                                                                            #
++#    Copyright (C) 2018-2024  Maxim Devaev <mdevaev@gmail.com>               #
++#                                                                            #
++#    4K60 in YCbCr 4:2:0 through an HDMI 1.4 bridge, added to uStreamer      #
++#    in 2026 by Bruno Tomassetti Couto.                                      #
++#                                                                            #
++#    This program is free software: you can redistribute it and/or modify    #
++#    it under the terms of the GNU General Public License as published by    #
++#    the Free Software Foundation, either version 3 of the License, or       #
++#    (at your option) any later version.                                     #
++#                                                                            #
++*****************************************************************************/
++
++
++#include "packed420.h"
++
++#ifdef __ARM_NEON
++#	include <arm_neon.h>
++#endif
++
++
++// With y, u and v as captured:
++//   brightness, the mean of the two pixels: 1.1644 * (y - 16) + 0.6299 * (v - 128) - 0.1066 * (u - 128)
++//   colour (B):                             1.1644 * (y - 16) + 2.1124 * (u - 128), y the mean of the pair
++// The results are already in limited range. In fixed point, with the constants gathered in one per sum;
++// the part of u and v in the brightness is the same for the two samples that share them.
++#define _AHEAD	512	// How far to fetch: the memory is the slow part
++#define _LUMA_SUB	2232	// In 1/128
++#define _SHARE_SUB	8592	// In 1/128
++#define _CHROMA_SUB	18465	// In 1/64
++
++#define _CLAMP(x_value) ({ const int m_v = (x_value); (u8)(m_v < 0 ? 0 : (m_v > 255 ? 255 : m_v)); })
++
++
++static inline u8 _luma(int y, int u, int v) {
++	return _CLAMP(_CLAMP((149 * y - _LUMA_SUB) >> 7) + ((81 * v - 14 * u - _SHARE_SUB) >> 7));
++}
++
++static inline u8 _chroma(int y0, int y1, int u) {
++	return _CLAMP((((149 * ((y0 + y1 + 1) / 2)) >> 1) + 135 * u - _CHROMA_SUB) >> 6);
++}
++
++#ifdef __ARM_NEON
++static inline uint8x16_t _luma_x16(uint8x16_t y, int8x16_t share) {
++	const uint8x8_t ky = vdup_n_u8(149);
++	const uint16x8_t sub = vdupq_n_u16(_LUMA_SUB);
++	const uint16x8_t lo = vqsubq_u16(vmull_u8(vget_low_u8(y), ky), sub);
++	const uint16x8_t hi = vqsubq_u16(vmull_u8(vget_high_u8(y), ky), sub);
++	return vsqaddq_u8(vcombine_u8(vqshrn_n_u16(lo, 7), vqshrn_n_u16(hi, 7)), share);
++}
++
++static inline int8x16_t _share_x16(uint8x16_t u, uint8x16_t v) {
++	const uint8x8_t kv = vdup_n_u8(81);
++	const uint8x8_t ku = vdup_n_u8(14);
++	const uint16x8_t sub = vdupq_n_u16(_SHARE_SUB);
++	const uint16x8_t lo = vsubq_u16(vmlsl_u8(vmull_u8(vget_low_u8(v), kv), vget_low_u8(u), ku), sub);
++	const uint16x8_t hi = vsubq_u16(vmlsl_u8(vmull_u8(vget_high_u8(v), kv), vget_high_u8(u), ku), sub);
++	return vcombine_s8(vshrn_n_s16(vreinterpretq_s16_u16(lo), 7), vshrn_n_s16(vreinterpretq_s16_u16(hi), 7));
++}
++
++static inline uint8x16_t _chroma_x16(uint8x16x2_t y, uint8x16_t u) { // 32 pixels in, 16 samples out
++	const uint8x8_t ky = vdup_n_u8(149);
++	const uint8x8_t ku = vdup_n_u8(135);
++	const uint16x8_t sub = vdupq_n_u16(_CHROMA_SUB);
++	const uint8x16_t mean = vrhaddq_u8(y.val[0], y.val[1]);
++	const uint16x8_t lo = vqsubq_u16(
++		vmlal_u8(vshrq_n_u16(vmull_u8(vget_low_u8(mean), ky), 1), vget_low_u8(u), ku), sub);
++	const uint16x8_t hi = vqsubq_u16(
++		vmlal_u8(vshrq_n_u16(vmull_u8(vget_high_u8(mean), ky), 1), vget_high_u8(u), ku), sub);
++	return vcombine_u8(vqshrn_n_u16(lo, 6), vqshrn_n_u16(hi, 6));
++}
++#endif
++
++// One line of the capture: a line of brightness and half a line of colour, Cb or Cr
++static void _line(const u8 *y, const u8 *c, u8 *out, u8 *color) {
++	uint x = 0;
++#	ifdef __ARM_NEON
++	for (; x + 32 <= US_PACKED420_WIDTH; x += 32) {
++		__builtin_prefetch(y + x + _AHEAD);
++		__builtin_prefetch(c + x + _AHEAD);
++		const uint8x16x2_t uv = vld2q_u8(c + x);
++		const uint8x16x2_t in = {{vld1q_u8(y + x), vld1q_u8(y + x + 16)}};
++		const int8x16_t share = _share_x16(uv.val[0], uv.val[1]);
++		vst1q_u8(out + x, _luma_x16(in.val[0], vzip1q_s8(share, share)));
++		vst1q_u8(out + x + 16, _luma_x16(in.val[1], vzip2q_s8(share, share)));
++		vst1q_u8(color + x / 2, _chroma_x16(vuzpq_u8(in.val[0], in.val[1]), uv.val[0]));
++	}
++#	endif
++	for (; x < US_PACKED420_WIDTH; x += 2) {
++		out[x] = _luma(y[x], c[x], c[x + 1]);
++		out[x + 1] = _luma(y[x + 1], c[x], c[x + 1]);
++		color[x / 2] = _chroma(y[x], y[x + 1], c[x]);
++	}
++}
++
++// Writes back the changed lines of the cache and forgets them all. The CPU never writes to the capture's memory,
++// so there it only forgets. Linux lets a program do this on ARM64; the ioctl for a part of a DMA buffer
++// (DMA_BUF_IOCTL_SYNC_PARTIAL) says yes for a V4L2 buffer and does nothing.
++static void _sync(const u8 *data, uz size) {
++#	ifdef __aarch64__
++	for (uz at = (uz)data & ~(uz)63; at < (uz)data + size; at += 64) {
++		__asm__ volatile("dc civac, %0" : : "r" (at) : "memory");
++	}
++	__asm__ volatile("dsb sy" : : : "memory");
++#	else
++	(void)data;
++	(void)size;
++#	endif
++}
++
++static void _mean(const u8 *a, const u8 *b, u8 *out, uint size) {
++	uint x = 0;
++#	ifdef __ARM_NEON
++	for (; x + 16 <= size; x += 16) {
++		vst1q_u8(out + x, vrhaddq_u8(vld1q_u8(a + x), vld1q_u8(b + x)));
++	}
++#	endif
++	for (; x < size; ++x) {
++		out[x] = (a[x] + b[x] + 1) / 2;
++	}
++}
++
++static void _interleave(const u8 *cb, const u8 *cr, u8 *out) {
++	uint x = 0;
++#	ifdef __ARM_NEON
++	for (; x + 16 <= US_PACKED420_WIDTH / 2; x += 16) {
++		const uint8x16x2_t uv = {{vld1q_u8(cb + x), vld1q_u8(cr + x)}};
++		vst2q_u8(out + x * 2, uv);
++	}
++#	endif
++	for (; x < US_PACKED420_WIDTH / 2; ++x) {
++		out[x * 2] = cb[x];
++		out[x * 2 + 1] = cr[x];
++	}
++}
++
++void us_packed420_to_nv12(const u8 *src, uint src_stride, u8 *dest, uint dest_stride, uint from, uint lines) {
++	const u8 *const src_uv = src + (uz)src_stride * US_PACKED420_SRC_HEIGHT;
++	u8 *const dest_uv = dest + (uz)dest_stride * US_PACKED420_HEIGHT;
++
++	_sync(src + (uz)src_stride * from, (uz)src_stride * lines);
++	_sync(src_uv + (uz)src_stride * from, (uz)src_stride * lines);
++
++	u8 luma[2][US_PACKED420_WIDTH] __attribute__((aligned(16)));
++	u8 cb[2][US_PACKED420_WIDTH / 2] __attribute__((aligned(16)));
++	u8 cr[2][US_PACKED420_WIDTH / 2] __attribute__((aligned(16)));
++
++	for (uint line = from; line + 4 <= from + lines; line += 4) { // Two lines of brightness and one of colour
++		for (uint i = 0; i < 2; ++i) {
++			const uint at = line + i * 2;
++			const u8 *const y = src + (uz)src_stride * at;
++			const u8 *const c = src_uv + (uz)src_stride * at;
++			_line(y, c, luma[0], cb[i]);
++			_line(y + src_stride, c + src_stride, luma[1], cr[i]);
++			_mean(luma[0], luma[1], dest + (uz)dest_stride * (at / 2), US_PACKED420_WIDTH);
++		}
++		_mean(cb[0], cb[1], cb[0], US_PACKED420_WIDTH / 2);
++		_mean(cr[0], cr[1], cr[0], US_PACKED420_WIDTH / 2);
++		_interleave(cb[0], cr[0], dest_uv + (uz)dest_stride * (line / 4));
++	}
++
++	_sync(dest + (uz)dest_stride * (from / 2), (uz)dest_stride * (lines / 2));
++	_sync(dest_uv + (uz)dest_stride * (from / 4), (uz)dest_stride * (lines / 4));
++}
+diff --git a/src/libs/packed420.h b/src/libs/packed420.h
+new file mode 100644
+index 0000000..16a082a
+--- /dev/null
++++ b/src/libs/packed420.h
+@@ -0,0 +1,36 @@
++/*****************************************************************************
++#                                                                            #
++#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
++#                                                                            #
++#    Copyright (C) 2018-2024  Maxim Devaev <mdevaev@gmail.com>               #
++#                                                                            #
++#    4K60 in YCbCr 4:2:0 through an HDMI 1.4 bridge, added to uStreamer      #
++#    in 2026 by Bruno Tomassetti Couto.                                      #
++#                                                                            #
++#    This program is free software: you can redistribute it and/or modify    #
++#    it under the terms of the GNU General Public License as published by    #
++#    the Free Software Foundation, either version 3 of the License, or       #
++#    (at your option) any later version.                                     #
++#                                                                            #
++*****************************************************************************/
++
++
++#pragma once
++
++#include "types.h"
++
++// HDMI carries 4K60 in YCbCr 4:2:0 at the clock of 4K30, with two pixels in each one. A bridge that knows
++// only HDMI 1.4 takes that signal for 1920x2160 RGB: G is the brightness of the even pixels, R of the odd
++// ones, and B is Cb in the even lines and Cr in the odd ones. It then converts that "RGB" to YCbCr BT.709,
++// limited range, and gives NV16. These functions undo it.
++
++#define US_PACKED420_SRC_HEIGHT	((uint)2160)
++
++// What is made of it: 1920x1080, half of 3840x2160 both ways. The encoder takes 22 ms for 3840x2160
++#define US_PACKED420_WIDTH		((uint)1920)
++#define US_PACKED420_HEIGHT		((uint)1080)
++
++// Converts @lines of the capture (NV16, US_PACKED420_WIDTH x US_PACKED420_SRC_HEIGHT) from line @from, both
++// multiples of 4, to NV12. The capture writes to the source and the encoder reads the destination, behind the
++// CPU's cache: the lines of the source are dropped from it first, and those of the destination written back.
++void us_packed420_to_nv12(const u8 *src, uint src_stride, u8 *dest, uint dest_stride, uint from, uint lines);
+diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
+index 323ccfc..70c79f2 100644
+--- a/src/ustreamer/stream.c
++++ b/src/ustreamer/stream.c
+@@ -76,6 +76,7 @@ typedef struct {
+ 
+ 
+ static void *_releaser_thread(void *v_ctx);
++static void *_unpack_thread(void *v_ctx);
+ static void *_jpeg_thread(void *v_ctx);
+ static void *_raw_thread(void *v_ctx);
+ static void *_preview_thread(void *v_ctx);
+@@ -198,6 +199,7 @@ void us_stream_loop(us_stream_s *stream) {
+ 				x_ctx->stop = &threads_stop; \
+ 				US_THREAD_CREATE(x_ctx->tid, (x_thread), x_ctx); \
+ 			}
++		CREATE_WORKER(cap->run->packed420, unpack_ctx, _unpack_thread, cap->run->n_bufs);
+ 		CREATE_WORKER(true, jpeg_ctx, _jpeg_thread, cap->run->n_bufs);
+ 		CREATE_WORKER((stream->raw_sink != NULL), raw_ctx, _raw_thread, 2);
+ 		CREATE_WORKER((stream->preview != NULL), preview_ctx, _preview_thread, 2);
+@@ -246,6 +248,7 @@ void us_stream_loop(us_stream_s *stream) {
+ 						us_capture_hwbuf_decref(hw); /* Full: a frame that nobody will take must not stay held */ \
+ 					} \
+ 				}
++			QUEUE_HW(unpack_ctx);
+ 			QUEUE_HW(jpeg_ctx);
+ 			QUEUE_HW(raw_ctx);
+ 			QUEUE_HW(preview_ctx);
+@@ -288,6 +291,7 @@ void us_stream_loop(us_stream_s *stream) {
+ 		DELETE_WORKER(preview_ctx);
+ 		DELETE_WORKER(raw_ctx);
+ 		DELETE_WORKER(jpeg_ctx);
++		DELETE_WORKER(unpack_ctx);
+ #		undef DELETE_WORKER
+ 
+ 		for (uint i = 0; i < n_releasers; ++i) {
+@@ -346,6 +350,20 @@ done:
+ 	return NULL;
+ }
+ 
++static void *_unpack_thread(void *v_ctx) {
++	US_THREAD_SETTLE("str_unpack")
++	_worker_context_s *ctx = v_ctx;
++
++	while (!atomic_load(ctx->stop)) {
++		us_capture_hwbuf_s *hw;
++		if (us_queue_get(ctx->q, (void**)&hw, 0.1) == 0) { // Every one of them: the others wait for it
++			us_capture_hwbuf_unpack(ctx->stream->cap, hw);
++			us_capture_hwbuf_decref(hw);
++		}
++	}
++	return NULL;
++}
++
+ static void *_jpeg_thread(void *v_ctx) {
+ 	US_THREAD_SETTLE("str_jpeg")
+ 	_worker_context_s *ctx = v_ctx;
+@@ -860,6 +878,9 @@ static void _stream_pace_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw)
+ 		run->h264_fastest = 0; // The first frame waits for its last line
+ 	}
+ 	us_sleep_until_monotonic(hw->filled_ts + 0.001 - run->h264_fastest);
++	if (!us_capture_hwbuf_is_unpacked(hw, run->h264_fastest)) { // Late, as on a busy CPU: no racing it
++		us_capture_hwbuf_wait_filled(hw);
++	}
+ }
+ 
+ static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients) {
+-- 
+2.50.1

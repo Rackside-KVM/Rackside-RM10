@@ -1,0 +1,30 @@
+Capture, early hand-over (wait_line): never give away the buffer that is being written.
+
+With wait_line set, a frame's buffer goes to the application when that line arrives, and the slot takes a
+free one. With no free buffer the driver first puts the buffer of the other slot in both. If none came
+back by the next frame, it gave that buffer away as well and still kept it in both slots: the DMA went on
+writing to it while the application read it, the next frame gave the same one a second time, and the stop
+once more (the warning of vb2_buffer_done, videobuf2-core.c:1067, at the end of every stream that stopped
+taking frames before the driver did).
+
+Now that frame is dropped and the buffer stays, until the application gives one back.
+
+diff --git a/drivers/media/platform/rockchip/cif/capture.c b/drivers/media/platform/rockchip/cif/capture.c
+--- a/drivers/media/platform/rockchip/cif/capture.c
++++ b/drivers/media/platform/rockchip/cif/capture.c
+@@ -3773,10 +3773,11 @@
+ 			if (stream->lack_buf_cnt < 2)
+ 				stream->lack_buf_cnt++;
+ 		} else {
+-			if (dev->chip_id < CHIP_RK3588_CIF)
+-				ret = -EINVAL;
+-			else
+-				ret = 0;
++			/*
++			 * One buffer left, in both slots: the DMA goes on writing to
++			 * it, so it cannot be given away. This frame is dropped.
++			 */
++			ret = -EINVAL;
+ 			if (stream->lack_buf_cnt < 2)
+ 				stream->lack_buf_cnt++;
+ 		}
