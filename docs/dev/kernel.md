@@ -399,6 +399,12 @@ limited range. The conversion can be undone:
 `ustreamer` does it with NEON while the lines arrive, 120 at a time, and makes 1920x1080, 6 ms of one core a frame.
 The capture has to be NV16: NV12 would mix the lines of Cb and Cr. The mode is told by its totals (2200x2250, or 2640x2250 at 50 Hz).
 
+That conversion was not always there. The chip's firmware sets it (`0xa050`, `0xa055`, `0xa057`) by the AVI InfoFrame when it
+locks, for RGB, 4:2:2 and 4:4:4, and does nothing for 4:2:0. If the InfoFrame has not come yet, it reads zero, which is RGB, and the
+picture is right. If it has, the registers stay as they were: `00 00 00` at power-up, no conversion, and the web was green and
+magenta until the next lock. The driver now sets the values for RGB (`00 fc 00`) in this mode, before it says there is a
+signal and again while it reads the InfoFrame, and says so in the log when it had to ("the colour conversion was not set"). The monitor never had this.
+
 The web does not get 3840x2160 at 60 because the encoder takes 22 ms for a frame of it, and there are 16.7. The MPP library's
 settings (search range, sub-pixel stages, prediction modes, filters) were tried one by one and together: 21 ms at best.
 

@@ -10,10 +10,14 @@ Cr in the odd ones. The driver reports the size the chip sees, with the totals t
 streamer undoes it (patches/ustreamer 0010). Its AVI InfoFrame is the only one whose Y is 3 (4:2:0): with
 it the colours are known in this mode too.
 
+The chip's firmware sets its colour conversion by the AVI InfoFrame and has nothing for Y = 3. When that
+InfoFrame was there before it locked, the registers kept their power-up values, no conversion, and the
+picture came without its colours. The driver sets them as the firmware does for RGB (0xa055 = 0xfc).
+
 diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
 --- a/drivers/media/i2c/lt6911c.c
 +++ b/drivers/media/i2c/lt6911c.c
-@@ -71,7 +71,7 @@
+@@ -71,7 +71,7 @@ MODULE_PARM_DESC(debug, "debug level (0-3)");
   * other pulse is read FW_SETTLE_MS after it, and the loss FW_CHECK_MS after
   * it, in case a pulse was missed. A reading is believed when every read
   * worked, the status is FW_STATUS_ON before and after it and it gives a
@@ -22,7 +26,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
   * frames a second at one of the clocks below): a
   * standard one (CEA-861 or DMT) of that size, totals and clock at once, with
   * its porches and polarities; any other, with its totals alone, when the
-@@ -86,8 +86,14 @@
+@@ -86,8 +86,14 @@ MODULE_PARM_DESC(debug, "debug level (0-3)");
   * ends with a mode, the status alone is read once more.
   *
   * The clock is the firmware's, of the input: the pixel clock at 8 bits a
@@ -39,7 +43,25 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
   */
  #define FW_SETTLE_MS		100
  #define FW_RETRY_MS		300
-@@ -638,15 +644,14 @@
+@@ -136,6 +142,17 @@ MODULE_PARM_DESC(debug, "debug level (0-3)");
+  */
+ #define AVI_PB1			0xc071
+ #define AVI_LEN			4
++
++/*
++ * How the chip converts the colours on their way out (RAM registers, set by
++ * its firmware): the values for RGB in, YCbCr BT.709 limited 4:2:2 out.
++ */
++#define CSC_IN			0xa050
++#define CSC_IN_RGB		0x00
++#define CSC_MODE		0xa055
++#define CSC_MODE_RGB		0xfc
++#define CSC_OUT			0xa057
++#define CSC_OUT_RGB		0x00
+ 
+ #define LT6911C_NAME			"LT6911C"
+ 
+@@ -638,15 +655,14 @@ static bool lt6911c_clocks_fit(u64 wire, u64 pix, u8 q
  }
  
  /*
@@ -58,7 +80,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  	const struct v4l2_dv_timings *std;
  	int i;
  
-@@ -656,7 +661,7 @@
+@@ -656,7 +672,7 @@ lt6911c_standard_mode(u32 width, u32 height, u32 htota
  			    !std->bt.interlaced &&
  			    V4L2_DV_BT_FRAME_WIDTH(&std->bt) == htotal &&
  			    V4L2_DV_BT_FRAME_HEIGHT(&std->bt) == vtotal &&
@@ -67,7 +89,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  			    lt6911c_clocks_fit(clock, std->bt.pixelclock,
  					       quarters[i]))
  				return std;
-@@ -689,11 +694,15 @@
+@@ -689,11 +705,15 @@ static const struct {
  	{ 4, 1280, 720, 60 }, { 16, 1920, 1080, 60 }, { 17, 720, 576, 50 },
  	{ 18, 720, 576, 50 }, { 19, 1280, 720, 50 }, { 31, 1920, 1080, 50 },
  	{ 32, 1920, 1080, 24 }, { 33, 1920, 1080, 25 }, { 34, 1920, 1080, 30 },
@@ -83,21 +105,61 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  	{ 79, 1680, 720, 24 }, { 80, 1680, 720, 25 }, { 81, 1680, 720, 30 },
  	{ 82, 1680, 720, 50 }, { 83, 1680, 720, 60 },
  	{ 86, 2560, 1080, 24 }, { 87, 2560, 1080, 25 }, { 88, 2560, 1080, 30 },
-@@ -703,21 +712,35 @@
+@@ -703,21 +723,75 @@ static const struct {
  	{ 105, 3840, 2160, 30 },
  };
  
 +/* 3840x2160 at 50 or 60 in YCbCr 4:2:0, by the totals the chip sees */
-+static bool lt6911c_is_420(const struct v4l2_bt_timings *bt)
++static bool lt6911c_size_is_420(u32 width, u32 height, u32 htotal, u32 vtotal)
 +{
-+	u32 htotal = V4L2_DV_BT_FRAME_WIDTH(bt);
-+
-+	return bt->width == 1920 && bt->height == 2160 &&
-+	       V4L2_DV_BT_FRAME_HEIGHT(bt) == 2250 &&
++	return width == 1920 && height == 2160 && vtotal == 2250 &&
 +	       (htotal == 2200 || htotal == 2640);
 +}
 +
++static bool lt6911c_is_420(const struct v4l2_bt_timings *bt)
++{
++	return lt6911c_size_is_420(bt->width, bt->height,
++				   V4L2_DV_BT_FRAME_WIDTH(bt),
++				   V4L2_DV_BT_FRAME_HEIGHT(bt));
++}
++
  /*
++ * The firmware sets the conversion by the AVI InfoFrame, and has nothing for
++ * 4:2:0: with that InfoFrame already there when it locks, the registers stay
++ * as they were, at power-up with no conversion, and the picture comes without
++ * its colours. They are set here as for RGB, which is how the chip takes this
++ * mode and what who captures it undoes. Called with the registers open and the
++ * firmware on; for any other mode the firmware sets them itself.
++ */
++static void lt6911c_csc_420(struct v4l2_subdev *sd)
++{
++	static const struct {
++		u16 reg;
++		u8 val;
++	} csc[] = {
++		{ CSC_IN, CSC_IN_RGB },
++		{ CSC_MODE, CSC_MODE_RGB },
++		{ CSC_OUT, CSC_OUT_RGB },
++	};
++	bool set = false;
++	int err = 0;
++	int i;
++	u8 val;
++
++	for (i = 0; i < ARRAY_SIZE(csc); i++) {
++		val = lt6911c_rd_fw(sd, csc[i].reg, &err);
++		if (err)
++			return;
++		if (val == csc[i].val)
++			continue;
++		i2c_wr8(sd, csc[i].reg, csc[i].val);
++		set = true;
++	}
++	if (set)
++		v4l2_info(sd, "4:2:0: the colour conversion was not set, set now\n");
++}
++
++/*
   * Whether four bytes read are an AVI InfoFrame of this mode. A reading in the
   * middle of a lock came back as noise (Y=3, VIC 0xbd; VIC 0xc8 for 3840x2160
 - * at 30): Y=3 (4:2:0) is not in HDMI 1.4, and the VIC is 0 (none) or one of a
@@ -122,7 +184,46 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  	for (i = 0; i < ARRAY_SIZE(lt6911c_vics); i++)
  		if (lt6911c_vics[i].vic == avi[3])
  			return lt6911c_vics[i].width == bt->width &&
-@@ -841,12 +864,12 @@
+@@ -765,9 +839,10 @@ static bool lt6911c_avi_seen(struct v4l2_subdev *sd, c
+ /*
+  * 1: the firmware still says its output runs. 0: it no longer does. -EAGAIN:
+  * not read. With avi, the AVI InfoFrame is read in the same window, while
+- * the firmware says its output runs.
++ * the firmware says its output runs, and with is_420 the conversion checked.
+  */
+-static int lt6911c_fw_on(struct v4l2_subdev *sd, u8 *avi, bool *avi_ok)
++static int lt6911c_fw_on(struct v4l2_subdev *sd, u8 *avi, bool *avi_ok,
++			 bool is_420)
+ {
+ 	int err = 0;
+ 	u8 status;
+@@ -779,6 +854,8 @@ static int lt6911c_fw_on(struct v4l2_subdev *sd, u8 *a
+ 	/* Not while the firmware is not locked: it would lose the lock. */
+ 	if (avi && !err && status == FW_STATUS_ON)
+ 		*avi_ok = !i2c_rd(sd, AVI_PB1, avi, AVI_LEN);
++	if (is_420 && !err && status == FW_STATUS_ON)
++		lt6911c_csc_420(sd);
+ 	lt6911c_i2c_disable(sd);
+ 	if (err)
+ 		return -EAGAIN;
+@@ -828,10 +905,14 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd
+ 	after = lt6911c_rd_fw(sd, FW_STATUS, &err);
+ 	/*
+ 	 * The only other registers read: the source's AVI InfoFrame, once and
+-	 * only while the firmware is locked. Its loss is not the mode's.
++	 * only while the firmware is locked. Its loss is not the mode's. And in
++	 * 4:2:0 the colour conversion, before anyone captures this mode.
+ 	 */
+-	if (!err && after == FW_STATUS_ON)
++	if (!err && after == FW_STATUS_ON) {
+ 		*avi_ok = !i2c_rd(sd, AVI_PB1, avi, AVI_LEN);
++		if (lt6911c_size_is_420(width, height, htotal, vtotal))
++			lt6911c_csc_420(sd);
++	}
+ 	lt6911c_i2c_disable(sd);
+ 	if (err)
+ 		return -EAGAIN;
+@@ -841,12 +922,12 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd
  		  width, height, htotal, vtotal, clock, fps, status, after);
  	/*
  	 * The firmware moved on while it was read, or a frame no source sends:
@@ -137,7 +238,7 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  		return -EAGAIN;
  
  	std = lt6911c_standard_mode(width, height, htotal, vtotal, clock);
-@@ -875,7 +898,7 @@
+@@ -875,7 +956,7 @@ static int lt6911c_read_fw_mode(struct v4l2_subdev *sd
  		bt->vfrontporch = vb / 4;
  		bt->vsync = vb / 4;
  		bt->vbackporch = vb - 2 * (vb / 4);
@@ -146,3 +247,26 @@ diff --git a/drivers/media/i2c/lt6911c.c b/drivers/media/i2c/lt6911c.c
  		    !v4l2_valid_dv_timings(timings, &lt6911c_timings_cap,
  					   NULL, NULL))
  			return -EAGAIN;
+@@ -925,6 +1006,7 @@ static void lt6911c_delayed_work_res_change(struct wor
+ 	u8 avi[AVI_LEN];
+ 	bool avi_ok = false;
+ 	bool changed = false, again = false, verify, kept = false, want_avi;
++	bool is_420;
+ 	unsigned long delay = FW_RETRY_MS;
+ 	unsigned int seq;
+ 	int ret;
+@@ -933,12 +1015,13 @@ static void lt6911c_delayed_work_res_change(struct wor
+ 	seq = lt6911c->seq;
+ 	verify = lt6911c->verify && !lt6911c->nosignal;
+ 	want_avi = verify && lt6911c->avi_left;
++	is_420 = verify && lt6911c_is_420(&lt6911c->timings.bt);
+ 	lt6911c->verify = false;
+ 	mutex_unlock(&lt6911c->confctl_mutex);
+ 
+ 	if (verify) {
+ 		/* The status, once (FW_VERIFY_MS), and the AVI InfoFrame while it is read. */
+-		ret = lt6911c_fw_on(sd, want_avi ? avi : NULL, &avi_ok);
++		ret = lt6911c_fw_on(sd, want_avi ? avi : NULL, &avi_ok, is_420);
+ 		mutex_lock(&lt6911c->confctl_mutex);
+ 		if (seq == lt6911c->seq && !lt6911c->nosignal) {
+ 			if (ret < 0 && ++lt6911c->tries < FW_RETRIES) {
