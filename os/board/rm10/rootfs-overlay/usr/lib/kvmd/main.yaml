@@ -37,6 +37,9 @@ kvmd:
             - "--persistent"
             - "--quality={quality}"
             - "--desired-fps={desired_fps}"
+            # The JPEG of one frame takes longer than the next frame does to arrive: with ustreamer's 5, one MJPEG
+            # viewer held them all and left everybody at 30 fps
+            - "--buffers=8"
             - "--unix={unix}"
             - "--unix-rm"
             - "--unix-mode=0660"

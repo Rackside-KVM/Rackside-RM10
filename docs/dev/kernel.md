@@ -340,26 +340,41 @@ of Rockchip's driver; `60-capture.conf` sets it at boot, and it is read when a s
 encoder so that it ends 1 ms after the last line. The encoder reads the picture from top to bottom faster than it
 arrives, so ending after it means being behind it at every line.
 
-From the first line of a frame to its H.264, on the device, 120 to 600 frames each:
+From the first line of a frame, on the device, 120 to 900 frames each. The last column is at a Direct H.264
+client on the device itself:
 
-| Input | Before, median / 95% | Now, median / 95% | Of which the frame arriving |
-| :--- | :--- | :--- | :--- |
-| 1080p60 | 28 / 31 ms | 17.4 / 17.9 ms | 16.0 |
-| 4K30 | 67 / 84 ms | 33.7 / 42 ms | 32.0 |
-| 4K60 (4:2:0, sent as 1080p60) | none | 18.4 / 19.6 ms | 16.0 |
-| 1080p120 | none | 9.5 / 10.2 ms | 8.0 |
+| Input | H.264 ready before, median / 95% | H.264 ready now | Of which the frame arriving | At the client now |
+| :--- | :--- | :--- | :--- | :--- |
+| 1080p60 | 28 / 31 ms | 17.4 / 17.9 ms | 16.0 | 20.9 / 22.7 ms |
+| 4K30 | 67 / 84 ms | 33.7 / 42 ms | 32.0 | 38.5 / 40.1 ms |
+| 4K60 (4:2:0, sent as 1080p60) | none | 18.4 / 19.6 ms | 16.0 | 21.8 / 24.4 ms |
+| 1080p120 | none | 9.5 / 10.2 ms | 8.0 | 13.5 / 15.1 ms |
+
+(The three middle columns of 4K30 were taken with the clocks held at their highest, the rest as the system runs.)
 
 - **It does not tear.** Each buffer was painted white before it went back to the driver, and the encoded
-  frames searched for white lines: none in 600 frames of 1080p60, 120 of 4K30, 240 of 4K60 and 360 of 1080p120. With the timing taken out, as a control,
-  58 of 60 frames had them.
+  frames searched for white lines: none in 600 frames each of 1080p60, 4K30 and 1080p120 and 1,170 of 4K60 (there the encoder's
+  own buffer was painted too), half of them with an MJPEG viewer open. With the timing taken out, as a control, 58 of 60
+  frames had them.
 - The encoder's time depends on the size alone: 0.4 ms plus 2.6 ms a megapixel, at its 550 MHz. It is bound
   by its own clock: a faster memory or CPU changes nothing.
 - **No FPS limit by default.** kvmd's is 30, so a 1080p60 source was streamed at 30. `main.yaml` sets it to 0, no limit.
   With one, the encoder is told the rate that is left; before, it used only half of the bit rate.
 - Half of what was lost before was not the encoder's: `ustreamer` searched each packet for a keyframe in memory the
   CPU does not cache (4 ms), and a big frame was encoded twice.
-- **Patch `0012`.** With `wait_line`, when no buffer was free the driver gave away the one it was still writing to,
-  and again at the next frame and at the stop (a warning of `vb2_buffer_done` in the log). It now drops that frame.
+- **The timings are not trusted alone.** Each buffer goes to the driver with 64 bytes of a pattern in its last line. A frame
+  that still has them is not whole, whatever the clock says (a source that stopped in the middle, a late interrupt),
+  and nobody gets it. The first ten frames of a size wait for their last line and tell how fast the encoder is; after each frame the encoder's pace is compared with the time the lines were there, and a frame it got ahead
+  of is encoded again as a keyframe; the log counts them when a stream ends.
+- **Patch `0012`.** With `wait_line`, the driver mishandled an application slow to give buffers back (a busy CPU).
+  It gave away the buffer it was writing to, and the same one again at the next frame; a buffer that came back went
+  into a slot without its register, so the frame was written to the old one and the application got the new one,
+  empty; and a second shortage stopped the DMA while the line interrupts went on giving buffers away. Found by the paint test with an
+  MJPEG viewer open: 87 of 300 frames were white. Now a frame is dropped and the next one is right.
+- **Who gets the CPU.** The thread that unpacks 4K60 has the lowest real-time priority (`kvmd.service.d/10-video.conf` allows it):
+  without it, it woke up to 6 ms late and one frame in 15 was encoded twice; with it, none in 900. The one that feeds the encoder has it too, and the
+  threads that make JPEG have nice 10. `--buffers=8` in `main.yaml`: with 5, one MJPEG viewer held every buffer and
+  left everybody at 30 frames a second; with 8, H.264 stays at 60 and MJPEG gets about 30. It costs 25 to 40 MB while somebody is watching.
 
 The rest of the way, for Direct H.264: the server gives the frame to the client 3 ms after it is ready, and the page draws it
 5 ms after receiving it (it was 14 ms at 1080p120, when the page kept the older of two frames, `patches/kvmd` 0008).

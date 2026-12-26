@@ -149,8 +149,10 @@ user is not in is refused.
 
 `0009-encode-while-the-frame-arrives.patch` starts the encoder so that it ends 1 ms after the last line of the
 frame arrives, with the driver giving the buffer at line 64 (`wait_line`, set at boot by
-`usr/lib/tmpfiles.d/60-capture.conf`). `0010-4k60-in-420.patch`, on top of it, makes 1080p60 out of 4K60 in YCbCr
-4:2:0. How they work and the numbers: [docs/dev/kernel.md](../docs/dev/kernel.md). Test: `ustreamer/test/test_packed420.c`.
+`usr/lib/tmpfiles.d/60-capture.conf`). A mark in the last line of each buffer says whether the frame is whole, and
+a frame the encoder got ahead of is encoded again. `0010-4k60-in-420.patch`, on top of it, makes 1080p60 out of 4K60 in YCbCr
+4:2:0. How they work and the numbers: [docs/dev/kernel.md](../docs/dev/kernel.md). Test: `ustreamer/test/test_packed420.c`
+(on arm64 it also compares the NEON half with the plain arithmetic, `WITH_SCALAR`; the CI has a job for it).
 
 ## kvmd
 
@@ -194,7 +196,7 @@ user, as on PiKVM, or this option must stay empty.
 On `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), applied in order with `git apply`,
 plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Two patches carry the board's hardware
 (its device tree, the HDMI splitter driver), eight are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
-Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset; `0010`, the colours the HDMI source says it sends, to tell HDR input; `0011`, the stock name of the backlight PWM, for the vendor U-Boot; `0012`, no capture buffer given away while it is written; `0013`, 1080p120 and 4K60 in 4:2:0) and three are Maxim Devaev's, from
+Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset; `0010`, the colours the HDMI source says it sends, to tell HDR input; `0011`, the stock name of the backlight PWM, for the vendor U-Boot; `0012`, no capture buffer given away while it is written, or before; `0013`, 1080p120 and 4K60 in 4:2:0) and three are Maxim Devaev's, from
 PiKVM's kernel (`pikvm/packages`, `packages/linux-rpi-pikvm`): `0006` and `0007`, virtual media (commit
 `f8291808`, unchanged), and `0003`, keyboard and mouse wake the computer (`1002`, unchanged, offsets refreshed for this kernel).
 `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of Solomon

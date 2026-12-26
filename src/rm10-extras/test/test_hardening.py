@@ -136,7 +136,12 @@ class SandboxTest(unittest.TestCase):
     def test_nothing_that_uses_sudo_gets_no_new_privileges(self) -> None:
         # kvmd, the extras and the front screen run sudo (setuid): NoNewPrivileges would stop it.
         for name in SUDO_UNITS + ("kvmd.service",):
-            self.assertFalse(os.path.exists(os.path.join(SYSTEMD, name + ".d")), name)
+            folder = os.path.join(SYSTEMD, name + ".d")
+            # A limit is the only thing that may be there: most sandbox options turn no_new_privs on by themselves
+            for conf in (os.listdir(folder) if os.path.isdir(folder) else []):
+                with open(os.path.join(folder, conf)) as f:
+                    keys = {line.split("=")[0].strip() for line in f if "=" in line and not line.startswith("#")}
+                self.assertEqual(keys - {"LimitRTPRIO"}, set(), name)
         for name in SUDO_UNITS:
             for path in (os.path.join(ROOT, "os", "package", "rm10-extras", name),
                          os.path.join(ROOT, "os", "package", "rm10-screen", name)):

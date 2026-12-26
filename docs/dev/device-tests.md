@@ -101,6 +101,13 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
   download the logs and open the .tar.gz, and Restore factory default (same effect as the 10 s button).
   Going back to the previous version, Restart, time servers and logs I have already tested through the
   API.
+- [ ] **Fast video modes** (Privacy and ports page, off at first). On with a 4K60 monitor on the HDMI output: the computer
+  offers 3840x2160 at 60 Hz and 1920x1080 at 120 Hz; look at the monitor in both (picture, colours, no drop-outs in 10 minutes),
+  the web shows 1920x1080 at 60 and at 120 frames a second, and the front screen says 3840 × 2160 60 Hz. With HDR on at 4K60 too.
+  With a 1080p monitor of 120 Hz or more and no 4K: only 1080p120 is added. Off again: the computer goes back
+  to 4K30 by itself.
+- [ ] **A console** as the source: 1080p60 with the fast modes off, 4K60 and 1080p120 with them on. A console may protect its picture
+  (HDCP) in some applications: those stay black here, as in any capture.
 - [ ] **HDR input, Auto** (KVM page, System menu): with a Mac switching HDR on and off, in Chrome and in
   Safari: Auto follows it by itself (HDR in Chrome on an HDR display, converted in Safari), the tip says what
   the computer sends, the page goes to off about 2 s after a stable non-HDR word, and stays on through a relock
