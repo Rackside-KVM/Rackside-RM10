@@ -717,7 +717,9 @@ static bool add_hdr(struct cea *c, const uint8_t mon[256])
 
 /*
  * The fast modes; which one to use is the computer's choice. With no monitor only 1080p120 is offered: 4K60 would
- * take the web from 4K to 1080p for nothing, and a computer may choose it by itself.
+ * take the web from 4K to 1080p for nothing, and a computer may choose it by itself. 4K60 has no room for HDR
+ * (10 bits need 371 MHz), so 2560x1440 at 60 Hz (241.5 MHz, HDR in YCbCr 4:2:2) is offered too when the monitor
+ * lists it with this timing.
  * 3840x2160 at 60 Hz in YCbCr 4:2:0 (VIC 97) and 1920x1080 at 120 Hz (VIC 63). Both need 297 MHz, the clock of
  * 4K30, the most the splitter and the capture chip carry: 4:2:0 sends two pixels a clock. The capture chip
  * takes the first one for 1920x2160 and the streamer undoes it.
@@ -741,11 +743,13 @@ static bool sink_takes_4k60_420(const struct cea *c)
 	return false;
 }
 
-/* HDMI 1.4's or HDMI 2.0's block says the sink carries 300 MHz. */
-static bool sink_takes_300mhz(const struct cea *c)
+/* HDMI 1.4's block says the sink carries this clock, in units of 5 MHz, or HDMI 2.0's is there (300 MHz at least). */
+#define CLOCK_1440P60 0x31
+#define CLOCK_300MHZ 0x3c
+static bool sink_takes_clock(const struct cea *c, uint8_t clock)
 {
 	for (int n = 0; n < c->nblocks; n++)
-		if (is_hf_vsdb(&c->b[n]) || (is_hdmi_vsdb(&c->b[n]) && c->b[n].len >= 7 && c->b[n].data[6] >= 0x3c))
+		if (is_hf_vsdb(&c->b[n]) || (is_hdmi_vsdb(&c->b[n]) && c->b[n].len >= 7 && c->b[n].data[6] >= clock))
 			return true;
 	return false;
 }
@@ -807,16 +811,62 @@ static bool add_1080p120(struct cea *c)
 	return true;
 }
 
-/* The range limits of block 0 with room for the fast modes: 120 Hz, 135 kHz and the clock in tens of MHz, 60
- * for 4K60's pixels or 30 for 1080p120. */
-static void widen_range(uint8_t block0[128], uint8_t clock)
+/* 2560x1440 at 60 Hz with reduced blanking (CVT-RB, 2720x1481), the size of dtd_1080p60. */
+static const uint8_t dtd_1440p60[18] = {
+	0x56, 0x5e, 0x00, 0xa0, 0xa0, 0xa0, 0x29, 0x50, 0x30, 0x20, 0x35, 0x00, 0xc4, 0x8e, 0x21, 0x00, 0x00, 0x1a,
+};
+
+/* The monitor lists this very timing (clock, sizes, blanking and porches) and carries its clock. */
+static bool sink_takes_1440p60(const uint8_t mon[256])
+{
+	struct cea c;
+	cea_parse(mon + 128, &c);
+	if (!sink_takes_clock(&c, CLOCK_1440P60))
+		return false;
+	for (int i = 0x36; i <= 0x6c; i += 18)
+		if (!memcmp(mon + i, dtd_1440p60, 12))
+			return true;
+	for (int n = 0; n < c.ndtd; n++)
+		if (!memcmp(c.dtd[n], dtd_1440p60, 12))
+			return true;
+	return false;
+}
+
+/* 2560x1440 at 60 Hz, and the 245 MHz it needs, which an EDID without 4K does not declare. False, with nothing
+ * changed, when there is no room. */
+static bool add_1440p60(struct cea *c)
+{
+	struct cea t = *c;
+	bool clock = false;
+	if (t.ndtd >= (int)(sizeof(t.dtd) / sizeof(t.dtd[0])))
+		return false;
+	for (int n = 0; n < t.nblocks && !clock; n++) {
+		struct cea_block *b = &t.b[n];
+		if (!is_hdmi_vsdb(b))
+			continue;
+		while (b->len < 7)
+			b->data[b->len++] = 0;
+		if (b->data[6] < CLOCK_1440P60)
+			b->data[6] = CLOCK_1440P60;
+		clock = true;
+	}
+	memcpy(t.dtd[t.ndtd++], dtd_1440p60, 18);
+	if (!clock || cea_size(&t) > 127)
+		return false;
+	*c = t;
+	return true;
+}
+
+/* The range limits of block 0 with room for the modes added: 140 kHz, hz, and the clock in tens of MHz (60 for
+ * 4K60's pixels, 30 for 1080p120, 25 for 1440p60). */
+static void widen_range(uint8_t block0[128], uint8_t hz, uint8_t clock)
 {
 	for (int i = 0x36; i <= 0x6c; i += 18) {
 		uint8_t *d = block0 + i;
 		if (d[0] || d[1] || d[3] != 0xfd)
 			continue;
-		if (d[6] < 120)
-			d[6] = 120;
+		if (d[6] < hz)
+			d[6] = hz;
 		if (d[8] < 140)
 			d[8] = 140;
 		if (d[9] < clock)
@@ -885,18 +935,20 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *m
 		}
 		edid_checksum(out);
 	}
+	bool with_hdr = false;
 	if (allow_4k || mon) {
 		struct cea m;
 		if (mon)
 			cea_parse(mon + 128, &m);
 		bool k4 = allow_4k && mon && sink_takes_4k60_420(&m) && add_4k60_420(&c);
-		bool p120 = (!mon || (sink_takes_1080p120(&m) && sink_takes_300mhz(&m))) && add_1080p120(&c);
-		if (k4 || p120)
-			widen_range(out, k4 ? 60 : 30);
-		logmsg(LOG_INFO, "fast modes: 4K60 %s, 1080p120 %s", k4 ? "offered" : "not offered",
-		       p120 ? "offered" : "not offered");
+		bool p120 = (!mon || (sink_takes_1080p120(&m) && sink_takes_clock(&m, CLOCK_300MHZ))) && add_1080p120(&c);
+		with_hdr = mon && add_hdr(&c, mon);
+		bool q60 = mon && sink_takes_1440p60(mon) && add_1440p60(&c); /* last: what does not fit is this */
+		if (k4 || p120 || q60)
+			widen_range(out, p120 ? 120 : 60, k4 ? 60 : p120 ? 30 : 25);
+		logmsg(LOG_INFO, "fast modes: 4K60 %s, 1080p120 %s, 1440p60 %s", k4 ? "offered" : "not offered",
+		       p120 ? "offered" : "not offered", q60 ? "offered" : "not offered");
 	}
-	bool with_hdr = mon && add_hdr(&c, mon);
 	if (hdr)
 		*hdr = with_hdr;
 	if (cea_build(&c, out + 128))

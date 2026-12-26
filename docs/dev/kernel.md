@@ -407,7 +407,8 @@ settings (search range, sub-pixel stages, prediction modes, filters) were tried 
 The EDID offers each one that the monitor takes, and the computer chooses, as with any monitor. With no monitor it offers
 1080p120 but not 4K60, which would take the web from 4K to 1080p for nothing.
 4K30 stays the preferred mode, but a computer or console may still go to 4K60 by itself (macOS scores it higher).
-There the web has 1080p instead of 4K, and there is no HDR: 10 bits in 4:2:0 need 371 MHz.
+There the web has 1080p instead of 4K, and there is no HDR: 10 bits in 4:2:0 need 371 MHz, and the most seen through
+these chips is 297. For HDR at 60 Hz there is 2560x1440 (241.5 MHz, YCbCr 4:2:2), offered when the monitor lists it.
 Not seen yet: the picture on a monitor at 4K60 and at 1080p120 (the Mac and the capture chip had it; somebody has to look at the
 monitor), and a console as the source.
 
