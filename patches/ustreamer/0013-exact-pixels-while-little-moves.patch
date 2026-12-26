@@ -25,12 +25,12 @@ The frame is compared and written while it arrives, some lines at a time.
  src/libs/capture.h      |   2 +
  src/libs/exact264.c     | 754 ++++++++++++++++++++++++++++++++++++++++++++++++
  src/libs/exact264.h     | 106 +++++++
- src/libs/exact264flow.c | 137 +++++++++
+ src/libs/exact264flow.c | 141 +++++++++
  src/libs/exact264flow.h |  70 +++++
  src/ustreamer/options.c |   5 +
  src/ustreamer/stream.c  |  89 +++++-
  src/ustreamer/stream.h  |   6 +
- 9 files changed, 1204 insertions(+), 1 deletion(-)
+ 9 files changed, 1208 insertions(+), 1 deletion(-)
  create mode 100644 src/libs/exact264.c
  create mode 100644 src/libs/exact264.h
  create mode 100644 src/libs/exact264flow.c
@@ -991,10 +991,10 @@ index 0000000..fd97fc8
 +void us_exact264_end(us_exact264_s *ex, us_frame_s *dest);
 diff --git a/src/libs/exact264flow.c b/src/libs/exact264flow.c
 new file mode 100644
-index 0000000..184a442
+index 0000000..510f65b
 --- /dev/null
 +++ b/src/libs/exact264flow.c
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,141 @@
 +/*****************************************************************************
 +#                                                                            #
 +#    uStreamer - Lightweight and fast MJPEG-HTTP streamer.                   #
@@ -1056,9 +1056,13 @@ index 0000000..184a442
 +	us_exact264_s *const ex = flow->ex;
 +	if (flow->run > 0 || flow->failed) {
 +		// Coming back costs a keyframe, and a frame that was begun here a late one. When it was soon, as with
-+		// something that moves by fits and starts, the next time waits longer
-+		const float patience = (flow->run < fps * 2 ? flow->patience * 2 : 0);
-+		flow->patience = US_MIN(patience, 3);
++		// something that moves by fits and starts, the next time waits longer. A viewer that wanted a keyframe
++		// is not that
++		if (flow->run >= fps * 2) {
++			flow->patience = 0;
++		} else if (flow->failed) {
++			flow->patience = US_MIN(flow->patience * 2, 3);
++		}
 +		flow->calm = 0;
 +	}
 +	flow->patience = US_MAX(flow->patience, 0.3);

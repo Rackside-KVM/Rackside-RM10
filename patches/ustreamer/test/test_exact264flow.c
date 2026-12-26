@@ -106,6 +106,14 @@ int main(void) {
 		CHECK(!step(s) && s->keys == 2);
 		CHECK(until(s, true, 60) == 18 && s->keys == 2);
 
+		// Some that come one after the other do not make the others wait longer each time
+		for (int n = 0; n < 5; ++n) {
+			CHECK(step(s) && step(s));
+			s->wants = true;
+			CHECK(!step(s) && until(s, true, 60) == 18);
+		}
+		s->keys -= 5;
+
 		// Another picture altogether: the encoder's, a keyframe, and not much written for nothing
 		for (uz i = 0; i < SIZE; ++i) s->raw.data[i] = rnd();
 		CHECK(!step(s) && s->keys == 3);
