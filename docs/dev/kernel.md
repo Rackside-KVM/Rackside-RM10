@@ -332,6 +332,60 @@ kernel tree, no warning at `W=1`).
   be checked with it: all the bytes of the InfoFrame sum to 0 modulo 256 with the header (type `0x82`,
   version, length). TODO: not read yet.
 
+## Video that leaves as it arrives (patch `0012`, `patches/ustreamer` 0009, 2026-12-26)
+
+A frame at 60 a second takes 16 ms to arrive. The driver used to give it to `ustreamer` after its last line, and
+the encoder started then. Now the driver gives the buffer when line 64 arrives (`wait_line` of `rkcif`, an option
+of Rockchip's driver; `60-capture.conf` sets it at boot, and it is read when a stream starts), and `ustreamer` starts the
+encoder so that it ends 1 ms after the last line. The encoder reads the picture from top to bottom faster than it
+arrives, so ending after it means being behind it at every line.
+
+From the first line of a frame to its H.264, on the device, 120 to 600 frames each:
+
+| Input | Before, median / 95% | Now, median / 95% | Of which the frame arriving |
+| :--- | :--- | :--- | :--- |
+| 1080p60 | 28 / 31 ms | 17.4 / 17.9 ms | 16.0 |
+| 4K30 | 67 / 84 ms | 33.7 / 42 ms | 32.0 |
+| 4K60 (4:2:0, sent as 1080p60) | none | 18.4 / 19.6 ms | 16.0 |
+
+- **It does not tear.** Each buffer was painted white before it went back to the driver, and the encoded
+  frames searched for white lines: none in 600 frames of 1080p60 and 120 of 4K30. With the timing taken out, as a control,
+  58 of 60 frames had them.
+- The encoder's time depends on the size alone: 0.4 ms plus 2.6 ms a megapixel, at its 550 MHz. It is bound
+  by its own clock: a faster memory or CPU changes nothing.
+- **No FPS limit by default.** kvmd's is 30, so a 1080p60 source was streamed at 30. `main.yaml` sets it to 0, no limit.
+  With one, the encoder is told the rate that is left; before, it used only half of the bit rate.
+- Half of what was lost before was not the encoder's: `ustreamer` searched each packet for a keyframe in memory the
+  CPU does not cache (4 ms), and a big frame was encoded twice.
+- **Patch `0012`.** With `wait_line`, when no buffer was free the driver gave away the one it was still writing to,
+  and again at the next frame and at the stop (a warning of `vb2_buffer_done` in the log). It now drops that frame.
+
+`80-latency.conf` limits what waits unsent in a TCP connection to 128 kB: with the default it could be megabytes, seconds of video.
+
+## 4K at 60 Hz (patch `0013`, `patches/ustreamer` 0010, `lt86102d -f`, 2026-12-26)
+
+HDMI 2.0 has a way to send 4K60 in the clock of 4K30: YCbCr 4:2:0, two pixels in each clock. The splitter copies
+it to the monitor without knowing. The capture chip takes it for 1920x2160 at 60 in RGB, where G is the brightness of the even
+pixels, R of the odd ones and B is Cb in the even lines and Cr in the odd ones, and converts that "RGB" to YCbCr BT.709,
+limited range. The conversion can be undone:
+
+- brightness, the mean of each two pixels: `1.1644 (Y - 16) + 0.6299 (V - 128) - 0.1066 (U - 128)`
+- colour (Cb or Cr, by the line): `1.1644 (Y - 16) + 2.1124 (U - 128)`
+
+`ustreamer` does it with NEON while the lines arrive, 120 at a time, and makes 1920x1080, 6 ms of one core a frame.
+The capture has to be NV16: NV12 would mix the lines of Cb and Cr. The mode is told by its totals (2200x2250, or 2640x2250 at 50 Hz).
+
+The web does not get 3840x2160 at 60 because the encoder takes 22 ms for a frame of it, and there are 16.7. The MPP library's
+settings (search range, sub-pixel stages, prediction modes, filters) were tried one by one and together: 21 ms at best.
+
+1080p at 120 Hz has the same clock too. The driver used to refuse anything above 61 frames a second.
+
+The EDID offers both only with the fast modes on (`/userdata/system/kvmd/fast-modes`, `1`; the switch is on the Privacy and ports page).
+Not seen yet: the picture on a monitor at 4K60 and at 1080p120 (the Mac and the capture chip had it; somebody has to look at the
+monitor), and a console as the source.
+
+They are off by default because a computer given the choice takes 4K60, and then the web would have 1080p where it had 4K.
+
 ## Front screen touch (2026-12-07)
 
 The front screen's panel and touch are the same chip, a Solomon Systech SPD2010: image over DSI, touch

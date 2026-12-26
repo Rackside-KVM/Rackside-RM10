@@ -122,7 +122,7 @@ Rockchip's open driver for the same chip.
 | Signal present at boot | read only after an interrupt | read once at the end of probe |
 | No signal | returns the last mode | `-ENOLINK` |
 
-4K30 is the chip's ceiling (HDMI 1.4). Tested: 1080p60 at boot; after a replug, 3840x2160 at 30 Hz with
+4K30 is the chip's ceiling (HDMI 1.4), and 4K60 in 4:2:0, with the same clock, since 2026-12-26 ([kernel.md](kernel.md)). Tested: 1080p60 at boot; after a replug, 3840x2160 at 30 Hz with
 the right totals (4400x2250) and pixel clock (297 MHz). `ustreamer` ran three sessions in a row, each
 with its first frame at 0.3 s.
 

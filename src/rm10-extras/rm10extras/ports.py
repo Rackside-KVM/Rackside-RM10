@@ -15,6 +15,7 @@ from .network import body_of
 
 HELPER = "/usr/libexec/rm10-extras/port-apply"
 PRIVACY = "/userdata/system/kvmd/privacy"
+FAST_MODES = "/userdata/system/kvmd/fast-modes"  # 1: lt86102d offers 4K60 and 1080p120
 STREAMER = "/run/kvmd/ustreamer.sock"
 SERIAL_FLAG = "/userdata/system/kvmd/serial-console"
 GADGET_DRIVES = "/sys/kernel/config/usb_gadget/*/functions/mass_storage.*"  # What the computer is offered
@@ -94,6 +95,14 @@ def _privacy() -> int:
     except (OSError, ValueError):
         return 0
     return mode if mode in (0, 2, 3) else 0
+
+
+def _fast_modes() -> bool:
+    try:
+        with open(FAST_MODES) as file:
+            return file.read().strip() == "1"
+    except (OSError, ValueError):
+        return False
 
 
 def _watched() -> bool:
@@ -212,6 +221,7 @@ def setup(app: web.Application) -> None:
         hdmi_open = (mode == 0) or (mode == 3 and not watched)
         return web.json_response({
             "hdmi": {"mode": mode, "open": hdmi_open, "watched": watched},
+            "fast_modes": _fast_modes(),
             "serial": await _serial(),
             "ssh": await _ssh(),
             "media": _media(),
@@ -224,6 +234,14 @@ def setup(app: web.Application) -> None:
             raise BadRequest("mode must be 0, 2 or 3")
         await run_helper(HELPER, "privacy", str(mode))
         return web.json_response({})
+
+    @routes.post(f"{base}/fast-modes")
+    async def post_fast_modes(request: web.Request) -> web.Response:
+        on = (await body_of(request)).get("on")
+        if not isinstance(on, bool):
+            raise BadRequest("on must be true or false")
+        await run_helper(HELPER, "fast-modes", ("on" if on else "off"))
+        return web.json_response({"on": _fast_modes()})
 
     _access_routes(routes, base)
 

@@ -24,6 +24,10 @@ kvmd:
             # 20 Mbps: what the vendor uses in 4K; at kvmd's default the picture is visibly worse (patches/README.md)
             default: 20000
             max: 20000
+        desired_fps:
+            # No limit: the web gets the rate the computer sends (kvmd's default is 30, half of a 1080p60 source)
+            default: 0
+            max: 120
         cmd:
             - "/usr/bin/ustreamer"
             - "--device=/dev/kvmd-video"

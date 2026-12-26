@@ -19,7 +19,10 @@ first line, 12 of them after the last one. Now:
   buffer is not cached, and reading 60 kB of it a byte at a time took 4 ms;
 - a frame that came out too big is not encoded a second time, which doubled
   its time;
-- the bit budget of a frame uses the source's real rate (up to 120).
+- the bit budget of a frame uses the rate the encoder really gets: the
+  source's (up to 120) over what the FPS limit leaves out. A limit counts with
+  the source's rate too, not with the frames of the last second: 61 of them
+  halved a stream limited to 60.
 
 Measured on the RM10, from the first line of the frame to its H.264 ready:
 1080p60 28 to 17.4 ms (median) and 31 to 17.9 ms (95%), of which 16 ms are
@@ -32,9 +35,9 @@ the frame arriving; 4K30 67 to 33.7 ms.
  src/ustreamer/m2m.h    |  1 +
  src/ustreamer/mpp.c    | 29 +++++++++++++++++++++--------
  src/ustreamer/mpp.h    |  1 +
- src/ustreamer/stream.c | 24 ++++++++++++++++++++++++
- src/ustreamer/stream.h |  2 ++
- 9 files changed, 90 insertions(+), 13 deletions(-)
+ src/ustreamer/stream.c | 40 ++++++++++++++++++++++++++++++++++++----
+ src/ustreamer/stream.h |  3 +++
+ 9 files changed, 103 insertions(+), 17 deletions(-)
 
 diff --git a/src/libs/capture.c b/src/libs/capture.c
 index f53642c..55007d4 100644
@@ -303,17 +306,28 @@ index 026d5a4..0fe6171 100644
 +void us_mpp_encoder_set_rate(us_mpp_encoder_s *enc, float hz);
  int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_frame_s *dest, bool force_key);
 diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
-index 15102c7..323ccfc 100644
+index 15102c7..0072cda 100644
 --- a/src/ustreamer/stream.c
 +++ b/src/ustreamer/stream.c
-@@ -96,6 +96,7 @@ static void _stream_drm_ensure_no_signal(us_stream_s *stream);
+@@ -96,6 +96,8 @@ static void _stream_drm_ensure_no_signal(us_stream_s *stream);
  static void _stream_expose_jpeg(us_stream_s *stream, const us_frame_s *frame);
  static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame);
  static void _stream_encode_expose_h264(us_stream_s *stream, const us_frame_s *frame, bool force_key);
++static uint _stream_get_take(const us_stream_s *stream, uint fps_limit);
 +static void _stream_pace_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw);
  static void _stream_check_suicide(us_stream_s *stream, bool has_any_clients);
  static void _stream_set_governor(us_stream_s *stream, bool active);
  
+@@ -390,8 +392,7 @@ static void *_jpeg_thread(void *v_ctx) {
+ 		}
+ 
+ 		if (stream->desired_fps > 0) {
+-			const uint captured_fps = us_fpsi_get(stream->run->http->captured_fpsi, NULL);
+-			take = ceilf((float)captured_fps / (float)stream->desired_fps);
++			take = _stream_get_take(stream, stream->desired_fps);
+ 			if (step < take) {
+ 				US_LOG_DEBUG("JPEG: Passed encoding for FPS limit: step=%u, take=%u", step, take);
+ 				++step;
 @@ -416,6 +417,7 @@ static void *_jpeg_thread(void *v_ctx) {
  		grab_after_ts = now_ts + fluency_delay;
  		US_LOG_VERBOSE("JPEG: Fluency: delay=%.03Lf, grab_after=%.03Lf", fluency_delay, grab_after_ts);
@@ -338,6 +352,18 @@ index 15102c7..323ccfc 100644
  		us_preview_publish(ctx->stream->preview, &hw->raw);
  		us_capture_hwbuf_decref(hw);
  	}
+@@ -483,9 +487,9 @@ static void *_h264_thread(void *v_ctx) {
+ 		if (stream->desired_fps > 0 && (fps_limit == 0 || stream->desired_fps < fps_limit)) {
+ 			fps_limit = stream->desired_fps;
+ 		}
++		take = (fps_limit > 0 ? _stream_get_take(stream, fps_limit) : 1);
++		stream->run->h264_take = take;
+ 		if (fps_limit > 0) {
+-			const uint captured_fps = us_fpsi_get(stream->run->http->captured_fpsi, NULL);
+-			take = ceilf((float)captured_fps / (float)fps_limit);
+ 			if (step < take) {
+ 				US_LOG_DEBUG("H264: Passed encoding for FPS limit: step=%u, take=%u", step, take);
+ 				++step;
 @@ -495,6 +499,7 @@ static void *_h264_thread(void *v_ctx) {
  			}
  		}
@@ -350,7 +376,7 @@ index 15102c7..323ccfc 100644
  		run->h264_key_requested = false;
  		force_key = true;
  	}
-+	us_m2m_encoder_set_rate(run->h264_enc, stream->cap->run->hz);
++	us_m2m_encoder_set_rate(run->h264_enc, stream->cap->run->hz / US_MAX(run->h264_take, 1u));
  	if (!us_m2m_encoder_compress(run->h264_enc, frame, run->h264_dest, force_key)) {
 +		const ldf took = run->h264_dest->encode_end_ts - run->h264_dest->encode_begin_ts;
 +		if (run->h264_fastest <= 0 || took < run->h264_fastest) {
@@ -359,10 +385,18 @@ index 15102c7..323ccfc 100644
  		us_memsink_wants_s wants = {0};
  		meta.online = !us_memsink_server_put(stream->h264_sink, run->h264_dest, &wants);
  		run->h264_key_requested = wants.key;
-@@ -838,6 +848,20 @@ done:
+@@ -838,6 +848,28 @@ done:
  	us_fpsi_update(run->http->h264_fpsi, meta.online, &meta);
  }
  
++static uint _stream_get_take(const us_stream_s *stream, uint fps_limit) {
++	// One frame in this many is within the limit. The source's own rate when it is known: the frames counted
++	// in a second can be one more than it, and that must not halve a stream limited to just that rate.
++	const float hz = stream->cap->run->hz;
++	const float fps = (hz > 0 ? hz : us_fpsi_get(stream->run->http->captured_fpsi, NULL));
++	return US_MAX((uint)ceilf(fps / fps_limit - 0.1), 1u);
++}
++
 +static void _stream_pace_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw) {
 +	// The driver can hand a frame over while it is still arriving (wait_line of rkcif). The encoder reads it
 +	// from top to bottom, faster than it arrives, so it may start early as long as it ends after the last line:
@@ -381,14 +415,15 @@ index 15102c7..323ccfc 100644
  	if (stream->exit_on_no_clients == 0) {
  		return;
 diff --git a/src/ustreamer/stream.h b/src/ustreamer/stream.h
-index f9b81ad..bb8261a 100644
+index f9b81ad..6b08d29 100644
 --- a/src/ustreamer/stream.h
 +++ b/src/ustreamer/stream.h
-@@ -69,6 +69,8 @@ typedef struct {
+@@ -69,6 +69,9 @@ typedef struct {
  	us_frame_s			*h264_tmp_src;
  	us_frame_s			*h264_dest;
  	bool				h264_key_requested;
 +	ldf					h264_fastest; // The shortest encoding so far, 0 if none
++	uint				h264_take; // One frame in this many goes to the encoder (the FPS limit)
 +	uint				h264_paced_size; // The picture it is for
  
  	us_blank_s			*blank;

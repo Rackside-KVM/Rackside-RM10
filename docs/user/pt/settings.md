@@ -23,6 +23,11 @@ Entre na página do aparelho. Ao lado de **KVM**, a página inicial tem as pági
 - **HDMI output**: o que um monitor ligado na saída HDMI do aparelho mostra.
   **Always on**, **Off while someone is watching** (fica escura enquanto alguém usa o KVM, para
   que quem está perto do rack não veja o seu trabalho) ou **Always off**.
+- **Fast video modes**: vem desligado. Ligado, o outro computador ou console também pode mandar 4K a 60 Hz e
+  1080p a 120 Hz, se o monitor da saída HDMI aceitar (ou se não houver monitor). O monitor recebe o 4K a 60 Hz
+  inteiro, e a web recebe em 1080p a 60 quadros por segundo. Bom para jogos; para texto, deixe
+  desligado e a web tem 4K a 30. A tela apaga por alguns segundos quando você muda, e o modo novo se
+  escolhe no outro computador.
 - **Front screen PIN**: mostra se a tela tem PIN e tem o **Remove PIN**, para quando
   alguém esqueceu.
 - **SSH**: para administradores. Uma linha de comando no aparelho pela rede. Vem desligado e só aceita as

@@ -106,7 +106,9 @@ the extras keep the Wi-Fi networks, and the device tree has no `gl_hw` node or t
 [patches/ustreamer](../../patches/ustreamer) adds to PiKVM's `ustreamer`: H.264 encoding through Rockchip's
 open MPP library (the vendor uses the closed Rockit library), NV12 capture, and reading the resolution
 from the capture chip's subdevice; while there is no signal, H.264 viewers get its "no signal" frame
-too. Measured on the device: 4K30 at 20 Mbps, valid H.264, 11% of the CPU.
+too. Measured on the device: 4K30 at 20 Mbps, valid H.264, 11% of the CPU. The encoder works on a frame
+while its last lines arrive ([kernel.md](kernel.md), "Video that leaves as it arrives"), and 4K60 in YCbCr 4:2:0,
+which the HDMI 1.4 capture chip takes for something else, becomes 1080p60 ([kernel.md](kernel.md), "4K at 60 Hz").
 
 ### PiKVM
 

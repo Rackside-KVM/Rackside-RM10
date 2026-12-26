@@ -103,6 +103,7 @@ class PagesTest(unittest.TestCase):
         paths = {(m, p) for (m, p, _) in app.routes}
         self.assertEqual(paths, {
             ("GET", "/api/extras/privacy/state"), ("POST", "/api/extras/privacy/hdmi"),
+            ("POST", "/api/extras/privacy/fast-modes"),
             ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh"),
             ("POST", "/api/extras/privacy/ssh/keys"), ("GET", "/api/extras/privacy/ssh/approval"),
             ("POST", "/api/extras/privacy/ssh/cancel"),
@@ -122,6 +123,7 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(answer["status"], 200)
         data = answer["data"]
         self.assertEqual(data["hdmi"]["mode"], 0)  # No file on the build machine: the default
+        self.assertIs(data["fast_modes"], False)  # The same: off
         self.assertEqual(data["serial"], {"on": False, "forced": False, "root_password": False,
                                                        "weak_password": False})
         self.assertEqual(data["ssh"], ssh)

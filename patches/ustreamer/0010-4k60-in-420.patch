@@ -518,7 +518,7 @@ index 0000000..16a082a
 +// CPU's cache: the lines of the source are dropped from it first, and those of the destination written back.
 +void us_packed420_to_nv12(const u8 *src, uint src_stride, u8 *dest, uint dest_stride, uint from, uint lines);
 diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
-index 323ccfc..70c79f2 100644
+index 0072cda..c5e2fb2 100644
 --- a/src/ustreamer/stream.c
 +++ b/src/ustreamer/stream.c
 @@ -76,6 +76,7 @@ typedef struct {
@@ -529,7 +529,7 @@ index 323ccfc..70c79f2 100644
  static void *_jpeg_thread(void *v_ctx);
  static void *_raw_thread(void *v_ctx);
  static void *_preview_thread(void *v_ctx);
-@@ -198,6 +199,7 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -199,6 +200,7 @@ void us_stream_loop(us_stream_s *stream) {
  				x_ctx->stop = &threads_stop; \
  				US_THREAD_CREATE(x_ctx->tid, (x_thread), x_ctx); \
  			}
@@ -537,7 +537,7 @@ index 323ccfc..70c79f2 100644
  		CREATE_WORKER(true, jpeg_ctx, _jpeg_thread, cap->run->n_bufs);
  		CREATE_WORKER((stream->raw_sink != NULL), raw_ctx, _raw_thread, 2);
  		CREATE_WORKER((stream->preview != NULL), preview_ctx, _preview_thread, 2);
-@@ -246,6 +248,7 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -247,6 +249,7 @@ void us_stream_loop(us_stream_s *stream) {
  						us_capture_hwbuf_decref(hw); /* Full: a frame that nobody will take must not stay held */ \
  					} \
  				}
@@ -545,7 +545,7 @@ index 323ccfc..70c79f2 100644
  			QUEUE_HW(jpeg_ctx);
  			QUEUE_HW(raw_ctx);
  			QUEUE_HW(preview_ctx);
-@@ -288,6 +291,7 @@ void us_stream_loop(us_stream_s *stream) {
+@@ -289,6 +292,7 @@ void us_stream_loop(us_stream_s *stream) {
  		DELETE_WORKER(preview_ctx);
  		DELETE_WORKER(raw_ctx);
  		DELETE_WORKER(jpeg_ctx);
@@ -553,7 +553,7 @@ index 323ccfc..70c79f2 100644
  #		undef DELETE_WORKER
  
  		for (uint i = 0; i < n_releasers; ++i) {
-@@ -346,6 +350,20 @@ done:
+@@ -347,6 +351,20 @@ done:
  	return NULL;
  }
  
@@ -574,7 +574,7 @@ index 323ccfc..70c79f2 100644
  static void *_jpeg_thread(void *v_ctx) {
  	US_THREAD_SETTLE("str_jpeg")
  	_worker_context_s *ctx = v_ctx;
-@@ -860,6 +878,9 @@ static void _stream_pace_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw)
+@@ -868,6 +886,9 @@ static void _stream_pace_h264(us_stream_s *stream, const us_capture_hwbuf_s *hw)
  		run->h264_fastest = 0; // The first frame waits for its last line
  	}
  	us_sleep_until_monotonic(hw->filled_ts + 0.001 - run->h264_fastest);

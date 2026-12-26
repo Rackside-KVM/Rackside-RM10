@@ -22,7 +22,8 @@ esse monitor: o nome, o perfil de cor e, se ele mostra HDR, o HDR (veja [HDR](#h
 Entre na página do aparelho e escolha **KVM**. A tela do outro computador aparece no seu navegador.
 Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 
-- A imagem chega a 4K, a 30 quadros por segundo. Uma tela parada usa pouco da sua rede, e uma em
+- A imagem chega a 4K a 30 quadros por segundo, ou 1080p a 60 (120 com **Fast video modes**, veja
+  [Configurações](settings.md)). Numa rede lenta, baixe o **FPS limit** ou a taxa nas configurações de vídeo. Uma tela parada usa pouco da sua rede, e uma em
   movimento usa o que precisar, até a taxa definida nas configurações de vídeo.
 - O olho na tela frontal do aparelho conta quem está assistindo.
 - Se a imagem estiver preta, o computador pode estar dormindo: na tela frontal, abra **Entrada HDMI** e
@@ -61,7 +62,7 @@ manda HDR.
   ficar sem imagem, depois de alguns segundos o aparelho faz o computador mandar de novo, e a tela do
   computador apaga uma vez por um instante.
 - Sem monitor na saída HDMI, ou com um que não mostra HDR, o computador não oferece HDR para o aparelho.
-- O aparelho recebe no máximo 4K a 30 Hz com 8 bits por cor em cor cheia (RGB ou YCbCr 4:4:4). O Mac
+- O aparelho recebe no máximo 4K a 30 Hz (60 com **Fast video modes** ligado, sem HDR) com 8 bits por cor em cor cheia (RGB ou YCbCr 4:4:4). O Mac
   manda HDR em meia cor (YCbCr 4:2:2), que leva 10 bits e cabe. Um computador que só oferece HDR com
   10 bits em cor cheia pode não oferecer HDR para o aparelho. Testado com um Mac a 4K30.
 - A página do KVM e o menu são do PiKVM, em inglês.
