@@ -194,7 +194,7 @@ static void update_input(const struct state *st)
 		hd.sent_at = 0;
 	sent = hd.sent_at != 0;
 	/* The word goes unknown for a second or so while the input locks again; the badge stays through it. */
-	range = range_badge_update(&hd.badge, st->hdmi_color, now);
+	range = range_badge_update(&hd.badge, st, now);
 	lv_obj_set_hidden(hd.range, !on || range == RANGE_NONE);
 	if (on && range != RANGE_NONE) {
 		lv_label_set_text(hd.range, range_text(range));

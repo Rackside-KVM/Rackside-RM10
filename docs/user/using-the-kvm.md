@@ -25,7 +25,8 @@ Click on it and your keyboard and mouse control that computer.
 - The other computer chooses its resolution and refresh rate, as with any monitor: up to 4K at 60 Hz or 1080p at
   120 Hz, if the monitor on the HDMI output takes them. With no monitor there, up to 4K at 30 Hz or 1080p at 120 Hz.
 - For games, choose 60 Hz: the monitor gets 4K whole, and the browser gets 1080p at 60 frames per second. For text
-  in the browser or for HDR, choose 4K at 30 Hz, which reaches the browser in 4K.
+  in the browser or for HDR, choose 4K at 30 Hz, which reaches the browser in 4K. For HDR at 60 Hz, choose
+  2560x1440, if the monitor has it (a Mac does not list it when the monitor is a 4K one).
 - If the monitor goes dark in a mode, choose another one from the KVM page.
 - While little moves on the screen (reading, typing, moving the mouse), the browser shows exactly what the device captures, with no
   blur from compression. When a lot moves, as in a video, the picture is compressed, and it becomes exact again a moment after it stops.

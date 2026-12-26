@@ -25,7 +25,8 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 - O outro computador escolhe a resolução e a taxa de atualização, como em qualquer monitor: até 4K a 60 Hz ou
   1080p a 120 Hz, se o monitor da saída HDMI aceitar. Sem monitor nela, até 4K a 30 Hz ou 1080p a 120 Hz.
 - Para jogos, escolha 60 Hz: o monitor recebe o 4K inteiro, e o navegador recebe 1080p a 60 quadros por segundo.
-  Para texto no navegador ou para HDR, escolha 4K a 30 Hz, que chega ao navegador em 4K.
+  Para texto no navegador ou para HDR, escolha 4K a 30 Hz, que chega ao navegador em 4K. Para HDR a 60 Hz, escolha
+  2560x1440, se o monitor tiver (um Mac não mostra essa opção quando o monitor é 4K).
 - Se o monitor apagar em um modo, escolha outro pela página do KVM.
 - Enquanto pouca coisa se mexe na tela (ler, digitar, mover o mouse), o navegador mostra exatamente o que o aparelho captura, sem
   borrão de compressão. Quando muita coisa se mexe, como num vídeo, a imagem é comprimida, e volta a ficar exata logo depois que para.

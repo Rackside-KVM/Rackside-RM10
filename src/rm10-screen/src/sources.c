@@ -285,6 +285,10 @@ static void read_hdmi(struct state *st)
 					 (int)V4L2_DV_BT_FRAME_HEIGHT(&t.bt));
 	}
 	close(fd);
+	/* The mode changed between the two: these colours may be the other one's */
+	read_line(COLORIMETRY_FILE, buf, sizeof(buf));
+	if (color_parse(buf) != st->hdmi_color)
+		st->hdmi_color = COLOR_UNKNOWN;
 }
 
 /* Someone has the video: kvmd runs the streamer, listening on its socket (the extras' check). */

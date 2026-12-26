@@ -7,7 +7,7 @@
 #undef nanosleep
 #include <assert.h>
 
-static uint8_t sink[256], published[256], selected, offset, pos;
+static uint8_t sink[256], monitor[256], published[256], selected, offset, pos, port;
 static uint8_t hpd;
 static int writes, fail_pos = -1, raised, fail_88, fail_read;
 
@@ -45,7 +45,7 @@ int test_ioctl(int fd, unsigned long request, ...)
 		assert(m[1].flags == I2C_M_RD);
 		if (reg == 0xf0) {
 			assert(selected == 0x70 && m[1].len == 32 && offset <= 224);
-			memcpy(out, sink + offset, 32);
+			memcpy(out, (port == PORT_MONITOR ? monitor : sink) + offset, 32);
 		} else {
 			assert(m[1].len == 1);
 			*out = reg == 0xe7 ? 1 : reg == 0xf7 ? 0xa0 : 0;
@@ -58,6 +58,7 @@ int test_ioctl(int fd, unsigned long request, ...)
 	if (selected == 0x60 && reg == 0x47) hpd = val;
 	if (reg == 0xff) selected = val;
 	if (selected == 0x70 && reg == 0xa6) offset = val;
+	if (selected == 0x70 && reg == 0xa3 && val >= 0x70) port = (uint8_t)((val - 0x70) / 2);
 	if (selected == 0x60 && reg == 0x65) pos = val;
 	if (selected == 0x60 && reg == 0x60 && m[0].len == 129) {
 		assert(pos == 0 || pos == 128);
@@ -241,6 +242,40 @@ int main(int argc, char **argv)
 		assert(raised == 1 && writes == 2);
 		fail_88 = 0;
 	}
-	puts("PASS EDID write failures: retry, limit, cache fallback, port gone, late failure");
+
+	/* What reaches the computer with a monitor on the output: only what that monitor takes. The EDIDs
+	 * made with and without 4K30, and nothing faster, stand for the monitors, with an identity of their own. */
+	for (int k4 = 0; k4 < 2; k4++) {
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		assert(!build_rx_edid(sink, k4, sink, monitor, NULL));
+		monitor[8] ^= 0x15;
+		edid_checksum(monitor);
+		assert(sink_takes_4k30(monitor, 2) == k4 && !build_rx_edid(sink, k4, monitor, expected, NULL));
+		memset(published, 0, sizeof(published));
+		refresh_edid(&s, false);
+		assert(!memcmp(published + 128, expected + 128, 128) && published[8] == monitor[8]);
+		assert(block_sum_ok(published) && sink_takes_4k30(published, 2) == k4);
+		struct cea c;
+		cea_parse(published + 128, &c);
+		assert(!sink_takes_1080p120(&c) && !sink_takes_4k60_420(&c));
+
+		/* It is unplugged: the capture chip's modes again, and back when it returns. */
+		s.mask = 1u << PORT_CAPTURE;
+		refresh_edid(&s, false);
+		cea_parse(published + 128, &c);
+		assert(sink_takes_4k30(published, 2) && sink_takes_1080p120(&c));
+		s.mask |= 1u << PORT_MONITOR;
+		refresh_edid(&s, false);
+		assert(!memcmp(published + 128, expected + 128, 128));
+	}
+
+	/* A monitor whose EDID cannot be used might be of 1080p: no 4K. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		memset(monitor, 0, sizeof(monitor));
+		refresh_edid(&s, false);
+		assert(block_sum_ok(published) && !sink_takes_4k30(published, 2));
+	}
+	puts("PASS EDID write failures: retry, limit, cache fallback, port gone, late failure; a monitor on the output");
 	return 0;
 }

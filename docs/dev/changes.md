@@ -141,7 +141,8 @@ that recording the register sequences were worked out and rewritten as
 [`lt86102d`](../../src/lt86102d), a single C file with no dependencies. It:
 
 - gives the computer the capture chip's EDID. It keeps 4K30 when the loop-out has no monitor or the
-  monitor accepts 4K30, and limits the EDID to 1080p otherwise, so the monitor always gets a picture;
+  monitor accepts 4K30, and otherwise limits the EDID to 1080p and to the faster modes that the monitor lists
+  (1080p120, 1440p60), so the monitor always gets a picture;
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - tunes the receiver equaliser as the vendor program did, without its race between threads;
 - (until 2026-12-13 it also wrote an identity from a web page into the EDID; removed, see section 9)

@@ -622,6 +622,21 @@ static unsigned dtd_khz(const uint8_t *d) { return (unsigned)(d[0] | d[1] << 8) 
 static unsigned dtd_hactive(const uint8_t *d) { return d[2] | (d[4] & 0xf0) << 4; }
 static unsigned dtd_vactive(const uint8_t *d) { return d[5] | (d[7] & 0xf0) << 4; }
 
+/* The TMDS clock the sink says it carries, in units of 5 MHz; 0 when it does not say. HDMI Forum's block has one
+ * only above 340 MHz (0 up to that), and then HDMI 1.4's is the one that counts. */
+static uint8_t sink_clock(const struct cea *c)
+{
+	uint8_t clock = 0;
+	for (int n = 0; n < c->nblocks; n++) {
+		const struct cea_block *b = &c->b[n];
+		if (is_hdmi_vsdb(b) && b->len >= 7 && b->data[6] > clock)
+			clock = b->data[6];
+		if (is_hf_vsdb(b) && b->len >= 5 && b->data[4] > clock)
+			clock = b->data[4];
+	}
+	return clock;
+}
+
 /* True when the sink advertises 3840x2160 at 30 Hz and a TMDS clock that carries it (297 MHz). */
 static bool sink_takes_4k30(const uint8_t *e, int blocks)
 {
@@ -638,11 +653,8 @@ static bool sink_takes_4k30(const uint8_t *e, int blocks)
 				for (int k = 0; k < b->len; k++)
 					if (vic_is_4k30(svd_vic(b->data[k])))
 						mode = true;
-			if (is_hdmi_vsdb(b) && b->len >= 7 && b->data[6] >= 0x3c)
-				clock = true;
-			if (is_hf_vsdb(b))
-				clock = true;
 		}
+		clock = sink_clock(&c) >= 0x3c;
 		for (int n = 0; n < c.ndtd; n++)
 			if (dtd_hactive(c.dtd[n]) >= 3840 && dtd_vactive(c.dtd[n]) >= 2160 && dtd_khz(c.dtd[n]) <= 300000)
 				mode = true;
@@ -744,16 +756,9 @@ static bool sink_takes_4k60_420(const struct cea *c)
 	return false;
 }
 
-/* HDMI 1.4's block says the sink carries this clock, in units of 5 MHz, or HDMI 2.0's is there (300 MHz at least). */
+/* Clocks in the units of sink_clock */
 #define CLOCK_1440P60 0x31
 #define CLOCK_300MHZ 0x3c
-static bool sink_takes_clock(const struct cea *c, uint8_t clock)
-{
-	for (int n = 0; n < c->nblocks; n++)
-		if (is_hf_vsdb(&c->b[n]) || (is_hdmi_vsdb(&c->b[n]) && c->b[n].len >= 7 && c->b[n].data[6] >= clock))
-			return true;
-	return false;
-}
 
 static bool sink_takes_1080p120(const struct cea *c)
 {
@@ -822,7 +827,7 @@ static bool sink_takes_1440p60(const uint8_t mon[256])
 {
 	struct cea c;
 	cea_parse(mon + 128, &c);
-	if (!sink_takes_clock(&c, CLOCK_1440P60))
+	if (sink_clock(&c) < CLOCK_1440P60)
 		return false;
 	for (int i = 0x36; i <= 0x6c; i += 18)
 		if (!memcmp(mon + i, dtd_1440p60, 12))
@@ -942,7 +947,7 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *m
 		if (mon)
 			cea_parse(mon + 128, &m);
 		bool k4 = allow_4k && mon && sink_takes_4k60_420(&m) && add_4k60_420(&c);
-		bool p120 = (!mon || (sink_takes_1080p120(&m) && sink_takes_clock(&m, CLOCK_300MHZ))) && add_1080p120(&c);
+		bool p120 = (!mon || (sink_takes_1080p120(&m) && sink_clock(&m) >= CLOCK_300MHZ)) && add_1080p120(&c);
 		with_hdr = mon && add_hdr(&c, mon);
 		bool q60 = mon && sink_takes_1440p60(mon) && add_1440p60(&c); /* last: what does not fit is this */
 		if (k4 || p120 || q60)

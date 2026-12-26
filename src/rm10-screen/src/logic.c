@@ -600,10 +600,16 @@ enum color_word color_parse(const char *text)
 	return COLOR_UNKNOWN;
 }
 
-enum range range_badge_update(struct range_badge *b, enum color_word word, uint32_t now)
+enum range range_badge_update(struct range_badge *b, const struct state *st, uint32_t now)
 {
-	if (word != COLOR_UNKNOWN) {
-		b->shown = word == COLOR_BT2020 ? RANGE_HDR : RANGE_SDR;
+	if (st->hdmi_color != COLOR_UNKNOWN) {
+		b->shown = st->hdmi_color == COLOR_BT2020 ? RANGE_HDR : RANGE_SDR;
+		b->width = st->hdmi_width;
+		b->height = st->hdmi_height;
+		b->hz = st->hdmi_hz;
+		b->unknown = false;
+	} else if (st->hdmi_signal && (st->hdmi_width != b->width || st->hdmi_height != b->height || st->hdmi_hz != b->hz)) {
+		b->shown = RANGE_NONE;  /* another mode, whose colours are not known yet */
 		b->unknown = false;
 	} else if (b->shown != RANGE_NONE) {
 		if (!b->unknown) {

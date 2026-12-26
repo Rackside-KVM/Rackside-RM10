@@ -1151,6 +1151,18 @@ static void test_http_status(void)
 	CHECK(http_status_line((const unsigned char *)"XTTP/1.0 200 OK", 15) == -1);
 }
 
+static enum range badge_in(struct range_badge *b, int w, int h, int hz, enum color_word word, uint32_t now)
+{
+	struct state st = { .hdmi_signal = w > 0, .hdmi_width = w, .hdmi_height = h, .hdmi_hz = hz, .hdmi_color = word };
+
+	return range_badge_update(b, &st, now);
+}
+
+static enum range badge_at(struct range_badge *b, enum color_word word, uint32_t now)
+{
+	return badge_in(b, 3840, 2160, 30, word, now);
+}
+
 static void test_range_badge(void)
 {
 	struct range_badge b = { 0 };
@@ -1165,40 +1177,57 @@ static void test_range_badge(void)
 	CHECK(color_parse("bt2020x") == COLOR_UNKNOWN && color_parse("BT2020") == COLOR_UNKNOWN);
 
 	/* bt2020 is HDR and any other known word SDR, at once. */
-	CHECK(range_badge_update(&b, COLOR_BT709, 1000) == RANGE_SDR);
-	CHECK(range_badge_update(&b, COLOR_BT2020, 2000) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_BT601, 3000) == RANGE_SDR);
-	CHECK(range_badge_update(&b, COLOR_BT2020, 4000) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_SRGB, 5000) == RANGE_SDR);
+	CHECK(badge_at(&b, COLOR_BT709, 1000) == RANGE_SDR);
+	CHECK(badge_at(&b, COLOR_BT2020, 2000) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_BT601, 3000) == RANGE_SDR);
+	CHECK(badge_at(&b, COLOR_BT2020, 4000) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_SRGB, 5000) == RANGE_SDR);
 
 	/* A relock: unknown for a while, then the word comes back; the badge stays through it. */
-	CHECK(range_badge_update(&b, COLOR_BT2020, 10000) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 11000) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 12999) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_BT2020, 13000) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 14000) == RANGE_HDR);  /* the 3 s count starts again at each unknown */
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 16999) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_BT2020, 10000) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 11000) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 12999) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_BT2020, 13000) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 14000) == RANGE_HDR);  /* the 3 s count starts again at each unknown */
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 16999) == RANGE_HDR);
 	/* ... and out after 3 s of unknown */
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 17000) == RANGE_NONE);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 17500) == RANGE_NONE);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 17000) == RANGE_NONE);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 17500) == RANGE_NONE);
 	/* unknown never lights it */
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 18000) == RANGE_NONE);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 18000) == RANGE_NONE);
 	/* The relock that comes back as another word: off at once */
-	CHECK(range_badge_update(&b, COLOR_BT2020, 20000) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 21000) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_BT709, 22000) == RANGE_SDR);
+	CHECK(badge_at(&b, COLOR_BT2020, 20000) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 21000) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_BT709, 22000) == RANGE_SDR);
 	/* The tick wrapping around 2^32 ms does not change the count */
-	CHECK(range_badge_update(&b, COLOR_BT2020, 0xFFFFFF00u) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 2900) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 3000) == RANGE_NONE);
+	CHECK(badge_at(&b, COLOR_BT2020, 0xFFFFFF00u) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 0xFFFFFF10u) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 2900) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 0xFFFFFF10u + 3000) == RANGE_NONE);
 	/* SDR is kept and goes the same way */
-	CHECK(range_badge_update(&b, COLOR_BT709, 50000) == RANGE_SDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 51000) == RANGE_SDR);
-	CHECK(range_badge_update(&b, COLOR_BT2020, 52000) == RANGE_HDR);
-	CHECK(range_badge_update(&b, COLOR_BT709, 53000) == RANGE_SDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 54000) == RANGE_SDR);
-	CHECK(range_badge_update(&b, COLOR_UNKNOWN, 57000) == RANGE_NONE);
+	CHECK(badge_at(&b, COLOR_BT709, 50000) == RANGE_SDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 51000) == RANGE_SDR);
+	CHECK(badge_at(&b, COLOR_BT2020, 52000) == RANGE_HDR);
+	CHECK(badge_at(&b, COLOR_BT709, 53000) == RANGE_SDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 54000) == RANGE_SDR);
+	CHECK(badge_at(&b, COLOR_UNKNOWN, 57000) == RANGE_NONE);
+
+	/* Another mode, whose word is not known yet: the badge of the one before is not shown with it, at any time */
+	CHECK(badge_in(&b, 3840, 2160, 30, COLOR_BT2020, 60000) == RANGE_HDR);
+	CHECK(badge_in(&b, 3840, 2160, 60, COLOR_UNKNOWN, 60500) == RANGE_NONE);
+	CHECK(badge_in(&b, 3840, 2160, 60, COLOR_UNKNOWN, 61000) == RANGE_NONE);
+	CHECK(badge_in(&b, 3840, 2160, 60, COLOR_BT709, 61500) == RANGE_SDR);
+	CHECK(badge_in(&b, 2560, 2160, 60, COLOR_UNKNOWN, 62000) == RANGE_NONE);
+	CHECK(badge_in(&b, 2560, 1440, 60, COLOR_BT2020, 62500) == RANGE_HDR);
+	CHECK(badge_in(&b, 2560, 1080, 60, COLOR_UNKNOWN, 63000) == RANGE_NONE);
+	/* ... also after a time without a signal, which alone does not change it: the same mode comes back as it was */
+	CHECK(badge_in(&b, 3840, 2160, 30, COLOR_BT2020, 70000) == RANGE_HDR);
+	CHECK(badge_in(&b, 0, 0, 0, COLOR_UNKNOWN, 70500) == RANGE_HDR);
+	CHECK(badge_in(&b, 3840, 2160, 30, COLOR_UNKNOWN, 71000) == RANGE_HDR);
+	CHECK(badge_in(&b, 0, 0, 0, COLOR_UNKNOWN, 71500) == RANGE_HDR);
+	CHECK(badge_in(&b, 3840, 2160, 60, COLOR_UNKNOWN, 72000) == RANGE_NONE);
+	/* ... and going back to the first one does not bring the old badge back */
+	CHECK(badge_in(&b, 3840, 2160, 30, COLOR_UNKNOWN, 72500) == RANGE_NONE);
 }
 
 /* The web request screen: what the file may hold, what shows and when. */

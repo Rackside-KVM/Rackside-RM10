@@ -243,7 +243,7 @@ static void update_main(const struct state *st)
 	lv_obj_set_hidden(m.strip_off, online);
 	format_hdmi(buf, sizeof(buf), st, i18n_get());
 	lv_label_set_text(m.hdmi_off, buf);          /* no room for more beside the way to set up the network */
-	format_hdmi_full(buf, sizeof(buf), st, range_badge_update(&m.range, st->hdmi_color, lv_tick_get()), i18n_get());
+	format_hdmi_full(buf, sizeof(buf), st, range_badge_update(&m.range, st, lv_tick_get()), i18n_get());
 	lv_label_set_text(m.hdmi, buf);
 	ui_led_set(m.hdmi_led, st->hdmi_signal ? LED_GREEN : LED_OFF);
 	ui_led_set(m.hdmi_led_off, st->hdmi_signal ? LED_GREEN : LED_OFF);

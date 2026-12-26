@@ -285,7 +285,7 @@ int main(int argc, char **argv)
 		/* A monitor without 4K that takes 1080p120: that one alone, with its clock and no 4K format. */
 		if (build_rx_edid(cap, false, mon, out, NULL)) { puts("1080p120 without 4K: no EDID"); fails++; }
 		cea_parse(out + 128, &c);
-		if (!sink_takes_1080p120(&c) || !sink_takes_clock(&c, CLOCK_300MHZ) || sink_takes_4k60_420(&c) || find_ext(&c, 0x0e) ||
+		if (!sink_takes_1080p120(&c) || sink_clock(&c) < CLOCK_300MHZ || sink_takes_4k60_420(&c) || find_ext(&c, 0x0e) ||
 		    sink_takes_4k30(out, 2)) {
 			puts("1080p120 without 4K: not that alone"); fails++;
 		}
@@ -316,7 +316,7 @@ int main(int argc, char **argv)
 		}
 		if (cea_build(&q, m1440 + 128) || build_rx_edid(cap, false, m1440, out, NULL)) { puts("1440p monitor: no EDID"); fails++; }
 		cea_parse(out + 128, &c);
-		if (!sink_takes_1440p60(out) || sink_takes_clock(&c, 0x32) || sink_takes_1080p120(&c) || sink_takes_4k30(out, 2) ||
+		if (!sink_takes_1440p60(out) || sink_clock(&c) >= 0x32 || sink_takes_1080p120(&c) || sink_takes_4k30(out, 2) ||
 		    dtd_khz(out + 0x36) > 165000 || !block_sum_ok(out) || !block_sum_ok(out + 128)) {
 			puts("1440p monitor: not 1440p60 alone"); fails++;
 		}
@@ -344,9 +344,51 @@ int main(int argc, char **argv)
 				for (int j = 0; c.b[n].tag == 0x40 && j < c.b[n].len; j++)
 					bad |= vic_above_165mhz(svd_vic(c.b[n].data[j]));
 			bad |= c.ndtd && sink_takes_1440p60(out);
-			if (bad || find_ext(&c, 0x0e) || sink_takes_clock(&c, CLOCK_300MHZ)) {
+			if (bad || find_ext(&c, 0x0e) || sink_clock(&c) >= CLOCK_300MHZ) {
 				printf("fast modes offered to %s\n", k ? "an unknown monitor" : "a monitor of 165 MHz"); fails++;
 			}
+		}
+
+		/* What the monitor lists is offered only up to the clock it says: HDMI 1.4's block, or HDMI Forum's when that
+		 * one has a clock (above 340 MHz). The Forum block alone, with none, says nothing. */
+		static const struct { uint8_t clock, forum; bool k4, p120, q60; } clocks[] = {
+			{ 0x21, 0x00, false, false, false }, { 0x2d, 0x00, false, false, false }, { 0x30, 0x00, false, false, false },
+			{ 0x31, 0x00, false, false, true }, { 0x32, 0x00, false, false, true }, { 0x3b, 0x00, false, false, true },
+			{ 0x3c, 0x00, true, true, true }, { 0x44, 0x00, true, true, true }, { 0x21, 0x78, true, true, true },
+		};
+		for (size_t t = 0; t < sizeof(clocks) / sizeof(clocks[0]); t++) {
+			uint8_t m2[256];
+			struct cea mc;
+			int seen = 0;
+			memcpy(m2, mon, 256);
+			cea_parse(m2 + 128, &mc);
+			for (int n = 0; n < mc.nblocks; n++) {
+				if (is_hdmi_vsdb(&mc.b[n]) && mc.b[n].len >= 7)
+					mc.b[n].data[6] = clocks[t].clock, seen |= 1;
+				if (is_hf_vsdb(&mc.b[n]) && mc.b[n].len >= 5)
+					mc.b[n].data[4] = clocks[t].forum, seen |= 2;
+			}
+			bool k30 = false, bad = seen != 3 || cea_build(&mc, m2 + 128);
+			if (!bad) {
+				k30 = sink_takes_4k30(m2, 2);
+				bad = build_rx_edid(cap, k30, m2, out, NULL);
+			}
+			cea_parse(out + 128, &c);
+			if (bad || k30 != clocks[t].k4 || sink_takes_4k60_420(&c) != clocks[t].k4 || sink_takes_1080p120(&c) != clocks[t].p120 ||
+			    sink_takes_1440p60(out) != clocks[t].q60) {
+				printf("a monitor of %d MHz (%d in the Forum block): the wrong modes\n", clocks[t].clock * 5, clocks[t].forum * 5);
+				fails++;
+			}
+		}
+
+		/* 1440p60 with any other clock, size, blanking or porch is another timing. */
+		for (int k = 0; k < 12; k++) {
+			uint8_t m2[256];
+			memcpy(m2, mon, 256);
+			for (int i = 0x36; i <= 0x6c; i += 18)
+				if (!memcmp(mon + i, dtd_1440p60, 12))
+					m2[i + k] ^= 0x01;
+			if (sink_takes_1440p60(m2)) { printf("1440p60 taken with another byte %d\n", k); fails++; }
 		}
 
 		/* The map of 4:2:0 formats: empty means every format, a bit off means not that one. */
@@ -362,6 +404,31 @@ int main(int argc, char **argv)
 		/* No room left: nothing is half added. */
 		struct cea full = { .nblocks = 2, .b = { { 0x60, 8, { 0x03, 0x0c, 0x00 } }, { 0xe0, 31, { 0x00 } } }, .ndtd = 4 }, was = full;
 		if (add_4k60_420(&full) || memcmp(&full, &was, sizeof(full))) { puts("4K60 added where it does not fit"); fails++; }
+		if (add_1440p60(&full) || memcmp(&full, &was, sizeof(full))) { puts("1440p60 added where it does not fit"); fails++; }
+		struct cea many = { .nblocks = 1, .b = { { 0x60, 8, { 0x03, 0x0c, 0x00 } } }, .ndtd = 6 }, six = many;
+		if (add_1440p60(&many) || memcmp(&many, &six, sizeof(many))) { puts("a seventh timing added"); fails++; }
+
+		/* Less and less room in the capture chip's EDID: 1440p60 goes before HDR does, and nothing else breaks. */
+		int only_hdr = 0;
+		for (int pad = 2; pad < 96; pad++) {
+			uint8_t tight[256];
+			struct cea tc;
+			memcpy(tight, cap, 256);
+			cea_parse(tight + 128, &tc);
+			for (int left = pad; left >= 2; left -= 1 + tc.b[tc.nblocks - 1].len) /* blocks of nothing known */
+				tc.b[tc.nblocks++] = (struct cea_block){
+					.tag = 0xe0, .len = (uint8_t)(left > 33 ? 30 : left > 32 ? 31 : left - 1), .data = { 0x11 } };
+			if (cea_size(&tc) > 127 || cea_build(&tc, tight + 128))
+				break;
+			hdr = false;
+			if (build_rx_edid(tight, true, mon, out, &hdr) || !block_sum_ok(out) || !block_sum_ok(out + 128)) {
+				printf("%d bytes less room: no EDID\n", pad); fails++; continue;
+			}
+			bool q60 = sink_takes_1440p60(out);
+			if (q60 && !hdr) { printf("%d bytes less room: 1440p60 took the place of HDR\n", pad); fails++; }
+			only_hdr += hdr && !q60;
+		}
+		if (!only_hdr) { puts("the room was never short of 1440p60 alone"); fails++; }
 	}
 
 	/* The monitor's identity and colours. */
