@@ -374,7 +374,7 @@ client on the device itself:
 - **Who gets the CPU.** The thread that unpacks 4K60 has the lowest real-time priority (`kvmd.service.d/10-video.conf` allows it):
   without it, it woke up to 6 ms late and one frame in 15 was encoded twice; with it, none in 900. The one that feeds the encoder has it too, and the
   threads that make JPEG have nice 10. `--buffers=8` in `main.yaml`: with 5, one MJPEG viewer held every buffer and
-  left everybody at 30 frames a second; with 8, H.264 stays at 60 and MJPEG gets about 30. It costs 25 to 40 MB while somebody is watching.
+  left everybody at 30 frames a second; with 8, H.264 stays at 60 and MJPEG gets about 30. It costs 10 to 40 MB, by the input, while somebody is watching.
 
 The rest of the way, for Direct H.264: the server gives the frame to the client 3 ms after it is ready, and the page draws it
 5 ms after receiving it (it was 14 ms at 1080p120, when the page kept the older of two frames, `patches/kvmd` 0008).
