@@ -17,9 +17,9 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
   defines); otherwise the computer sees a monitor without HDR. Only SDR and PQ (SMPTE ST 2084) are passed,
   not HLG (the capture chip's driver takes BT.2020 as PQ and cannot tell HLG), so a monitor with no PQ is one
   without HDR;
-- with the fast modes on (`-f`), offers 3840x2160 at 60 Hz in YCbCr 4:2:0 only (VIC 97, with the HDMI Forum block
-  and the 4:2:0 video block) and 1920x1080 at 120 Hz (VIC 63, also for a monitor without 4K), each only when the loop-out monitor takes it or
-  there is none. Both need 297 MHz, the clock of 4K30. In 4:2:0 the splitter carries two pixels a clock without
+- offers 3840x2160 at 60 Hz in YCbCr 4:2:0 only (VIC 97, with the HDMI Forum block and the 4:2:0 video block)
+  and 1920x1080 at 120 Hz (VIC 63, also for a monitor without 4K), each only when the loop-out monitor takes it;
+  with no monitor, only 1080p120. The computer chooses. Both need 297 MHz, the clock of 4K30. In 4:2:0 the splitter carries two pixels a clock without
   knowing it; the monitor shows 4K60 and the capture is undone by the streamer (`patches/ustreamer` 0010);
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - writes the EDID again when the input has a picture and the capture chip has had none for 9 s (up to
@@ -49,8 +49,7 @@ gcc -O2 -fsanitize=address,undefined -o edid_test test/edid_test.c
 Options: `-p <file>` reads the privacy mode from another file; `-w <socket>` makes privacy mode 3 close the
 loop-out while a process holds that Unix socket (seen in `/proc/net/unix`), instead of following the
 signals. The system points it at the `ustreamer` socket: kvmd runs the streamer only while someone
-is watching. `-f <file>` offers the fast modes while the file says `1`; a change is picked up within a second and
-the EDID written again. `-v` logs debug messages; `-l <ms>` sets how long the hot-plug line stays low after a new EDID
+is watching. `-v` logs debug messages; `-l <ms>` sets how long the hot-plug line stays low after a new EDID
 (default 4000: shorter pulses make macOS re-read the EDID but keep its old mode).
 
 ## Not covered yet

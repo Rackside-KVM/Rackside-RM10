@@ -56,9 +56,10 @@ int main(int argc, char **argv)
 	printf("capture chip takes 4K30: %d\n", sink_takes_4k30(cap, 2));
 	printf("monitor takes 4K30: %d\n", sink_takes_4k30(mon, 2));
 	if (!sink_takes_4k30(mon, 2)) fails++;
-	if (build_rx_edid(cap, true, false, NULL, out, NULL) || memcmp(out, ref, 256)) { puts("4K EDID differs from the one tested on the Mac"); dump("got", out); fails++; }
+	/* cap as the monitor: one that takes 4K30 and nothing faster. */
+	if (build_rx_edid(cap, true, cap, out, NULL) || memcmp(out, ref, 256)) { puts("4K EDID differs from the one tested on the Mac"); dump("got", out); fails++; }
 	else puts("4K EDID matches the one tested on the Mac");
-	if (build_rx_edid(cap, false, false, NULL, out, NULL)) { puts("1080p build failed"); fails++; }
+	if (build_rx_edid(cap, false, NULL, out, NULL)) { puts("1080p build failed"); fails++; }
 	else {
 		dump("1080p EDID", out);
 		if (!block_sum_ok(out) || !block_sum_ok(out + 128)) { puts("bad checksum"); fails++; }
@@ -67,7 +68,22 @@ int main(int argc, char **argv)
 	}
 	/* HDR: the monitor's HDR and colorimetry blocks pass to the computer, its deep colour does not. */
 	bool hdr = false;
-	if (build_rx_edid(cap, true, false, mon, out, &hdr) || !hdr) { puts("HDR not passed with the HDR monitor"); fails++; }
+	uint8_t mon30[256];                      /* the monitor without the fast modes */
+	{
+		struct cea m;
+		memcpy(mon30, mon, 256);
+		cea_parse(mon30 + 128, &m);
+		for (int n = 0; n < m.nblocks; n++) {
+			struct cea_block *b = &m.b[n];
+			if (b->tag == 0xe0 && (b->data[0] == 0x0e || b->data[0] == 0x0f))
+				b->len = 1, b->data[0] = 0x00;
+			for (int k = 0; b->tag == 0x40 && k < b->len; k++)
+				if (svd_vic(b->data[k]) == 97 || svd_vic(b->data[k]) == 63)
+					b->data[k] = 16;
+		}
+		if (cea_build(&m, mon30 + 128)) { puts("could not build the monitor without fast modes"); fails++; }
+	}
+	if (build_rx_edid(cap, true, mon30, out, &hdr) || !hdr) { puts("HDR not passed with the HDR monitor"); fails++; }
 	else {
 		struct cea c, r;
 		cea_parse(out + 128, &c);
@@ -85,7 +101,7 @@ int main(int argc, char **argv)
 		if (!block_sum_ok(out + 128) || memcmp(out, ref, 128)) { puts("HDR broke a block"); fails++; }
 		if (sink_takes_4k30(out, 2) != sink_takes_4k30(ref, 2)) { puts("HDR changed 4K30"); fails++; }
 	}
-	if (build_rx_edid(cap, false, false, mon, out, &hdr) || !hdr || !block_sum_ok(out + 128)) { puts("HDR at 1080p failed"); fails++; }
+	if (build_rx_edid(cap, false, mon, out, &hdr) || !hdr || !block_sum_ok(out + 128)) { puts("HDR at 1080p failed"); fails++; }
 	else if (deep_colour(out)) { puts("deep colour declared at 1080p"); fails++; }
 	/* A monitor whose HDR or colorimetry block is not the size CTA-861 gives is a monitor without HDR. */
 	{
@@ -106,7 +122,7 @@ int main(int argc, char **argv)
 			if (cea_build(&mc, m2 + 128)) { printf("fixture does not fit: %s\n", bad_blocks[t].what); fails++; continue; }
 			for (int k = 0; k < 2; k++) {
 				hdr = true;
-				if (build_rx_edid(cap, k == 0, false, m2, out, &hdr) || hdr || !block_sum_ok(out + 128) ||
+				if (build_rx_edid(cap, k == 0, m2, out, &hdr) || hdr || !block_sum_ok(out + 128) ||
 				    find_ext_in(out, 0x06) || find_ext_in(out, 0x05)) {
 					printf("HDR offered with a malformed monitor block: %s\n", bad_blocks[t].what); fails++;
 				}
@@ -132,7 +148,7 @@ int main(int argc, char **argv)
 			memcpy(first, b->data, sizeof(first));
 			if (cea_build(&mc, m2 + 128)) { printf("fixture does not fit: ext %02x len %d\n", good_blocks[t].ext, good_blocks[t].len); fails++; continue; }
 			hdr = false;
-			if (build_rx_edid(cap, true, false, m2, out, &hdr) || !hdr || !block_sum_ok(out + 128)) {
+			if (build_rx_edid(cap, true, m2, out, &hdr) || !hdr || !block_sum_ok(out + 128)) {
 				printf("block refused: ext %02x len %d\n", good_blocks[t].ext, good_blocks[t].len); fails++; continue;
 			}
 			const struct cea_block *o = find_ext_in(out, good_blocks[t].ext);
@@ -157,7 +173,7 @@ int main(int argc, char **argv)
 			b->data[1] = eotfs[t].eotf;
 			if (cea_build(&mc, m2 + 128)) { puts("fixture does not fit: EOTF"); fails++; continue; }
 			hdr = false;
-			int r = build_rx_edid(cap, true, false, m2, out, &hdr);
+			int r = build_rx_edid(cap, true, m2, out, &hdr);
 			const struct cea_block *o = find_ext_in(out, 0x06);
 			if (r || !block_sum_ok(out + 128) || (eotfs[t].want ? !hdr || !o || o->data[1] != eotfs[t].want : hdr || o)) {
 				printf("EOTF 0x%02x not passed as 0x%02x\n", eotfs[t].eotf, eotfs[t].want); fails++;
@@ -176,7 +192,7 @@ int main(int argc, char **argv)
 					break;
 				}
 			hdr = false;
-			if (find_ext(&mc, 0x05) || cea_build(&mc, m2 + 128) || build_rx_edid(cap, true, false, m2, out, &hdr) || !hdr ||
+			if (find_ext(&mc, 0x05) || cea_build(&mc, m2 + 128) || build_rx_edid(cap, true, m2, out, &hdr) || !hdr ||
 			    !find_ext_in(out, 0x06) || find_ext_in(out, 0x05) || !block_sum_ok(out + 128)) {
 				puts("HDR without a colorimetry block wrong"); fails++;
 			}
@@ -197,19 +213,24 @@ int main(int argc, char **argv)
 		if (cea_build(&cc, cap_dc + 128)) { puts("could not build the deep colour fixture"); fails++; }
 		if (!deep_colour(cap_dc)) { puts("deep colour fixture has no deep colour"); fails++; }
 		for (int k = 0; k < 2; k++)
-			if (build_rx_edid(cap_dc, k == 0, false, mon, out, &hdr) || deep_colour(out)) {
+			if (build_rx_edid(cap_dc, k == 0, mon, out, &hdr) || deep_colour(out)) {
 				printf("capture chip's deep colour passed (%s)\n", k == 0 ? "4K" : "1080p");
 				fails++;
 			}
 	}
-	if (build_rx_edid(cap, true, false, cap, out, &hdr) || hdr || memcmp(out, ref, 256)) { puts("HDR offered for a monitor without it"); fails++; }
+	if (build_rx_edid(cap, true, cap, out, &hdr) || hdr || memcmp(out, ref, 256)) { puts("HDR offered for a monitor without it"); fails++; }
 
-	/* The fast modes: only with the setting on, a monitor that takes 4K30, and each only if the monitor takes it. */
+	/* The fast modes: each only if the monitor takes it; with no monitor, 1080p120 alone. */
 	{
 		struct cea c;
-		uint8_t m2[256];
 		hdr = false;
-		if (build_rx_edid(cap, true, true, NULL, out, NULL)) { puts("fast modes: no EDID"); fails++; }
+		if (build_rx_edid(cap, true, NULL, out, NULL)) { puts("no monitor: no EDID"); fails++; }
+		cea_parse(out + 128, &c);
+		if (sink_takes_4k60_420(&c) || find_ext(&c, 0x0e) || !sink_takes_1080p120(&c) || !sink_takes_4k30(out, 2) ||
+		    !block_sum_ok(out) || !block_sum_ok(out + 128)) {
+			puts("no monitor: not 4K30 and 1080p120 alone"); fails++;
+		}
+		if (build_rx_edid(cap, true, mon, out, NULL)) { puts("fast modes: no EDID"); fails++; }
 		cea_parse(out + 128, &c);
 		const struct cea_block *y420 = find_ext(&c, 0x0e);
 		int hf = -1, vsdb = -1;
@@ -218,7 +239,7 @@ int main(int argc, char **argv)
 			if (is_hdmi_vsdb(&c.b[n])) vsdb = n;
 		}
 		if (!y420 || y420->len != 2 || y420->data[1] != 97 || hf != vsdb + 1 || !sink_takes_1080p120(&c)) {
-			puts("fast modes not offered with no monitor"); fails++;
+			puts("fast modes not offered as they should"); fails++;
 		}
 		if (hf >= 0 && (c.b[hf].len != 7 || c.b[hf].data[4] || c.b[hf].data[5] || c.b[hf].data[6])) {
 			puts("the HDMI Forum block asks for more than 340 MHz, scrambling or deep colour"); fails++;
@@ -231,16 +252,16 @@ int main(int argc, char **argv)
 			}
 
 		/* This monitor takes both, and its HDR still fits. */
-		if (build_rx_edid(cap, true, true, mon, out, &hdr) || !hdr) { puts("fast modes pushed HDR out"); fails++; }
+		if (build_rx_edid(cap, true, mon, out, &hdr) || !hdr) { puts("fast modes pushed HDR out"); fails++; }
 		cea_parse(out + 128, &c);
 		if (!sink_takes_4k60_420(&c) || !sink_takes_1080p120(&c) || !find_ext(&c, 0x06)) { puts("fast modes not offered with this monitor"); fails++; }
 		if (!block_sum_ok(out) || !block_sum_ok(out + 128)) { puts("fast modes and HDR broke the EDID"); fails++; }
 
 		/* A monitor with neither (the capture chip's own EDID): nothing changes. */
-		if (build_rx_edid(cap, true, true, cap, out, NULL) || memcmp(out, ref, 256)) { puts("fast modes offered to a monitor without them"); fails++; }
+		if (build_rx_edid(cap, true, cap, out, NULL) || memcmp(out, ref, 256)) { puts("fast modes offered to a monitor without them"); fails++; }
 
 		/* A monitor without 4K that takes 1080p120: that one alone, with its clock and no 4K format. */
-		if (build_rx_edid(cap, false, true, mon, out, NULL)) { puts("1080p120 without 4K: no EDID"); fails++; }
+		if (build_rx_edid(cap, false, mon, out, NULL)) { puts("1080p120 without 4K: no EDID"); fails++; }
 		cea_parse(out + 128, &c);
 		if (!sink_takes_1080p120(&c) || !sink_takes_300mhz(&c) || sink_takes_4k60_420(&c) || find_ext(&c, 0x0e) ||
 		    sink_takes_4k30(out, 2)) {
@@ -269,10 +290,16 @@ int main(int argc, char **argv)
 				slow.b[n].data[0] = 0;       /* some other vendor's */
 		}
 		if (cea_build(&slow, m165 + 128)) { puts("could not build the 165 MHz fixture"); fails++; }
-		build_rx_edid(cap, false, false, m165, out, NULL);
-		if (build_rx_edid(cap, false, true, m165, m2, NULL) || memcmp(out, m2, 256)) { puts("fast modes offered above 165 MHz"); fails++; }
-		build_rx_edid(cap, false, false, NULL, out, NULL);
-		if (build_rx_edid(cap, false, true, NULL, m2, NULL) || memcmp(out, m2, 256)) { puts("fast modes offered to an unknown monitor"); fails++; }
+		for (int k = 0; k < 2; k++) {
+			bool bad = build_rx_edid(cap, false, k ? NULL : m165, out, NULL);
+			cea_parse(out + 128, &c);
+			for (int n = 0; n < c.nblocks; n++)
+				for (int j = 0; c.b[n].tag == 0x40 && j < c.b[n].len; j++)
+					bad |= vic_above_165mhz(svd_vic(c.b[n].data[j]));
+			if (bad || find_ext(&c, 0x0e) || sink_takes_300mhz(&c)) {
+				printf("fast modes offered to %s\n", k ? "an unknown monitor" : "a monitor of 165 MHz"); fails++;
+			}
+		}
 
 		/* The map of 4:2:0 formats: empty means every format, a bit off means not that one. */
 		struct cea f = { .nblocks = 2, .b = { { 0x40, 3, { 16, 97, 63 } }, { 0xe0, 2, { 0x0f, 0x05 } } } };

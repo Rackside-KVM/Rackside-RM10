@@ -22,8 +22,12 @@ name, its colour profile and, if it shows HDR, HDR (see [HDR](#hdr)).
 Sign in on the device's page and choose **KVM**. The other computer's screen appears in your browser.
 Click on it and your keyboard and mouse control that computer.
 
-- The picture goes up to 4K at 30 frames per second, or 1080p at 60 (120 with **Fast video modes**, see
-  [Settings](settings.md)). On a slow network, lower **FPS limit** or the bit rate in the video settings. A still screen uses little of your network, and a
+- The other computer chooses its resolution and refresh rate, as with any monitor: up to 4K at 60 Hz or 1080p at
+  120 Hz, if the monitor on the HDMI output takes them. With no monitor there, up to 4K at 30 Hz or 1080p at 120 Hz.
+- For games, choose 60 Hz: the monitor gets 4K whole, and the browser gets 1080p at 60 frames per second. For text
+  in the browser or for HDR, choose 4K at 30 Hz, which reaches the browser in 4K.
+- If the monitor goes dark in a mode, choose another one from the KVM page.
+- On a slow network, lower **FPS limit** or the bit rate in the video settings. A still screen uses little of your network, and a
   moving one as much as it needs, up to the bit rate set in the video settings.
 - The eye on the device's front screen counts who is watching.
 - If the picture is black, the computer may be asleep: on the front screen, open **HDMI input** and tap
@@ -62,7 +66,7 @@ The front screen shows an **HDR** badge next to the resolution on **HDMI input**
   computer's screen goes dark once for a moment.
 - Without a monitor on the HDMI output, or with one that does not show HDR, the computer does not offer
   HDR for the device.
-- The device takes at most 4K at 30 Hz (60 with **Fast video modes** on, without HDR) with 8 bits for each colour at full colour (RGB or YCbCr 4:4:4).
+- The device takes at most 4K at 30 Hz with 8 bits for each colour at full colour (RGB or YCbCr 4:4:4), or 4K at 60 Hz at reduced colour (YCbCr 4:2:0), without HDR.
   A Mac sends HDR at half colour (YCbCr 4:2:2), which carries 10 bits and fits. A computer that only
   offers HDR with 10 bits at full colour may not offer it for the device. Tested with a Mac at 4K30.
 - The KVM page and the menu are PiKVM's, in English.

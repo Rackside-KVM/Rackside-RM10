@@ -67,7 +67,6 @@ static unsigned hpd_low_ms = 4000;  /* shorter pulses make macOS re-read the EDI
 static int i2c_fd = -1;
 static volatile sig_atomic_t stop_requested;
 static const char *privacy_file = PRIVACY_FILE;
-static const char *fast_file;                    /* -f: 1 in it offers 4K60 and 1080p120 */
 static const char *watch_path;               /* -w: mode 3 closes the loop-out while a process holds it */
 static volatile sig_atomic_t usr_event;      /* 1 = SIGUSR1, 2 = SIGUSR2 */
 static volatile sig_atomic_t usr_count;
@@ -717,7 +716,8 @@ static bool add_hdr(struct cea *c, const uint8_t mon[256])
 }
 
 /*
- * The fast modes, offered only when the setting asks for them (fast_file) and the monitor takes them:
+ * The fast modes; which one to use is the computer's choice. With no monitor only 1080p120 is offered: 4K60 would
+ * take the web from 4K to 1080p for nothing, and a computer may choose it by itself.
  * 3840x2160 at 60 Hz in YCbCr 4:2:0 (VIC 97) and 1920x1080 at 120 Hz (VIC 63). Both need 297 MHz, the clock of
  * 4K30, the most the splitter and the capture chip carry: 4:2:0 sends two pixels a clock. The capture chip
  * takes the first one for 1920x2160 and the streamer undoes it.
@@ -827,12 +827,11 @@ static void widen_range(uint8_t block0[128], uint8_t clock)
 
 /*
  * Builds the EDID for the computer from the capture chip's EDID. allow_4k keeps 4K30 and declares
- * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed. fast adds the fast modes the
- * monitor takes: 4K60 only next to 4K30, 1080p120 also for a monitor without 4K. mon, the loop-out monitor's EDID (two blocks) or NULL, brings its HDR when
- * it has one; *hdr says whether it did.
+ * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed. The fast modes the monitor takes
+ * are added: 4K60 only next to 4K30, 1080p120 also for a monitor without 4K. mon, the loop-out monitor's
+ * EDID (two blocks) or NULL, brings its HDR when it has one; *hdr says whether it did.
  */
-static int build_rx_edid(const uint8_t cap[256], bool allow_4k, bool fast, const uint8_t *mon, uint8_t out[256],
-			 bool *hdr)
+static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *mon, uint8_t out[256], bool *hdr)
 {
 	struct cea c;
 	memcpy(out, cap, 256);
@@ -886,11 +885,11 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, bool fast, const
 		}
 		edid_checksum(out);
 	}
-	if (fast && (allow_4k || mon)) {
+	if (allow_4k || mon) {
 		struct cea m;
 		if (mon)
 			cea_parse(mon + 128, &m);
-		bool k4 = allow_4k && (!mon || sink_takes_4k60_420(&m)) && add_4k60_420(&c);
+		bool k4 = allow_4k && mon && sink_takes_4k60_420(&m) && add_4k60_420(&c);
 		bool p120 = (!mon || (sink_takes_1080p120(&m) && sink_takes_300mhz(&m))) && add_1080p120(&c);
 		if (k4 || p120)
 			widen_range(out, k4 ? 60 : 30);
@@ -1044,13 +1043,6 @@ static int privacy_mode(void)
 	return (m >= 0 && m <= 3) ? m : 0;
 }
 
-/* Whether the computer is to be offered the fast modes. */
-static bool fast_modes(void)
-{
-	char b[16];
-	return fast_file && !read_file(fast_file, b, sizeof(b)) && atoi(b) == 1;
-}
-
 /* Whether the loop-out may show the picture, following the vendor rules (see file header). */
 static bool loopout_allowed(void)
 {
@@ -1118,7 +1110,6 @@ static int tx_mask(void)
 
 struct state {
 	unsigned mask;             /* connected TX ports */
-	bool fast;                 /* the setting of the fast modes the EDID was made with; false before the first */
 	bool have_rx_edid;
 	bool edid_failing;         /* the last EDID from the capture chip could not be read or used */
 	uint8_t rx_edid[256];
@@ -1138,7 +1129,6 @@ struct state {
 static void refresh_edid(struct state *s, bool force)
 {
 	uint8_t cap[256], mon[256], rx[256];
-	const bool fast = fast_modes();
 	int cap_blocks = (s->mask & (1u << PORT_CAPTURE)) ? read_sink_edid(PORT_CAPTURE, cap) : 0;
 	bool monitor = s->mask & (1u << PORT_MONITOR);
 	int mon_blocks = monitor ? read_sink_edid(PORT_MONITOR, mon) : 0;
@@ -1164,7 +1154,7 @@ static void refresh_edid(struct state *s, bool force)
 	} else {
 		bool allow_4k = !monitor || (mon_blocks == 2 && sink_takes_4k30(mon, mon_blocks));
 		bool hdr = false;
-		if (build_rx_edid(cap, allow_4k, fast, (monitor && mon_blocks == 2) ? mon : NULL, rx, &hdr)) {
+		if (build_rx_edid(cap, allow_4k, (monitor && mon_blocks == 2) ? mon : NULL, rx, &hdr)) {
 			if (!s->edid_failing)
 				logmsg(LOG_ERR, "cannot build EDID from the capture chip's EDID");
 			s->edid_failing = true;
@@ -1173,7 +1163,6 @@ static void refresh_edid(struct state *s, bool force)
 			memcpy(rx, s->rx_edid, 256); /* a write is due (hot-plug may be low): the last one */
 		} else {
 			s->edid_failing = false;
-			s->fast = fast;              /* not before: poll_edid tries again until one has the setting */
 			if (monitor)
 				logmsg(LOG_INFO, "monitor %s 4K30, HDR %s", allow_4k ? "accepts" : "does not accept",
 				       hdr ? "passed to the computer" : "not offered");
@@ -1224,14 +1213,14 @@ static void outputs_changed(struct state *s, unsigned m, bool computer)
 
 /* Each poll cycle: a failed write again (hot-plug is low meanwhile), or a first EDID when the capture
  * chip's could not be read at start, since without one the computer sends nothing and nothing else would
- * retry, or the EDID made again when the setting of the fast modes changed. */
+ * retry. */
 static void poll_edid(struct state *s)
 {
 	if (s->edid_retry) {
 		if (s->mask)                 /* with no output at all hot-plug stays low, as run() set it */
 			refresh_edid(s, true);
 	}
-	else if ((s->mask & (1u << PORT_CAPTURE)) && (!s->have_rx_edid || s->fast != fast_modes()))
+	else if (!s->have_rx_edid && (s->mask & (1u << PORT_CAPTURE)))
 		refresh_edid(s, false);
 }
 
@@ -1402,7 +1391,7 @@ static int run(void)
 int main(int argc, char **argv)
 {
 	int opt;
-	while ((opt = getopt(argc, argv, "vl:p:w:f:")) != -1) {
+	while ((opt = getopt(argc, argv, "vl:p:w:")) != -1) {
 		if (opt == 'v')
 			verbose = 1;
 		else if (opt == 'l')
@@ -1411,11 +1400,8 @@ int main(int argc, char **argv)
 			privacy_file = optarg;
 		else if (opt == 'w')
 			watch_path = optarg;
-		else if (opt == 'f')
-			fast_file = optarg;
 		else {
-			fprintf(stderr, "usage: %s [-v] [-l hpd_low_ms] [-p privacy_file] [-w watch_path] [-f fast_file]\n",
-				argv[0]);
+			fprintf(stderr, "usage: %s [-v] [-l hpd_low_ms] [-p privacy_file] [-w watch_path]\n", argv[0]);
 			return 2;
 		}
 	}

@@ -21,23 +21,6 @@ class PortApplyTest(unittest.TestCase):
         self.assertFalse(hasattr(port_apply, "usb"))
         self.assertFalse(hasattr(port_apply, "edid"))
 
-    def test_fast_modes(self) -> None:
-        import tempfile
-        from unittest import mock
-        with tempfile.TemporaryDirectory() as tmp:
-            flag = os.path.join(tmp, "fast-modes")
-            with mock.patch.object(port_apply, "FAST_MODES", flag):
-                for (arg, text) in (("on", "1\n"), ("off", "0\n")):
-                    port_apply.fast_modes([arg])
-                    with open(flag) as file:
-                        self.assertEqual(file.read(), text)
-                    self.assertEqual(os.stat(flag).st_mode & 0o777, 0o644)
-                for bad in ([], ["1"], ["on", "off"], ["ON"]):
-                    with self.assertRaises(port_apply.Refused):
-                        port_apply.fast_modes(bad)
-                    with open(flag) as file:
-                        self.assertEqual(file.read(), "0\n")  # Untouched
-
     def test_media(self) -> None:
         import tempfile
         from unittest import mock

@@ -44,7 +44,6 @@ function render(state) {
 	}
 	$("hdmi-now").textContent = now;
 
-	renderFast(state.fast_modes);
 	renderSsh(state.ssh);
 	// The serial console and virtual media are changed on the front screen (Access) or over SSH: read only here.
 	const serial = state.serial;
@@ -64,12 +63,6 @@ function render(state) {
 	const media = (typeof state.media.gadget === "boolean") ? state.media.gadget : state.media.on;
 	$("media-title").textContent = media ? "On" : "Off";
 	$("media-detail").textContent = media ? "Drives from the web page" : "No drive on the USB cable";
-}
-
-function renderFast(on) {
-	$("fast").setAttribute("aria-checked", String(on));
-	$("fast-title").textContent = on ? "On" : "Off";
-	$("fast-detail").textContent = on ? "Up to 4K at 60 Hz or 1080p at 120 Hz" : "Up to 4K at 30 Hz or 1080p at 60 Hz";
 }
 
 // SSH: the switch, and the keys list redrawn only when it changed (the page reads the state every 3 s).
@@ -424,22 +417,6 @@ document.addEventListener("DOMContentLoaded", () => {
 			await refresh().catch(() => null);
 		} finally {
 			inputs.forEach((i) => i.disabled = false);
-			busy = false;
-		}
-	});
-	$("fast").addEventListener("click", async (ev) => {
-		const sw = ev.currentTarget;
-		const on = (sw.getAttribute("aria-checked") !== "true");
-		busy = true;
-		sw.disabled = true;
-		try {
-			showError(null);
-			renderFast((await call("POST", "fast-modes", {on: on})).on);
-		} catch (ex) {
-			showError(ex.message);
-			await refresh().catch(() => null);
-		} finally {
-			sw.disabled = false;
 			busy = false;
 		}
 	});

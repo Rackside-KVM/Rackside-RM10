@@ -76,7 +76,7 @@ int main(int argc, char **argv)
 		assert(fscanf(file, "%2hhx", &sink[i]) == 1);
 	fclose(file);
 	uint8_t expected[256];
-	assert(!build_rx_edid(sink, true, false, NULL, expected, NULL));
+	assert(!build_rx_edid(sink, true, NULL, expected, NULL));
 
 	for (int block = 0; block < 2; block++) {
 		struct state s = { .mask = 1u << PORT_CAPTURE };

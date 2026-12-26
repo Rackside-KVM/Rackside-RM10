@@ -22,11 +22,6 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
 - **HDMI output**: what a monitor plugged into the device's HDMI output shows.
   **Always on**, **Off while someone is watching** (it goes dark while someone uses the KVM, so people
   at the rack do not see your work), or **Always off**.
-- **Fast video modes**: off at first. Turned on, the other computer or console can also send 4K at 60 Hz and
-  1080p at 120 Hz, if the monitor on the HDMI output takes them (or there is none). The monitor gets 4K at 60 Hz
-  whole, and the web gets it as 1080p at 60 frames per second. Good for games; for text, leave it off and
-  the web has 4K at 30. The screen goes dark for a few seconds when you change it, and you choose the
-  new mode on the other computer.
 - **Front screen PIN**: shows whether the screen has a PIN, and **Remove PIN** if someone forgot it.
 - **SSH**: for administrators. A command line on the device over the network. It is off at first and
   accepts only the keys listed here, never a password: paste your public key (the one line in

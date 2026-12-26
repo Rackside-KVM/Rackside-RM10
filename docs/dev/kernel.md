@@ -386,7 +386,7 @@ The network and the viewer's screen are not in these numbers.
 
 `80-latency.conf` limits what waits unsent in a TCP connection to 128 kB: with the default it could be megabytes, seconds of video.
 
-## 4K at 60 Hz (patch `0013`, `patches/ustreamer` 0010, `lt86102d -f`, 2026-12-26)
+## 4K at 60 Hz (patch `0013`, `patches/ustreamer` 0010, `lt86102d`, 2026-12-26)
 
 HDMI 2.0 has a way to send 4K60 in the clock of 4K30: YCbCr 4:2:0, two pixels in each clock. The splitter copies
 it to the monitor without knowing. The capture chip takes it for 1920x2160 at 60 in RGB, where G is the brightness of the even
@@ -404,11 +404,12 @@ settings (search range, sub-pixel stages, prediction modes, filters) were tried 
 
 1080p at 120 Hz has the same clock too. The driver used to refuse anything above 61 frames a second.
 
-The EDID offers both only with the fast modes on (`/userdata/system/kvmd/fast-modes`, `1`; the switch is on the Privacy and ports page).
+The EDID offers each one that the monitor takes, and the computer chooses, as with any monitor. With no monitor it offers
+1080p120 but not 4K60, which would take the web from 4K to 1080p for nothing.
+4K30 stays the preferred mode, but a computer or console may still go to 4K60 by itself (macOS scores it higher).
+There the web has 1080p instead of 4K, and there is no HDR: 10 bits in 4:2:0 need 371 MHz.
 Not seen yet: the picture on a monitor at 4K60 and at 1080p120 (the Mac and the capture chip had it; somebody has to look at the
 monitor), and a console as the source.
-
-They are off by default because a computer given the choice takes 4K60, and then the web would have 1080p where it had 4K.
 
 ## Front screen touch (2026-12-07)
 

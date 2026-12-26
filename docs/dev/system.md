@@ -325,11 +325,6 @@ is on the web interface, and kvmd does not need to signal a root process. Tested
 turns off with the video running and comes back when it stops. The switch in the web interface is in the
 Privacy extras page (phase 4, `src/rm10-extras`).
 
-**Fast video modes.** The file `/userdata/system/kvmd/fast-modes` (created with `0` by `kvmd-state`, owner root):
-`1` has `lt86102d` offer 4K60 in 4:2:0 and 1080p120 ([kernel.md](kernel.md), "4K at 60 Hz"). It is read every
-second. The switch is on the Privacy and ports page (`port-apply fast-modes on|off`). It chooses among modes and
-does not touch the identity the computer sees, which stays root's.
-
 **Wi-Fi and delay.** The AIC8800 driver ships with the debug log on (`aicwf_dbg_level` 1039), and each
 line went to the serial console at 1.5 Mbps inside the Wi-Fi receive path: thousands per minute with video
 flowing (27 thousand in 10 minutes in the test). `/usr/lib/modprobe.d/aic8800.conf` leaves only errors and
@@ -573,7 +568,7 @@ What a web login can still do, with no code from the front screen (read from the
 - remove the front screen's PIN, which is what makes the code appear on a locked screen only after the PIN: a web
   login can remove the PIN, then ask. Whoever must be at the device is still at the device (the screen wakes and
   shows the code), but the PIN is not a second barrier against the web;
-- turn two-factor login off, set the time servers and the time zone, change the HDMI privacy mode and the fast video modes, join, forget and
+- turn two-factor login off, set the time servers and the time zone, change the HDMI privacy mode, join, forget and
   reorder Wi-Fi networks and set the cable and the device name (the network and the clock steer where updates come
   from and whether codes of the two-factor login match);
 - save or remove the GitHub token, turn the daily check on or off, discard an image.
