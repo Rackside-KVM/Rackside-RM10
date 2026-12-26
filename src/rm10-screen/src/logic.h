@@ -236,19 +236,29 @@ bool wifi_password_ok(enum wifi_sec sec, const char *password);
 void tail_copy(char *dst, size_t len, const char *text, int max);
 /* Refresh in Hz, rounded, from a pixel clock and the total (visible plus blanking) frame size; 0 when unknown. */
 int refresh_hz(unsigned long long pixelclock, int total_w, int total_h);
+/* 4K60 in 4:2:0 has two pixels in each clock, and the capture chip reports it as 1920x2160: with those totals (60
+ * and 50 Hz) it is 3840x2160. Any other size stays. */
+void hdmi_real_size(int *w, int *h, int total_w, int total_h);
 /* The word of the colorimetry file ("bt2020\n" and so on); unknown for anything else, and for NULL. */
 enum color_word color_parse(const char *text);
 /*
- * The HDR badge: on for bt2020, off for another known word, and kept through "unknown" (a relock, 0.5 to 1.5 s)
- * for HDR_KEEP_MS from its first reading. Call it with each reading; now in ms, wrap-safe.
+ * The HDR or SDR badge: HDR for bt2020, SDR for another known word, and kept through "unknown" (a relock, 0.5 to
+ * 1.5 s) for RANGE_KEEP_MS from its first reading; none after that, nor with another size or rate than the word came
+ * with. Call it with each reading; now in ms, wrap-safe.
  */
-#define HDR_KEEP_MS 3000
-struct hdr_badge {
-	bool on;
+#define RANGE_KEEP_MS 3000
+enum range { RANGE_NONE, RANGE_SDR, RANGE_HDR };
+struct range_badge {
+	enum range shown;
+	int width, height, hz;  /* of the last known word */
 	bool unknown;
 	uint32_t unknown_since;
 };
-bool hdr_badge_update(struct hdr_badge *b, enum color_word word, uint32_t now);
+enum range range_badge_update(struct range_badge *b, const struct state *st, uint32_t now);
+/* "SDR" or "HDR", the same in both languages, as on monitors; "" for none. */
+const char *range_text(enum range r);
+/* format_hdmi with the rate and the range when they are known, for the home screen: "3840×2160 60Hz SDR" */
+void format_hdmi_full(char *buf, size_t len, const struct state *st, enum range r, enum lang lang);
 /* The HDMI output with the privacy mode set (0 open, 2 closed, 3 closed while someone watches). */
 bool hdmi_out_open(int mode, bool watched);
 /* The largest JPEG scale 1/8, 1/4, 1/2 or 1 that still gives at least min_w x min_h. */

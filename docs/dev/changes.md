@@ -122,7 +122,7 @@ Rockchip's open driver for the same chip.
 | Signal present at boot | read only after an interrupt | read once at the end of probe |
 | No signal | returns the last mode | `-ENOLINK` |
 
-4K30 is the chip's ceiling (HDMI 1.4). Tested: 1080p60 at boot; after a replug, 3840x2160 at 30 Hz with
+4K30 is the chip's ceiling (HDMI 1.4), and 4K60 in 4:2:0, with the same clock, since 2026-12-26 ([kernel.md](kernel.md)). Tested: 1080p60 at boot; after a replug, 3840x2160 at 30 Hz with
 the right totals (4400x2250) and pixel clock (297 MHz). `ustreamer` ran three sessions in a row, each
 with its first frame at 0.3 s.
 
@@ -141,9 +141,12 @@ that recording the register sequences were worked out and rewritten as
 [`lt86102d`](../../src/lt86102d), a single C file with no dependencies. It:
 
 - gives the computer the capture chip's EDID. It keeps 4K30 when the loop-out has no monitor or the
-  monitor accepts 4K30, and limits the EDID to 1080p otherwise, so the monitor always gets a picture;
+  monitor accepts 4K30, and otherwise limits the EDID to 1080p and to the faster modes that the monitor lists
+  (1080p120, 1440p60), so the monitor always gets a picture;
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - tunes the receiver equaliser as the vendor program did, without its race between threads;
+- keeps the monitor's output off for 2 s at least when the computer changes the mode: with two modes of the same clock
+  (4K30 and 4K60, or HDR on and off) a monitor may not notice the change, and says "out of range";
 - (until 2026-12-13 it also wrote an identity from a web page into the EDID; removed, see section 9)
 - closes the loop-out for privacy. In mode 3 it does so while someone watches, by watching the
   `ustreamer` socket (`-w`), instead of waiting for signals from another root program.
@@ -184,6 +187,7 @@ Janus ran too, for the Rackside app.
   capture, which is what this chip delivers, and `--subdev`, which reads the resolution from the capture
   chip's subdevice and checks it once per second, since the chip does not signal a change. While there is
   no signal, the "no signal" frame ustreamer draws is encoded to H.264 too, so WebRTC viewers see it.
+  While little moves, the frames have the exact pixels of the capture ([kernel.md](kernel.md)).
 - **WebRTC.** Janus, built at the commit and with the options PiKVM uses, with PiKVM's one patch.
   `gl-pion` is gone. The one thing only it did was the virtual webcam (the browser's camera shown to the
   controlled computer as a USB webcam). That is left out for now, and noted in [parity.md](parity.md).

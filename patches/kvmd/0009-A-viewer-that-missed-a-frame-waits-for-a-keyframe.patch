@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 -0300
+Subject: [PATCH] A viewer that missed an H.264 frame waits for a keyframe
+
+Each H.264 frame is made from the one before. A keyframe every half second hid
+the ones that were left out; the stream has none now while little moves.
+
+- VNC left out the oldest frame when 10 were waiting, which is any client with a
+  round trip above 180 ms, and said nothing: the picture stayed wrong. They wait
+  now, and the sender joins them. When the first one has waited half a second they
+  are dropped, and nothing is sent until a keyframe. Not sooner than that: a round
+  trip of 0.4 s would only get keyframes, and so would everybody else. For the
+  little that a still picture takes (256 KiB) it is two seconds.
+- The media server emptied the queue of a client that was late, and went on with
+  frames made from the ones it had thrown away. It waits for the keyframe too, also
+  after the memory sink was opened again. A keyframe that finds the queue full is
+  kept: it needs nothing of what was in it.
+- Both ask for it when the client can take it, not while it is stalled or has not
+  asked for a picture yet: it is for all the viewers.
+- The web page, when the browser's decoder had failed, asked for a keyframe with
+  the byte of the ping.
+---
+ kvmd/apps/media/server.py        | 27 ++++++++++++++++++++++-----
+ kvmd/apps/vnc/server.py          | 29 +++++++++++++++++++++++++++--
+ web/share/js/kvm/stream_media.js |  4 ++--
+ 3 files changed, 51 insertions(+), 9 deletions(-)
+
+diff --git a/kvmd/apps/media/server.py b/kvmd/apps/media/server.py
+index d9de3fb..a2b486e 100644
+--- a/kvmd/apps/media/server.py
++++ b/kvmd/apps/media/server.py
+@@ -65,11 +65,24 @@ class _Client:
+     src:    _Source
+     sender: asyncio.Task
+     _queue: asyncio.Queue[dict] = dataclasses.field(default_factory=(lambda: asyncio.Queue(32)))
++    _missed: bool = dataclasses.field(default=False)
++    _waits: bool = dataclasses.field(default=False)
+ 
+     async def get_frame(self) -> dict:
+-        return (await self._queue.get())
+-
+-    async def put_frame(self, frame: dict) -> bool:  # Overflow/wipe flag
++        self._waits = True
++        frame = await self._queue.get()
++        self._waits = False
++        return frame
++
++    def reopened(self) -> None:
++        self._missed = self.src.is_diff()
++
++    async def put_frame(self, frame: dict) -> bool:  # Keyframe required flag
++        if self._missed and not frame["key"]:
++            # Made from frames that this client has not got. The keyframe is for all of them,
++            # so it is asked for when this one can take it.
++            return self._waits
++        self._missed = False
+         try:
+             self._queue.put_nowait(frame)
+         except asyncio.QueueFull:
+@@ -80,7 +93,9 @@ class _Client:
+                     self._queue.get_nowait()
+                 except asyncio.QueueEmpty:
+                     break
+-            return True
++            self._missed = (self.src.is_diff() and not frame["key"])
++            if not self._missed:
++                self._queue.put_nowait(frame)
+         except Exception:
+             pass
+         return False
+@@ -229,13 +244,15 @@ class MediaServer(HttpServer):
+ 
+             try:
+                 async with src.streamer.reading() as read_frame:
++                    for client in src.clients.values():
++                        client.reopened()  # Nobody knows what was missed meanwhile
+                     while len(src.clients) > 0:
+                         frame = await read_frame(src.key_required)
+                         if frame["key"]:
+                             src.key_required = False
+                         for client in src.clients.values():
+                             if (await client.put_frame(frame)):
+-                                # Overflowed and cleaned up, need a keyframe
++                                # Overflowed and cleaned up before, need a keyframe
+                                 src.key_required = True
+ 
+             except StreamerError as ex:
+diff --git a/kvmd/apps/vnc/server.py b/kvmd/apps/vnc/server.py
+index 70a1670..1f408cb 100644
+--- a/kvmd/apps/vnc/server.py
++++ b/kvmd/apps/vnc/server.py
+@@ -21,6 +21,7 @@
+ 
+ 
+ import os
++import time
+ import asyncio
+ import socket
+ import dataclasses
+@@ -121,7 +122,11 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
+         self.__kvmd_ws: (KvmdClientWs | None) = None
+ 
+         self.__fb_q: "asyncio.Queue[dict]" = asyncio.Queue()
++        self.__fb_q_ts = 0.0
++        self.__fb_q_size = 0
+         self.__fb_has_key = False
++        self.__fb_missed = False
++        self.__fb_waits = False
+ 
+         self.__clipboard = ""
+ 
+@@ -228,7 +233,8 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
+                 async with streamer.reading() as read_frame:
+                     while True:
+                         # 3600 = 30fps * 60 * 2m
+-                        frame = await read_frame((not self.__fb_has_key) or (gop > 3600))
++                        need_key = ((not self.__fb_has_key or self.__fb_missed) and self.__fb_waits)
++                        frame = await read_frame(need_key or (gop > 3600))
+ 
+                         if frame["format"] == StreamerFormats.H264:
+                             if frame["key"] or frame["gop"] > 0:
+@@ -272,8 +278,25 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
+     async def __queue_frame(self, frame: (dict | str)) -> None:
+         if isinstance(frame, str):
+             frame = await self.__make_text_frame(frame)
+-        if self.__fb_q.qsize() > 10:
++        if frame["format"] == StreamerFormats.H264:
++            # Each frame is made from the one before: they all wait, and the sender joins them.
++            # When the first of them is too old, nothing is right until a keyframe, which is asked
++            # for when the client can take it: it is for all the viewers. The little that a still
++            # picture takes is soon sent, and may wait for a client that is far away.
++            max_age = (0.5 if self.__fb_q_size > 262144 else 2)
++            if self.__fb_q.qsize() > 0 and self.__fb_q_ts + max_age < time.monotonic():
++                while not self.__fb_q.empty():
++                    self.__fb_q.get_nowait()
++                self.__fb_missed = True
++            if self.__fb_missed and not frame["key"]:
++                return
++            self.__fb_missed = False
++        elif self.__fb_q.qsize() > 10:
+             self.__fb_q.get_nowait()
++        if self.__fb_q.qsize() == 0:  # The sender takes all of them at once
++            self.__fb_q_ts = time.monotonic()
++            self.__fb_q_size = 0
++        self.__fb_q_size += len(frame["data"])
+         self.__fb_q.put_nowait(frame)
+ 
+     async def __make_text_frame(self, text: str) -> dict:
+@@ -288,7 +311,9 @@ class _Client(RfbClient):  # pylint: disable=too-many-instance-attributes
+         last: (dict | None) = None
+         async for _ in self._send_fb_allowed():
+             while True:
++                self.__fb_waits = True
+                 frame = await self.__fb_q.get()
++                self.__fb_waits = False
+                 if (
+                     last is None  # pylint: disable=too-many-boolean-expressions
+                     or frame["format"] == StreamerFormats.JPEG
+diff --git a/web/share/js/kvm/stream_media.js b/web/share/js/kvm/stream_media.js
+index df6328c..6ef34eb 100644
+--- a/web/share/js/kvm/stream_media.js
++++ b/web/share/js/kvm/stream_media.js
+@@ -228,8 +228,8 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 				"output": __renderFrame,
+ 				"error": (err) => __logInfo(err.message),
+ 			});
+-			if (started) {
+-				__ws.send(new Uint8Array([0]));
++			if (started && !key) {
++				__ws.send(new Uint8Array([1])); // A keyframe, [0] is the ping
+ 			}
+ 		}
+ 		if (__decoder.state !== "configured") {
+-- 
+2.50.1
+

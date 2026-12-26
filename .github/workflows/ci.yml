@@ -85,7 +85,7 @@ jobs:
           # The app's own files build with -Wall -Wextra (the Makefile) and -Werror here; LVGL's are built quietly.
           make -C src/rm10-screen -j"$(nproc)" CFLAGS="-O2 -g -Werror" LVGL_DIR="$RUNNER_TEMP/lvgl" \
             BUILD="$RUNNER_TEMP/screen-full" all sim
-      - name: 🎥 ustreamer patches (apply, build, and the preview scaler under sanitizers)
+      - name: 🎥 ustreamer patches (apply, build, and the preview scaler, the 4:2:0 unpacker and the exact H.264 under sanitizers)
         run: |
           set -eu
           U="$RUNNER_TEMP/ustreamer"
@@ -107,3 +107,79 @@ jobs:
             -I"$U/src/ustreamer" -o "$RUNNER_TEMP/test_scale" \
             patches/ustreamer/test/test_scale.c "$U/src/ustreamer/preview_scale.c"
           "$RUNNER_TEMP/test_scale"
+          cc -std=gnu17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src/libs" -o "$RUNNER_TEMP/test_packed420" \
+            patches/ustreamer/test/test_packed420.c "$U/src/libs/packed420.c" -lm
+          "$RUNNER_TEMP/test_packed420"
+          # The frames ustreamer writes itself: another decoder has to see the same pixels
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          L="$U/src/libs"
+          cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src" -o "$RUNNER_TEMP/test_exact264" patches/ustreamer/test/test_exact264.c \
+            "$L/exact264.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
+          for seed in "" $(seq 1 60); do
+            "$RUNNER_TEMP/test_exact264" "$RUNNER_TEMP/x.h264" "$RUNNER_TEMP/x.nv12" ${seed:+"$seed"}
+            ffmpeg -v error -xerror -y -i "$RUNNER_TEMP/x.h264" -fps_mode passthrough -pix_fmt nv12 -f rawvideo \
+              "$RUNNER_TEMP/seen.nv12"
+            cmp "$RUNNER_TEMP/seen.nv12" "$RUNNER_TEMP/x.nv12"
+          done
+          # Which frames it writes itself, and what a reader does that missed one
+          cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src" -o "$RUNNER_TEMP/test_exact264flow" patches/ustreamer/test/test_exact264flow.c \
+            "$L/exact264flow.c" "$L/exact264.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
+          "$RUNNER_TEMP/test_exact264flow"
+          cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src" -o "$RUNNER_TEMP/test_memsink_gap" patches/ustreamer/test/test_memsink_gap.c \
+            "$L/memsink.c" "$L/memsinksh.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
+          "$RUNNER_TEMP/test_memsink_gap"
+
+  # What the device runs is the NEON half of the 4:2:0 unpacker, and the marks are only on arm64: the job above
+  # cannot build either
+  tests-arm64:
+    name: 🦾 Tests (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: 🎥 The 4:2:0 unpacker (its NEON against the plain arithmetic), the exact H.264 (the same) and the marks of whole frames, under sanitizers
+        run: |
+          set -eu
+          U="$RUNNER_TEMP/ustreamer"
+          COMMIT="$(sed -n 's/^PIKVM_USTREAMER_VERSION = //p' os/package/pikvm-ustreamer/pikvm-ustreamer.mk)"
+          [ -n "$COMMIT" ]
+          git clone --quiet --filter=blob:none https://github.com/pikvm/ustreamer.git "$U"
+          git -C "$U" checkout --quiet "$COMMIT"
+          [ "$(git -C "$U" rev-parse HEAD)" = "$COMMIT" ]
+          for p in patches/ustreamer/*.patch; do
+            git -C "$U" apply "$GITHUB_WORKSPACE/$p"
+          done
+          build() {
+            cc -std=gnu17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+              -I"$U/src/libs" "$@"
+          }
+          build -U__ARM_NEON -Dus_packed420_to_nv12=scalar_to_nv12 -c "$U/src/libs/packed420.c" \
+            -o "$RUNNER_TEMP/scalar.o"
+          build -DWITH_SCALAR -o "$RUNNER_TEMP/test_packed420" patches/ustreamer/test/test_packed420.c \
+            "$U/src/libs/packed420.c" "$RUNNER_TEMP/scalar.o" -lm
+          "$RUNNER_TEMP/test_packed420"
+          # -I src alone: libs has a signal.h of its own
+          L="$U/src/libs"
+          cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/src" -o "$RUNNER_TEMP/test_whole" patches/ustreamer/test/test_whole.c \
+            "$L/chip.c" "$L/controls.c" "$L/frame.c" "$L/logging.c" "$L/media.c" "$L/packed420.c" -lm -lpthread
+          "$RUNNER_TEMP/test_whole"
+          # The frames ustreamer writes itself: the same bytes with NEON and without (the other job decodes them)
+          for with in neon plain; do
+            [ "$with" = neon ] && flag="" || flag="-U__ARM_NEON"
+            cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+              ${flag:+"$flag"} -I"$U/src" -o "$RUNNER_TEMP/test_exact264" patches/ustreamer/test/test_exact264.c \
+              "$L/exact264.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
+            mkdir "$RUNNER_TEMP/$with"
+            for seed in "" $(seq 1 60); do
+              "$RUNNER_TEMP/test_exact264" "$RUNNER_TEMP/$with/$seed.h264" "$RUNNER_TEMP/$with/$seed.nv12" ${seed:+"$seed"}
+            done
+          done
+          diff -r "$RUNNER_TEMP/neon" "$RUNNER_TEMP/plain"

@@ -24,6 +24,10 @@ kvmd:
             # 20 Mbps: what the vendor uses in 4K; at kvmd's default the picture is visibly worse (patches/README.md)
             default: 20000
             max: 20000
+        desired_fps:
+            # No limit: the web gets the rate the computer sends (kvmd's default is 30, half of a 1080p60 source)
+            default: 0
+            max: 120
         cmd:
             - "/usr/bin/ustreamer"
             - "--device=/dev/kvmd-video"
@@ -33,6 +37,9 @@ kvmd:
             - "--persistent"
             - "--quality={quality}"
             - "--desired-fps={desired_fps}"
+            # The JPEG of a frame takes longer than some frames do to arrive, and each of its 4 workers holds one:
+            # with ustreamer's 5, one MJPEG viewer left everybody at 30 fps
+            - "--buffers=8"
             - "--unix={unix}"
             - "--unix-rm"
             - "--unix-mode=0660"
@@ -58,6 +65,8 @@ kvmd:
             - "--preview-client-user=rm10-screen"
             - "--h264-bitrate={h264_bitrate}"
             - "--h264-gop={h264_gop}"
+            # While little moves, the exact pixels instead of the encoder's, within the bit rate (patches/ustreamer 0013)
+            - "--h264-exact"
             - "--h264-m2m-device=mpp"
 
 media:
@@ -70,6 +79,8 @@ ipmi:
         file: /userdata/system/kvmd/ipmipasswd
 
 vnc:
+    # A VNC client sets the limit for everybody when it connects: none, as above
+    desired_fps: 0
     auth:
         vncauth:
             file: /userdata/system/kvmd/vncpasswd

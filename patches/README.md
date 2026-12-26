@@ -145,6 +145,24 @@ The process must be a member, or the sink is not made. The image passes `--sink-
 (`main.yaml`). Checked in a container as a user in a second group: the sink gets that group, and a group the
 user is not in is refused.
 
+### Encoding while the frame arrives, and 4K60 (2026-12-26)
+
+`0009-encode-while-the-frame-arrives.patch` starts the encoder so that it ends 1 ms after the last line of the
+frame arrives, with the driver giving the buffer at line 64 (`wait_line`, set at boot by
+`usr/lib/tmpfiles.d/60-capture.conf`). A mark in the last line of each buffer says whether the frame is whole, and
+a frame the encoder got ahead of is encoded again. `0010-4k60-in-420.patch`, on top of it, makes 1080p60 out of 4K60 in YCbCr
+4:2:0. `0011-queue-is-empty.patch` is a bug of upstream's: the threads that want the newest frame took the oldest. How they work and the numbers: [docs/dev/kernel.md](../docs/dev/kernel.md). Test: `ustreamer/test/test_packed420.c`
+(on arm64 it also compares the NEON half with the plain arithmetic, `WITH_SCALAR`) and `ustreamer/test/test_whole.c`
+(the marks, only on arm64). The CI has an arm64 job for them.
+
+### Exact pixels while little moves (2026-12-26)
+
+`0012-memsink-tell-a-missed-frame.patch`: a reader of a memory sink knows when it missed a frame, and asks for a keyframe.
+`0013-exact-pixels-while-little-moves.patch` (`--h264-exact`): while little of the picture changes, ustreamer writes the H.264 frames
+itself, with the pixels as they are. How and the numbers: [docs/dev/kernel.md](../docs/dev/kernel.md). Test:
+`ustreamer/test/test_exact264.c`, whose streams FFmpeg has to decode to the same pixels, `test_exact264flow.c` (who writes each
+frame) and `test_memsink_gap.c`.
+
 ## kvmd
 
 On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:
@@ -156,6 +174,8 @@ On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated w
 | `0003` | Lists the extras without systemd; without it, an installed extra's daemon is shown as stopped |
 | `0004` | Reconnects the USB when the attached image is of another type (CD or flash drive): the computer only reads the type on connect |
 | `0007` | Loads `share/js/hdr.js` (from `rm10-extras`) on the KVM page: the "HDR input" switch under Video mode, and the picture redrawn on the browser's GPU (HDR, or converted to SDR) |
+| `0008` | Direct H.264 on the web shows the newest frame when two come between refreshes of the screen; it showed the older one |
+| `0009` | A viewer that missed an H.264 frame (VNC, Direct H.264) waits for a keyframe; its picture stayed wrong until one came by chance |
 
 The original kvmd asks for Python 3.14 and uses features from 3.13 on: it does not run on the vendor
 image's Python 3.12. The system assembly (phase 4) needs Python 3.14.
@@ -185,8 +205,8 @@ user, as on PiKVM, or this option must stay empty.
 
 On `rockchip-linux/kernel` `develop-6.1` `77168c8d5` (Linux 6.1.172), applied in order with `git apply`,
 plus the `rm10.config` fragment over `rv1126bp_gl_rm10_defconfig`. Two patches carry the board's hardware
-(its device tree, the HDMI splitter driver), six are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
-Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset; `0010`, the colours the HDMI source says it sends, to tell HDR input; `0011`, the stock name of the backlight PWM, for the vendor U-Boot) and three are Maxim Devaev's, from
+(its device tree, the HDMI splitter driver), eight are ours (`0004`, `gpio-regulator`; `0005`, HDMI chip through
+Rockchip's open driver; `0008`, front screen touch; `0009`, front screen panel reset; `0010`, the colours the HDMI source says it sends, to tell HDR input; `0011`, the stock name of the backlight PWM, for the vendor U-Boot; `0012`, no capture buffer given away while it is written, or before; `0013`, 1080p120 and 4K60 in 4:2:0) and three are Maxim Devaev's, from
 PiKVM's kernel (`pikvm/packages`, `packages/linux-rpi-pikvm`): `0006` and `0007`, virtual media (commit
 `f8291808`, unchanged), and `0003`, keyboard and mouse wake the computer (`1002`, unchanged, offsets refreshed for this kernel).
 `0008` is a new, short driver for the SPD2010: it follows the I2C protocol of Solomon

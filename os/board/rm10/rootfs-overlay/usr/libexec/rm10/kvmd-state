@@ -46,6 +46,8 @@ tls server.crt 0444
 # The USB and screen identity are PiKVM's defaults, changed by root only (kvmd's override). Older versions let the
 # web page save an identity: erase what they left, so an updated device is back to the defaults.
 rm -f "$D/usb-identity.json" "$D/usb-identity.yaml" "$D/edid-identity"
+# The switch of the fast video modes, from before the computer chose them by itself
+rm -f "$D/fast-modes"
 
 # Virtual media (the drives in the USB gadget): on unless the front screen turned it off (port-apply media).
 if [ "$(cat "$D/media" 2>/dev/null)" = 0 ]; then

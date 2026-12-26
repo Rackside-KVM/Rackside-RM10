@@ -101,6 +101,20 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
   download the logs and open the .tar.gz, and Restore factory default (same effect as the 10 s button).
   Going back to the previous version, Restart, time servers and logs I have already tested through the
   API.
+- [ ] **4K60 and 1080p120.** With a 4K60 monitor on the HDMI output the computer
+  offers 3840x2160 at 60 Hz and 1920x1080 at 120 Hz; look at the monitor in both (picture, colours, no drop-outs in 10 minutes),
+  the web shows 1920x1080 at 60 and at 120 frames a second, and the front screen says 3840×2160 60Hz. Back to 4K30: HDR can be turned on.
+  With a 1080p monitor of 120 Hz or more and no 4K: only 1080p120 is added.
+  From 4K30 with HDR to 4K60, the front screen never says 60Hz and HDR together.
+- [x] **From one mode to another**: 60 Hz, 30 Hz, 60, 30, HDR on, 60: the monitor shows each one, never "out of range" or black
+  (2026-12-26, AORUS FO32U2P, `lt86102d` with `MONITOR_OFF_MS`; before it, 60 to 30 Hz and HDR on failed).
+- [ ] **1440p60.** With a monitor that lists 2560x1440 at 60 Hz (241.5 MHz), a computer that offers it (a Mac only when the
+  monitor has no 4K) shows it on the monitor and on the web, without HDR and with it, and the front screen says
+  2560×1440 60Hz. With a 1440p monitor and no 4K it is there too.
+- [ ] **The monitor changes what it takes** while it is connected: at 4K60, set its HDMI input to 1.4 in its own menu. The computer
+  goes to a mode that the monitor takes, and the picture comes back without touching a cable.
+- [ ] **A console** as the source: 1080p60, 4K60 and 1080p120, chosen on the console. A console may protect its picture
+  (HDCP) in some applications: those stay black here, as in any capture.
 - [ ] **HDR input, Auto** (KVM page, System menu): with a Mac switching HDR on and off, in Chrome and in
   Safari: Auto follows it by itself (HDR in Chrome on an HDR display, converted in Safari), the tip says what
   the computer sends, the page goes to off about 2 s after a stable non-HDR word, and stays on through a relock

@@ -2,14 +2,28 @@
 #define LT86102D_TEST
 #define ioctl test_ioctl
 #define nanosleep test_nanosleep
+#define clock_gettime test_clock_gettime
 #include "../lt86102d.c"
 #undef ioctl
 #undef nanosleep
+#undef clock_gettime
 #include <assert.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
-static uint8_t sink[256], published[256], selected, offset, pos;
+static uint8_t sink[256], monitor[256], published[256], selected, offset, pos, port;
 static uint8_t hpd;
 static int writes, fail_pos = -1, raised, fail_88, fail_read;
+static uint8_t irq, to_capture, to_monitor;
+static uint64_t clock_ms = 100000;
+static unsigned total;             /* pixels in a line of the input, 0 without a picture */
+
+int test_clock_gettime(clockid_t id, struct timespec *t)
+{
+	(void)id;
+	*t = (struct timespec){ (time_t)(clock_ms / 1000), (long)(clock_ms % 1000) * 1000000 };
+	return 0;
+}
 
 int test_nanosleep(const struct timespec *t, struct timespec *rem)
 {
@@ -45,10 +59,13 @@ int test_ioctl(int fd, unsigned long request, ...)
 		assert(m[1].flags == I2C_M_RD);
 		if (reg == 0xf0) {
 			assert(selected == 0x70 && m[1].len == 32 && offset <= 224);
-			memcpy(out, sink + offset, 32);
+			memcpy(out, (port == PORT_MONITOR ? monitor : sink) + offset, 32);
 		} else {
 			assert(m[1].len == 1);
 			*out = reg == 0xe7 ? 1 : reg == 0xf7 ? 0xa0 : 0;
+			if (selected == 0x60 && reg == 0x1a) *out = irq;
+			if (selected == 0x60 && reg == 0x35) *out = (uint8_t)(total >> 8);
+			if (selected == 0x60 && reg == 0x36) *out = (uint8_t)total;
 		}
 		return 2;
 	}
@@ -56,8 +73,11 @@ int test_ioctl(int fd, unsigned long request, ...)
 	uint8_t val = m[0].buf[1];
 	if (selected == 0x60 && reg == 0x47 && val == 0x70) raised++;
 	if (selected == 0x60 && reg == 0x47) hpd = val;
+	if (selected == 0x60 && reg == 0xa7) to_capture = val;
+	if (selected == 0x60 && reg == 0xc7) to_monitor = val;
 	if (reg == 0xff) selected = val;
 	if (selected == 0x70 && reg == 0xa6) offset = val;
+	if (selected == 0x70 && reg == 0xa3 && val >= 0x70) port = (uint8_t)((val - 0x70) / 2);
 	if (selected == 0x60 && reg == 0x65) pos = val;
 	if (selected == 0x60 && reg == 0x60 && m[0].len == 129) {
 		assert(pos == 0 || pos == 128);
@@ -65,6 +85,12 @@ int test_ioctl(int fd, unsigned long request, ...)
 		writes++;
 	}
 	return 1;
+}
+
+static void set_privacy(const char *mode)
+{
+	FILE *f = fopen(privacy_file, "w");
+	assert(f && fputs(mode, f) >= 0 && fclose(f) == 0);
 }
 
 int main(int argc, char **argv)
@@ -241,6 +267,133 @@ int main(int argc, char **argv)
 		assert(raised == 1 && writes == 2);
 		fail_88 = 0;
 	}
-	puts("PASS EDID write failures: retry, limit, cache fallback, port gone, late failure");
+
+	/* What reaches the computer with a monitor on the output: only what that monitor takes. The EDIDs
+	 * made with and without 4K30, and nothing faster, stand for the monitors, with an identity of their own. */
+	for (int k4 = 0; k4 < 2; k4++) {
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		assert(!build_rx_edid(sink, k4, sink, monitor, NULL));
+		monitor[8] ^= 0x15;
+		edid_checksum(monitor);
+		assert(sink_takes_4k30(monitor, 2) == k4 && !build_rx_edid(sink, k4, monitor, expected, NULL));
+		memset(published, 0, sizeof(published));
+		refresh_edid(&s, false);
+		assert(!memcmp(published + 128, expected + 128, 128) && published[8] == monitor[8]);
+		assert(block_sum_ok(published) && sink_takes_4k30(published, 2) == k4);
+		struct cea c;
+		cea_parse(published + 128, &c);
+		assert(!sink_takes_1080p120(&c) && !sink_takes_4k60_420(&c));
+
+		/* It is unplugged: the capture chip's modes again, and back when it returns. */
+		s.mask = 1u << PORT_CAPTURE;
+		refresh_edid(&s, false);
+		cea_parse(published + 128, &c);
+		assert(sink_takes_4k30(published, 2) && sink_takes_1080p120(&c));
+		s.mask |= 1u << PORT_MONITOR;
+		refresh_edid(&s, false);
+		assert(!memcmp(published + 128, expected + 128, 128));
+	}
+
+	/* A monitor whose EDID cannot be used might be of 1080p: no 4K. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		memset(monitor, 0, sizeof(monitor));
+		refresh_edid(&s, false);
+		assert(block_sum_ok(published) && !sink_takes_4k30(published, 2));
+	}
+
+	/* Another mode of the computer: the capture chip has it at once, the monitor after a time without a signal that it
+	 * cannot miss, however soon the input is back. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		privacy_file = "/nonexistent";
+		watch_path = NULL;
+		tx_all_off();
+		clock_ms += 60000;
+		total = 4400;
+		assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x3b); /* off for long: no wait */
+		for (int change = 0; change < 3; change++) {
+			irq = 0x20;
+			assert(handle_irq() && to_capture == 0x1b && to_monitor == 0x1b);
+			irq = 0;
+			for (int ms = 0; ms < MONITOR_OFF_MS; ms += 400) {
+				/* a second interrupt while it is off does not start the time again */
+				assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x1b);
+				if (ms == 800) {
+					irq = 0x20;
+					assert(handle_irq());
+					irq = 0;
+				}
+				clock_ms += 400;
+			}
+			assert(update_outputs(&s) && to_monitor == 0x3b);
+			clock_ms += 500;
+			assert(update_outputs(&s) && to_monitor == 0x3b);
+		}
+		total = 0;                       /* no picture for longer than that: it is back at once */
+		assert(!update_outputs(&s) && to_monitor == 0x1b);
+		clock_ms += 5000;
+		total = 4400;
+		assert(update_outputs(&s) && to_monitor == 0x3b);
+		s.mask = 1u << PORT_CAPTURE;     /* unplugged, and never on without a monitor */
+		clock_ms += 60000;
+		assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x1b);
+	}
+
+	/* The time off in numbers of its own: shorter, and a monitor misses it. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		clock_ms += 60000;
+		assert(update_outputs(&s) && to_monitor == 0x3b);
+		tx_all_off();
+		clock_ms += 1900;
+		assert(update_outputs(&s) && to_monitor == 0x1b);
+		clock_ms += 200;
+		assert(update_outputs(&s) && to_monitor == 0x3b);
+	}
+
+	/* Privacy closes the monitor's output at once, whether it was on or waiting, and no time opens it. The capture
+	 * chip keeps its picture. Mode 2 is closed always, mode 3 while a process holds the socket. */
+	{
+		struct state s = { .mask = 1u << PORT_CAPTURE | 1u << PORT_MONITOR };
+		char dir[] = "/tmp/lt86102d-test-XXXXXX", file_path[64];
+		struct sockaddr_un a = { .sun_family = AF_UNIX };
+		assert(mkdtemp(dir));
+		snprintf(file_path, sizeof(file_path), "%s/privacy", dir);
+		snprintf(a.sun_path, sizeof(a.sun_path), "%s/sock", dir);
+		privacy_file = file_path;
+		watch_path = a.sun_path;
+		for (int mode = 2; mode <= 3; mode++) {
+			int fd = -1;
+			set_privacy(mode == 2 ? "0" : "3");
+			clock_ms += 60000;
+			assert(update_outputs(&s) && to_monitor == 0x3b);
+			if (mode == 2) {
+				set_privacy("2");
+			} else {
+				fd = socket(AF_UNIX, SOCK_STREAM, 0);
+				assert(fd >= 0 && bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0);
+			}
+			assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x1b);
+			irq = 0x20;                  /* the computer changes its mode meanwhile */
+			assert(handle_irq());
+			irq = 0;
+			for (int ms = 0; ms < 60000; ms += 500) {
+				assert(update_outputs(&s) && to_capture == 0x3b && to_monitor == 0x1b);
+				clock_ms += 500;
+			}
+			if (mode == 2)
+				set_privacy("0");
+			else
+				close(fd);
+			assert(update_outputs(&s) && to_monitor == 0x3b);
+		}
+		unlink(a.sun_path);
+		unlink(file_path);
+		rmdir(dir);
+		privacy_file = "/nonexistent";
+		watch_path = NULL;
+	}
+	puts("PASS EDID write failures: retry, limit, cache fallback, port gone, late failure; a monitor on the output; its time off at another mode; privacy");
 	return 0;
 }

@@ -56,7 +56,8 @@ int main(int argc, char **argv)
 	printf("capture chip takes 4K30: %d\n", sink_takes_4k30(cap, 2));
 	printf("monitor takes 4K30: %d\n", sink_takes_4k30(mon, 2));
 	if (!sink_takes_4k30(mon, 2)) fails++;
-	if (build_rx_edid(cap, true, NULL, out, NULL) || memcmp(out, ref, 256)) { puts("4K EDID differs from the one tested on the Mac"); dump("got", out); fails++; }
+	/* cap as the monitor: one that takes 4K30 and nothing faster. */
+	if (build_rx_edid(cap, true, cap, out, NULL) || memcmp(out, ref, 256)) { puts("4K EDID differs from the one tested on the Mac"); dump("got", out); fails++; }
 	else puts("4K EDID matches the one tested on the Mac");
 	if (build_rx_edid(cap, false, NULL, out, NULL)) { puts("1080p build failed"); fails++; }
 	else {
@@ -67,7 +68,26 @@ int main(int argc, char **argv)
 	}
 	/* HDR: the monitor's HDR and colorimetry blocks pass to the computer, its deep colour does not. */
 	bool hdr = false;
-	if (build_rx_edid(cap, true, mon, out, &hdr) || !hdr) { puts("HDR not passed with the HDR monitor"); fails++; }
+	uint8_t mon30[256];                      /* the monitor without the fast modes */
+	{
+		struct cea m;
+		memcpy(mon30, mon, 256);
+		cea_parse(mon30 + 128, &m);
+		for (int n = 0; n < m.nblocks; n++) {
+			struct cea_block *b = &m.b[n];
+			if (b->tag == 0xe0 && (b->data[0] == 0x0e || b->data[0] == 0x0f))
+				b->len = 1, b->data[0] = 0x00;
+			for (int k = 0; b->tag == 0x40 && k < b->len; k++)
+				if (svd_vic(b->data[k]) == 97 || svd_vic(b->data[k]) == 63)
+					b->data[k] = 16;
+		}
+		static const uint8_t none[18] = { 0, 0, 0, 0x10 };
+		for (int i = 0x36; i <= 0x6c; i += 18)
+			if (!memcmp(mon30 + i, dtd_1440p60, 12))
+				memcpy(mon30 + i, none, 18);
+		if (cea_build(&m, mon30 + 128)) { puts("could not build the monitor without fast modes"); fails++; }
+	}
+	if (build_rx_edid(cap, true, mon30, out, &hdr) || !hdr) { puts("HDR not passed with the HDR monitor"); fails++; }
 	else {
 		struct cea c, r;
 		cea_parse(out + 128, &c);
@@ -203,6 +223,213 @@ int main(int argc, char **argv)
 			}
 	}
 	if (build_rx_edid(cap, true, cap, out, &hdr) || hdr || memcmp(out, ref, 256)) { puts("HDR offered for a monitor without it"); fails++; }
+
+	/* The fast modes: each only if the monitor takes it; with no monitor, 1080p120 alone. */
+	{
+		struct cea c;
+		hdr = false;
+		if (build_rx_edid(cap, true, NULL, out, NULL)) { puts("no monitor: no EDID"); fails++; }
+		cea_parse(out + 128, &c);
+		if (sink_takes_4k60_420(&c) || find_ext(&c, 0x0e) || !sink_takes_1080p120(&c) || !sink_takes_4k30(out, 2) ||
+		    !block_sum_ok(out) || !block_sum_ok(out + 128)) {
+			puts("no monitor: not 4K30 and 1080p120 alone"); fails++;
+		}
+		if (build_rx_edid(cap, true, mon, out, NULL)) { puts("fast modes: no EDID"); fails++; }
+		cea_parse(out + 128, &c);
+		const struct cea_block *y420 = find_ext(&c, 0x0e);
+		int hf = -1, vsdb = -1;
+		for (int n = 0; n < c.nblocks; n++) {
+			if (is_hf_vsdb(&c.b[n])) hf = n;
+			if (is_hdmi_vsdb(&c.b[n])) vsdb = n;
+		}
+		if (!y420 || y420->len != 2 || y420->data[1] != 97 || hf != vsdb + 1 || !sink_takes_1080p120(&c)) {
+			puts("fast modes not offered as they should"); fails++;
+		}
+		if (hf >= 0 && (c.b[hf].len != 7 || c.b[hf].data[4] || c.b[hf].data[5] || c.b[hf].data[6])) {
+			puts("the HDMI Forum block asks for more than 340 MHz, scrambling or deep colour"); fails++;
+		}
+		if (deep_colour(out) || !block_sum_ok(out) || !block_sum_ok(out + 128)) { puts("fast modes broke the EDID"); fails++; }
+		if (memcmp(out + 0x36, ref + 0x36, 18)) { puts("fast modes changed the preferred timing"); fails++; }
+		for (int i = 0x36; i <= 0x6c; i += 18)
+			if (!out[i] && !out[i + 1] && out[i + 3] == 0xfd && (out[i + 6] < 120 || out[i + 8] < 135 || out[i + 9] < 60)) {
+				puts("range limits below the fast modes"); fails++;
+			}
+
+		/* This monitor takes both, and its HDR still fits. */
+		if (build_rx_edid(cap, true, mon, out, &hdr) || !hdr) { puts("fast modes pushed HDR out"); fails++; }
+		cea_parse(out + 128, &c);
+		if (!sink_takes_4k60_420(&c) || !sink_takes_1080p120(&c) || !find_ext(&c, 0x06)) { puts("fast modes not offered with this monitor"); fails++; }
+		if (!block_sum_ok(out) || !block_sum_ok(out + 128)) { puts("fast modes and HDR broke the EDID"); fails++; }
+
+		/* 1440p60, whole and once, next to HDR and with 4K30 still the preferred one; not with a monitor that has it
+		 * with another timing. */
+		int at = 0;
+		for (int n = 0; n < c.ndtd; n++)
+			at += !memcmp(c.dtd[n], dtd_1440p60, 18);
+		if (at != 1 || cea_size(&c) > 127 || memcmp(out + 0x36, ref + 0x36, 18)) { puts("1440p60 not offered as it should"); fails++; }
+		if (dtd_khz(dtd_1440p60) != 241500 || dtd_hactive(dtd_1440p60) != 2560 || dtd_vactive(dtd_1440p60) != 1440) {
+			puts("1440p60: wrong timing"); fails++;
+		}
+		uint8_t other[256];
+		memcpy(other, mon, 256);
+		for (int i = 0x36; i <= 0x6c; i += 18)
+			if (!memcmp(other + i, dtd_1440p60, 12))
+				other[i + 3]++;
+		if (!sink_takes_1440p60(mon) || sink_takes_1440p60(other) || sink_takes_1440p60(mon30) || sink_takes_1440p60(cap)) {
+			puts("1440p60: the wrong monitors"); fails++;
+		}
+
+		/* A monitor with none of them (the capture chip's own EDID): nothing changes. */
+		if (build_rx_edid(cap, true, cap, out, NULL) || memcmp(out, ref, 256)) { puts("fast modes offered to a monitor without them"); fails++; }
+
+		/* A monitor without 4K that takes 1080p120: that one alone, with its clock and no 4K format. */
+		if (build_rx_edid(cap, false, mon, out, NULL)) { puts("1080p120 without 4K: no EDID"); fails++; }
+		cea_parse(out + 128, &c);
+		if (!sink_takes_1080p120(&c) || sink_clock(&c) < CLOCK_300MHZ || sink_takes_4k60_420(&c) || find_ext(&c, 0x0e) ||
+		    sink_takes_4k30(out, 2)) {
+			puts("1080p120 without 4K: not that alone"); fails++;
+		}
+		for (int n = 0; n < c.nblocks; n++)
+			for (int k = 0; c.b[n].tag == 0x40 && k < c.b[n].len; k++)
+				if (vic_above_165mhz(svd_vic(c.b[n].data[k])) && svd_vic(c.b[n].data[k]) != 63) {
+					puts("1080p120 without 4K: another format above 165 MHz"); fails++;
+				}
+		for (int i = 0x36; i <= 0x6c; i += 18)
+			if (!out[i] && !out[i + 1] && out[i + 3] == 0xfd && (out[i + 6] < 120 || out[i + 8] < 135 || out[i + 9] != 30)) {
+				puts("1080p120 without 4K: wrong range limits"); fails++;
+			}
+		if (!block_sum_ok(out) || !block_sum_ok(out + 128)) { puts("1080p120 without 4K broke the EDID"); fails++; }
+
+		/* A 1440p monitor of HDMI 1.4 (no 4K, no 1080p120): 1440p60 alone, with its clock. */
+		uint8_t m1440[256];
+		struct cea q;
+		memcpy(m1440, mon30, 256);
+		for (int i = 0x36; i <= 0x6c; i += 18)
+			if (!memcmp(mon + i, dtd_1440p60, 12))
+				memcpy(m1440 + i, dtd_1440p60, 18);
+		cea_parse(m1440 + 128, &q);
+		for (int n = 0; n < q.nblocks; n++) {
+			if (is_hdmi_vsdb(&q.b[n]) && q.b[n].len >= 7)
+				q.b[n].data[6] = 0x32;
+			if (is_hf_vsdb(&q.b[n]))
+				q.b[n].data[0] = 0;
+		}
+		if (cea_build(&q, m1440 + 128) || build_rx_edid(cap, false, m1440, out, NULL)) { puts("1440p monitor: no EDID"); fails++; }
+		cea_parse(out + 128, &c);
+		if (!sink_takes_1440p60(out) || sink_clock(&c) >= 0x32 || sink_takes_1080p120(&c) || sink_takes_4k30(out, 2) ||
+		    dtd_khz(out + 0x36) > 165000 || !block_sum_ok(out) || !block_sum_ok(out + 128)) {
+			puts("1440p monitor: not 1440p60 alone"); fails++;
+		}
+		for (int i = 0x36; i <= 0x6c; i += 18)       /* 241.5 MHz: 250 in the range limits */
+			if (!out[i] && !out[i + 1] && out[i + 3] == 0xfd && out[i + 9] != 25) {
+				printf("1440p monitor: range limits of %d0 MHz\n", out[i + 9]); fails++;
+			}
+
+		/* One limited to 165 MHz, whatever formats it lists, and one that could not be read: nothing changes. */
+		struct cea slow;
+		uint8_t m165[256];
+		memcpy(m165, mon, 256);
+		cea_parse(m165 + 128, &slow);
+		for (int n = 0; n < slow.nblocks; n++) {
+			if (is_hdmi_vsdb(&slow.b[n]) && slow.b[n].len >= 7)
+				slow.b[n].data[6] = 0x21;
+			if (is_hf_vsdb(&slow.b[n]))
+				slow.b[n].data[0] = 0;       /* some other vendor's */
+		}
+		if (cea_build(&slow, m165 + 128)) { puts("could not build the 165 MHz fixture"); fails++; }
+		for (int k = 0; k < 2; k++) {
+			bool bad = build_rx_edid(cap, false, k ? NULL : m165, out, NULL);
+			cea_parse(out + 128, &c);
+			for (int n = 0; n < c.nblocks; n++)
+				for (int j = 0; c.b[n].tag == 0x40 && j < c.b[n].len; j++)
+					bad |= vic_above_165mhz(svd_vic(c.b[n].data[j]));
+			bad |= c.ndtd && sink_takes_1440p60(out);
+			if (bad || find_ext(&c, 0x0e) || sink_clock(&c) >= CLOCK_300MHZ) {
+				printf("fast modes offered to %s\n", k ? "an unknown monitor" : "a monitor of 165 MHz"); fails++;
+			}
+		}
+
+		/* What the monitor lists is offered only up to the clock it says: HDMI 1.4's block, or HDMI Forum's when that
+		 * one has a clock (above 340 MHz). The Forum block alone, with none, says nothing. */
+		static const struct { uint8_t clock, forum; bool k4, p120, q60; } clocks[] = {
+			{ 0x21, 0x00, false, false, false }, { 0x2d, 0x00, false, false, false }, { 0x30, 0x00, false, false, false },
+			{ 0x31, 0x00, false, false, true }, { 0x32, 0x00, false, false, true }, { 0x3b, 0x00, false, false, true },
+			{ 0x3c, 0x00, true, true, true }, { 0x44, 0x00, true, true, true }, { 0x21, 0x78, true, true, true },
+		};
+		for (size_t t = 0; t < sizeof(clocks) / sizeof(clocks[0]); t++) {
+			uint8_t m2[256];
+			struct cea mc;
+			int seen = 0;
+			memcpy(m2, mon, 256);
+			cea_parse(m2 + 128, &mc);
+			for (int n = 0; n < mc.nblocks; n++) {
+				if (is_hdmi_vsdb(&mc.b[n]) && mc.b[n].len >= 7)
+					mc.b[n].data[6] = clocks[t].clock, seen |= 1;
+				if (is_hf_vsdb(&mc.b[n]) && mc.b[n].len >= 5)
+					mc.b[n].data[4] = clocks[t].forum, seen |= 2;
+			}
+			bool k30 = false, bad = seen != 3 || cea_build(&mc, m2 + 128);
+			if (!bad) {
+				k30 = sink_takes_4k30(m2, 2);
+				bad = build_rx_edid(cap, k30, m2, out, NULL);
+			}
+			cea_parse(out + 128, &c);
+			if (bad || k30 != clocks[t].k4 || sink_takes_4k60_420(&c) != clocks[t].k4 || sink_takes_1080p120(&c) != clocks[t].p120 ||
+			    sink_takes_1440p60(out) != clocks[t].q60) {
+				printf("a monitor of %d MHz (%d in the Forum block): the wrong modes\n", clocks[t].clock * 5, clocks[t].forum * 5);
+				fails++;
+			}
+		}
+
+		/* 1440p60 with any other clock, size, blanking or porch is another timing. */
+		for (int k = 0; k < 12; k++) {
+			uint8_t m2[256];
+			memcpy(m2, mon, 256);
+			for (int i = 0x36; i <= 0x6c; i += 18)
+				if (!memcmp(mon + i, dtd_1440p60, 12))
+					m2[i + k] ^= 0x01;
+			if (sink_takes_1440p60(m2)) { printf("1440p60 taken with another byte %d\n", k); fails++; }
+		}
+
+		/* The map of 4:2:0 formats: empty means every format, a bit off means not that one. */
+		struct cea f = { .nblocks = 2, .b = { { 0x40, 3, { 16, 97, 63 } }, { 0xe0, 2, { 0x0f, 0x05 } } } };
+		if (sink_takes_4k60_420(&f)) { puts("4:2:0 map: a format not in it was taken"); fails++; }
+		f.b[1].data[1] = 0x02;
+		if (!sink_takes_4k60_420(&f)) { puts("4:2:0 map: a format in it was not taken"); fails++; }
+		f.b[1].len = 1;
+		if (!sink_takes_4k60_420(&f)) { puts("4:2:0 map: empty does not mean all"); fails++; }
+		f.nblocks = 1;
+		if (sink_takes_4k60_420(&f)) { puts("4K60 with no 4:2:0 taken for one with it"); fails++; }
+
+		/* No room left: nothing is half added. */
+		struct cea full = { .nblocks = 2, .b = { { 0x60, 8, { 0x03, 0x0c, 0x00 } }, { 0xe0, 31, { 0x00 } } }, .ndtd = 4 }, was = full;
+		if (add_4k60_420(&full) || memcmp(&full, &was, sizeof(full))) { puts("4K60 added where it does not fit"); fails++; }
+		if (add_1440p60(&full) || memcmp(&full, &was, sizeof(full))) { puts("1440p60 added where it does not fit"); fails++; }
+		struct cea many = { .nblocks = 1, .b = { { 0x60, 8, { 0x03, 0x0c, 0x00 } } }, .ndtd = 6 }, six = many;
+		if (add_1440p60(&many) || memcmp(&many, &six, sizeof(many))) { puts("a seventh timing added"); fails++; }
+
+		/* Less and less room in the capture chip's EDID: 1440p60 goes before HDR does, and nothing else breaks. */
+		int only_hdr = 0;
+		for (int pad = 2; pad < 96; pad++) {
+			uint8_t tight[256];
+			struct cea tc;
+			memcpy(tight, cap, 256);
+			cea_parse(tight + 128, &tc);
+			for (int left = pad; left >= 2; left -= 1 + tc.b[tc.nblocks - 1].len) /* blocks of nothing known */
+				tc.b[tc.nblocks++] = (struct cea_block){
+					.tag = 0xe0, .len = (uint8_t)(left > 33 ? 30 : left > 32 ? 31 : left - 1), .data = { 0x11 } };
+			if (cea_size(&tc) > 127 || cea_build(&tc, tight + 128))
+				break;
+			hdr = false;
+			if (build_rx_edid(tight, true, mon, out, &hdr) || !block_sum_ok(out) || !block_sum_ok(out + 128)) {
+				printf("%d bytes less room: no EDID\n", pad); fails++; continue;
+			}
+			bool q60 = sink_takes_1440p60(out);
+			if (q60 && !hdr) { printf("%d bytes less room: 1440p60 took the place of HDR\n", pad); fails++; }
+			only_hdr += hdr && !q60;
+		}
+		if (!only_hdr) { puts("the room was never short of 1440p60 alone"); fails++; }
+	}
 
 	/* The monitor's identity and colours. */
 	memcpy(out, ref, 256);

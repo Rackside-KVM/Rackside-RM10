@@ -22,7 +22,16 @@ name, its colour profile and, if it shows HDR, HDR (see [HDR](#hdr)).
 Sign in on the device's page and choose **KVM**. The other computer's screen appears in your browser.
 Click on it and your keyboard and mouse control that computer.
 
-- The picture goes up to 4K at 30 frames per second. A still screen uses little of your network, and a
+- The other computer chooses its resolution and refresh rate, as with any monitor: up to 4K at 60 Hz or 1080p at
+  120 Hz, if the monitor on the HDMI output takes them. With no monitor there, up to 4K at 30 Hz or 1080p at 120 Hz.
+- For games, choose 60 Hz: the monitor gets 4K whole, and the browser gets 1080p at 60 frames per second. For text
+  in the browser or for HDR, choose 4K at 30 Hz, which reaches the browser in 4K. For HDR at 60 Hz, choose
+  2560x1440, if the monitor has it (a Mac does not list it when the monitor is a 4K one).
+- The monitor goes dark for a few seconds at each change of mode. If it stays dark, choose another mode from the KVM page.
+- While little moves on the screen (reading, typing, moving the mouse), the browser shows exactly what the device captures, with no
+  blur from compression. When a lot moves, as in a video, the picture is compressed, and it becomes exact again a moment after it stops.
+  This is for H.264 (Direct and WebRTC), with a bitrate of 3 Mbps or more for 1080p and 10 for 4K; MJPEG is always compressed.
+- On a slow network, lower **FPS limit** or the bit rate in the video settings. A still screen uses little of your network, and a
   moving one as much as it needs, up to the bit rate set in the video settings.
 - The eye on the device's front screen counts who is watching.
 - If the picture is black, the computer may be asleep: on the front screen, open **HDMI input** and tap
@@ -54,14 +63,14 @@ With **Auto**, when the computer says nothing (no signal, or the second or so wh
 after a change), the page keeps what it was showing. If a computer sends HDR but does not say so, or the
 picture looks too dark and strong, use **On** or **Off**.
 
-The front screen shows an **HDR** badge next to the resolution on **HDMI input** while the computer sends HDR.
+The front screen says **HDR** or **SDR**, whichever the computer sends, at home and next to the resolution on **HDMI input**.
 
 - Turning HDR on or off on the computer makes the picture go away for a second or two. If the KVM page
   stays without a picture, after a few seconds the device makes the computer send it again, and the
   computer's screen goes dark once for a moment.
 - Without a monitor on the HDMI output, or with one that does not show HDR, the computer does not offer
   HDR for the device.
-- The device takes at most 4K at 30 Hz with 8 bits for each colour at full colour (RGB or YCbCr 4:4:4).
+- The device takes at most 4K at 30 Hz with 8 bits for each colour at full colour (RGB or YCbCr 4:4:4), or 4K at 60 Hz at reduced colour (YCbCr 4:2:0), without HDR.
   A Mac sends HDR at half colour (YCbCr 4:2:2), which carries 10 bits and fits. A computer that only
   offers HDR with 10 bits at full colour may not offer it for the device. Tested with a Mac at 4K30.
 - The KVM page and the menu are PiKVM's, in English.

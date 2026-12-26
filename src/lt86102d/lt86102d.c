@@ -8,8 +8,9 @@
  * taken from I2C traces of that program.
  *
  * EDID policy: the computer gets the capture chip's own EDID. 4K30 stays in it when no monitor is
- * on the loop-out or when the monitor accepts 4K30; otherwise the EDID is limited to 1080p, so the
- * monitor never receives a signal it cannot show. The EDID is rewritten only when it changes.
+ * on the loop-out or when the monitor accepts 4K30; otherwise the EDID is limited to 165 MHz (1080p60), so the
+ * monitor never receives a signal it cannot show. The faster modes the monitor lists are added to either: 4K60 in
+ * 4:2:0, 1080p120 and 1440p60. The EDID is rewritten only when it changes.
  *
  * HDR: when the monitor declares HDR, the computer also gets the monitor's HDR and colorimetry blocks
  * (not its deep colour: see add_hdr), and decides itself whether to send HDR; the device only passes the
@@ -61,6 +62,9 @@
 #define PORT_MONITOR  3            /* TX3: HDMI loop-out */
 
 #define CYCLE_MS      500          /* status poll period */
+/* How long the monitor's output stays off at least, each time it goes off. 4K30 and 4K60 in 4:2:0 have the same clock,
+ * and a monitor whose input is only gone for an instant goes on with the timings of the other one: "out of range". */
+#define MONITOR_OFF_MS 2000
 
 static int verbose;
 static unsigned hpd_low_ms = 4000;  /* shorter pulses make macOS re-read the EDID but keep its mode */
@@ -214,8 +218,19 @@ static void bank(uint8_t b) { wr(0xff, b); }
 /* ---------------------------------------------------------------------------------------------- */
 /* Chip blocks */
 
+static bool monitor_on;            /* the monitor's output, and when it went off */
+static uint64_t monitor_off_at;
+
+static void monitor_is(bool on)
+{
+	if (monitor_on && !on)
+		monitor_off_at = now_ms();
+	monitor_on = on;
+}
+
 static void tx_all_off(void)
 {
+	monitor_is(false);
 	bank(0x60);
 	wr(0x97, 0x1b); wr(0xa7, 0x1b); wr(0xb7, 0x1b); wr(0xc7, 0x1b);
 }
@@ -621,6 +636,21 @@ static unsigned dtd_khz(const uint8_t *d) { return (unsigned)(d[0] | d[1] << 8) 
 static unsigned dtd_hactive(const uint8_t *d) { return d[2] | (d[4] & 0xf0) << 4; }
 static unsigned dtd_vactive(const uint8_t *d) { return d[5] | (d[7] & 0xf0) << 4; }
 
+/* The TMDS clock the sink says it carries, in units of 5 MHz; 0 when it does not say. HDMI Forum's block has one
+ * only above 340 MHz (0 up to that), and then HDMI 1.4's is the one that counts. */
+static uint8_t sink_clock(const struct cea *c)
+{
+	uint8_t clock = 0;
+	for (int n = 0; n < c->nblocks; n++) {
+		const struct cea_block *b = &c->b[n];
+		if (is_hdmi_vsdb(b) && b->len >= 7 && b->data[6] > clock)
+			clock = b->data[6];
+		if (is_hf_vsdb(b) && b->len >= 5 && b->data[4] > clock)
+			clock = b->data[4];
+	}
+	return clock;
+}
+
 /* True when the sink advertises 3840x2160 at 30 Hz and a TMDS clock that carries it (297 MHz). */
 static bool sink_takes_4k30(const uint8_t *e, int blocks)
 {
@@ -637,11 +667,8 @@ static bool sink_takes_4k30(const uint8_t *e, int blocks)
 				for (int k = 0; k < b->len; k++)
 					if (vic_is_4k30(svd_vic(b->data[k])))
 						mode = true;
-			if (is_hdmi_vsdb(b) && b->len >= 7 && b->data[6] >= 0x3c)
-				clock = true;
-			if (is_hf_vsdb(b))
-				clock = true;
 		}
+		clock = sink_clock(&c) >= 0x3c;
 		for (int n = 0; n < c.ndtd; n++)
 			if (dtd_hactive(c.dtd[n]) >= 3840 && dtd_vactive(c.dtd[n]) >= 2160 && dtd_khz(c.dtd[n]) <= 300000)
 				mode = true;
@@ -716,8 +743,162 @@ static bool add_hdr(struct cea *c, const uint8_t mon[256])
 }
 
 /*
+ * The fast modes; which one to use is the computer's choice. With no monitor only 1080p120 is offered: 4K60 would
+ * take the web from 4K to 1080p for nothing, and a computer may choose it by itself. 4K60 has no room for HDR
+ * (10 bits need 371 MHz), so 2560x1440 at 60 Hz (241.5 MHz, HDR in YCbCr 4:2:2) is offered too when the monitor
+ * lists it with this timing.
+ * 3840x2160 at 60 Hz in YCbCr 4:2:0 (VIC 97) and 1920x1080 at 120 Hz (VIC 63). Both need 297 MHz, the clock of
+ * 4K30, the most the splitter and the capture chip carry: 4:2:0 sends two pixels a clock. The capture chip
+ * takes the first one for 1920x2160 and the streamer undoes it.
+ */
+#define VIC_1080P120 63
+#define VIC_4K60 97
+
+static bool sink_takes_4k60_420(const struct cea *c)
+{
+	const struct cea_block *only = find_ext(c, 0x0e), *map = find_ext(c, 0x0f);
+	for (int k = 1; only && k < only->len; k++)
+		if (svd_vic(only->data[k]) == VIC_4K60)
+			return true;
+	/* The map has a bit for each format of the video blocks, in order; with no bytes it means them all. */
+	int bit = 0;
+	for (int n = 0; map && n < c->nblocks; n++)
+		for (int k = 0; c->b[n].tag == 0x40 && k < c->b[n].len; k++, bit++)
+			if (svd_vic(c->b[n].data[k]) == VIC_4K60 &&
+			    (map->len == 1 || (1 + bit / 8 < map->len && (map->data[1 + bit / 8] >> (bit % 8) & 1))))
+				return true;
+	return false;
+}
+
+/* Clocks in the units of sink_clock */
+#define CLOCK_1440P60 0x31
+#define CLOCK_300MHZ 0x3c
+
+static bool sink_takes_1080p120(const struct cea *c)
+{
+	for (int n = 0; n < c->nblocks; n++)
+		for (int k = 0; c->b[n].tag == 0x40 && k < c->b[n].len; k++)
+			if (svd_vic(c->b[n].data[k]) == VIC_1080P120)
+				return true;
+	return false;
+}
+
+/* 4K60 in the capture chip's formats. False, with nothing changed, when there is no room. */
+static bool add_4k60_420(struct cea *c)
+{
+	/* HDMI Forum block: version 1, no clock above 340 MHz, no scrambling, no deep colour. */
+	static const struct cea_block hf = { 0x60, 7, { 0xd8, 0x5d, 0xc4, 0x01, 0x00, 0x00, 0x00 } };
+	static const struct cea_block y420 = { 0xe0, 2, { 0x0e, VIC_4K60 } };
+	struct cea t = *c;
+	int at = 0;
+	while (at < t.nblocks && !is_hdmi_vsdb(&t.b[at]))
+		at++;
+	if (at == t.nblocks || t.nblocks + 2 > 32)
+		return false;
+	at++;                                    /* the HDMI Forum block comes right after the HDMI one */
+	memmove(&t.b[at + 1], &t.b[at], (size_t)(t.nblocks - at) * sizeof(t.b[0]));
+	t.b[at] = hf;
+	t.nblocks++;
+	t.b[t.nblocks++] = y420;
+	if (cea_size(&t) > 127)
+		return false;
+	*c = t;
+	return true;
+}
+
+/* 1080p120 in the capture chip's formats, and the 300 MHz it needs, which an EDID without 4K does not declare.
+ * False, with nothing changed, when there is no room. */
+static bool add_1080p120(struct cea *c)
+{
+	struct cea t = *c;
+	bool added = false, clock = false;
+	for (int n = 0; n < t.nblocks; n++) {
+		struct cea_block *b = &t.b[n];
+		if (!added && b->tag == 0x40 && b->len < 31) {
+			b->data[b->len++] = VIC_1080P120;
+			added = true;
+		} else if (!clock && is_hdmi_vsdb(b)) {
+			while (b->len < 7)
+				b->data[b->len++] = 0;
+			if (b->data[6] < 0x3c)
+				b->data[6] = 0x3c;
+			clock = true;
+		}
+	}
+	if (!added || !clock || cea_size(&t) > 127)
+		return false;
+	*c = t;
+	return true;
+}
+
+/* 2560x1440 at 60 Hz with reduced blanking (CVT-RB, 2720x1481), the size of dtd_1080p60. */
+static const uint8_t dtd_1440p60[18] = {
+	0x56, 0x5e, 0x00, 0xa0, 0xa0, 0xa0, 0x29, 0x50, 0x30, 0x20, 0x35, 0x00, 0xc4, 0x8e, 0x21, 0x00, 0x00, 0x1a,
+};
+
+/* The monitor lists this very timing (clock, sizes, blanking and porches) and carries its clock. */
+static bool sink_takes_1440p60(const uint8_t mon[256])
+{
+	struct cea c;
+	cea_parse(mon + 128, &c);
+	if (sink_clock(&c) < CLOCK_1440P60)
+		return false;
+	for (int i = 0x36; i <= 0x6c; i += 18)
+		if (!memcmp(mon + i, dtd_1440p60, 12))
+			return true;
+	for (int n = 0; n < c.ndtd; n++)
+		if (!memcmp(c.dtd[n], dtd_1440p60, 12))
+			return true;
+	return false;
+}
+
+/* 2560x1440 at 60 Hz, and the 245 MHz it needs, which an EDID without 4K does not declare. False, with nothing
+ * changed, when there is no room. */
+static bool add_1440p60(struct cea *c)
+{
+	struct cea t = *c;
+	bool clock = false;
+	if (t.ndtd >= (int)(sizeof(t.dtd) / sizeof(t.dtd[0])))
+		return false;
+	for (int n = 0; n < t.nblocks && !clock; n++) {
+		struct cea_block *b = &t.b[n];
+		if (!is_hdmi_vsdb(b))
+			continue;
+		while (b->len < 7)
+			b->data[b->len++] = 0;
+		if (b->data[6] < CLOCK_1440P60)
+			b->data[6] = CLOCK_1440P60;
+		clock = true;
+	}
+	memcpy(t.dtd[t.ndtd++], dtd_1440p60, 18);
+	if (!clock || cea_size(&t) > 127)
+		return false;
+	*c = t;
+	return true;
+}
+
+/* The range limits of block 0 with room for the modes added: 140 kHz, hz, and the clock in tens of MHz (60 for
+ * 4K60's pixels, 30 for 1080p120, 25 for 1440p60). */
+static void widen_range(uint8_t block0[128], uint8_t hz, uint8_t clock)
+{
+	for (int i = 0x36; i <= 0x6c; i += 18) {
+		uint8_t *d = block0 + i;
+		if (d[0] || d[1] || d[3] != 0xfd)
+			continue;
+		if (d[6] < hz)
+			d[6] = hz;
+		if (d[8] < 140)
+			d[8] = 140;
+		if (d[9] < clock)
+			d[9] = clock;
+	}
+	edid_checksum(block0);
+}
+
+/*
  * Builds the EDID for the computer from the capture chip's EDID. allow_4k keeps 4K30 and declares
- * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed. mon, the loop-out monitor's
+ * a 300 MHz TMDS clock; otherwise every format above 165 MHz is removed. The fast modes the monitor takes
+ * are added: 4K60 only next to 4K30, 1080p120 and 1440p60 also for a monitor without 4K. mon, the loop-out monitor's
  * EDID (two blocks) or NULL, brings its HDR when it has one; *hdr says whether it did.
  */
 static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *mon, uint8_t out[256], bool *hdr)
@@ -774,7 +955,20 @@ static int build_rx_edid(const uint8_t cap[256], bool allow_4k, const uint8_t *m
 		}
 		edid_checksum(out);
 	}
-	bool with_hdr = mon && add_hdr(&c, mon);
+	bool with_hdr = false;
+	if (allow_4k || mon) {
+		struct cea m;
+		if (mon)
+			cea_parse(mon + 128, &m);
+		bool k4 = allow_4k && mon && sink_takes_4k60_420(&m) && add_4k60_420(&c);
+		bool p120 = (!mon || (sink_takes_1080p120(&m) && sink_clock(&m) >= CLOCK_300MHZ)) && add_1080p120(&c);
+		with_hdr = mon && add_hdr(&c, mon);
+		bool q60 = mon && sink_takes_1440p60(mon) && add_1440p60(&c); /* last: what does not fit is this */
+		if (k4 || p120 || q60)
+			widen_range(out, p120 ? 120 : 60, k4 ? 60 : p120 ? 30 : 25);
+		logmsg(LOG_INFO, "fast modes: 4K60 %s, 1080p120 %s, 1440p60 %s", k4 ? "offered" : "not offered",
+		       p120 ? "offered" : "not offered", q60 ? "offered" : "not offered");
+	}
 	if (hdr)
 		*hdr = with_hdr;
 	if (cea_build(&c, out + 128))
@@ -1111,12 +1305,13 @@ static bool update_outputs(const struct state *s)
 	wr(0x0a, 0xff);
 	msleep(100);
 	unsigned htotal = (unsigned)rd(0x35) << 8 | rd(0x36);
-	bool allowed = loopout_allowed();
+	bool allowed = loopout_allowed() && (monitor_on || now_ms() - monitor_off_at >= MONITOR_OFF_MS);
 	if (htotal > 500) {
+		monitor_is((s->mask & (1u << PORT_MONITOR)) && allowed);
 		wr(0x97, 0x5b);
 		wr(0xa7, (s->mask & (1u << PORT_CAPTURE)) ? 0x3b : 0x1b);
 		wr(0xb7, 0x1b);
-		wr(0xc7, ((s->mask & (1u << PORT_MONITOR)) && allowed) ? 0x3b : 0x1b);
+		wr(0xc7, monitor_on ? 0x3b : 0x1b);
 	} else {
 		tx_all_off();
 	}

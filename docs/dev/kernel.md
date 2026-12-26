@@ -332,6 +332,145 @@ kernel tree, no warning at `W=1`).
   be checked with it: all the bytes of the InfoFrame sum to 0 modulo 256 with the header (type `0x82`,
   version, length). TODO: not read yet.
 
+## Video that leaves as it arrives (patch `0012`, `patches/ustreamer` 0009, 2026-12-26)
+
+A frame at 60 a second takes 16 ms to arrive. The driver used to give it to `ustreamer` after its last line, and
+the encoder started then. Now the driver gives the buffer when line 64 arrives (`wait_line` of `rkcif`, an option
+of Rockchip's driver; `60-capture.conf` sets it at boot, and it is read when a stream starts), and `ustreamer` starts the
+encoder so that it ends 1 ms after the last line. The encoder reads the picture from top to bottom faster than it
+arrives, so ending after it means being behind it at every line.
+
+From the first line of a frame, on the device, 120 to 900 frames each. The last column is at a Direct H.264
+client on the device itself:
+
+| Input | H.264 ready before, median / 95% | H.264 ready now | Of which the frame arriving | At the client now |
+| :--- | :--- | :--- | :--- | :--- |
+| 1080p60 | 28 / 31 ms | 17.4 / 17.9 ms | 16.0 | 20.9 / 22.7 ms |
+| 4K30 | 67 / 84 ms | 33.7 / 42 ms | 32.0 | 38.5 / 40.1 ms |
+| 4K60 (4:2:0, sent as 1080p60) | none | 18.4 / 19.6 ms | 16.0 | 21.8 / 24.4 ms |
+| 1080p120 | none | 9.5 / 10.2 ms | 8.0 | 13.5 / 15.1 ms |
+
+(The three middle columns of 4K30 were taken with the clocks held at their highest, the rest as the system runs.)
+
+- **It does not tear.** Each buffer was painted white before it went back to the driver, and the encoded
+  frames searched for white lines: none in over 7,000 frames of 1080p60, 1080p120, 4K30 and 4K60 (there the encoder's own buffer
+  was painted too), with and without an MJPEG viewer, with an FPS limit, MJPEG alone, and with the source cut five times. With the timing taken out, as a control, 58 of 60
+  frames had them.
+- The encoder's time depends on the size alone: 0.4 ms plus 2.6 ms a megapixel, at its 550 MHz. It is bound
+  by its own clock: a faster memory or CPU changes nothing.
+- **No FPS limit by default.** kvmd's is 30, so a 1080p60 source was streamed at 30. `main.yaml` sets it to 0, no limit.
+  With one, the encoder is told the rate that is left; before, it used only half of the bit rate.
+- Half of what was lost before was not the encoder's: `ustreamer` searched each packet for a keyframe in memory the
+  CPU does not cache (4 ms), and a big frame was encoded twice.
+- **The timings are not trusted alone.** Each buffer goes to the driver with 64 bytes of a pattern in its last line. A frame
+  that still has them is not whole, whatever the clock says (a source that stopped in the middle, a late interrupt),
+  and nobody gets it. The first ten frames of a size wait for their last line and tell how fast the encoder is; after each frame the encoder's pace is compared with the time the lines were there, and a frame it got ahead
+  of is encoded again as a keyframe; the log counts them when a stream ends.
+- **Patch `0012`.** With `wait_line`, the driver mishandled an application slow to give buffers back (a busy CPU).
+  It gave away the buffer it was writing to, and the same one again at the next frame; a buffer that came back went
+  into a slot without its register, so the frame was written to the old one and the application got the new one,
+  empty; and a second shortage stopped the DMA while the line interrupts went on giving buffers away. The slot of each line
+  interrupt also came from counting them, so one lost interrupt would shift every frame after it (by reading the code, not
+  seen); now the end of the last frame says it. The first three were found by the paint test with an
+  MJPEG viewer open: 87 of 300 frames were white. Now a frame is dropped and the next one is right.
+- **A buffer nobody wanted** (an FPS limit, or MJPEG alone) goes back to the driver only after its last line: that line would
+  erase the mark the buffer takes with it, and the next frame would look whole from the start.
+- **Who gets the CPU.** The thread that unpacks 4K60 has the lowest real-time priority (`kvmd.service.d/10-video.conf` allows it):
+  without it, it woke up to 6 ms late and one frame in 15 was encoded twice; with it, none in 900. The one that feeds the encoder has it too, and the
+  threads that make JPEG have nice 10. `--buffers=8` in `main.yaml`: with 5, one MJPEG viewer held every buffer and
+  left everybody at 30 frames a second; with 8, H.264 stays at 60 and MJPEG gets about 30. It costs 10 to 40 MB, by the input, while somebody is watching.
+
+The rest of the way, for Direct H.264: the server gives the frame to the client 3 ms after it is ready, and the page draws it
+5 ms after receiving it (it was 14 ms at 1080p120, when the page kept the older of two frames, `patches/kvmd` 0008).
+The network and the viewer's screen are not in these numbers.
+
+`80-latency.conf` limits what waits unsent in a TCP connection to 128 kB: with the default it could be megabytes, seconds of video.
+
+## Exact pixels while little moves (`patches/ustreamer` 0012 and 0013, 2026-12-26)
+
+The encoder is never exact, and on a picture that does not move it spends the whole bit rate to be up to 57 levels (of 255) away
+at the edges of letters. It has no lossless mode. H.264 does have a way to carry pixels as they are, `I_PCM`, in the part of the
+standard that every decoder has. While little moves, `ustreamer` writes the frames itself (`src/libs/exact264.c`), inside the
+encoder's stream: a macroblock (16x16) that did not change is skipped, one that did carries its pixels or says "like the one
+beside me". The client needs nothing new, and there is nothing to turn on (`--h264-exact` in `main.yaml`).
+
+A test picture painted over the capture (text, dithering, typing, a pointer, scrolling, a video of 640x360), 120 frames of each,
+the decoded frames compared with what was painted, 1080p60 at 20 Mbps:
+
+| | Encoder: the most a pixel is off, bit rate | Now | Frames written by `ustreamer` |
+| :--- | :--- | :--- | :--- |
+| Still | 55, 12.5 Mbps | 0 | all |
+| Still, with the dithering of macOS | 55, 21 Mbps | 4 (the dithering itself), 2.4 Mbps | all |
+| Typing | 54, 20 Mbps | 4 (the same), 2.5 Mbps | all |
+| A pointer moving | 55, 21 Mbps | 4 (the same), 3.2 Mbps | all |
+| Scrolling, a video | 57, 21 Mbps | the encoder's | none |
+
+- **It is not slower.** 17.8 ms from the first line of a frame to its H.264 at 4K60, against 18.5 of the encoder: the lines are
+  compared with what the viewer has while they arrive, an eighth of the picture at a time. A frame of a still picture has
+  14 bytes, and of a dithered one 5.8 kB, against 35 kB. `ustreamer` uses about a third of a core more, at that input.
+- **On a real desktop** (a Mac at 4K60, dithering, 0.1% of the picture changing, 9 s): 507 of 540 frames written by `ustreamer`, all but the first 0.55 s;
+  60.0 frames a second and none missing, 4.9 Mbps, 17.8 ms (p95 18.0). 22 of them were compared with the capture: 20 had every value within the 4 levels of
+  the noise below, and 2, from the first second, were still being filled in. With a video in 13% of the picture the encoder makes nearly all of them, as above.
+- **Exact means the capture's pixels**: 8 bits, and colour at half the resolution (4:2:0). At 4K60, the 1080p picture made of it.
+- **Who writes a frame.** The encoder makes the first one, the ones that a viewer asks for and everything while more moves than fits
+  in the bit rate. After 0.3 s with less than that, `ustreamer` goes on from the encoder's last frame and replaces what it made by the
+  exact pixels, within the bit rate: 1.5 s for a whole picture at 1080p. A frame may take 3 times its share of the bit rate, and
+  15 frames' share in a row; then it is the encoder's turn, with a keyframe, because it does not know what the viewers have. When
+  that was soon, or a frame begun here had to be given up, the next wait is longer, up to 3 s, so that something that moves by fits
+  and starts does not cost a keyframe or a late frame each time.
+- **Noise is not a change.** macOS dithers: every pixel moves by a level or so in every frame, by up to 4 after 4K60 is unpacked.
+  Sent as it is that would be the whole picture 60 times a second. A macroblock with no pixel off by more than 4 and
+  whose mean stays within 1.25 (3.25 for colour) is noise: it was sent exactly once, and then comes back with an eighth of the
+  bit rate. On a real desktop the mean of a flat area moves by up to 1 (3 for colour), where the whole area goes from one level to
+  the next at once, and goes back some frames later. If the difference stays the same for 30 frames (half a second at 60 fps) it is not noise, and it is sent.
+- **A low bit rate stays with the encoder.** The whole picture has to become exact within 10 s of it: 2.5 Mbps at 1080p, 10 at 4K.
+- **A lost frame matters more.** Before, a keyframe every half second hid it. The frames of a memory sink now have consecutive
+  numbers, and a reader that sees a gap asks for a keyframe, until it comes. Behind the sink, VNC and Direct H.264 have a queue for
+  each client, and one that had to leave frames out gets nothing more until a keyframe (`patches/kvmd` 0009). They ask for it when
+  the client can take it, and `ustreamer` makes at most two a second for all of them.
+- Only streams it knows are continued: CAVLC, one reference frame, 4:2:0, 8 bits. For any other the encoder makes every frame.
+- The tests (`patches/ustreamer/test`): `test_exact264.c` writes the changes of a screen, and streams of random sizes, changes and
+  encoders, and FFmpeg has to see the same pixels; the numbers of the frames, which FFmpeg does not mind, are checked there.
+  `test_exact264flow.c` is who writes each frame. Apple's decoder was checked too, with the device's stream.
+
+## 4K at 60 Hz (patch `0013`, `patches/ustreamer` 0010, `lt86102d`, 2026-12-26)
+
+HDMI 2.0 has a way to send 4K60 in the clock of 4K30: YCbCr 4:2:0, two pixels in each clock. The splitter copies
+it to the monitor without knowing. The capture chip takes it for 1920x2160 at 60 in RGB, where G is the brightness of the even
+pixels, R of the odd ones and B is Cb in the even lines and Cr in the odd ones, and converts that "RGB" to YCbCr BT.709,
+limited range. The conversion can be undone:
+
+- brightness, the mean of each two pixels: `1.1644 (Y - 16) + 0.6299 (V - 128) - 0.1066 (U - 128)`
+- colour (Cb or Cr, by the line): `1.1644 (Y - 16) + 2.1124 (U - 128)`
+
+`ustreamer` does it with NEON while the lines arrive, 120 at a time, and makes 1920x1080, 6 ms of one core a frame.
+The capture has to be NV16: NV12 would mix the lines of Cb and Cr. The mode is told by its totals (2200x2250, or 2640x2250 at 50 Hz).
+
+That conversion was not always there. The chip's firmware sets it (`0xa050`, `0xa055`, `0xa057`) by the AVI InfoFrame when it
+locks, for RGB, 4:2:2 and 4:4:4, and does nothing for 4:2:0. If the InfoFrame has not come yet, it reads zero, which is RGB, and the
+picture is right. If it has, the registers stay as they were: `00 00 00` at power-up, no conversion, and the web was green and
+magenta until the next lock. The driver now sets the values for RGB (`00 fc 00`) in this mode, before it says there is a
+signal and again while it reads the InfoFrame, only when the InfoFrame says 4:2:0, and says so in the log when it had to ("the colour conversion was not set"). The monitor never had this.
+
+The web does not get 3840x2160 at 60 because the encoder takes 22 ms for a frame of it, and there are 16.7. The MPP library's
+settings (search range, sub-pixel stages, prediction modes, filters) were tried one by one and together: 21 ms at best.
+
+1080p at 120 Hz has the same clock too. The driver used to refuse anything above 61 frames a second. With a Mac in that mode, in HDR,
+the streamer made 1077 frames in 9.0 s and missed 3; a Direct client had each one 13.5 ms after its first line (p95 19.9).
+
+The same clock has a trap: at a change between these modes, or with HDR on or off, the input was gone for less than a second, and the
+monitor (an AORUS FO32U2P) went on with the timings of the mode before: "out of range", or black. `lt86102d` now keeps the
+monitor's output off for 2 s at least each time it goes off (`MONITOR_OFF_MS`), and the capture chip's not. With it, five
+changes in a row (60, 30, 60, 30, HDR on, 60 Hz) all came back.
+
+The EDID offers each one that the monitor takes, and the computer chooses, as with any monitor. With no monitor it offers
+1080p120 but not 4K60, which would take the web from 4K to 1080p for nothing.
+4K30 stays the preferred mode, but a computer or console may still go to 4K60 by itself (macOS scores it higher).
+There the web has 1080p instead of 4K, and there is no HDR: 10 bits in 4:2:0 need 371 MHz, and the most seen through
+these chips is 297. For HDR at 60 Hz there is 2560x1440 (241.5 MHz, YCbCr 4:2:2), offered when the monitor lists it.
+Not seen yet: 1440p60 through these chips (a Mac hides it when the monitor has 4K), the picture on a monitor at 1080p120, and a console
+as the source.
+
 ## Front screen touch (2026-12-07)
 
 The front screen's panel and touch are the same chip, a Solomon Systech SPD2010: image over DSI, touch

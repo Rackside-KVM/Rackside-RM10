@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 -0300
+Subject: [PATCH] memsink: a reader that missed a frame asks for a keyframe
+
+A sink holds one frame. A reader that comes late misses one without knowing, and
+with H.264 its picture is broken until the next keyframe, up to a whole GOP
+later. The id of a frame was the time; now it is one more than the last one,
+counting also the frames that were not exposed. A reader (the C client, the Python
+module) that sees a gap asks for a keyframe, until it comes and at most twice a
+second. The Janus plugin does the same when its own queue is full.
+
+A keyframe is for all the readers, and there are as few as possible: one that was
+asked for before a keyframe is that keyframe, and a reader does not ask for
+another one while it takes it. The writer makes at most two a second.
+A reader that asks for nothing (ustreamer-dump) does not undo another one's wish.
+---
+ janus/src/plugin.c     |  1 +
+ python/src/ustreamer.c |  7 ++++---
+ src/libs/memsink.c     | 16 ++++++++++------
+ src/libs/memsink.h     |  2 ++
+ src/libs/memsinksh.c   | 27 +++++++++++++++++++++++++++
+ src/libs/memsinksh.h   | 21 +++++++++++++++++++++
+ 6 files changed, 65 insertions(+), 9 deletions(-)
+
+diff --git a/janus/src/plugin.c b/janus/src/plugin.c
+index d85fb74..3fb4d54 100644
+--- a/janus/src/plugin.c
++++ b/janus/src/plugin.c
+@@ -183,6 +183,7 @@ static void *_video_sink_thread(void *arg) {
+ 					us_ring_producer_release(_g_video_ring, ri);
+ 				} else {
+ 					US_ONCE({ US_LOG_ERROR("Video ring is full"); });
++					atomic_store(&_g_key_required, true); // The next frames are made from this one
+ 				}
+ 			} else if (got == US_ERROR_NO_DATA) {
+ 				usleep(1000);
+diff --git a/python/src/ustreamer.c b/python/src/ustreamer.c
+index 0850a8e..2ee50aa 100644
+--- a/python/src/ustreamer.c
++++ b/python/src/ustreamer.c
+@@ -57,6 +57,7 @@ typedef struct {
+ 
+ 	u64				frame_id;
+ 	ldf				frame_ts;
++	us_memsink_gap_s	gap;
+ 	us_frame_s		*frame;
+ } _MemsinkObject;
+ 
+@@ -228,11 +229,11 @@ static PyObject *_MemsinkObject_wait_frame(_MemsinkObject *self, PyObject *args,
+ 	us_memsink_shared_s *mem = self->mem;
+ 	us_frame_set_data(self->frame, us_memsinksh_get_data(mem), mem->used);
+ 	US_FRAME_COPY_META(self->mem, self->frame);
+-	self->frame_id = mem->id;
+-	self->frame_ts = us_get_now_monotonic();
+-	if (key_required) {
++	if (us_memsinksh_needs_key(mem, self->frame_id, key_required, &self->gap)) {
+ 		mem->wants.key = true;
+ 	}
++	self->frame_id = mem->id;
++	self->frame_ts = us_get_now_monotonic();
+ 
+ 	if (flock(self->fd, LOCK_UN) < 0) {
+ 		return PyErr_SetFromErrno(PyExc_OSError);
+diff --git a/src/libs/memsink.c b/src/libs/memsink.c
+index 5ef10b5..ca7ef62 100644
+--- a/src/libs/memsink.c
++++ b/src/libs/memsink.c
+@@ -67,6 +67,7 @@ us_memsink_s *us_memsink_init_opened(
+ 	sink->client_ttl = client_ttl;
+ 	sink->timeout = timeout;
+ 	sink->fd = -1;
++	sink->next_id = us_get_now_id(); // Then one by one, so that a reader sees that it missed one
+ 	atomic_init(&sink->has_clients, false);
+ 
+ 	US_LOG_INFO("Using %s-sink: %s", name, obj);
+@@ -221,13 +222,16 @@ int us_memsink_server_put(
+ 		if (us_memsink_server_x_unlock(sink) < 0) {
+ 			return -1;
+ 		}
+-		if (exposed) {
++		if (!exposed) {
++			++sink->next_id;
++		} else {
+ 			US_LOG_VERBOSE("%s-sink: Exposed new frame; full exposition time = %.3Lf",
+ 				sink->name, us_get_now_monotonic() - now);
+ 		}
+ 
+ 	} else if (errno == EWOULDBLOCK) {
+ 		US_LOG_VERBOSE("%s-sink: ===== Shared memory is busy now; frame skipped", sink->name);
++		++sink->next_id;
+ 
+ 	} else {
+ 		US_LOG_PERROR("%s-sink: Can't lock memory", sink->name);
+@@ -276,6 +280,8 @@ int us_memsink_client_get(
+ 		goto done;
+ 	}
+ 
++	const bool needs_key = us_memsinksh_needs_key(
++		sink->mem, sink->last_readed_id, (w_put != NULL && w_put->key), &sink->gap);
+ 	sink->last_readed_id = sink->mem->id;
+ 	us_frame_set_data(frame, us_memsinksh_get_data(sink->mem), sink->mem->used);
+ 	US_FRAME_COPY_META(sink->mem, frame);
+@@ -288,15 +294,13 @@ int us_memsink_client_get(
+ 		}
+ 	}
+ 
++	const bool key = sink->mem->wants.key; // Of another client
+ 	if (w_put != NULL) {
+-		const bool key = sink->mem->wants.key;
+ 		memcpy(&sink->mem->wants, w_put, sizeof(us_memsink_wants_s));
+-		if (key) {
+-			sink->mem->wants.key = key;
+-		}
+ 	} else {
+ 		US_MEMSET_ZERO(sink->mem->wants);
+ 	}
++	sink->mem->wants.key = (key || needs_key);
+ 
+ done:
+ 	if (us_memsink_server_x_unlock(sink) < 0) {
+@@ -370,7 +374,7 @@ int us_memsink_server_x_put(us_memsink_s *sink, const us_frame_s *frame) {
+ 		sink->mem->used = 0;
+ 	}
+ 
+-	sink->mem->id = us_get_now_id();
++	sink->mem->id = ++sink->next_id;
+ 	sink->mem->version = US_MEMSINK_VERSION;
+ 	sink->mem->magic = US_MEMSINK_MAGIC;
+ 	return 0;
+diff --git a/src/libs/memsink.h b/src/libs/memsink.h
+index b7f284f..e9b30d4 100644
+--- a/src/libs/memsink.h
++++ b/src/libs/memsink.h
+@@ -44,6 +44,8 @@ typedef struct {
+ 	us_memsink_shared_s	*mem;
+ 
+ 	u64			last_readed_id; // Only for client
++	us_memsink_gap_s	gap; // Only for client
++	u64			next_id; // Only for server
+ 
+ 	atomic_bool	has_clients; // Only for server results
+ 	ldf			unsafe_last_client_ts; // Only for server
+diff --git a/src/libs/memsinksh.c b/src/libs/memsinksh.c
+index 54007bf..ca683bd 100644
+--- a/src/libs/memsinksh.c
++++ b/src/libs/memsinksh.c
+@@ -27,6 +27,8 @@
+ 
+ #include <sys/mman.h>
+ 
++#include <linux/videodev2.h>
++
+ #include "types.h"
+ #include "tools.h"
+ 
+@@ -80,3 +82,28 @@ bool us_memsinksh_has_clients(const us_memsink_shared_s *mem, u32 ttl) {
+ 		&& mem->last_client_ts + ttl > us_get_now_monotonic()
+ 	);
+ }
++
++bool us_memsinksh_needs_key(const us_memsink_shared_s *mem, u64 last_id, bool wanted, us_memsink_gap_s *gap) {
++	if (mem->format != V4L2_PIX_FMT_H264 || mem->key) {
++		gap->missed = false;
++		return false;
++	}
++	if (last_id != 0 && mem->id != last_id + 1) {
++		gap->missed = true;
++	}
++	const ldf now_ts = us_get_now_monotonic();
++	if (!gap->missed || gap->asked_ts + 0.5 > now_ts) {
++		return wanted;
++	}
++	gap->asked_ts = now_ts;
++	return true;
++}
++
++bool us_memsinksh_makes_key(us_memsink_keys_s *keys, bool key, bool wanted) {
++	const ldf now_ts = us_get_now_monotonic();
++	if (key) {
++		keys->made_ts = now_ts;
++	}
++	keys->wanted = (!key && (keys->wanted || wanted));
++	return (keys->wanted && keys->made_ts + 0.5 <= now_ts);
++}
+diff --git a/src/libs/memsinksh.h b/src/libs/memsinksh.h
+index 10a9659..b262f02 100644
+--- a/src/libs/memsinksh.h
++++ b/src/libs/memsinksh.h
+@@ -38,6 +38,16 @@ typedef struct {
+ 	bool	key;
+ } us_memsink_wants_s;
+ 
++typedef struct {
++	bool	missed;		// A frame, and no keyframe has come since
++	ldf		asked_ts;
++} us_memsink_gap_s;
++
++typedef struct {
++	bool	wanted;		// By a reader, that has not got it yet
++	ldf		made_ts;	// When the readers got the last one
++} us_memsink_keys_s;
++
+ typedef struct {
+ 	u64		magic;
+ 	u32		version;
+@@ -58,3 +68,14 @@ int us_memsinksh_unmap(us_memsink_shared_s *mem, uz data_size);
+ uz us_memsinksh_calculate_size(const char *obj);
+ u8 *us_memsinksh_get_data(us_memsink_shared_s *mem);
+ bool us_memsinksh_has_clients(const us_memsink_shared_s *mem, u32 ttl);
++
++// For a reader, before it takes the frame: whether to ask for a keyframe (H.264). Because it wants one, or because it
++// missed a frame that the next ones are made from; not if this is one. @last_id is the frame it read before, 0 if none.
++// For a missed frame it asks until the keyframe is there, but not more than twice a second, so that a reader that is
++// always late does not get only keyframes.
++bool us_memsinksh_needs_key(const us_memsink_shared_s *mem, u64 last_id, bool wanted, us_memsink_gap_s *gap);
++
++// For the writer, after a frame is in the sink: whether the next one has to be a keyframe. @wanted is what the readers
++// asked for before this frame: if it is a keyframe, they have it. A keyframe is for all of them, so there are not more
++// than two a second, however many ask and however often.
++bool us_memsinksh_makes_key(us_memsink_keys_s *keys, bool key, bool wanted);
+-- 
+2.50.1
+

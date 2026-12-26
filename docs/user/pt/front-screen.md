@@ -15,7 +15,7 @@ fala português e inglês.
 - **A hora e a data**, no fuso horário que você escolheu.
 - **A rede**: o nome do Wi‑Fi e o sinal, ou o cabo. Vermelho quer dizer sem rede; toque para configurar.
 - **Temperatura e tempo desde o último início.**
-- **Embaixo**: o endereço do aparelho (digite no navegador), a entrada HDMI (a resolução que o computador
+- **Embaixo**: o endereço do aparelho (digite no navegador), a entrada HDMI (a resolução, a taxa de atualização e HDR ou SDR, que o computador
   envia, ou sem sinal) e o olho com quantas pessoas estão assistindo.
 
 A tela volta ao início depois de 30 segundos sem toque e apaga a luz depois do tempo que você escolher (1
@@ -32,7 +32,7 @@ Toque no relógio para abrir o menu. Toda tela tem uma faixa **Voltar** na borda
 | **Relógio** | Volta ao início. |
 | **Rede** | Como o aparelho está conectado, o nome e o endereço dele, e botões para configurar o Wi‑Fi. |
 | **Wi‑Fi** | As redes por perto. Toque em uma para entrar; se tiver senha, abre um teclado. **Pelo celular** faz isso a partir do seu celular. |
-| **Entrada HDMI** | O sinal, a resolução (com uma etiqueta **HDR** enquanto o computador manda HDR), quem está assistindo e a **Prévia**: a tela do computador, ao vivo, no aparelho. Sem sinal, o **Acordar** mexe o mouse e aperta Shift para acordar o computador. |
+| **Entrada HDMI** | O sinal, a resolução, a taxa de atualização e uma etiqueta **HDR** ou **SDR** com o que o computador manda, quem está assistindo e a **Prévia**: a tela do computador, ao vivo, no aparelho. Sem sinal, o **Acordar** mexe o mouse e aperta Shift para acordar o computador. |
 | **Acesso** | Liga ou desliga o SSH, o console serial e a mídia virtual (os drives no cabo USB), para quem administra o próprio aparelho. Pede um PIN; o SSH também precisa de uma chave adicionada na página web. Ligar ou desligar a mídia virtual ou o console serial reconecta o USB: o teclado e o mouse caem por alguns segundos, e um drive conectado é desconectado. |
 | **Tela** | Luz, quando apaga, idioma, fuso horário e **Bloquear com PIN**. |
 | **Aparelho** | A versão, o número de série e o endereço web. Toque em **Sistema** (a versão) para a **Atualização**, e em **Créditos** para as partes de código aberto. Toque na linha **WEB** para o **Acesso web**, onde segurar **SEGURE PARA APAGAR** por 2 segundos apaga a senha da web e a chave de dois fatores ([Recuperação](recovery.md)). |

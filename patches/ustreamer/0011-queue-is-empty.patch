@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bruno Tomassetti Couto <23619646+BrunoTCouto@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 -0300
+Subject: [PATCH] queue: us_queue_is_empty() told whether there was room
+
+It returned capacity - size, which is true for every queue that is not full.
+So "take the newest frame" took the oldest one unless the queue was full, and
+JPEG, H.264, the raw sink and the preview went through a backlog frame by
+frame, each one holding a capture buffer nobody needed any more. The queues
+of US_QUEUE_DELETE_WITH_ITEMS() were not emptied either, unless full.
+---
+ src/libs/queue.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/libs/queue.c b/src/libs/queue.c
+index d72f656..854ecb1 100644
+--- a/src/libs/queue.c
++++ b/src/libs/queue.c
+@@ -107,5 +107,5 @@ bool us_queue_is_empty(us_queue_s *q) {
+ 	US_MUTEX_LOCK(q->mutex);
+ 	const uint size = q->size;
+ 	US_MUTEX_UNLOCK(q->mutex);
+-	return (bool)(q->capacity - size);
++	return (size == 0);
+ }
+-- 
+2.50.1

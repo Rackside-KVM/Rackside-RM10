@@ -17,6 +17,11 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
   defines); otherwise the computer sees a monitor without HDR. Only SDR and PQ (SMPTE ST 2084) are passed,
   not HLG (the capture chip's driver takes BT.2020 as PQ and cannot tell HLG), so a monitor with no PQ is one
   without HDR;
+- offers 3840x2160 at 60 Hz in YCbCr 4:2:0 only (VIC 97, with the HDMI Forum block and the 4:2:0 video block)
+  and 1920x1080 at 120 Hz (VIC 63, also for a monitor without 4K), each only when the loop-out monitor takes it;
+  with no monitor, only 1080p120. The computer chooses. 4K60 has no room for HDR, so 2560x1440 at 60 Hz (241.5 MHz,
+  HDR in YCbCr 4:2:2) is offered too when the monitor lists it with the CVT-RB timing. 4K60 and 1080p120 need 297 MHz, the clock of 4K30. In 4:2:0 the splitter carries two pixels a clock without
+  knowing it; the monitor shows 4K60 and the capture is undone by the streamer (`patches/ustreamer` 0010);
 - rewrites the EDID only when it changes, so the computer's screen does not blink for nothing;
 - writes the EDID again when the input has a picture and the capture chip has had none for 9 s (up to
   3 times, 30 s apart): a computer that switches HDR on or off can leave the capture chip without it;
@@ -26,6 +31,8 @@ The splitter copies the computer's HDMI signal to the capture chip (LT6911C) and
   is printable ASCII text with something other than spaces in it, ended by a line feed or NUL and padded
   with line feeds, NULs or spaces (it reaches the computer with a line feed and spaces), otherwise the
   computer keeps the capture chip's name;
+- keeps the monitor's output off for 2 s at least each time it goes off, as at each change of mode, so that the
+  monitor does not go on with the timings of the mode before; the capture chip's output does not wait;
 - keeps the vendor program's interface: `SIGUSR1` and `SIGUSR2` close and open the loop-out in privacy
   mode 3 (`/etc/kvmd/user/privacy`), and `hdmi_out` in sysfs reports the loop-out.
 

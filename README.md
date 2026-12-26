@@ -85,7 +85,9 @@ What changed compared with the factory firmware, part by part, and how each was 
   our own Linux kernel for the Rockchip RV1126B, PiKVM's `kvmd`, Janus for H.264 in the browser,
   Buildroot for the rest.
 - **Hardware video encoding** on Rockchip's open MPP library: 4K at 30 frames per second, 20 Mbps, with
-  11% of the CPU. The hardware is HDMI 1.4, so 4K30 is the ceiling on capture and on the loop-out.
+  11% of the CPU, or 1080p at 60 with a frame ready to send about 1.5 ms after its last line arrives.
+- **4K at 60 Hz and 1080p at 120 Hz**, on hardware that is HDMI 1.4: the local monitor gets 4K60 whole and the
+  web gets it as 1080p60. The computer chooses the mode, as with any monitor.
 - **Extra pages** in the web interface: Wi-Fi and network, privacy and ports,
   and System (firmware, time servers, logs, restart, factory reset).
 - **Trust**: each release has a manifest (version, build, SHA-256) with a post-quantum signature
