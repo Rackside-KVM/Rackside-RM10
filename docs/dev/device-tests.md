@@ -83,6 +83,9 @@ tick the item and say what you saw; the tracker (stream `rackside-os`) closes ea
 
 ## Web
 
+- [ ] **Mouse polling** at 4 ms and 10 ms. In absolute mode, move and click quickly, drag to a target
+  and scroll over two different panes. Try pointer lock and touch too. Switch mouse mode and reconnect
+  while moving. The first click after reconnect should not pick up an old movement.
 - [ ] **Remove PIN** on the Privacy and ports page, with the front screen stuck on the PIN keyboard: it
   unlocks in about 3 s.
 - [ ] **Two-factor login** on the Privacy and ports page: turn it on (scan the QR code, type the code);

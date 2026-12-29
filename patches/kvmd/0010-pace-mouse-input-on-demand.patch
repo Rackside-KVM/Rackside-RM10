@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mindw0rk <9366260+dreamw0rk@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 16:30:51 +0300
+Subject: [PATCH] web: send the first mouse move immediately and pace the rest
+
+Use a one-shot timer only while motion is pending. Keep the newest
+absolute position and all batched relative deltas. Flush before a button
+or wheel event. Discard pending input on a session, focus or mode change.
+
+Keep the 10 ms default and the saved setting. Values below 10 ms opt in
+to raw mouse updates where available, with mousemove as the fallback.
+
+Signed-off-by: mindw0rk <9366260+dreamw0rk@users.noreply.github.com>
+---
+ web/share/js/kvm/mouse.js | 93 +++++++++++++++++++++++++++++++++++----
+ 1 file changed, 85 insertions(+), 8 deletions(-)
+
+diff --git a/web/share/js/kvm/mouse.js b/web/share/js/kvm/mouse.js
+index f32a699..b725e64 100644
+--- a/web/share/js/kvm/mouse.js
++++ b/web/share/js/kvm/mouse.js
+@@ -39,6 +39,9 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 	var __keypad = null;
+ 
+ 	var __timer = null;
++	var __interval = 10;
++	var __last_move = -Infinity;
++	var __raw = null;
+ 
+ 	var __touch_pos = null;
+ 
+@@ -60,12 +63,14 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 			$("hid-mouse-scroll-value").innerText = value;
+ 		});
+ 
+-		tools.storage.bindSimpleSlider($("hid-mouse-rate-slider"), "hid.mouse.rate", 10, 100, 10, 10, function (value) {
++		tools.storage.bindSimpleSlider($("hid-mouse-rate-slider"), "hid.mouse.rate", 1, 100, 1, 10, function (value) {
+ 			$("hid-mouse-rate-value").innerText = value + " ms";
+-			if (__timer) {
+-				clearInterval(__timer);
++			__interval = value;
++			__updateRaw();
++			if (__timer !== null) {
++				__clearTimer();
++				__scheduleMove();
+ 			}
+-			__timer = setInterval(__sendPlannedMove, value);
+ 		});
+ 
+ 		document.addEventListener("pointerlockchange", __relativeCapturedHandler); // Only for relative
+@@ -84,6 +89,9 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 		$("stream-box").addEventListener("touchstart", __streamTouchStartHandler);
+ 		$("stream-box").addEventListener("touchmove", __streamTouchMoveHandler);
+ 		$("stream-box").addEventListener("touchend", __streamTouchEndHandler);
++		$("stream-box").addEventListener("touchcancel", __cancelMove);
++		$("hid-mute-switch").addEventListener("change", __cancelMove);
++		$("hid-mouse-squash-switch").addEventListener("change", __sendPlannedMove);
+ 
+ 		tools.config.bindSimpleSwitch($("hid-mouse-squash-switch"), "hid.mouse.squash", "kvm--", true);
+ 		tools.config.bindSimpleSwitch($("hid-mouse-reverse-scrolling-y-switch"), "hid.mouse.reverse_scrolling", "kvm--", false);
+@@ -98,6 +106,9 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 	/************************************************************************/
+ 
+ 	self.setSocket = function(ws) {
++		if (__ws !== ws) {
++			__cancelMove();
++		}
+ 		__ws = ws;
+ 		if (!__abs && __isRelativeCaptured()) {
+ 			document.exitPointerLock();
+@@ -106,6 +117,7 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 	};
+ 
+ 	self.setState = function(online, abs, hid_online, hid_busy) {
++		let was_online = __online;
+ 		if (!hid_online) {
+ 			__online = null;
+ 		} else {
+@@ -114,15 +126,16 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 		if (!__abs && abs && __isRelativeCaptured()) {
+ 			document.exitPointerLock();
+ 		}
+-		if (__abs && !abs) {
+-			__touch_pos = null;
+-			__rel_deltas = [];
++		if (__abs !== abs || __online !== was_online) {
++			__cancelMove();
++			__abs = abs;
++			__updateRaw();
+ 		}
+-		__abs = abs;
+ 		__updateOnlineLeds();
+ 	};
+ 
+ 	self.releaseAll = function() {
++		__cancelMove();
+ 		__keypad.releaseAll();
+ 	};
+ 
+@@ -187,6 +200,9 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 	};
+ 
+ 	var __relativeCapturedHandler = function() {
++		if (!__abs) {
++			__cancelMove();
++		}
+ 		tools.info("Relative mouse", (__isRelativeCaptured() ? "captured" : "released"), "by pointer lock");
+ 		__updateOnlineLeds();
+ 	};
+@@ -231,6 +247,7 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 		if (ev.touches.length === 1) {
+ 			if (__abs) {
+ 				__abs_pos = pos;
++				__scheduleMove();
+ 			} else if (__touch_pos !== null) {
+ 				__sendOrPlanRelativeMove({
+ 					"x": (pos.x - __touch_pos.x),
+@@ -276,13 +293,39 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 		return null;
+ 	};
+ 
++	// Raw input can run much faster than the display. Subscribe only for
++	// the new sub-10 ms settings, and never use it for pointer lock.
++	var __updateRaw = function() {
++		__raw = null;
++		if (__abs && __interval < 10) {
++			$("stream-box").addEventListener("pointerrawupdate", __streamMoveHandler);
++		} else {
++			$("stream-box").removeEventListener("pointerrawupdate", __streamMoveHandler);
++		}
++	};
++
+ 	var __streamMoveHandler = function(ev) {
+ 		if (__abs) {
++			if (ev.type === "pointerrawupdate") {
++				if (ev.pointerType !== "mouse") {
++					return;
++				}
++				__raw = {"x": Math.floor(ev.clientX), "y": Math.floor(ev.clientY), "ts": ev.timeStamp};
++			} else if (__raw) {
++				// Ignore the compatibility event, but accept a different
++				// position immediately if the browser stops sending raw events.
++				let raw = __raw;
++				__raw = null;
++				if (ev.timeStamp < raw.ts || (ev.clientX === raw.x && ev.clientY === raw.y)) {
++					return;
++				}
++			}
+ 			let rect = ev.target.getBoundingClientRect();
+ 			__abs_pos = {
+ 				"x": Math.max(Math.round(ev.clientX - rect.left), 0),
+ 				"y": Math.max(Math.round(ev.clientY - rect.top), 0),
+ 			};
++			__scheduleMove();
+ 		} else if (__isRelativeCaptured()) {
+ 			__sendOrPlanRelativeMove({
+ 				"x": ev.movementX,
+@@ -336,6 +379,7 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 		if (delta.x || delta.y) {
+ 			if ($("hid-mouse-squash-switch").checked) {
+ 				__rel_deltas.push(delta);
++				__scheduleMove();
+ 			} else {
+ 				tools.debug("Mouse: relative:", delta);
+ 				__sendEvent("mouse_relative", {"delta": delta});
+@@ -343,7 +387,39 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 		}
+ 	};
+ 
++	var __clearTimer = function() {
++		if (__timer !== null) {
++			clearTimeout(__timer);
++			__timer = null;
++		}
++	};
++
++	var __cancelMove = function() {
++		__clearTimer();
++		__last_move = -Infinity;
++		__raw = null;
++		__touch_pos = null;
++		__abs_pos = null;
++		__rel_deltas = [];
++		__scroll_delta = {"x": 0, "y": 0};
++	};
++
++	// Send the first move immediately. A later event can beat a delayed
++	// timer. Keep only the newest absolute position, but every relative delta.
++	var __scheduleMove = function() {
++		let left = __interval - (performance.now() - __last_move);
++		if (left <= 0) {
++			__sendPlannedMove();
++		} else if (__timer === null) {
++			__timer = setTimeout(__sendPlannedMove, Math.ceil(left));
++		}
++	};
++
+ 	var __sendPlannedMove = function() {
++		__clearTimer();
++		if (__abs ? __abs_pos !== null : __rel_deltas.length) {
++			__last_move = performance.now();
++		}
+ 		if (__abs) {
+ 			if (__abs_pos !== null) {
+ 				let geo = __getGeometry();
+@@ -381,6 +457,7 @@ export function Mouse(__getGeometry, __recordWsEvent) {
+ 		}
+ 		if (delta.x || delta.y) {
+ 			tools.debug("Mouse: scrolled:", delta);
++			__sendPlannedMove();
+ 			__sendEvent("mouse_wheel", {"delta": delta});
+ 		}
+ 	};

@@ -37,6 +37,13 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 - Se a imagem estiver preta, o computador pode estar dormindo: na tela frontal, abra **Entrada HDMI** e
   toque em **Acordar**, ou aperte uma tecla no navegador.
 
+## Resposta do mouse
+
+Em **System** → **Keyboard & mouse settings**, **Mouse polling** ajusta o intervalo entre os envios
+enquanto você move o mouse. O primeiro movimento é enviado na hora. O padrão é 10 ms. Experimente 4 ms
+para uma resposta mais rápida. Se a conexão ficar sobrecarregada, aumente o intervalo. Você pode
+escolher de 1 a 100 ms. A frequência real depende também do mouse e do navegador.
+
 ## Som
 
 O som do computador vem junto com a imagem. Na página do KVM, abra as configurações de vídeo e escolha
