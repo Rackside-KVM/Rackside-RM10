@@ -37,6 +37,20 @@ Click on it and your keyboard and mouse control that computer.
 - If the picture is black, the computer may be asleep: on the front screen, open **HDMI input** and tap
   **Wake**, or press a key in the browser.
 
+## Mouse response and video timing
+
+In **System** → **Keyboard & mouse settings**, **Mouse polling** sets how often the browser sends
+movement while you move the mouse. The first move goes out right away. The default is 10 ms. Try 4 ms
+for a faster mouse, or raise it again if the connection struggles. You can choose 1 to 100 ms.
+How often updates actually arrive also depends on the mouse and the browser.
+
+With **Direct H.264**, open **System** → **Video settings**. Each second you can see how many frames
+arrived, how many the browser drew and how many it replaced with a newer frame before drawing.
+For example, a 60 Hz display can show only half of a 120 fps stream. **To canvas** measures the time
+from receiving a frame in the browser to drawing it. The median is the middle value. 95% of the draws
+took at most the time shown as **p95**. This excludes the HDMI capture, the network trip to the browser
+and the time the display takes to show the picture.
+
 ## Sound
 
 The computer's sound comes with the picture. In the KVM page, open the stream settings and choose the

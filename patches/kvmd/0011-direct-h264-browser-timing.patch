@@ -1,0 +1,269 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mindw0rk <9366260+dreamw0rk@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 16:42:04 +0300
+Subject: [PATCH] web: show Direct H.264 receive and draw rates and time to
+ canvas
+
+The draw rate alone cannot tell a slow source from a browser showing
+the latest of several frames. Report the rates separately, count the
+replacements and time drawn frames from receipt to drawImage using the
+browser's clock. Use the existing heartbeat to report each window.
+
+Reset the sample when the tab changes visibility or the decoder closes.
+Cancel a pending draw on teardown. Ignore late decoder callbacks so an
+old frame or error cannot affect a new stream.
+
+Signed-off-by: mindw0rk <9366260+dreamw0rk@users.noreply.github.com>
+---
+ web/kvm/index.html               |   7 ++
+ web/kvm/navbar-system.pug        |   5 ++
+ web/share/js/kvm/stream_media.js | 106 +++++++++++++++++++++++++------
+ 3 files changed, 97 insertions(+), 21 deletions(-)
+
+diff --git a/web/kvm/index.html b/web/kvm/index.html
+index 23e7257..4c805cb 100644
+--- a/web/kvm/index.html
++++ b/web/kvm/index.html
+@@ -401,6 +401,13 @@
+                             </div>
+                       </td>
+                     </tr>
++                    <tr class="hidden" id="stream-media-stats">
++                      <td>Direct H.264:</td>
++                      <td>
++                        <div id="stream-media-rate"></div>
++                        <div id="stream-media-delay" title="Time in the browser from receiving a video frame to drawing it on the canvas"></div>
++                      </td>
++                    </tr>
+                   </table>
+                 </div>
+               </details>
+diff --git a/web/kvm/navbar-system.pug b/web/kvm/navbar-system.pug
+index 85129a1..239f84c 100644
+--- a/web/kvm/navbar-system.pug
++++ b/web/kvm/navbar-system.pug
+@@ -114,6 +114,11 @@ li.right#system-dropdown
+ 							{title: "180&deg;", value: "180"},
+ 							{title: "270&deg;", value: "270"},
+ 						])
++				tr.hidden#stream-media-stats
++					td Direct H.264:
++					td
++						div#stream-media-rate
++						div#stream-media-delay(title="Time in the browser from receiving a video frame to drawing it on the canvas")
+ 
+ 		.feature-disabled#stream-multimedia
+ 			hr
+diff --git a/web/share/js/kvm/stream_media.js b/web/share/js/kvm/stream_media.js
+index 6ef34eb..837990e 100644
+--- a/web/share/js/kvm/stream_media.js
++++ b/web/share/js/kvm/stream_media.js
+@@ -45,7 +45,9 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 	var __ctx = __canvas.getContext("2d");
+ 
+ 	var __state = null;
+-	var __fps_accum = 0;
++	var __draw_request = null;
++	var __stats = null;
++	var __visible_since = 0;
+ 
+ 	var __orient = 0;
+ 
+@@ -121,9 +123,45 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 	var __wsOpenHandler = function(ev) {
+ 		__logInfo("Socket opened:", ev);
+ 		__missed_heartbeats = 0;
++		__resetStats();
++		document.addEventListener("visibilitychange", __resetStats);
+ 		__ping_timer = setInterval(__ping, 1000);
+ 	};
+ 
++	// All times are local to the browser. A draw is a canvas submission,
++	// not a display timestamp. Don't time a still image held in a hidden tab.
++	var __newStats = function(now) {
++		return {"start": now, "received": 0, "drawn": 0, "replaced": 0, "delays": []};
++	};
++
++	var __resetStats = function() {
++		__visible_since = performance.now();
++		__stats = __newStats(__visible_since);
++		tools.hidden.setVisible($("stream-media-stats"), false);
++	};
++
++	var __showStats = function() {
++		let now = performance.now();
++		let elapsed = Math.max(1, now - __stats.start);
++		let rate = (count) => Math.round(count * 1000 / elapsed);
++		let fps = rate(__stats.drawn);
++		let delays = __stats.delays.sort((a, b) => a - b);
++		let n = delays.length;
++
++		$("stream-media-rate").innerText =
++			`${rate(__stats.received)} in/s · ${fps} drawn/s · ${rate(__stats.replaced)} replaced/s`;
++		let delay = "To canvas: —";
++		if (n > 0) {
++			let median = (delays[Math.floor((n - 1) / 2)] + delays[Math.floor(n / 2)]) / 2;
++			let p95 = delays[Math.ceil(n * 0.95) - 1];
++			delay = `To canvas: ${median.toFixed(1)} ms median · ${p95.toFixed(1)} ms p95`;
++		}
++		$("stream-media-delay").innerText = delay;
++		tools.hidden.setVisible($("stream-media-stats"), true);
++		__stats = __newStats(now);
++		return fps;
++	};
++
+ 	var __ping = function() {
+ 		try {
+ 			__missed_heartbeats += 1;
+@@ -132,11 +170,10 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 			}
+ 			__ws.send(new Uint8Array([0]));
+ 
+-			if (__decoder && __decoder.state === "configured") {
++			if (!document.hidden && __decoder && __decoder.state === "configured") {
+ 				let online = !!(__state && __state.source.online);
+-				let info = `${__fps_accum} dyn.fps`;
+-				__fps_accum = 0;
+-				__setInfo(true, online, info);
++				let fps = __showStats();
++				__setInfo(true, online, `${fps} dyn.fps`);
+ 			}
+ 		} catch (ex) {
+ 			__wsErrorHandler(ex.message);
+@@ -145,7 +182,7 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 
+ 	var __wsForceClose = function() {
+ 		if (__ws) {
+-			__ws.onclose = null;
++			__ws.onopen = __ws.onmessage = __ws.onerror = __ws.onclose = null;
+ 			__ws.close();
+ 		}
+ 		__wsCloseHandler(null);
+@@ -165,8 +202,10 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 			__ping_timer = null;
+ 		}
+ 		__closeDecoder();
++		__codec = "";
+ 		__missed_heartbeats = 0;
+-		__fps_accum = 0;
++		document.removeEventListener("visibilitychange", __resetStats);
++		__resetStats();
+ 		__ws = null;
+ 		if (!__stop) {
+ 			setTimeout(() => __ensureMedia(true), 1000);
+@@ -181,6 +220,7 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 
+ 	var __setupCodec = function(formats) {
+ 		__closeDecoder();
++		__codec = "";
+ 		if (formats.h264 === undefined) {
+ 			let msg = "No H.264 stream available on PiKVM";
+ 			__setInfo(false, false, msg);
+@@ -208,9 +248,11 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 		if (header[0] === 255) { // Pong
+ 			__missed_heartbeats = 0;
+ 		} else if (header[0] === 1) { // Video frame
++			let received = performance.now();
++			__stats.received += 1;
+ 			let key = !!header[1];
+ 			if (await __ensureDecoder(key)) {
+-				await __processFrame(key, data.slice(2));
++				await __processFrame(key, data.slice(2), received);
+ 			}
+ 		}
+ 	};
+@@ -220,15 +262,24 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 			return false;
+ 		}
+ 		if (__decoder === null || __decoder.state === "closed") {
+-			let started = (__codec !== "");
+-			let codec = __codec;
+ 			__closeDecoder();
+-			__codec = codec;
+-			__decoder = new VideoDecoder({
+-				"output": __renderFrame,
+-				"error": (err) => __logInfo(err.message),
++			let decoder = new VideoDecoder({
++				"output": (frame) => {
++					if (decoder === __decoder) {
++						__renderFrame(frame);
++					} else {
++						__closeFrame(frame);
++					}
++				},
++				"error": (err) => {
++					__logInfo(err.message);
++					if (decoder === __decoder) {
++						__closeDecoder();
++					}
++				},
+ 			});
+-			if (started && !key) {
++			__decoder = decoder;
++			if (!key) {
+ 				__ws.send(new Uint8Array([1])); // A keyframe, [0] is the ping
+ 			}
+ 		}
+@@ -245,9 +296,9 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 		return false;
+ 	};
+ 
+-	var __processFrame = async (key, raw) => {
++	var __processFrame = async (key, raw, received) => {
+ 		let chunk = new EncodedVideoChunk({
+-			"timestamp": (performance.now() + performance.timeOrigin) * 1000,
++			"timestamp": Math.round(received * 1000),
+ 			"type": (key ? "key" : "delta"),
+ 			"data": raw,
+ 		});
+@@ -257,10 +308,16 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 	var __closeDecoder = function() {
+ 		if (__decoder !== null) {
+ 			try {
+-				__decoder.close();
++				if (__decoder.state !== "closed") {
++					__decoder.close();
++				}
+ 			} finally {
+-				__codec = "";
+ 				__decoder = null;
++				__resetStats();
++				if (__draw_request !== null) {
++					window.cancelAnimationFrame(__draw_request);
++					__draw_request = null;
++				}
+ 				if (__frame !== null) {
+ 					try {
+ 						__closeFrame(__frame);
+@@ -274,14 +331,16 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 
+ 	var __renderFrame = function(frame) {
+ 		if (__frame === null) {
+-			window.requestAnimationFrame(__drawPendingFrame, __canvas);
++			__draw_request = window.requestAnimationFrame(__drawPendingFrame, __canvas);
+ 		} else {
++			__stats.replaced += 1;
+ 			__closeFrame(__frame); // The one not drawn yet is older
+ 		}
+ 		__frame = frame;
+ 	};
+ 
+ 	var __drawPendingFrame = function() {
++		__draw_request = null;
+ 		if (__frame === null) {
+ 			return;
+ 		}
+@@ -316,7 +375,12 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 					__ctx.restore();
+ 				}
+ 			}
+-			__fps_accum += 1;
++			__stats.drawn += 1;
++			let received = __frame.timestamp / 1000;
++			// Bound the sample even if the heartbeat is delayed.
++			if (received >= __visible_since && __stats.delays.length < 240) {
++				__stats.delays.push(Math.max(0, performance.now() - received));
++			}
+ 		} finally {
+ 			__closeFrame(__frame);
+ 			__frame = null;

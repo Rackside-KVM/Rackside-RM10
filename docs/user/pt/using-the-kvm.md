@@ -37,6 +37,20 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 - Se a imagem estiver preta, o computador pode estar dormindo: na tela frontal, abra **Entrada HDMI** e
   toque em **Acordar**, ou aperte uma tecla no navegador.
 
+## Resposta do mouse e tempo de vídeo
+
+Em **System** → **Keyboard & mouse settings**, **Mouse polling** ajusta o intervalo entre os envios
+enquanto você move o mouse. O primeiro movimento é enviado na hora. O padrão é 10 ms. Experimente 4 ms
+para uma resposta mais rápida. Se a conexão ficar sobrecarregada, aumente o intervalo. Você pode
+escolher de 1 a 100 ms. A frequência real depende também do mouse e do navegador.
+
+Com **Direct H.264**, abra **System** → **Video settings**. A cada segundo você vê quantos quadros
+chegaram, quantos o navegador desenhou e quantos ele substituiu por quadros mais novos antes de desenhar.
+Uma tela de 60 Hz, por exemplo, só exibe metade dos quadros de uma transmissão a 120 fps. **To canvas**
+mede o tempo entre o navegador receber o quadro e desenhá-lo. A mediana é o valor do meio. Em 95% dos
+casos, esse tempo foi de no máximo o valor indicado por **p95**. A medida exclui a captura HDMI, o
+trajeto pela rede até o navegador e o tempo que a tela leva para mostrar a imagem.
+
 ## Som
 
 O som do computador vem junto com a imagem. Na página do KVM, abra as configurações de vídeo e escolha
