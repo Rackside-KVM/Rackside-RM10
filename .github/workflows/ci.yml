@@ -85,6 +85,8 @@ jobs:
           # The app's own files build with -Wall -Wextra (the Makefile) and -Werror here; LVGL's are built quietly.
           make -C src/rm10-screen -j"$(nproc)" CFLAGS="-O2 -g -Werror" LVGL_DIR="$RUNNER_TEMP/lvgl" \
             BUILD="$RUNNER_TEMP/screen-full" all sim
+      - name: 🖱️ kvmd patches (apply, brand the pages, test mouse and Direct H.264)
+        run: sh patches/kvmd/test/run.sh
       - name: 🎥 ustreamer patches (apply, build, and the preview scaler, the 4:2:0 unpacker and the exact H.264 under sanitizers)
         run: |
           set -eu

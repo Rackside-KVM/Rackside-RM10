@@ -179,6 +179,11 @@ On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated w
 | `0010` | Sends the first mouse move immediately and keeps one timer for pending input. Below 10 ms the browser can use raw absolute mouse events. |
 | `0011` | Shows receive, draw and replacement rates and browser time to canvas for Direct H.264. Retires pending draws when the decoder changes. |
 
+Run `sh patches/kvmd/test/run.sh` from the repository root with Node.js 22, Python 3, git, curl and
+sha256sum. It verifies the package archive, applies all the patches, runs the web branding step and
+exercises the patched modules with a manual clock, a fake decoder and in-memory sockets. To use a
+local copy of the pinned archive, pass its path as the first argument.
+
 The original kvmd asks for Python 3.14 and uses features from 3.13 on: it does not run on the vendor
 image's Python 3.12. The system assembly (phase 4) needs Python 3.14.
 
