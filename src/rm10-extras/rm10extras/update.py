@@ -222,8 +222,14 @@ class Updates:
         return {"name": self.release.get("NAME", ""), "version": self.release.get("VERSION_ID", ""),
                 "build": self.release.get("BUILD_ID", "")}
 
+    def has_releases(self) -> bool:
+        """The project's releases are for the Comet Pro (rm10) only. os-slot refuses another board's image too."""
+        return self.release.get("BOARD", "rm10") == "rm10"
+
     def available(self) -> (dict | None):
         """The latest release when it is newer than this system."""
+        if not self.has_releases():
+            return None  # Also for a result saved before the check knew the board
         latest = self.check_result().get("latest")
         if latest and is_newer(latest.get("version", ""), self.current()["version"]):
             return latest
@@ -257,7 +263,9 @@ class Updates:
 
         repo = repo_of(self.release.get("HOME_URL", ""))
         result: dict = {"checked_at": time.time()}
-        if not repo:
+        if not self.has_releases():
+            result["error"] = "There are no releases for this device: install a new image with the recovery page"
+        elif not repo:
             result["error"] = "This system names no GitHub repository"
         else:
             try:

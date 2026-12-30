@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the OS with Buildroot, in an arm64 container.
-# Usage: [DEV=1] scripts/build-os.sh [make targets]
+# Usage: [DEV=1] [BOARD=rm1pe] scripts/build-os.sh [make targets]
+#   BOARD=rm1pe   the Comet PoE (os/configs/rm1pe_defconfig) in place of the Comet Pro. Builds in /b/out-rm1pe.
 #   Nothing from the vendor image: every source is public (see legal-info) or in this repository.
 #   DEV=1         the development image: adds os/board/rm10/overlay-dev (root shell on the USB serial
 #                 port with no password, SSH keys kept by a factory reset, journal saved at shutdown).
@@ -29,7 +30,13 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 targets=${*:-all}
 variant=${DEV:+dev}
 variant=${variant:-release}
-out=${OUT_DIR:-/b/out}
+board=${BOARD:-rm10}
+case $board in
+rm10) out=/b/out ;;
+rm1pe) out=/b/out-rm1pe ;;
+*) echo "BOARD must be rm10 or rm1pe: $board" >&2; exit 1 ;;
+esac
+out=${OUT_DIR:-$out}
 # It goes into the container's shell unquoted, and under an rm -rf: only plain names inside the volume.
 case $out in
 /b/*[!A-Za-z0-9._/-]* | */../* | */.. | */. | */./* | *//*) echo "OUT_DIR must be a plain folder inside /b: $out" >&2; exit 1 ;;
@@ -69,7 +76,7 @@ exec podman run --rm --arch arm64 \
         for p in /repo/patches/buildroot/*.patch; do git apply \"\$p\"; done
         # Always from the repository's defconfig. A change to it reaches the configuration of a package that is
         # already built only through the clean below (busybox's settings): Buildroot does not redo it by itself.
-        make -s O=$out BR2_EXTERNAL=/repo/os rm10_defconfig
+        make -s O=$out BR2_EXTERNAL=/repo/os ${board}_defconfig
         # Buildroot does not track overlay files: one that was copied into target/ stays after the overlay
         # stops listing it, and the image would keep it (the root autologin of a DEV build, in a release).
         # So when the variant changes (or is not known), target/ goes, and so do the stamps that say it was
@@ -176,6 +183,6 @@ exec podman run --rm --arch arm64 \
             git archive --format=tar.gz --prefix=buildroot-$BUILDROOT_VERSION/ HEAD > $out/legal-info/buildroot/buildroot-$BUILDROOT_VERSION.tar.gz
             cp /repo/patches/buildroot/*.patch $out/legal-info/buildroot/
             tar -C /repo --exclude=__pycache__ -czf $out/legal-info/buildroot/br2-external-os.tar.gz os
-            printf 'Buildroot %s (buildroot-%s.tar.gz) with the patches here applied in order, and the external\\ntree passed as BR2_EXTERNAL (br2-external-os.tar.gz, defconfig rm10_defconfig).\\n' $BUILDROOT_VERSION $BUILDROOT_VERSION > $out/legal-info/buildroot/README
+            printf 'Buildroot %s (buildroot-%s.tar.gz) with the patches here applied in order, and the external\\ntree passed as BR2_EXTERNAL (br2-external-os.tar.gz, defconfig ${board}_defconfig).\\n' $BUILDROOT_VERSION $BUILDROOT_VERSION > $out/legal-info/buildroot/README
             ;;
         esac"

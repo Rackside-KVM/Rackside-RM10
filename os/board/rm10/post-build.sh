@@ -6,6 +6,10 @@ TARGET=$1
 REPO=$BR2_EXTERNAL_RM10_PATH/..
 . "$REPO/config/brand.env"
 
+# The device the image is for, from the defconfig's device tree: rm10 (Comet Pro) or rm1pe (Comet PoE).
+BOARD=$(sed -n 's#^BR2_LINUX_KERNEL_INTREE_DTS_NAME="rockchip/rv1126bp-gl-\(.*\)"$#\1#p' "$BR2_CONFIG")
+[ -n "$BOARD" ] || { echo "the configuration names no board" >&2; exit 1; }
+
 echo "$BRAND_HOST" > "$TARGET/etc/hostname"
 cat > "$TARGET/usr/lib/os-release" <<OS
 NAME="$BRAND_NAME"
@@ -16,6 +20,7 @@ VERSION_ID=${OS_VERSION:-0.0.0-dev}
 ID_LIKE=buildroot
 HOME_URL="$BRAND_URL"
 BUILD_ID=${OS_BUILD:-unknown}
+BOARD=$BOARD
 # Access policy level, for sys-apply rollback: the web does not go back to an image with a lower (or no) level.
 # 1: no USB identity or serial console switch on the web.
 # 2: adding an SSH key, or installing an image that is not signed, from the web needs the code on the front screen.
@@ -48,7 +53,7 @@ grep -q ' /var/lib/kvmd/msd ' "$TARGET/etc/fstab" ||
 chmod 0440 "$TARGET/etc/sudoers.d/kvmd"
 
 # The Wi-Fi chip's firmware comes with the aic8800 package (radxa-pkg/aic8800), not from the vendor image.
-[ -f "$TARGET/lib/firmware/aic8800D80/fmacfw_8800d80_u02.bin" ] || { echo "the aic8800 package installed no Wi-Fi firmware" >&2; exit 1; }
+! grep -q '^BR2_PACKAGE_AIC8800=y' "$BR2_CONFIG" || [ -f "$TARGET/lib/firmware/aic8800D80/fmacfw_8800d80_u02.bin" ] || { echo "the aic8800 package installed no Wi-Fi firmware" >&2; exit 1; }
 # The USB Wi-Fi adapters' firmware (os/package/rtw88) comes from linux-firmware.
 [ -f "$TARGET/lib/firmware/rtw88/rtw8822b_fw.bin" ] || { echo "linux-firmware installed no rtw88 firmware" >&2; exit 1; }
 

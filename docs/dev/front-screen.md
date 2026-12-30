@@ -48,7 +48,7 @@ known word, and takes it out at once when the size or the rate is another one: t
 (home with the longest strip).
 
 **Who is watching.** From the streamer state in kvmd: MJPEG clients, plus one when the H.264 output
-(WebRTC through Janus) has any client. kvmd does not count WebRTC clients one by one, so two browsers over
+(WebRTC through Janus) has any client, and one when the H.265 output has. kvmd does not count WebRTC clients one by one, so two browsers over
 WebRTC show up as one.
 
 **Time.** From the system clock, set over the network, in the time zone chosen in Display > Time zone

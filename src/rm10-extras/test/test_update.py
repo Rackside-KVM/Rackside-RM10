@@ -229,6 +229,20 @@ class UpdatesTest(unittest.TestCase):
         self.up.release["VERSION_ID"] = "0.3.0"
         self.assertIsNone(self.up.available())
 
+    def test_no_releases_for_another_board(self) -> None:
+        import asyncio
+        import sys
+        from unittest import mock
+        self.up._write_json("check.json", {"checked_at": 1, "latest": {"version": "0.3.0", "signed": True, "notes": []}})
+        self.up.release["BOARD"] = "rm10"
+        self.assertIsNotNone(self.up.available())
+        self.up.release["BOARD"] = "rm1pe"
+        self.assertIsNone(self.up.available())
+        with mock.patch.dict(sys.modules, {"aiohttp": mock.Mock(ClientSession=mock.Mock(side_effect=AssertionError))}):
+            result = asyncio.run(self.up.check())  # Asks GitHub nothing
+        self.assertIn("no releases for this device", result["error"])
+        self.assertNotIn("latest", result)
+
     def test_settings(self) -> None:
         self.assertEqual(self.up.state()["auto"], True)
         self.up.save_settings({"auto": False, "token": "github_pat_ABC_123"})

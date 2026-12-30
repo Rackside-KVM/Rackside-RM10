@@ -58,6 +58,19 @@ unconfirmed() {
 	echo "os-slot: this system is a trial that is not confirmed yet; wait for it to be confirmed (a few minutes after it starts) or restart into the previous one" >&2
 }
 
+# The device an image is for (BOARD in its os-release). One without it is for the Comet Pro: the releases made
+# before BOARD, and the Comet Pro ones. Another device's kernel can damage the HDMI input chip.
+board_of() { # <root>
+	b=$(sed -n 's/^BOARD=//p' "$1/usr/lib/os-release" 2>/dev/null | head -n 1)
+	echo "${b:-rm10}"
+}
+same_board() { # <root of the image>
+	[ "$(board_of "$1")" = "$(board_of "${OS_ROOT:-}")" ] || {
+		echo "os-slot: this image is for another device ($(board_of "$1")), not this one ($(board_of "${OS_ROOT:-}"))" >&2
+		return 1
+	}
+}
+
 # The kernel is in the boot partition, its modules in the image. An image that carries its own boot image
 # (/usr/share/rm10/boot.img) brings its kernel: /init writes it to the boot partition when it boots that
 # image. One without it must match the running kernel, or it would boot without its modules (Wi-Fi among
@@ -74,6 +87,8 @@ same_kernel() { # <image> [<slot>]
 	[ "$ok" = 1 ] || [ -f "$m/usr/share/rm10/boot.img" ] || { [ -n "${2:-}" ] && [ -s "$D/boot-$2.img" ]; } ||
 		[ -d "$m/lib/modules/$(uname -r)" ] || [ -d "$m/usr/lib/modules/$(uname -r)" ] || {
 		echo "os-slot: $1 is for another kernel than $(uname -r) and does not bring its own" >&2; ok=1; }
+	# Only for a new image: one that is in a slot already (try) was checked, or flashed by the owner.
+	[ "$ok" = 1 ] || [ -n "${2:-}" ] || same_board "$m" || ok=1
 	umount "$m"
 	rmdir "$m"
 	return $ok

@@ -30,7 +30,9 @@ Click on it and your keyboard and mouse control that computer.
 - The monitor goes dark for a few seconds at each change of mode. If it stays dark, choose another mode from the KVM page.
 - While little moves on the screen (reading, typing, moving the mouse), the browser shows exactly what the device captures, with no
   blur from compression. When a lot moves, as in a video, the picture is compressed, and it becomes exact again a moment after it stops.
-  This is for H.264 (Direct and WebRTC), with a bitrate of 3 Mbps or more for 1080p and 10 for 4K; MJPEG is always compressed.
+  This is for H.264 (Direct and WebRTC), with a bitrate of 3 Mbps or more for 1080p and 10 for 4K; MJPEG and H.265 are always compressed.
+- If your browser can decode H.265, the video settings also show **Direct H.265**: a better picture than H.264 when a lot moves,
+  at the same bit rate. It has no sound.
 - On a slow network, lower **FPS limit** or the bit rate in the video settings. A still screen uses little of your network, and a
   moving one as much as it needs, up to the bit rate set in the video settings.
 - The eye on the device's front screen counts who is watching.

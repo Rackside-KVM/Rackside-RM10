@@ -12,6 +12,7 @@ o sistema operacional dele iniciar. Estes guias são para quem usa o aparelho; n
 ## Primeiros passos
 
 - [Instalação](install.md): coloque o Rackside OS no aparelho, com um comando por SSH a partir do firmware da GL.iNet.
+- [Comet PoE (RM1PE)](comet-poe.md): instalação pela página de recuperação, a senha com o botão de reset, Wi-Fi USB.
 - [Primeiro uso](first-start.md): ligue o aparelho na sua rede, abra a página dele e crie sua senha.
 
 ## No dia a dia

@@ -53,6 +53,8 @@ The password is the one of GL.iNet's web page. The installer checks the newest
 [release](https://github.com/Rackside-KVM/Rackside-RM10/releases)'s signature, asks you to confirm,
 installs it and restarts; the front screen then shows a code to create your password.
 
+For the **Comet PoE (GL-RM1PE)**, follow [its own guide](docs/user/comet-poe.md) instead.
+
 The [install guide](docs/user/install.md) has every detail. After that, updates come from the device
 itself, on the web page or the front screen ([Update](docs/user/update.md)).
 

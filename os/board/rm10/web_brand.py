@@ -93,7 +93,7 @@ SWAPS = [
     ("share/js/kvm/main.js", "close PiKVM session", "close the {b} session"),
     ("share/js/kvm/stream.js", "No stream from PiKVM", "No stream from {b}"),
     ("share/js/kvm/stream.js", "multimedia features of PiKVM", "multimedia features of {b}"),
-    ("share/js/kvm/stream_media.js", "No H.264 stream available on PiKVM", "No H.264 stream available on {b}"),
+    ("share/js/kvm/stream_media.js", " stream available on PiKVM", " stream available on {b}"),
 ]
 
 

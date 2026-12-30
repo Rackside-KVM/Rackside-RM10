@@ -36,6 +36,8 @@ certificate, which browsers do not know. Choose to continue to the page (in Chro
 
 ## 3. Create your password
 
+No front screen (Comet PoE)? Use the reset button: [Comet PoE](comet-poe.md#create-the-password-with-the-reset-button).
+
 The page asks for a code. Look at the front screen: the code is there, and it stays for 10 minutes.
 
 ![The setup code on the front screen](images/setupcode-en.png)

@@ -37,6 +37,8 @@ os navegadores não o conhecem. Escolha continuar para a página (no Chrome: **A
 
 ## 3. Crie sua senha
 
+Sem tela frontal (Comet PoE)? Use o botão de reset: [Comet PoE](comet-poe.md#crie-a-senha-com-o-botão-de-reset).
+
 A página pede um código. Olhe a tela frontal: o código está lá e fica por 10 minutos.
 
 ![O código de configuração na tela frontal](../images/setupcode-pt.png)

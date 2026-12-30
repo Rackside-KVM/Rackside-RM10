@@ -50,6 +50,25 @@ def serve(path: str, stop: threading.Event, answer: bool = True) -> threading.Th
     return thread
 
 
+class OsSlotBoardTest(unittest.TestCase):
+    def test_refuses_another_board(self) -> None:
+        with open(OS_SLOT) as file:
+            script = file.read()
+        functions = script[script.index("board_of() {"):script.index("# The kernel is in the boot partition")]
+        with tempfile.TemporaryDirectory() as tmp:
+            for (mine, image, ok) in (("rm1pe", "rm1pe", True), ("rm1pe", "rm10", False), ("rm1pe", "", False),
+                                      ("rm10", "", True), ("", "", True), ("rm10", "rm1pe", False), ("", "rm1pe", False)):
+                for (name, board) in (("mine", mine), ("image", image)):
+                    path = os.path.join(tmp, name, "usr", "lib")
+                    os.makedirs(path, exist_ok=True)
+                    with open(os.path.join(path, "os-release"), "w") as file:
+                        file.write("ID=x\n" + (f"BOARD={board}\n" if board else ""))
+                run = subprocess.run(["sh", "-euc", functions + '\nsame_board "$1"', "sh", os.path.join(tmp, "image")],
+                                     env={"PATH": "/usr/bin:/bin", "OS_ROOT": os.path.join(tmp, "mine")},
+                                     capture_output=True, text=True, check=False)
+                self.assertEqual(run.returncode == 0, ok, (mine, image, run.stderr))
+
+
 class OsHealthTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -79,6 +98,10 @@ class OsHealthTest(unittest.TestCase):
         serve(self.kvmd, stop)
         serve(self.extras, stop)
         self.ssh_enabled = os.path.join(root, "ssh-enabled")
+        # The image has the front screen's unit unless a test says otherwise
+        self.screen_unit = os.path.join(root, "rm10-screen.service")
+        with open(self.screen_unit, "w"):
+            pass
         self.osdir = os.path.join(root, "os")
         self.health_failed = os.path.join(self.osdir, "health-failed")
         self.env = {**os.environ, "PATH": bin_dir + ":" + os.environ["PATH"], "FAKE_STATE": self.state,
@@ -86,6 +109,7 @@ class OsHealthTest(unittest.TestCase):
                     "OS_HEALTH_SSH_ENABLED": self.ssh_enabled, "OS_HEALTH_SSH_DEV": os.path.join(root, "no-dev-conf"),
                     "OS_HEALTH_KVMD_SOCK": self.kvmd, "OS_HEALTH_EXTRAS_SOCK": self.extras,
                     "OS_HEALTH_DIR": self.osdir, "OS_HEALTH_SLOT": slot,
+                    "OS_HEALTH_SCREEN_UNIT": self.screen_unit,
                     "FAKE_SLOT": "booted=b active=a trial=b tried=1 failed="}
 
     def mark(self, unit: str, kind: str, text: str = "") -> None:
@@ -108,6 +132,11 @@ class OsHealthTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 1)
                 self.assertIn(f"{unit} is not active", run.stderr)
                 os.unlink(os.path.join(self.state, f"{unit}.dead"))
+
+    def test_a_board_without_the_screen(self) -> None:
+        os.unlink(self.screen_unit)
+        self.mark("rm10-screen.service", "dead")
+        self.assertEqual(self.run_health().returncode, 0)
 
     def test_sshd_counts_only_when_ssh_is_on(self) -> None:
         self.mark("sshd.service", "dead")

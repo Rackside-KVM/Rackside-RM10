@@ -30,7 +30,9 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 - O monitor fica escuro por alguns segundos a cada troca de modo. Se continuar escuro, escolha outro modo pela página do KVM.
 - Enquanto pouca coisa se mexe na tela (ler, digitar, mover o mouse), o navegador mostra exatamente o que o aparelho captura, sem
   borrão de compressão. Quando muita coisa se mexe, como num vídeo, a imagem é comprimida, e volta a ficar exata logo depois que para.
-  Isso vale para H.264 (Direct e WebRTC), com bitrate de 3 Mbps ou mais em 1080p e 10 em 4K; o MJPEG é sempre comprimido.
+  Isso vale para H.264 (Direct e WebRTC), com bitrate de 3 Mbps ou mais em 1080p e 10 em 4K; o MJPEG e o H.265 são sempre comprimidos.
+- Se o seu navegador decodifica H.265, as configurações de vídeo também mostram **Direct H.265**: uma imagem melhor que a do
+  H.264 quando muita coisa se mexe, na mesma taxa. Ele não tem som.
 - Numa rede lenta, baixe o **FPS limit** ou a taxa nas configurações de vídeo. Uma tela parada usa pouco da sua rede, e uma em
   movimento usa o que precisar, até a taxa definida nas configurações de vídeo.
 - O olho na tela frontal do aparelho conta quem está assistindo.
