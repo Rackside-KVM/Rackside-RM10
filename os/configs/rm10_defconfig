@@ -82,6 +82,8 @@ BR2_PACKAGE_LIBV4L_UTILS=y
 
 # This board
 BR2_PACKAGE_AIC8800=y
+# USB Wi-Fi adapters with the RTL8812BU/RTL8822BU chip
+BR2_PACKAGE_RTW88=y
 BR2_PACKAGE_LT86102D=y
 BR2_PACKAGE_INITRAMFS_INIT=y
 # Phase 3: PiKVM (kvmd, ustreamer with the MPP encoder, nginx)

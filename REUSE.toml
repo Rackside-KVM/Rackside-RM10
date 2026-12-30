@@ -11,7 +11,7 @@ SPDX-License-Identifier = "LicenseRef-PolyForm-Shield-1.0.0"
 
 # Changes to the Linux kernel and kernel drivers: the kernel's licence.
 [[annotations]]
-path = ["patches/kernel/**", "patches/linux/**", "patches/aic8800/**"]
+path = ["patches/kernel/**", "patches/linux/**", "patches/aic8800/**", "patches/rtw88/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 the Rackside OS authors and the upstream authors"
 SPDX-License-Identifier = "GPL-2.0-only"

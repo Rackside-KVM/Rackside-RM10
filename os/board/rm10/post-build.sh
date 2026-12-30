@@ -49,6 +49,8 @@ chmod 0440 "$TARGET/etc/sudoers.d/kvmd"
 
 # The Wi-Fi chip's firmware comes with the aic8800 package (radxa-pkg/aic8800), not from the vendor image.
 [ -f "$TARGET/lib/firmware/aic8800D80/fmacfw_8800d80_u02.bin" ] || { echo "the aic8800 package installed no Wi-Fi firmware" >&2; exit 1; }
+# The USB Wi-Fi adapters' firmware (os/package/rtw88) comes from linux-firmware.
+[ -f "$TARGET/lib/firmware/rtw88/rtw8822b_fw.bin" ] || { echo "linux-firmware installed no rtw88 firmware" >&2; exit 1; }
 
 # Every page of the extras must be in the image (0.13.1 to 0.13.3 shipped without them).
 for page in "$REPO"/src/rm10-extras/extras/* "$REPO"/src/rm10-extras/web/*; do

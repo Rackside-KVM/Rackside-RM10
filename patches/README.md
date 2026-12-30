@@ -237,6 +237,13 @@ build on a plain Linux kernel. The MAC comes from
 firmware comes from the OEM layer. Tested on the device on 2026-12-06 and 07 (connects by itself, right
 MAC).
 
+## rtw88
+
+Driver for USB Wi-Fi adapters with Realtek's RTL8812BU/RTL8822BU chip, from `lwfinger/rtw88`, commit
+`f1dd7c3`: Linux 6.1 has rtw88 without its USB part. `0001-usb-8822b-only.patch` builds only the modules these
+adapters need, without LEDs (the kernel has no LED class) and debugfs. The firmware comes from
+`linux-firmware`. Compiled against this kernel; not yet tested on a device.
+
 ## janus-gateway
 
 `0001-js-module-and-ice-servers.patch` is `0001-js.patch` from PiKVM's `janus-gateway-pikvm` package
