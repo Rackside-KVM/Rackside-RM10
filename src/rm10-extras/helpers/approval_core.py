@@ -10,6 +10,10 @@ typed. The person reads the code on the front screen, which reads request.json t
   /userdata/system/approval/budget.json   0600 root               wrong codes and waits, across requests and boots
   /userdata/system/approval/lock          0600 root               flock around every read-modify-write
 
+On a board without a front screen (BUTTON_BOARDS) an install is approved with the reset button instead: the page
+shows a number, the person presses the button that many times, twice over, and the button's daemon reports the
+count (press). The number is no secret, the presses are the proof; a code is not taken there.
+
 Times are CLOCK_BOOTTIME seconds, so a changed wall clock (NTP, the web's own time zone page) moves nothing.
 """
 
@@ -37,6 +41,10 @@ STATE_DIR = "/userdata/system/approval"
 SCREEN_GROUP = "rm10-screen"  # RM10_APPROVAL_GROUP overrides it, for tests
 
 KINDS = ("ssh-key", "install")
+OS_RELEASE = "/usr/lib/os-release"
+BUTTON_BOARDS = ("rm1pe",)  # BOARD of the devices without a front screen; any other asks for the code
+PRESS_MIN = 5  # Never 3, the recovery gesture's count, nor one press away from it
+PRESS_MAX = 9
 LIFETIME = 300  # Seconds a request can be answered
 TRIES = 3  # Wrong codes that burn a request
 MIN_INTERVAL = 10  # Seconds between two requests
@@ -55,7 +63,8 @@ _ID = re.compile(r"[0-9a-f]{16}")
 
 
 class Refused(Exception):
-    """The reason is one of: invalid, waiting, none, expired, refused, replaced, burnt, done, wrong, mismatch, malformed."""
+    """The reason is one of: invalid, waiting, none, expired, refused, replaced, burnt, done, wrong, mismatch, malformed,
+    miscounted, unpressed."""
 
     def __init__(self, message: str, reason: str = "invalid") -> None:
         super().__init__(message)
@@ -94,6 +103,27 @@ def _boot_id() -> str:
             return file.read().strip()
     except OSError:
         return ""
+
+
+def by_button(kind: str) -> bool:
+    """Whether the reset button approves this kind of request here. In doubt it is the code."""
+    if kind != "install":
+        return False
+    try:
+        with open(OS_RELEASE) as file:
+            boards = re.findall(r"^BOARD=(.*)$", file.read(65536), re.M)
+    except OSError:
+        return False
+    return boards[:1] != [] and boards[0] in BUTTON_BOARDS
+
+
+def _presses(req: dict[str, Any]) -> dict[str, Any]:
+    """What the page is told of the presses: the number of this step only, or that both steps are done."""
+    if "presses" not in req:
+        return {}
+    if req["step"] >= len(req["presses"]):
+        return {"approved": True}
+    return {"presses": {"step": req["step"] + 1, "n": req["presses"][req["step"]]}}
 
 
 def _screen_gid() -> int | None:
@@ -328,6 +358,8 @@ def _public(req: dict[str, Any], state: str, previous: dict[str, Any] | None = N
         "state": state, "tries_left": req["tries"] if state == "waiting" else 0,
         "expires_in": left, "expires_at": req["expires_at"], "boot_id": _boot_id(),
     }
+    if state == "waiting":
+        doc.update(_presses(req))
     if previous:
         doc["previous"] = previous
     return doc
@@ -343,6 +375,9 @@ def _current() -> dict[str, Any] | None:
         and isinstance(req.get("subject"), dict) and isinstance(req.get("code"), str)
         and _CODE.fullmatch(req["code"]) and isinstance(req.get("expires_at"), (int, float))
         and isinstance(req.get("tries"), int) and req["tries"] > 0
+        and ("presses" not in req or (
+            isinstance(req["presses"], list) and len(req["presses"]) == 2 and all(type(n) is int for n in req["presses"])
+            and type(req.get("step")) is int and 0 <= req["step"] <= 2))
     )
     return req if ok else None
 
@@ -371,7 +406,8 @@ def _sweep() -> dict[str, Any] | None:
 
 
 def status() -> dict[str, Any]:
-    """The pages' view: no code. state is waiting, expired, refused, cancelled, replaced, burnt, done or none."""
+    """The pages' view: no code. state is waiting, expired, refused, cancelled, replaced, burnt,
+    miscounted, done or none."""
     with _Lock():
         req = _sweep()
         doc = _read(os.path.join(status_dir(), "status.json")) or {"state": "none"}
@@ -400,12 +436,15 @@ def request(kind: str, info: dict[str, Any]) -> dict[str, Any]:
             "id": secrets.token_hex(8), "kind": kind, "what": what, "subject": subject, "code": code,
             "expires_at": _now() + LIFETIME, "tries": TRIES - budget["wrong"] % TRIES,
         }
+        if by_button(kind):
+            req["presses"] = [PRESS_MIN + secrets.randbelow(PRESS_MAX - PRESS_MIN + 1) for _ in range(2)]
+            req["step"] = 0
         previous = {"id": old["id"], "state": "replaced"} if old else None
         _block(budget, MIN_INTERVAL)
         _save_budget(budget)
         _write(os.path.join(run_dir(), "request.json"), json.dumps(req) + "\n", 0o640, _screen_gid())
         _publish(_public(req, "waiting", previous))
-    return {"id": req["id"], "kind": kind, "what": what, "expires_in": LIFETIME}
+    return {"id": req["id"], "kind": kind, "what": what, "expires_in": LIFETIME, **_presses(req)}
 
 
 def refuse(req_id: str) -> dict[str, Any]:
@@ -436,6 +475,65 @@ def cancel(kind: str, req_id: str) -> bool:
     return True
 
 
+def _asked_for(kind: str, want: dict[str, Any], req_id: str) -> dict[str, Any]:
+    """The live request, when it is this very one; else Refused with how that one ended."""
+    req = _sweep()
+    if req is None or req["id"] != req_id:
+        doc = _read(os.path.join(status_dir(), "status.json")) or {}
+        reason = "none"
+        if doc.get("id") == req_id and doc.get("state") in ("expired", "refused", "burnt", "miscounted", "done"):
+            reason = doc["state"]
+        elif req_id in ((doc.get("previous") or {}).get("id"),):
+            reason = "replaced"
+        raise Refused({
+            "none": "There is no such request: ask again",
+            "expired": "The request expired: ask again",
+            "refused": "The request was refused on the screen",
+            "burnt": "The request is spent after wrong codes: wait, then ask again",
+            "miscounted": "The button was pressed another number of times: ask again",
+            "done": "The request was already used",
+            "replaced": "A newer request replaced this one",
+        }[reason], reason)
+    if req["kind"] != kind or req["subject"] != want:
+        raise Refused("This is not what the screen is showing", "mismatch")
+    return req
+
+
+def press(count: int) -> str:
+    """The button's daemon counted a burst while a request waits for presses. The right number takes the request a
+    step further (next, then approved); another one ends it, as a refusal does. "none": nothing waits for presses.
+    Root without sudo only: the service that asks must not be able to answer."""
+    if not is_root_direct():
+        raise Refused("press is for root, directly", "invalid")
+    with _Lock():
+        req = _sweep()
+        if req is None or "presses" not in req or req["step"] >= len(req["presses"]):
+            return "none"
+        if count != req["presses"][req["step"]]:
+            budget = _budget()
+            _block(budget, REFUSE_PAUSE)
+            _save_budget(budget)
+            _end(req, "miscounted")
+            return "miscounted"
+        req["step"] += 1
+        _write(os.path.join(run_dir(), "request.json"), json.dumps(req) + "\n", 0o640, _screen_gid())
+        _publish(_public(req, "waiting", (_read(os.path.join(status_dir(), "status.json")) or {}).get("previous")))
+        return "approved" if req["step"] >= len(req["presses"]) else "next"
+
+
+def confirm_pressed(kind: str, subject: dict[str, Any], req_id: str) -> bool:
+    """As confirm, for a request the reset button approved: True once, and the request is gone."""
+    (want, _) = _subject(kind, subject)
+    if not (isinstance(req_id, str) and _ID.fullmatch(req_id)):
+        raise Refused("The request id is not valid", "malformed")
+    with _signals_blocked(), _Lock():
+        req = _asked_for(kind, want, req_id)
+        if "presses" not in req or req["step"] < len(req["presses"]):
+            raise Refused("The button was not pressed yet", "unpressed")
+        _end(req, "done")
+    return True
+
+
 def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:
     """True once, when the code is right for this very request; the request is gone before this returns, so
     a second call cannot reuse it. Anything else raises Refused with the reason."""
@@ -445,24 +543,9 @@ def confirm(kind: str, subject: dict[str, Any], req_id: str, code: str) -> bool:
     if not (isinstance(code, str) and _CODE.fullmatch(code)):
         raise Refused("The code is six digits", "malformed")
     with _signals_blocked(), _Lock():
-        req = _sweep()
-        if req is None or req["id"] != req_id:
-            doc = _read(os.path.join(status_dir(), "status.json")) or {}
-            reason = "none"
-            if doc.get("id") == req_id and doc.get("state") in ("expired", "refused", "burnt", "done"):
-                reason = doc["state"]
-            elif req_id in ((doc.get("previous") or {}).get("id"),):
-                reason = "replaced"
-            raise Refused({
-                "none": "There is no such request: ask again",
-                "expired": "The request expired: ask again",
-                "refused": "The request was refused on the screen",
-                "burnt": "The request is spent after wrong codes: wait, then ask again",
-                "done": "The request was already used",
-                "replaced": "A newer request replaced this one",
-            }[reason], reason)
-        if req["kind"] != kind or req["subject"] != want:
-            raise Refused("This is not what the screen is showing", "mismatch")
+        req = _asked_for(kind, want, req_id)
+        if "presses" in req:
+            raise Refused("This device takes presses of its reset button, not a code", "mismatch")
         # The guess is paid for before the code is looked at: the decremented request (or, on the last try, the
         # burn and its wait) is written first, together with the budget, and only then compared. A process killed
         # anywhere has then either spent the try or never learned anything. The budget is the truth for the tries.

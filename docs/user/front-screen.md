@@ -98,6 +98,8 @@ The pinhole on the device is also a button.
 
 - **Held for 10 seconds while the device is on**: factory reset. The screen counts down; letting go
   before the end cancels. See [Recovery](recovery.md).
+- **Pressed 5 times quickly**: turns **Bridge Wi-Fi to the cable** off. Not while a page waits for presses: they
+  answer that page then.
 - **Held while you power the device on**: recovery mode, used to [install](install.md) or to go back to the
   original firmware. The screen guides you through it. If the device starts as usual instead, the screen stays on
   its usual view and nothing is erased: a hold from power-on is not a factory reset. Unplug the power and try

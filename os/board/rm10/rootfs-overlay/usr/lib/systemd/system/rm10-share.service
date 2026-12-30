@@ -1,0 +1,23 @@
+# Bridges the Wi-Fi to the cable, when the network page's button saved that choice (off by default). Bound to
+# the Wi-Fi adapter: unplugging it stops it and the cable gets its own settings back. Started by udev
+# when the adapter appears (70-rm10-wifi.rules) and by the button (net-apply share).
+[Unit]
+Description=Bridge the Wi-Fi to the cable
+BindsTo=sys-subsystem-net-devices-wlan0.device
+After=sys-subsystem-net-devices-wlan0.device network-state.service systemd-networkd.service
+Wants=network-state.service
+RequiresMountsFor=/userdata
+ConditionPathExists=/userdata/system/network/share
+
+[Service]
+ExecStart=/usr/libexec/rm10-extras/net-share run
+ExecStopPost=/usr/libexec/rm10-extras/net-share clear
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET

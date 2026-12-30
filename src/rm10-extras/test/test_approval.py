@@ -698,5 +698,103 @@ class TimerFilesTest(unittest.TestCase):
         self.assertEqual(1, sudoers.count("rm10-extras/approval"))
 
 
+class PressTest(Base):
+    """A board without a front screen: the reset button approves an install, two numbers in a row."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.board("rm1pe")
+
+    def board(self, name: str) -> None:
+        path = os.path.join(os.path.dirname(self.dirs["RM10_APPROVAL_RUN"]), "os-release")
+        with open(path, "w") as file:
+            file.write(f"NAME=x\nBOARD={name}\n")
+        self.core.OS_RELEASE = path
+        self.core.is_root_direct = lambda: True
+
+    def ask(self, kind: str = "install") -> dict:
+        with mock.patch("secrets.randbelow", side_effect=[int(CODE), 1, 3]):  # 6, then 8
+            return self.core.request(kind, self.subject(kind))
+
+    def pressed(self, req: dict) -> str:
+        try:
+            self.core.confirm_pressed("install", self.subject("install"), req["id"])
+        except self.core.Refused as ex:
+            return ex.reason
+        return "ok"
+
+    def test_both_numbers_approve_once(self) -> None:
+        req = self.ask()
+        self.assertEqual({"step": 1, "n": 6}, req["presses"])
+        self.assertEqual("unpressed", self.pressed(req))
+        self.assertEqual("next", self.core.press(6))
+        self.assertEqual({"step": 2, "n": 8}, self.core.status()["presses"])
+        self.assertEqual("unpressed", self.pressed(req))
+        self.assertEqual("approved", self.core.press(8))
+        self.assertTrue(self.core.status()["approved"])
+        self.assertEqual("none", self.core.press(8))
+        self.assertEqual("ok", self.pressed(req))
+        self.assertNotEqual("ok", self.pressed(req))
+
+    def test_the_second_number_is_not_told_early(self) -> None:
+        req = self.ask()
+        self.assertNotIn("8", json.dumps(req["presses"]))
+        self.assertEqual({"step": 1, "n": 6}, self.core.status()["presses"])
+
+    def test_another_number_ends_the_request(self) -> None:
+        for first in (True, False):
+            req = self.ask()
+            if first:
+                self.assertEqual("next", self.core.press(6))
+            self.assertEqual("miscounted", self.core.press(5))
+            self.assertEqual("miscounted", self.pressed(req))
+            self.assertEqual("none", self.core.press(6))
+            self.t += 3600
+
+    def test_the_code_is_not_taken_there(self) -> None:
+        req = self.ask()
+        self.assertEqual("mismatch", self.reason(req, CODE, "install"))
+
+    def test_another_image_is_not_approved(self) -> None:
+        req = self.ask()
+        self.core.press(6)
+        self.core.press(8)
+        with self.assertRaises(self.core.Refused):
+            self.core.confirm_pressed("install", {"sha256": "cd" * 32, "size": 1234}, req["id"])
+
+    def test_it_expires(self) -> None:
+        req = self.ask()
+        self.core.press(6)
+        self.core.press(8)
+        self.t += 301
+        self.assertEqual("expired", self.pressed(req))
+
+    def test_the_web_cannot_press(self) -> None:
+        self.ask()
+        self.core.is_root_direct = lambda: False
+        with self.assertRaises(self.core.Refused):
+            self.core.press(6)
+        self.assertEqual({"step": 1, "n": 6}, self.core.status()["presses"])
+
+    def test_a_board_with_a_screen_and_an_ssh_key_keep_the_code(self) -> None:
+        with mock.patch("secrets.randbelow", return_value=int(CODE)):
+            key = self.core.request("ssh-key", self.subject("ssh-key"))
+        self.assertNotIn("presses", key)
+        self.t += 3600
+        self.board("rm10")
+        with mock.patch("secrets.randbelow", return_value=int(CODE)):
+            req = self.core.request("install", self.subject("install"))
+        self.assertNotIn("presses", req)
+        self.assertEqual("none", self.core.press(6))
+        self.assertEqual("unpressed", self.pressed(req))
+        self.assertTrue(self.confirm(req, CODE, "install"))
+
+    def test_the_numbers_stay_clear_of_the_recovery_gesture(self) -> None:
+        for _ in range(40):
+            req = self.core.request("install", self.subject("install"))
+            self.assertIn(req["presses"]["n"], range(5, 10))
+            self.t += 3600
+
+
 if __name__ == "__main__":
     unittest.main()

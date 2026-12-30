@@ -700,12 +700,14 @@ The daemon is a class with no I/O (`Gesture`: events and ticks in, actions out) 
 - A burst of 1 or more that is not 3, while a window is open and when it started 5 s or more after the window
   opened (contract a), runs `auth-apply claim-confirm <count>` as root (no sudo) and logs the burst and the
   result, never a token. A window the daemon finds (it was restarted, or a look failed) counts as just opened, so the 5 s run from
-  when it was found. Every other burst
-  is logged and ignored.
+  when it was found.
+- A burst of exactly 5 with no window open and no approval waiting runs `net-apply share off`: the bridge of the
+  Wi-Fi to the cable stops and its saved choice goes. Within 15 s after a burst for an approval it is ignored, as
+  one of 3 is. Every other burst is logged and ignored.
 - No exception ends the loop (each action fails alone and is logged). A missing input device at start is
   today's behavior: exit 1, and the unit restarts it.
-- For tests only, `RESET_BUTTON_ROOT`, `RESET_BUTTON_SYSTEMCTL`, `RESET_BUTTON_AUTH_APPLY` and
-  `RESET_BUTTON_FACTORY_RESET` move the paths and commands (a test checks that the unit sets none).
+- For tests only, `RESET_BUTTON_ROOT`, `RESET_BUTTON_SYSTEMCTL`, `RESET_BUTTON_AUTH_APPLY`,
+  `RESET_BUTTON_APPROVAL`, `RESET_BUTTON_NET_APPLY` and `RESET_BUTTON_FACTORY_RESET` move the paths and commands (a test checks that the unit sets none).
 
 **The view file** `/run/rm10/button-recovery.json` (`root:root 0644`, written atomically when it changes and at most
 once a second, no secret; a failed write is tried again) is what the front screen reads (the exact format it accepts is in

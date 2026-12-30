@@ -9,6 +9,7 @@ let openSsid = null;
 let cableDirty = false;
 let nameDirty = false;
 let confirming = false;
+let shareBusy = false;
 
 function el(tag, props = {}, ...children) {
 	const node = document.createElement(tag);
@@ -144,6 +145,7 @@ function renderState() {
 		: "No cable connected";
 
 	renderCable();
+	renderShare();
 	renderTimezone();
 	renderSaved();
 	renderScan();
@@ -219,6 +221,33 @@ function renderCable() {
 		call("POST", "cable/confirm", {}).then(refresh).catch((ex) => showError(ex.message)).finally(() => {
 			confirming = false;
 		});
+	}
+}
+
+const SHARE = {
+	"off": ["Off", "A device plugged into the cable, such as a Raspberry Pi, joins the same network as this device's Wi-Fi"],
+	"gave-up": ["Off: no Wi-Fi after the restart", "The adapter was missing, or did not connect within 5 minutes. Turn it on again once the Wi-Fi works"],
+	"no-adapter": ["Off: no Wi-Fi adapter", "Your choice is saved. It starts again when the adapter is plugged in"],
+	"starting": ["Starting\u2026", ""],
+	"no-wifi": ["Off: Wi-Fi is not connected", "Your choice is saved. It starts by itself when the Wi-Fi connects"],
+	"no-cable": ["Ready", "Plug a device into the cable"],
+	"checking": ["Checking the cable\u2026", "Making sure there is no router on it"],
+	"router": ["Not bridging: the cable has a router", "Plug the cable into the device that needs a network instead"],
+	"fixed": ["Not bridging: the cable has a fixed address", "Set the cable to Automatic (DHCP) above"],
+	"on": ["Bridged", "Waiting for the wired device to ask for an address"],
+};
+
+function renderShare() {
+	const share = state.share;
+	const [title, detail] = SHARE[share.state] || [share.state, ""];
+	$("share-dot").className = "net-dot" + (share.state === "on" ? " on" : (share.on && share.state !== "no-adapter" ? " busy" : ""));
+	$("share-title").textContent = title;
+	$("share-detail").textContent = share.devices.length
+		? `On the Wi-Fi's network: ${share.devices.join(", ")}`
+		: detail;
+	$("share-toggle").textContent = share.on ? "Turn off" : "Turn on";
+	if (!shareBusy) {
+		$("share-toggle").disabled = false;
 	}
 }
 
@@ -397,6 +426,15 @@ document.addEventListener("DOMContentLoaded", async () => {
 	$("cable-revert").addEventListener("click", () => {
 		cableDirty = false;
 		renderCable();
+	});
+	$("share-toggle").addEventListener("click", (ev) => {
+		shareBusy = true;
+		act(ev.currentTarget, async () => {
+			await call("POST", "share", {on: !state.share.on});
+			await refresh();
+		}).finally(() => {
+			shareBusy = false;
+		});
 	});
 	$("hostname").addEventListener("input", () => {
 		nameDirty = true;

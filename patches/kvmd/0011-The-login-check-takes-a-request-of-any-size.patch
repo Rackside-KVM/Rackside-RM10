@@ -1,0 +1,19 @@
+From: siraz1513 <19806636+siraz1513@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 12:00:00 +0000
+Subject: [PATCH] The login check takes a request of any size
+
+nginx checks the size limit again for the login check's subrequest, where
+the general 4k applied: a system image sent to a page behind the login was
+refused with 413, whatever its own location allows.
+---
+--- a/configs/nginx/kvmd.ctx-server.conf
++++ b/configs/nginx/kvmd.ctx-server.conf
+@@ -11,6 +11,8 @@
+ 	proxy_pass http://kvmd/auth/check;
+ 	proxy_pass_request_body off;
+ 	proxy_set_header Content-Length "";
++	# Only the headers come here: the size limit of the body is the one of the location asked for
++	client_max_body_size 0;
+ 	auth_request off;
+ }
+ 

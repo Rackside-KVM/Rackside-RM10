@@ -22,6 +22,7 @@ enable rm10-extras.service
 enable rm10-extras-tick.timer
 enable rm10-screen.service
 enable reset-button.service
+enable rm10-share-boot.service
 enable os-commit.service
 enable os-trial-guard.service
 enable boot-sync.service

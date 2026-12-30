@@ -379,6 +379,19 @@ class UpdatesTest(unittest.TestCase):
         self.assertNotIn("482915", json.dumps(self.up.state()))
         self.assertEqual(self.up.job["state"], "installed")
 
+    def test_pressed_sends_no_code_and_an_early_one_keeps_the_request(self) -> None:
+        self._helpers(fail=BadRequest("The button was not pressed yet"))
+        self._approving()
+        with self.assertRaises(BadRequest):
+            asyncio.run(self.up.approve(ID, "", pressed=True))
+        self.assertEqual(self.up.job["state"], "approving")
+        with self.assertRaises(BadRequest):
+            asyncio.run(self.up.approve("0" * 16, "", pressed=True))
+        calls = self._helpers()
+        asyncio.run(self.up.approve(ID, "", pressed=True))
+        self.assertEqual(calls, [("out", ("install-update", "--id", ID, "--pressed"), None)])
+        self.assertEqual(self.up.job["state"], "installed")
+
     def test_approve_validates_before_asking_root(self) -> None:
         calls = self._helpers()
         self._approving()

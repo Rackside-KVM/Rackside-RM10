@@ -14,6 +14,15 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
 - **Cable**: automatic (the usual), or a fixed address with gateway and DNS servers. A fixed address
   that cuts the page off undoes itself after 2 minutes, so a typo cannot lock you out. A restart before
   the page confirms it undoes it too.
+- **Bridge Wi-Fi to the cable**: off at first. **Turn on** puts a device plugged into the cable, such as a
+  Raspberry Pi, on the same network as the Wi-Fi: its address comes from that network's router, and the two
+  sides reach each other. The choice is saved. It works only while the Wi-Fi is connected: without the
+  adapter, or 20 seconds after the connection is lost, the cable goes back to its own settings, and the bridge
+  starts again by itself when the Wi-Fi is back. If the adapter is missing when the device starts, or the Wi-Fi
+  does not connect within 5 minutes of it, the bridge turns itself off and stays off until you turn it on again.
+  Pressing the reset button 5 times quickly turns it off too. After a cable is plugged in, the device looks for a
+  router on it for 15 seconds, and does not bridge if one answers. IPv4 only, and names like `raspberrypi.local`
+  do not cross: use the address, which the page shows.
 - **Device name**: the name on your network. With `rackside`, the page is at `https://rackside.local`.
 - **Time zone**: one tap takes your browser's zone.
 

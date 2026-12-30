@@ -183,6 +183,7 @@ On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated w
 | `0008` | Direct H.264 on the web shows the newest frame when two come between refreshes of the screen; it showed the older one |
 | `0009` | A viewer that missed an H.264 frame (VNC, Direct H.264) waits for a keyframe; its picture stayed wrong until one came by chance |
 | `0010` | Direct H.265: offers ustreamer's H.265 sink (0014) to the browsers that can decode it; H.264 stays the default |
+| `0011` | The login check takes a request of any size and does not read its body, so a system image can be uploaded through it |
 
 The original kvmd asks for Python 3.14 and uses features from 3.13 on: it does not run on the vendor
 image's Python 3.12. The system assembly (phase 4) needs Python 3.14.

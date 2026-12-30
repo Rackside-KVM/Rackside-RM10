@@ -77,12 +77,13 @@ class GestureTest(unittest.TestCase):
         self.has_password = False
         self.write_ok = True
         self.claims: list[dict] = []
+        self.approval = False
         self.acts: list[tuple] = []
         self.see()
 
     def see(self) -> None:
         seen = self.rb.Seen(now=self.now, boot=self.boot, window=self.window, reset=self.reset, flag=self.flag,
-                            has_password=self.has_password, claims=self.claims)
+                            has_password=self.has_password, claims=self.claims, approval=self.approval)
         self.take(self.g.observe(seen))
 
     def take(self, actions: list[tuple]) -> None:
@@ -137,6 +138,37 @@ class GestureTest(unittest.TestCase):
         writes = [a for a in self.acts if a[0] == "write_window"]
         self.window = writes[-1][1]
         self.acts.clear()
+
+    # An install asked on the web that waits for presses
+
+    def test_a_burst_goes_to_the_approval_even_one_of_three(self) -> None:
+        for count in (3, 6):
+            self.acts.clear()
+            self.approval = True
+            self.burst(count)
+            self.advance(3.0)
+            self.assertEqual([("press", count)], [a for a in self.acts if a[0] == "press"])
+            self.assertEqual(["press"], self.kinds())
+
+    def test_the_rest_of_a_broken_burst_is_not_the_gesture_but_a_later_one_is(self) -> None:
+        self.approval = True
+        self.burst(2)
+        self.advance(3.0)
+        self.approval = False  # Miscounted: the request ended
+        self.acts.clear()
+        self.burst(3)
+        self.advance(3.0)
+        self.assertEqual([], self.kinds())
+        self.advance(20.0)
+        self.burst(3)
+        self.advance(3.0)
+        self.assertNotEqual([], self.kinds())
+
+    def test_the_hold_still_resets_while_an_approval_waits(self) -> None:
+        self.approval = True
+        self.down()
+        self.advance(10.0)
+        self.assertEqual(["factory_reset"], self.kinds())
 
     # The 10 s hold, the factory reset (unchanged)
 
@@ -327,9 +359,32 @@ class GestureTest(unittest.TestCase):
         self.assertEqual([1], self.confirms())
 
     def test_no_window_means_no_confirm(self) -> None:
+        for count in (1, 2, 4, 6):
+            self.burst(count)
+            self.advance(3.0)
+            self.assertEqual([], self.kinds())
+
+    # Bridge off
+
+    def test_five_presses_turn_the_bridge_off(self) -> None:
+        self.burst(5)
+        self.assertEqual([], self.kinds())  # A 6th may follow
+        self.advance(3.0)
+        self.assertEqual(["bridge_off"], self.kinds())
+
+    def test_five_presses_for_a_window_or_an_approval_leave_the_bridge(self) -> None:
+        self.approval = True
         self.burst(5)
         self.advance(3.0)
-        self.assertEqual([], self.kinds())
+        self.approval = False
+        self.burst(5)  # The rest of a burst that broke in two
+        self.advance(3.0)
+        self.assertEqual(["press"], self.kinds())
+        self.advance(20.0)
+        self.open_window_for_confirms()
+        self.burst(5)
+        self.advance(3.0)
+        self.assertEqual(["confirm"], self.kinds())
 
     def test_a_window_past_its_deadline_is_no_window(self) -> None:
         self.open_window_for_confirms()
@@ -799,9 +854,17 @@ class ShellTest(unittest.TestCase):
         self.assertEqual("second", self.view()["last"]["result"])
 
     def test_no_window_no_confirm(self) -> None:
-        self.burst(5)
+        self.burst(4)
         self.cycle(advance=3.0)
         self.assertEqual([], self.trace_lines())
+
+    def test_five_presses_run_net_apply_once(self) -> None:
+        put(f"{self.bin}/net-apply", f'#!/bin/sh\necho "net-apply $*" >> "{self.trace}"\n', 0o755)
+        self.shell.paths.net_apply = f"{self.bin}/net-apply"
+        self.burst(5)
+        self.cycle(advance=3.0)
+        self.cycle(advance=5.0)
+        self.assertEqual(["net-apply share off"], self.trace_lines())
 
     def test_the_hold_runs_the_factory_reset_while_waiting_for_the_web_reset(self) -> None:
         self.gesture()
@@ -890,6 +953,8 @@ class ShellTest(unittest.TestCase):
         self.assertEqual("/run/rm10/button-recovery.json", paths.view)
         self.assertEqual("/usr/libexec/rm10-extras/auth-apply", paths.auth_apply)
         self.assertEqual("/usr/libexec/rm10/factory-reset", paths.factory_reset)
+        self.assertEqual("/usr/libexec/rm10-extras/net-apply", paths.net_apply)
+        self.assertTrue(os.path.exists(os.path.join(HELPERS, "net-apply")))
         with open(UNIT) as file:
             text = file.read()
         self.assertNotIn("RESET_BUTTON", text)
@@ -1147,6 +1212,49 @@ class AuthApplyEndToEndTest(unittest.TestCase):
         self.cycle(advance=2.0)
         self.assertEqual({"result": "refused", "reason": "two"},
                          {k: self.view()["last"][k] for k in ("result", "reason")})
+
+
+
+@unittest.skipUnless(os.path.exists(SCRIPT), "the image's overlay is not beside this folder")
+class ApprovalEndToEndTest(unittest.TestCase):
+    """The daemon's shell and the image's own approval helper, on a scratch tree."""
+
+    def test_the_daemon_presses_and_root_counts(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = {"RM10_APPROVAL_RUN": tmp.name + "/run/a", "RM10_APPROVAL_STATUS": tmp.name + "/run/rm10-approval-status",
+               "RM10_APPROVAL_STATE": tmp.name + "/state"}
+        patch = mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        spec = importlib.util.spec_from_file_location("approval_core", os.path.join(HELPERS, "approval_core.py"))
+        assert spec is not None and spec.loader is not None
+        core = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(core)
+        core.by_button = lambda _k: True
+        core.is_root_direct = lambda: True
+        rb = load()
+        shim = tmp.name + "/approval"
+        put(shim, "#!/usr/bin/python3\nimport importlib.util, sys\n"
+            f"s = importlib.util.spec_from_file_location('c', {os.path.join(HELPERS, 'approval_core.py')!r})\n"
+            "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); m.is_root_direct = lambda: True\n"
+            "assert sys.argv[1] == 'press'; print(m.press(int(sys.argv[2])))\n", 0o755)
+        paths = rb.Paths(tmp.name)
+        paths.approval = shim
+        shell = rb.Shell(paths, rb.Gesture())
+        boot = core._now()
+        self.assertFalse(shell.approval_waits(boot))
+        subject = {"sha256": "ab" * 32, "size": 9}
+        req = core.request("install", subject)
+        self.assertTrue(shell.approval_waits(boot))
+        self.assertFalse(shell.approval_waits(boot + 1000))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            shell.do_press(req["presses"]["n"])
+            shell.do_press(core.status()["presses"]["n"])
+        self.assertTrue(core.status()["approved"])
+        self.assertTrue(shell.approval_waits(boot))  # A burst too many is not the recovery gesture
+        self.assertTrue(core.confirm_pressed("install", subject, req["id"]))
+        self.assertFalse(shell.approval_waits(boot))
 
 
 if __name__ == "__main__":

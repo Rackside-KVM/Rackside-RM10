@@ -62,7 +62,8 @@ Use a página de recuperação:
 Um computador que ficou em `192.168.1.2` pode perder a conexão quando você o ligar de volta na sua rede, então faça
 o passo 6 antes disso.
 
-Para instalar uma imagem mais nova depois, faça o mesmo de novo.
+Para instalar uma imagem mais nova depois, use **Install from a file** na página **System**: a página mostra um
+número, e você aperta o botão de reset esse número de vezes, em duas rodadas. Ou repita os passos acima.
 
 ## Crie a senha com o botão de reset
 
@@ -110,12 +111,37 @@ Só o ASUS `0b05:184c` foi testado. O driver também reconhece estes, não testa
 Os fabricantes trocam o chip entre versões do mesmo modelo, então confira o ID USB e não só o nome. Outros chips não
 funcionam, mesmo que a imagem tenha arquivos de firmware para alguns deles: os drivers deles não são compilados.
 
+## Ponha um aparelho com cabo na rede do Wi-Fi
+
+Em **Network**, entre numa rede Wi-Fi e depois clique em **Turn on** em **Bridge Wi-Fi to the cable**. Ligue o outro
+aparelho (um Raspberry Pi, por exemplo) na porta Ethernet. Alimente o Comet por USB-C: essa porta não vai mais para um
+switch PoE. Não ligue nela uma rede que tenha o próprio roteador: ela é para um aparelho
+([Configurações](settings.md#network) tem os detalhes).
+
+### Quando a ponte desliga
+
+A ponte fica desligada até você ligar, e a escolha fica salva.
+
+| O que acontece | Ponte | Sua escolha salva |
+|---|---|---|
+| O adaptador Wi-Fi USB não está lá ao iniciar | Desligada | Desligada depois de uns 30 segundos |
+| O Wi-Fi está desligado ou não conecta ao iniciar | Desligada | Desligada depois de 5 minutos |
+| O Wi-Fi é desligado ou cai depois | Desligada depois de uns 20 segundos | Mantida: a ponte volta quando o Wi-Fi volta |
+| O adaptador Wi-Fi USB é retirado depois | Desligada | Mantida: a ponte volta quando o adaptador volta e conecta |
+| Você aperta o botão de reset 5 vezes rápido, ou usa o botão da página | Desligada | Desligada |
+
+Depois que a escolha é desligada, a ponte fica desligada até você ligar de novo. Enquanto a página web espera apertos
+do botão de reset, 5 apertos respondem à página e não desligam a ponte.
+
+A ponte foi testada em um aparelho. As regras desta tabela foram testadas numa rede simulada, ainda não num aparelho.
+
 ## O que ainda não funciona
 
-- **Atualizar pela página web.** As versões publicadas são para o Comet Pro, então a página System não as oferece aqui,
-  e o aparelho se recusa a instalar uma imagem feita para outro aparelho. Use a página de recuperação.
-- **Tudo o que precisa de um código da tela frontal**, porque não há tela para ler: instalar uma imagem que este
-  projeto não assinou e adicionar uma chave SSH pela web.
+- **Baixar atualizações pela página web.** As versões publicadas são para o Comet Pro, então a página System não as
+  oferece aqui, e o aparelho se recusa a instalar uma imagem feita para outro aparelho. Uma imagem que você mesmo
+  compilou instala por arquivo: a página mostra um número, e você aperta o botão de reset esse número de vezes, em
+  duas rodadas.
+- **Adicionar uma chave SSH pela web**, porque precisa de um código da tela frontal.
 
 ## Volte ao firmware da GL.iNet
 

@@ -19,6 +19,7 @@ endef
 # The parsing tests run on the build machine first.
 define RM10_EXTRAS_BUILD_CMDS
 	cd $(@D) && $(HOST_DIR)/bin/python3 -B test/test_wpa.py && $(HOST_DIR)/bin/python3 -B test/test_net_apply.py \
+		&& $(HOST_DIR)/bin/python3 -B test/test_net_share.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_port_apply.py && $(HOST_DIR)/bin/python3 -B test/test_auth_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_pages.py && $(HOST_DIR)/bin/python3 -B test/test_sys_apply.py \
 		&& $(HOST_DIR)/bin/python3 -B test/test_update.py \
@@ -31,7 +32,7 @@ define RM10_EXTRAS_INSTALL_TARGET_CMDS
 	mkdir -p $(TARGET_DIR)/usr/lib/rm10-extras
 	cp -r $(@D)/rm10extras $(TARGET_DIR)/usr/lib/rm10-extras/
 	find $(TARGET_DIR)/usr/lib/rm10-extras -name __pycache__ -prune -exec rm -rf {} +
-	$(INSTALL) -D -m 0755 -t $(TARGET_DIR)/usr/libexec/rm10-extras $(@D)/helpers/net-apply $(@D)/helpers/port-apply \
+	$(INSTALL) -D -m 0755 -t $(TARGET_DIR)/usr/libexec/rm10-extras $(@D)/helpers/net-apply $(@D)/helpers/net-share $(@D)/helpers/port-apply \
 		$(@D)/helpers/auth-apply $(@D)/helpers/sys-apply $(@D)/helpers/approval
 	$(INSTALL) -D -m 0644 $(@D)/helpers/approval_core.py $(TARGET_DIR)/usr/libexec/rm10-extras/approval_core.py
 	$(INSTALL) -D -m 0644 $(RM10_EXTRAS_PKGDIR)/rm10-approval.tmpfiles $(TARGET_DIR)/usr/lib/tmpfiles.d/rm10-approval.conf

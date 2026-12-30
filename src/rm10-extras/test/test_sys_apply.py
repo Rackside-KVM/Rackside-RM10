@@ -444,6 +444,30 @@ class UnsignedTest(InstallBase):
         (rc, _, err) = self.run_main("install-update", "--id", req["id"], "--code", "000000")
         self.assertEqual(rc, 2)
 
+    def test_the_reset_button_approves_on_a_board_without_a_screen(self) -> None:
+        data = self.stage()
+        with mock.patch.object(self.core, "by_button", lambda _k: True):
+            req = self.request()
+        (rc, _, err) = self.run_main("install-update", "--id", req["id"], "--pressed")
+        self.assertEqual(rc, 2)
+        self.assertIn("not pressed yet", err)
+        self.assertIsNone(self.installed())
+        self.assertIn("incoming.squashfs", self.incoming())
+        with mock.patch.object(self.core, "is_root_direct", lambda: True):
+            self.core.press(req["presses"]["n"])
+            self.core.press(self.core.status()["presses"]["n"])
+        (rc, _, err) = self.run_main("install-update", "--id", req["id"], "--pressed")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.installed(), data)
+        self.assertEqual(self.incoming(), [])
+
+    def test_pressed_does_not_pass_where_the_code_is_asked(self) -> None:
+        self.stage()
+        req = self.request()
+        (rc, _, _) = self.run_main("install-update", "--id", req["id"], "--pressed")
+        self.assertEqual(rc, 2)
+        self.assertIsNone(self.installed())
+
     def test_install_update_needs_both_the_id_and_the_code(self) -> None:
         self.stage()
         req = self.request()

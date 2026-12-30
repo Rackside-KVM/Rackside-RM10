@@ -99,6 +99,8 @@ O furinho no aparelho também é um botão.
 
 - **Segurado por 10 segundos com o aparelho ligado**: restauração de fábrica. A tela faz a contagem
   regressiva; soltar antes do fim cancela. Veja [Recuperação](recovery.md).
+- **Apertado 5 vezes rápido**: desliga a **Bridge Wi-Fi to the cable**. Não enquanto uma página espera apertos: aí
+  eles respondem à página.
 - **Segurado enquanto você liga o aparelho na tomada**: modo de recuperação, usado para [instalar](install.md)
   ou para voltar ao firmware original. A tela guia você. Se o aparelho ligar normalmente, a tela fica como
   sempre e nada é apagado: segurar desde que liga não é restauração de fábrica. Tire da tomada e tente de novo.

@@ -61,7 +61,8 @@ recovery page:
 A computer left on `192.168.1.2` may lose its connection when you plug it back into your own network, so do step 6
 before you do.
 
-To install a newer image later, do the same again.
+To install a newer image later, use **Install from a file** on the **System** page: the page shows a number, and you
+press the reset button that many times, twice over. Or do the steps above again.
 
 ## Create the password with the reset button
 
@@ -108,12 +109,36 @@ Only the ASUS `0b05:184c` has been tested. The driver also recognises these, not
 Makers change the chip between versions of the same model, so check the USB ID and not only the name. Other chips
 do not work, even though the image holds firmware files for some of them: their drivers are not built.
 
+## Put a wired device on the Wi-Fi's network
+
+On **Network**, join a Wi-Fi network, then **Turn on** under **Bridge Wi-Fi to the cable**. Plug the other device
+(a Raspberry Pi, for example) into the Ethernet port. Power the Comet by USB-C: that port no longer goes to a PoE
+switch. Do not plug a network that has its own router into it: it is meant for a device
+([Settings](settings.md#network) has the details).
+
+### When the bridge turns off
+
+The bridge is off until you turn it on, and the choice is saved.
+
+| What happens | Bridge | Your saved choice |
+|---|---|---|
+| The USB Wi-Fi adapter is missing at start | Off | Turned off after about 30 seconds |
+| The Wi-Fi is off or cannot connect at start | Off | Turned off after 5 minutes |
+| The Wi-Fi is turned off or lost later | Off after about 20 seconds | Kept: the bridge starts again when the Wi-Fi is back |
+| The USB Wi-Fi adapter is unplugged later | Off | Kept: the bridge starts again when the adapter is back and connected |
+| You press the reset button 5 times quickly, or use the button on the page | Off | Turned off |
+
+Once the choice is turned off, the bridge stays off until you turn it on again. While the web page waits for reset
+button presses, 5 presses answer the page and do not turn the bridge off.
+
+Bridging was tested on one device. The rules in this table were tested in a simulated network, not yet on a device.
+
 ## What does not work yet
 
-- **Updates from the web page.** The releases are for the Comet Pro, so the System page does not
-  offer them here, and the device refuses to install an image made for another device. Use the recovery page.
-- **Anything that needs a code from the front screen**, because there is no screen to read it from: installing an
-  image this project did not sign, and adding an SSH key from the web.
+- **Downloading updates from the web page.** The releases are for the Comet Pro, so the System page does not
+  offer them here, and the device refuses to install an image made for another device. An image you built yourself
+  installs from a file: the page shows a number, and you press the reset button that many times, twice over.
+- **Adding an SSH key from the web**, because it needs a code from the front screen.
 
 ## Back to GL.iNet's firmware
 

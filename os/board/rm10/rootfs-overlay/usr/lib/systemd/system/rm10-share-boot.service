@@ -1,0 +1,23 @@
+# After the device starts: turns the saved choice of rm10-share off when the Wi-Fi adapter is missing or the Wi-Fi
+# does not connect in time. Not bound to the adapter, so it also runs without one.
+[Unit]
+Description=Turn the Wi-Fi bridge off when there is no Wi-Fi after the start
+After=network-state.service systemd-networkd.service
+Wants=network-state.service
+RequiresMountsFor=/userdata
+ConditionPathExists=/userdata/system/network/share
+
+[Service]
+ExecStart=/usr/libexec/rm10-extras/net-share boot
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -275,6 +275,7 @@ const APPROVAL_ENDED = {
 	refused: "Refused on the device.",
 	burnt: "Too many wrong codes: this request is spent. Wait a little, then download or send the image again.",
 	replaced: "A newer request replaced this one. Download or send the image again.",
+	miscounted: "The button was pressed another number of times. Nothing was installed. Wait half a minute, then send the image again.",
 	cancelled: "This request was cancelled.",
 	done: "This request was already used.",
 	none: "This request is gone. Download or send the image again.",
@@ -380,8 +381,42 @@ function openApproval(job) {
 	$("ia-close").hidden = true;
 	$("ia-left").textContent = "";
 	showApprovalError(null);
+	// A device without a front screen asks for presses of its reset button, not for a code
+	const button = Boolean(job.presses);
+	$("ia-button").hidden = !button;
+	$("ia-code-text").hidden = button;
+	$("ia-code-label").hidden = button;
+	$("ia-code").hidden = button;
+	if (button) {
+		$("ia-confirm").hidden = true;
+		showPresses(job.presses);
+	}
 	ia.timer = setInterval(pollApproval, 2000);
-	setTimeout(() => $("ia-code").focus(), 0);
+	if (!button) {
+		setTimeout(() => $("ia-code").focus(), 0);
+	}
+}
+
+function showPresses(presses) {
+	$("ia-n").textContent = String(presses.n);
+	$("ia-press-text").textContent = presses.step === 1
+		? `Press the device's reset button ${presses.n} times, about once a second, then wait. Only do this for an image you sent yourself.`
+		: `Good. Now press it ${presses.n} times.`;
+}
+
+// Both numbers were pressed: root knows it, this only tells it to go on
+async function installPressed(mine) {
+	mine.sending = true;
+	$("ia-n").textContent = "\u2713";
+	$("ia-press-text").textContent = "Confirmed. Installing...";
+	$("ia-cancel").hidden = true;
+	try {
+		renderUpdate(await call("POST", `${UP}/install`, {id: mine.id, pressed: true}));
+	} catch (ex) {
+		if (ia === mine) {
+			approvalEnded(ex.message);
+		}
+	}
 }
 
 // "" while the request waits for this dialog's code, else why it does not
@@ -410,6 +445,13 @@ async function pollApproval() {
 	if (ended) {
 		approvalEnded(ended);
 		return;
+	}
+	if (doc.approved) {
+		installPressed(mine);
+		return;
+	}
+	if (doc.presses) {
+		showPresses(doc.presses);
 	}
 	const left = Math.max(0, Number(doc.expires_in) || 0);
 	$("ia-left").textContent = `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`

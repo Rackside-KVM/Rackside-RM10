@@ -66,9 +66,14 @@
 					<div class="ap-comment net-small" id="ia-size"></div>
 					<div class="net-small" id="ia-match" role="status"></div>
 					<div class="net-small" id="ia-why"></div>
-					<div class="ap-text">The device's front screen now shows a code. Type it here, only on this page; whoever is at the device can also refuse it there. Never read the code to anyone. Check that the start of the hash on the screen is the one above: if it is not, this is not your image, so refuse it on the screen.</div>
+					<div id="ia-button" hidden>
+						<div class="sy-presses" id="ia-n" aria-live="polite"></div>
+						<div class="ap-text" id="ia-press-text"></div>
+						<div class="ap-text">Short presses only: holding the button for 10 seconds erases the settings.</div>
+					</div>
+					<div class="ap-text" id="ia-code-text">The device's front screen now shows a code. Type it here, only on this page; whoever is at the device can also refuse it there. Never read the code to anyone. Check that the start of the hash on the screen is the one above: if it is not, this is not your image, so refuse it on the screen.</div>
 					<form class="ap-form" id="ia-form">
-						<label class="net-small" for="ia-code">Code</label>
+						<label class="net-small" id="ia-code-label" for="ia-code">Code</label>
 						<input type="text" id="ia-code" class="tf-code ap-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000">
 						<span class="ap-gap"></span>
 						<button type="button" id="ia-cancel">Cancel</button>
