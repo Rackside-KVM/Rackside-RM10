@@ -15,7 +15,7 @@ com o botão de reset, não com um código.
 ## O que funciona
 
 Testado em um Comet PoE: a inicialização, a página de configuração com o botão de reset, vídeo 1080p60, teclado e
-mouse, H.264 e H.265 no modo **Direct**, o cabo de rede e um adaptador Wi-Fi USB em 2,4 GHz.
+mouse, H.264 e H.265 nos modos **Direct** e **WebRTC**, som por WebRTC, o cabo de rede e um adaptador Wi-Fi USB em 2,4 GHz.
 
 Se a imagem atrasar, escolha **Direct** como modo de vídeo.
 

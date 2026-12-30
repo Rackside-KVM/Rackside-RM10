@@ -32,7 +32,7 @@ Click on it and your keyboard and mouse control that computer.
   blur from compression. When a lot moves, as in a video, the picture is compressed, and it becomes exact again a moment after it stops.
   This is for H.264 (Direct and WebRTC), with a bitrate of 3 Mbps or more for 1080p and 10 for 4K; MJPEG and H.265 are always compressed.
 - If your browser can decode H.265, the video settings also show **Direct H.265**: a better picture than H.264 when a lot moves,
-  at the same bit rate. It has no sound.
+  at the same bit rate. It has no sound. If your browser can also receive H.265 over WebRTC, they show **WebRTC H.265**, which has.
 - On a slow network, lower **FPS limit** or the bit rate in the video settings. A still screen uses little of your network, and a
   moving one as much as it needs, up to the bit rate set in the video settings.
 - The eye on the device's front screen counts who is watching.
@@ -42,7 +42,7 @@ Click on it and your keyboard and mouse control that computer.
 ## Sound
 
 The computer's sound comes with the picture. In the KVM page, open the stream settings and choose the
-**WebRTC H.264** video mode, then turn on **Multimedia** and raise **Audio volume**. The computer has to
+**WebRTC H.264** (or **WebRTC H.265**) video mode, then turn on **Multimedia** and raise **Audio volume**. The computer has to
 send its sound to the HDMI output: on a Mac, the device shows up as an output in Sound settings.
 
 ## HDR

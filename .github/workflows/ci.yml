@@ -132,6 +132,11 @@ jobs:
             -I"$U/src" -o "$RUNNER_TEMP/test_memsink_gap" patches/ustreamer/test/test_memsink_gap.c \
             "$L/memsink.c" "$L/memsinksh.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
           "$RUNNER_TEMP/test_memsink_gap"
+          # The RTP packets of the Janus plugin, H.264 and H.265
+          cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$U/janus/src" -I"$U/src" -o "$RUNNER_TEMP/test_rtpv" patches/ustreamer/test/test_rtpv.c \
+            "$U/janus/src/rtpv.c" "$U/janus/src/rtp.c" "$L/frame.c" "$L/logging.c" -lm -lpthread
+          "$RUNNER_TEMP/test_rtpv"
 
   # What the device runs is the NEON half of the 4:2:0 unpacker, and the marks are only on arm64: the job above
   # cannot build either

@@ -15,7 +15,7 @@ reset button instead of a code.
 ## What works
 
 Tested on one Comet PoE: starting up, the setup page with the reset button, 1080p60 video, keyboard and mouse,
-H.264 and H.265 in **Direct** mode, the network cable, and a USB Wi-Fi adapter on 2.4 GHz.
+H.264 and H.265 in **Direct** and **WebRTC** modes, sound over WebRTC, the network cable, and a USB Wi-Fi adapter on 2.4 GHz.
 
 If the picture lags, choose **Direct** as the video mode.
 

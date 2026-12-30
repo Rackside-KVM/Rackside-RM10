@@ -3,6 +3,7 @@
 # fixed 48 kHz: there is no TC358743 to ask the rate. No camera and no USB microphone on this device.
 video: {
 	sink = "kvmd::ustreamer::h264"
+	h265_sink = "kvmd::ustreamer::h265"
 }
 acap: {
 	device = "hw:rockchiphdmiins,0"

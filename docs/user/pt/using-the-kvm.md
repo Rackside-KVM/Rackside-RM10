@@ -32,7 +32,8 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
   borrão de compressão. Quando muita coisa se mexe, como num vídeo, a imagem é comprimida, e volta a ficar exata logo depois que para.
   Isso vale para H.264 (Direct e WebRTC), com bitrate de 3 Mbps ou mais em 1080p e 10 em 4K; o MJPEG e o H.265 são sempre comprimidos.
 - Se o seu navegador decodifica H.265, as configurações de vídeo também mostram **Direct H.265**: uma imagem melhor que a do
-  H.264 quando muita coisa se mexe, na mesma taxa. Ele não tem som.
+  H.264 quando muita coisa se mexe, na mesma taxa. Ele não tem som. Se o navegador também recebe H.265 por WebRTC, elas mostram **WebRTC H.265**,
+  que tem som.
 - Numa rede lenta, baixe o **FPS limit** ou a taxa nas configurações de vídeo. Uma tela parada usa pouco da sua rede, e uma em
   movimento usa o que precisar, até a taxa definida nas configurações de vídeo.
 - O olho na tela frontal do aparelho conta quem está assistindo.
@@ -42,7 +43,7 @@ Clique nela e o seu teclado e mouse passam a controlar aquele computador.
 ## Som
 
 O som do computador vem junto com a imagem. Na página do KVM, abra as configurações de vídeo e escolha
-o modo **WebRTC H.264**, depois ligue **Multimedia** e aumente **Audio volume**. O computador precisa
+o modo **WebRTC H.264** (ou **WebRTC H.265**), depois ligue **Multimedia** e aumente **Audio volume**. O computador precisa
 mandar o som para a saída HDMI: num Mac, o aparelho aparece como saída nos ajustes de Som.
 
 ## HDR

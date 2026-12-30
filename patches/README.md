@@ -166,8 +166,12 @@ frame) and `test_memsink_gap.c`.
 ### H.265 (2026-12-30)
 
 `0014-h265-sink.patch` (`--h265-sink`): a second MPP encoder, H.265 Main, with a memory sink and a thread of its own and the
-bitrate and GOP of H.264. It encodes only while the sink has a client. `--h264-exact` does not apply to it. Not yet run on a
-device: tested on a PC with a stand-in for the MPP library that replays an x265 stream.
+bitrate and GOP of H.264. It encodes only while the sink has a client. `--h264-exact` does not apply to it. Run on a
+Comet PoE, not yet on a Comet Pro.
+
+`0015-janus-h265.patch` (`video.h265_sink` in the plugin's settings): the Janus plugin sends the H.265 sink to the clients that ask
+for it. Each codec has its own ring, threads and keyframe requests. Test: `ustreamer/test/test_rtpv.c` puts the RTP packets together
+again and compares the NALUs, in both codecs.
 
 ## kvmd
 
@@ -184,6 +188,7 @@ On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated w
 | `0009` | A viewer that missed an H.264 frame (VNC, Direct H.264) waits for a keyframe; its picture stayed wrong until one came by chance |
 | `0010` | Direct H.265: offers ustreamer's H.265 sink (0014) to the browsers that can decode it; H.264 stays the default |
 | `0011` | The login check takes a request of any size and does not read its body, so a system image can be uploaded through it |
+| `0012` | WebRTC H.265: the same sink through the Janus plugin (ustreamer's 0015), for the browsers that can receive it |
 
 The original kvmd asks for Python 3.14 and uses features from 3.13 on: it does not run on the vendor
 image's Python 3.12. The system assembly (phase 4) needs Python 3.14.
