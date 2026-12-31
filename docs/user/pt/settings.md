@@ -39,11 +39,14 @@ Entre na página do aparelho. Ao lado de **KVM**, a página inicial tem as pági
 - **Serial console over USB**: para administradores. Acrescenta uma porta serial no mesmo cabo USB, para
   alcançar o aparelho quando a rede falha. Vem desligado e precisa de uma senha de root: ligue o SSH,
   entre e rode `passwd`. A página só mostra: liga e desliga na tela frontal (**Acesso**) ou por SSH.
+  O [Comet PoE](comet-poe.md#console-serial-e-mídia-virtual) não tem tela: lá a página liga e desliga, com a
+  aprovação do botão de reset.
 - **Virtual media over USB**: se os drives virtuais (CD-ROM e flash) existem no cabo USB. Vem ligado. A
   página só mostra: liga e desliga na tela frontal (**Acesso**, pede um PIN) ou, por um administrador, por SSH
   (`/usr/libexec/rm10-extras/port-apply media on` ou `off`, como root). Desligar tira os drives do
   cabo; os dispositivos USB reconectam, então o teclado e o mouse caem por alguns segundos no outro
-  computador, e um drive que estava conectado é desconectado.
+  computador, e um drive que estava conectado é desconectado. No Comet PoE a página também liga e desliga, com
+  a aprovação do botão de reset.
 
 ## O que o outro computador enxerga
 

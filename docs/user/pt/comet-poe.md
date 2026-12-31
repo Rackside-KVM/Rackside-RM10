@@ -135,13 +135,30 @@ do botão de reset, 5 apertos respondem à página e não desligam a ponte.
 
 A ponte foi testada em um aparelho. As regras desta tabela foram testadas numa rede simulada, ainda não num aparelho.
 
+## Adicione uma chave SSH
+
+1. Em **Privacy and ports**, cole a sua chave pública em **SSH** e aperte **Add key**.
+2. A página mostra um número. Aperte o botão de reset esse número de vezes, mais ou menos uma vez por segundo, e espere.
+3. A página mostra um segundo número. Faça o mesmo de novo. A chave é adicionada.
+4. Ligue o SSH e entre como `root`.
+
+Você tem 5 minutos. Se apertar outro número de vezes, nenhuma chave é adicionada: espere meio minuto e peça de novo.
+Só apertos curtos: segurar o botão por 10 segundos apaga as suas configurações. Mais em
+[Privacidade](privacy.md#chaves-ssh).
+
+## Console serial e mídia virtual
+
+O Comet Pro muda estes dois na tela frontal. Aqui eles são interruptores em **Privacy and ports**: clique em um e
+aperte o botão de reset o número de vezes que a página mostra, em duas rodadas. A mudança reinicia o serviço do KVM,
+então talvez você precise entrar de novo. O console serial precisa antes de uma senha de root (ligue o SSH, entre e
+rode `passwd`).
+
 ## O que ainda não funciona
 
 - **Baixar atualizações pela página web.** As versões publicadas são para o Comet Pro, então a página System não as
   oferece aqui, e o aparelho se recusa a instalar uma imagem feita para outro aparelho. Uma imagem que você mesmo
   compilou instala por arquivo: a página mostra um número, e você aperta o botão de reset esse número de vezes, em
   duas rodadas.
-- **Adicionar uma chave SSH pela web**, porque precisa de um código da tela frontal.
 
 ## Volte ao firmware da GL.iNet
 

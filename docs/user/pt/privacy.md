@@ -27,10 +27,10 @@ Todo o resto acontece na sua própria rede, entre o seu navegador e o aparelho.
 - **O Wi‑Fi de configuração** (**Pelo celular**) só liga pela tela frontal, usa uma senha nova a cada vez
   e fecha depois de 10 minutos.
 - **O SSH** fica desligado até um administrador adicionar uma chave e ligá-lo, e nunca aceita senha. Adicionar uma chave pela web exige um código mostrado na tela frontal (veja abaixo).
-- **O console serial** pelo USB fica desligado, a menos que um administrador o ligue, na tela frontal (com um PIN) ou por SSH. Na web não. Exige uma senha
+- **O console serial** pelo USB fica desligado, a menos que um administrador o ligue, na tela frontal (com um PIN) ou por SSH. Na web não, exceto num aparelho sem tela frontal, com o botão de reset ([Comet PoE](comet-poe.md#console-serial-e-mídia-virtual)). Exige uma senha
   de root com pelo menos 12 caracteres. Depois de 10 sessões de login que falharam, ele se desliga
   sozinho e o sino avisa, para que o computador conectado não fique tentando adivinhar.
-- **A mídia virtual** (os drives no cabo USB) pode ser tirada do cabo na tela frontal, com um PIN, ou por um administrador por SSH. Na web não.
+- **A mídia virtual** (os drives no cabo USB) pode ser tirada do cabo na tela frontal, com um PIN, ou por um administrador por SSH. Na web não, exceto num aparelho sem tela frontal, com o botão de reset ([Comet PoE](comet-poe.md#console-serial-e-mídia-virtual)).
 - **As atualizações são assinadas.** O aparelho confere a assinatura de cada versão nova antes de
   instalar, e avisa você sobre um arquivo que não é assinado pelo projeto. Mesmo assim, deixa você
   instalar o seu: o aparelho é seu ([Atualizações](update.md)).
@@ -75,6 +75,9 @@ aparelho por inteiro, então adicionar uma exige alguém junto ao aparelho:
    5 minutos. Três códigos errados gastam o pedido, e a cada vez o próximo pedido espera mais (até um dia, depois de dez seguidos). Reiniciar não
    recomeça a espera: ela continua do tempo que faltava, e uma espera que você já cumpriu não volta. Depois da espera de um dia, o próximo
    pedido gasto custa uma hora, não outro dia. **Recusar** na tela cancela.
+
+Um aparelho sem tela frontal pede apertos do botão de reset em vez de um código
+([Comet PoE](comet-poe.md#adicione-uma-chave-ssh)).
 
 Digite o código só na página onde você pediu a chave, e nunca o leia para ninguém. O comentário é um rótulo que o
 dono da chave escreveu, não prova de quem ela é: o aparelho mostra um `?` no lugar de qualquer caractere que não
