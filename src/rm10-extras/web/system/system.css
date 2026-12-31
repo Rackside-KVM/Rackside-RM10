@@ -50,3 +50,4 @@ a.sy-button:hover { background: var(--cs-control-hovered-bg); color: white; }
 .net .sy-token input { flex: 1; }
 .sy-gone { margin-top: 14px; padding: 10px 12px; border-radius: 6px; background: #3d5268; color: white; font-size: 14px; }
 .net button.primary:disabled { opacity: .5; cursor: default; }
+.sy-presses { font: bold 56px/1.15 arial, sans-serif; color: white; text-align: center; }

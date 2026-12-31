@@ -5,6 +5,8 @@ description: Instale o Rackside OS num aparelho com o firmware da GL.iNet, com u
 
 # Instalação
 
+> Esta página é para o Comet Pro (RM10). Para o Comet PoE, veja [Comet PoE (RM1PE)](comet-poe.md).
+
 O Rackside OS é instalado a partir do firmware que vem no aparelho. Você precisa do aparelho com o
 firmware da GL.iNet, ligado a uma rede com internet, e de um computador na mesma rede com um terminal
 (macOS, Linux, ou Windows com o `ssh` que já vem nele). Leva uns cinco minutos.

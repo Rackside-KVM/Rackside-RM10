@@ -10,16 +10,31 @@ import time
 
 from .errors import HelperError
 
+OS_RELEASE = "/usr/lib/os-release"
+BUTTON_BOARDS = ("rm1pe",)  # As in helpers/approval_core.py, which decides; here only for what the page shows
 APPROVAL_STATUS = "/run/rm10-approval-status/status.json"  # Root writes it, without the code; 0644
 ID = re.compile(r"[0-9a-f]{16}")
 CODE = re.compile(r"[0-9]{6}")
+
+
+def by_button() -> bool:
+    """This device has no front screen: its reset button approves what is asked."""
+    try:
+        with open(OS_RELEASE) as file:
+            boards = re.findall(r"^BOARD=(.*)$", file.read(65536), re.M)
+    except OSError:
+        return False
+    return boards[:1] != [] and boards[0] in BUTTON_BOARDS
 
 
 def asked(out: str) -> dict:
     """What `request` printed: the request's id and what is asked; never a code."""
     try:
         doc = json.loads(out)
-        return {key: doc[key] for key in ("id", "kind", "what", "expires_in")}
+        out = {key: doc[key] for key in ("id", "kind", "what", "expires_in")}
+        if isinstance(doc.get("presses"), dict):  # No front screen: the reset button approves it
+            out["presses"] = doc["presses"]
+        return out
     except (ValueError, KeyError, TypeError) as ex:
         raise HelperError("The approval request gave no answer") from ex
 
@@ -46,7 +61,7 @@ def status() -> dict:
         return {"state": "none"}
     if not isinstance(doc, dict):
         return {"state": "none"}
-    keys = ("state", "tries_left", "expires_in", "id", "kind", "what", "previous", "wait")
+    keys = ("state", "tries_left", "expires_in", "id", "kind", "what", "previous", "wait", "presses", "approved")
     out = {key: doc[key] for key in keys if key in doc}
     # The file was written when the request was made: the time left comes from the boot clock, as root counts it
     if out.get("state") == "waiting":
@@ -69,6 +84,8 @@ _REASONS = (
     ("The request was refused", "refused"),
     ("A newer request replaced", "replaced"),
     ("The request was already used", "done"),
+    ("The button was pressed another", "miscounted"),
+    ("The button was not pressed yet", "unpressed"),
     ("There is no such request", "none"),
     ("There is no image waiting", "none"),
     ("The waiting image is not as it was left", "none"),
@@ -79,7 +96,8 @@ _REASONS = (
 
 def reason_of(message: str) -> str:
     """Why a helper refused a code: wrong (the request lives on), burnt, expired, refused, replaced, done, none
-    (nothing waits for it), wait (asked too often), mismatch; "other" is not about the code (the install failed)."""
+    (nothing waits for it), wait (asked too often), mismatch,
+    miscounted, unpressed (the request lives on); "other" is not about the code (the install failed)."""
     for (start, reason) in _REASONS:
         if message.startswith(start):
             return reason

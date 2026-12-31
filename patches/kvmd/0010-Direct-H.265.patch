@@ -1,0 +1,345 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: siraz1513 <19806636+siraz1513@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:41:30 +0000
+Subject: [PATCH] Direct H.265
+
+kvmd-media offers the H.265 sink of ustreamer, and the KVM page shows "Direct H.265"
+when the streamer has it and the browser says it can decode it. H.264 stays the
+default. If the choice is not available any more the page goes back to Direct H.264.
+---
+ kvmd/apps/_scheme.py              |  7 ++++++
+ kvmd/apps/kvmd/streamer/params.py |  6 +++++
+ kvmd/apps/media/__init__.py       |  1 +
+ kvmd/apps/media/server.py         |  4 ++++
+ kvmd/clients/streamer.py          |  5 ++--
+ web/kvm/index.html                |  2 ++
+ web/kvm/navbar-system.pug         |  1 +
+ web/kvm/navbar.pug                |  6 ++++-
+ web/share/js/kvm/stream.js        | 19 +++++++++++----
+ web/share/js/kvm/stream_media.js  | 39 ++++++++++++++++++++++++-------
+ 10 files changed, 74 insertions(+), 16 deletions(-)
+
+diff --git a/kvmd/apps/_scheme.py b/kvmd/apps/_scheme.py
+index 100d533..5f5bd8a 100644
+--- a/kvmd/apps/_scheme.py
++++ b/kvmd/apps/_scheme.py
+@@ -403,6 +403,7 @@ def make_config_scheme() -> dict:
+                 },
+ 
+                 "h264_boost":  Option(False, type=valid_bool),
++                "h265":        Option(False, type=valid_bool),  # The cmd has --h265-sink
+                 "slowdown":    Option(False, type=valid_bool),
+                 "passthrough": Option(False, type=valid_bool),
+ 
+@@ -484,6 +485,12 @@ def make_config_scheme() -> dict:
+                     "wait_timeout":     Option(1.0, type=valid_float_f01),
+                     "drop_same_frames": Option(0.0, type=valid_float_f0),
+                 },
++                "h265": {
++                    "sink":             Option("",  unpack_as="obj"),
++                    "lock_timeout":     Option(1.0, type=valid_float_f01),
++                    "wait_timeout":     Option(1.0, type=valid_float_f01),
++                    "drop_same_frames": Option(0.0, type=valid_float_f0),
++                },
+             },
+         },
+ 
+diff --git a/kvmd/apps/kvmd/streamer/params.py b/kvmd/apps/kvmd/streamer/params.py
+index 0a20534..65f904d 100644
+--- a/kvmd/apps/kvmd/streamer/params.py
++++ b/kvmd/apps/kvmd/streamer/params.py
+@@ -38,6 +38,8 @@ class Params:
+     __H264_BITRATE = "h264_bitrate"
+     __H264_GOP = "h264_gop"
+ 
++    __H265 = "h265"
++
+     def __init__(  # pylint: disable=too-many-arguments
+         self,
+         quality: int,
+@@ -56,11 +58,14 @@ class Params:
+         h264_gop: int,
+         h264_gop_min: int,
+         h264_gop_max: int,
++
++        h265: bool,
+     ) -> None:
+ 
+         self.__has_quality = bool(quality)
+         self.__has_resolution = bool(resolution)
+         self.__has_h264 = bool(h264_bitrate)
++        self.__has_h265 = (self.__has_h264 and h265)  # Has no bitrate and GOP of its own
+ 
+         self.__params: dict = {self.__DESIRED_FPS: min(max(desired_fps, desired_fps_min), desired_fps_max)}
+         self.__limits: dict = {self.__DESIRED_FPS: {"min": desired_fps_min, "max": desired_fps_max}}
+@@ -99,6 +104,7 @@ class Params:
+             self.__QUALITY: self.__has_quality,
+             self.__RESOLUTION: self.__has_resolution,
+             self.__H264: self.__has_h264,
++            self.__H265: self.__has_h265,
+         }
+ 
+     def get_limits(self) -> dict:
+diff --git a/kvmd/apps/media/__init__.py b/kvmd/apps/media/__init__.py
+index 06465c0..4d56143 100644
+--- a/kvmd/apps/media/__init__.py
++++ b/kvmd/apps/media/__init__.py
+@@ -43,5 +43,6 @@ def main() -> None:
+ 
+     MediaServer(
+         h264_streamer=make_streamer("h264", StreamerFormats.H264),
++        h265_streamer=make_streamer("h265", StreamerFormats.H265),
+         jpeg_streamer=make_streamer("jpeg", StreamerFormats.JPEG),
+     ).run(**config.server._unpack())
+diff --git a/kvmd/apps/media/server.py b/kvmd/apps/media/server.py
+index a2b486e..5171d24 100644
+--- a/kvmd/apps/media/server.py
++++ b/kvmd/apps/media/server.py
+@@ -107,11 +107,13 @@ class MediaServer(HttpServer):
+     __T_VIDEO = "video"
+ 
+     __F_H264 = "h264"
++    __F_H265 = "h265"
+     __F_JPEG = "jpeg"
+ 
+     def __init__(
+         self,
+         h264_streamer: (BaseStreamerClient | None),
++        h265_streamer: (BaseStreamerClient | None),
+         jpeg_streamer: (BaseStreamerClient | None),
+     ) -> None:
+ 
+@@ -120,6 +122,8 @@ class MediaServer(HttpServer):
+         self.__media: dict[str, dict[str, _Source]] = {self.__T_VIDEO: {}}
+         if h264_streamer:
+             self.__media[self.__T_VIDEO][self.__F_H264] = _Source(h264_streamer, {"profile_level_id": "42E01F"})
++        if h265_streamer:
++            self.__media[self.__T_VIDEO][self.__F_H265] = _Source(h265_streamer, {"codec": "hev1.1.6.L153.B0"})
+         if jpeg_streamer:
+             self.__media[self.__T_VIDEO][self.__F_JPEG] = _Source(jpeg_streamer)
+ 
+diff --git a/kvmd/clients/streamer.py b/kvmd/clients/streamer.py
+index 1e96b52..1c14ae2 100644
+--- a/kvmd/clients/streamer.py
++++ b/kvmd/clients/streamer.py
+@@ -61,11 +61,12 @@ class StreamerPermError(StreamerError):
+ class StreamerFormats:
+     JPEG = 1195724874    # V4L2_PIX_FMT_JPEG
+     H264 = 875967048     # V4L2_PIX_FMT_H264
++    H265 = 1129727304    # V4L2_PIX_FMT_HEVC
+     _MJPEG = 1196444237  # V4L2_PIX_FMT_MJPEG
+ 
+     @classmethod
+     def is_diff(cls, fmt: int) -> bool:
+-        return (fmt == cls.H264)
++        return (fmt in [cls.H264, cls.H265])
+ 
+ 
+ class BaseStreamerClient:
+@@ -259,7 +260,7 @@ class MemsinkStreamerClient(BaseStreamerClient):
+         with _memsink_reading_handle_errors():
+             with ustreamer.Memsink(**self.__kwargs) as sink:
+                 async def read_frame(key_required: bool) -> dict:
+-                    key_required = (key_required and self.__fmt == StreamerFormats.H264)
++                    key_required = (key_required and StreamerFormats.is_diff(self.__fmt))
+                     with _memsink_reading_handle_errors():
+                         while True:
+                             frame = await asyncio.to_thread(sink.wait_frame, key_required)
+diff --git a/web/kvm/index.html b/web/kvm/index.html
+index 23e7257..d6258e7 100644
+--- a/web/kvm/index.html
++++ b/web/kvm/index.html
+@@ -332,6 +332,8 @@
+                           <label for="stream-mode-radio-janus">WebRTC<br>H.264</label>
+                           <input type="radio" id="stream-mode-radio-media" name="stream-mode-radio" value="media">
+                           <label for="stream-mode-radio-media">Direct<br>H.264</label>
++                          <input type="radio" id="stream-mode-radio-media-h265" name="stream-mode-radio" value="media-h265">
++                          <label class="hidden" id="stream-mode-radio-media-h265-label" for="stream-mode-radio-media-h265">Direct<br>H.265</label>
+                           <input type="radio" id="stream-mode-radio-mjpeg" name="stream-mode-radio" value="mjpeg" checked>
+                           <label for="stream-mode-radio-mjpeg">Legacy<br>MJPEG</label>
+                     </div>
+diff --git a/web/kvm/navbar-system.pug b/web/kvm/navbar-system.pug
+index 85129a1..1d792d7 100644
+--- a/web/kvm/navbar-system.pug
++++ b/web/kvm/navbar-system.pug
+@@ -88,6 +88,7 @@ li.right#system-dropdown
+ 					+menu_radio("stream-mode-radio", [
+ 						{title: "WebRTC<br>H.264", value: "janus"},
+ 						{title: "Direct<br>H.264", value: "media"},
++						{title: "Direct<br>H.265", value: "media-h265", hidden: true},
+ 						{title: "Legacy<br>MJPEG", value: "mjpeg", checked: true},
+ 					])
+ 
+diff --git a/web/kvm/navbar.pug b/web/kvm/navbar.pug
+index 15db6c6..06f4ce0 100644
+--- a/web/kvm/navbar.pug
++++ b/web/kvm/navbar.pug
+@@ -51,8 +51,12 @@ mixin menu_radio_items(name, items)
+ 		-
+ 			let id = `${name}-${item["value"]}`
+ 			let checked = (item["checked"] || false)
++			let hidden = (item["hidden"] || false)
+ 		input(type="radio" id=id name=name value=item["value"] checked=checked)
+-		label(for=id) !{item["title"]}
++		if hidden
++			label.hidden(id=`${id}-label` for=id) !{item["title"]}
++		else
++			label(for=id) !{item["title"]}
+ 
+ 
+ mixin menu_radio(name, items)
+diff --git a/web/share/js/kvm/stream.js b/web/share/js/kvm/stream.js
+index c63b71d..cb32e8f 100644
+--- a/web/share/js/kvm/stream.js
++++ b/web/share/js/kvm/stream.js
+@@ -37,6 +37,7 @@ export function Streamer() {
+ 	/************************************************************************/
+ 
+ 	var __janus_imported = null;
++	var __sup_h265 = false;
+ 	var __streamer = null;
+ 
+ 	var __state = null;
+@@ -200,8 +201,11 @@ export function Streamer() {
+ 
+ 	self.ensureDeps = function(cb) {
+ 		JanusStreamer.ensure_janus(function(avail) {
+-			__janus_imported = avail;
+-			cb();
++			MediaStreamer.is_h265_available().then(function(sup) {
++				__sup_h265 = sup;
++				__janus_imported = avail;
++				cb();
++			});
+ 		});
+ 	};
+ 
+@@ -266,6 +270,7 @@ export function Streamer() {
+ 			let sup_vd = MediaStreamer.is_videodecoder_available();
+ 			let sup_webrtc = JanusStreamer.is_webrtc_available();
+ 			let has_media = (f.h264 && sup_vd); // Don't check sup_h264 for sure
++			let has_media_h265 = !!(f.h265 && __sup_h265);
+ 			let has_janus = (__janus_imported && f.h264 && sup_webrtc); // Same
+ 
+ 			tools.info(
+@@ -296,11 +301,15 @@ export function Streamer() {
+ 			tools.feature.setEnabled($("stream-h264-bitrate"), f.h264);
+ 			tools.feature.setEnabled($("stream-h264-gop"), f.h264);
+ 			tools.feature.setEnabled($("stream-mode"), f.h264);
++			tools.hidden.setVisible($("stream-mode-radio-media-h265-label"), has_media_h265);
+ 
+ 			let mode = tools.storage.get("stream.mode", "janus");
+ 			if (mode === "janus" && !has_janus) {
+ 				mode = "media";
+ 			}
++			if (mode === "media-h265" && !has_media_h265) {
++				mode = "media";
++			}
+ 			if (mode === "media" && !has_media) {
+ 				mode = "mjpeg";
+ 			}
+@@ -387,11 +396,13 @@ export function Streamer() {
+ 		}
+ 		__streamer.stopStream();
+ 		let cls = MjpegStreamer;
++		let args = [];
+ 		switch (mode) {
+ 			case "janus": cls = JanusStreamer; break;
+ 			case "media": cls = MediaStreamer; break;
++			case "media-h265": cls = MediaStreamer; args = ["h265"]; break;
+ 		}
+-		__streamer = new cls(__setActive, __setInactive, __setInfo, __watchHook, __organizeHook);
++		__streamer = new cls(__setActive, __setInactive, __setInfo, __watchHook, __organizeHook, ...args);
+ 		if (__isStreamRequired()) {
+ 			__streamer.ensureStream((__state && __state.streamer !== undefined) ? __state.streamer : null);
+ 			__applyAudioVolume();
+@@ -404,7 +415,7 @@ export function Streamer() {
+ 		let mode = tools.radio.getValue("stream-mode-radio");
+ 		tools.storage.set("stream.mode", mode);
+ 		if (mode !== __streamer.getMode()) {
+-			tools.hidden.setVisible($("stream-canvas"), (mode === "media"));
++			tools.hidden.setVisible($("stream-canvas"), (mode === "media" || mode === "media-h265"));
+ 			tools.hidden.setVisible($("stream-image"), (mode === "mjpeg"));
+ 			tools.hidden.setVisible($("stream-video"), (mode === "janus"));
+ 			__resetStream(mode);
+diff --git a/web/share/js/kvm/stream_media.js b/web/share/js/kvm/stream_media.js
+index 6ef34eb..854a153 100644
+--- a/web/share/js/kvm/stream_media.js
++++ b/web/share/js/kvm/stream_media.js
+@@ -26,7 +26,7 @@
+ import {tools, $} from "../tools.js";
+ 
+ 
+-export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook, __organizeHook) {
++export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook, __organizeHook, __format="h264") {
+ 	var self = this;
+ 
+ 	/************************************************************************/
+@@ -66,8 +66,10 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 	self.setMicRaw = function(raw) {}; // eslint-disable-line no-unused-vars
+ 	self.setCameraDevice = function(camera) {}; // eslint-disable-line no-unused-vars
+ 
+-	self.getName = () => "Direct H.264";
+-	self.getMode = () => "media";
++	var __title = (__format === "h265" ? "H.265" : "H.264");
++
++	self.getName = () => `Direct ${__title}`;
++	self.getMode = () => (__format === "h265" ? "media-h265" : "media");
+ 
+ 	self.getResolution = function() {
+ 		return {
+@@ -181,25 +183,25 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 
+ 	var __setupCodec = function(formats) {
+ 		__closeDecoder();
+-		if (formats.h264 === undefined) {
+-			let msg = "No H.264 stream available on PiKVM";
++		if (formats[__format] === undefined) {
++			let msg = `No ${__title} stream available on PiKVM`;
+ 			__setInfo(false, false, msg);
+ 			__logInfo(msg);
+ 			return;
+ 		}
+ 		if (!window.VideoDecoder) {
+-			let msg = "This browser can't handle direct H.264 stream";
++			let msg = `This browser can't handle direct ${__title} stream`;
+ 			if (!tools.is_https) {
+-				msg = "Direct H.264 requires HTTPS";
++				msg = `Direct ${__title} requires HTTPS`;
+ 			}
+ 			__setInfo(false, false, msg);
+ 			__logInfo(msg);
+ 			return;
+ 		}
+-		__codec = `avc1.${formats.h264.profile_level_id}`;
++		__codec = (__format === "h265" ? formats.h265.codec : `avc1.${formats.h264.profile_level_id}`);
+ 		__ws.send(JSON.stringify({
+ 			"event_type": "start",
+-			"event": {"type": "video", "format": "h264"},
++			"event": {"type": "video", "format": __format},
+ 		}));
+ 	};
+ 
+@@ -352,3 +354,22 @@ export function MediaStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ MediaStreamer.is_videodecoder_available = function() {
+ 	return !!window.VideoDecoder;
+ };
++
++MediaStreamer.is_h265_available = async () => {
++	// Unlike H.264, many browsers have VideoDecoder and no H.265 in it, or only on some GPUs
++	if (!window.VideoDecoder) {
++		return false;
++	}
++	try {
++		let sup = await VideoDecoder.isConfigSupported({
++			"codec": "hev1.1.6.L153.B0", // As in kvmd-media
++			"codedWidth": 1920,
++			"codedHeight": 1080,
++			"optimizeForLatency": true,
++		});
++		return !!sup.supported;
++	} catch (ex) {
++		tools.info("Stream [Media]: Can't check H.265:", ex);
++		return false;
++	}
++};

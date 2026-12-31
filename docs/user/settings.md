@@ -14,6 +14,15 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
 - **Cable**: automatic (the usual), or a fixed address with gateway and DNS servers. A fixed address
   that cuts the page off undoes itself after 2 minutes, so a typo cannot lock you out. A restart before
   the page confirms it undoes it too.
+- **Bridge Wi-Fi to the cable**: off at first. **Turn on** puts a device plugged into the cable, such as a
+  Raspberry Pi, on the same network as the Wi-Fi: its address comes from that network's router, and the two
+  sides reach each other. The choice is saved. It works only while the Wi-Fi is connected: without the
+  adapter, or 20 seconds after the connection is lost, the cable goes back to its own settings, and the bridge
+  starts again by itself when the Wi-Fi is back. If the adapter is missing when the device starts, or the Wi-Fi
+  does not connect within 5 minutes of it, the bridge turns itself off and stays off until you turn it on again.
+  Pressing the reset button 5 times quickly turns it off too. After a cable is plugged in, the device looks for a
+  router on it for 15 seconds, and does not bridge if one answers. IPv4 only, and names like `raspberrypi.local`
+  do not cross: use the address, which the page shows.
 - **Device name**: the name on your network. With `rackside`, the page is at `https://rackside.local`.
 - **Time zone**: one tap takes your browser's zone.
 
@@ -29,11 +38,13 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
 - **Serial console over USB**: for administrators. It adds a serial port on the same USB cable, to
   reach the device when the network fails. It is off at first and needs a root password: turn SSH on,
   log in and run `passwd`. The page only shows it: it is turned on and off on the front screen
-  (**Access**) or over SSH.
+  (**Access**) or over SSH. The [Comet PoE](comet-poe.md#serial-console-and-virtual-media) has no screen: it is a
+  switch on the page, approved with the reset button.
 - **Virtual media over USB**: whether the virtual drives (CD-ROM and flash drive) exist on the USB cable.
   On at first. The page only shows it: it is turned off and on on the front screen (**Access**, needs a
   PIN) or, by an administrator, over SSH (`/usr/libexec/rm10-extras/port-apply media on` or `off`, as root). Turning it off removes the drives from the cable; the USB devices reconnect, so the keyboard and mouse
-  drop for a few seconds on the other computer, and a drive that was connected is disconnected.
+  drop for a few seconds on the other computer, and a drive that was connected is disconnected. The Comet PoE
+  has this switch on the page too, approved with the reset button.
 
 ## What the other computer sees
 

@@ -1,0 +1,552 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: siraz1513 <19806636+siraz1513@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:41:30 +0000
+Subject: [PATCH] h265: a sink of its own, encoded by MPP
+
+--h265-sink gives the browsers that can show it H.265 (Main profile, 4:2:0) next to
+H.264, with the bitrate and the GOP of H.264. It has an encoder and a thread of its
+own and works only while the sink has a client, so H.264, WebRTC and VNC do not
+change. --h264-exact does not apply to it: those frames are written as H.264.
+---
+ src/libs/memsinksh.c        |  4 +-
+ src/ustreamer/http/server.c | 17 ++++++++
+ src/ustreamer/m2m.c         |  9 +++++
+ src/ustreamer/m2m.h         |  3 ++
+ src/ustreamer/mpp.c         | 54 ++++++++++++++++++-------
+ src/ustreamer/mpp.h         |  1 +
+ src/ustreamer/options.c     | 19 +++++++++
+ src/ustreamer/options.h     |  1 +
+ src/ustreamer/stream.c      | 79 +++++++++++++++++++++++++++++++++++++
+ src/ustreamer/stream.h      |  9 +++++
+ 10 files changed, 179 insertions(+), 17 deletions(-)
+
+diff --git a/src/libs/memsinksh.c b/src/libs/memsinksh.c
+index ca683bd..688a657 100644
+--- a/src/libs/memsinksh.c
++++ b/src/libs/memsinksh.c
+@@ -60,7 +60,7 @@ uz us_memsinksh_calculate_size(const char *obj) {
+ 		ptr += 1;
+ 		if (!strcasecmp(ptr, "jpeg")) {
+ 			return 4 * 1024 * 1024;
+-		} else if (!strcasecmp(ptr, "h264")) {
++		} else if (!strcasecmp(ptr, "h264") || !strcasecmp(ptr, "h265")) {
+ 			// A 4K keyframe from the MPP encoder can pass 2.5 MiB, and one too
+ 			// big for the sink is dropped: the browser then asks for keyframes
+ 			// that never arrive. Every reader sizes the sink with this function.
+@@ -84,7 +84,7 @@ bool us_memsinksh_has_clients(const us_memsink_shared_s *mem, u32 ttl) {
+ }
+ 
+ bool us_memsinksh_needs_key(const us_memsink_shared_s *mem, u64 last_id, bool wanted, us_memsink_gap_s *gap) {
+-	if (mem->format != V4L2_PIX_FMT_H264 || mem->key) {
++	if ((mem->format != V4L2_PIX_FMT_H264 && mem->format != V4L2_PIX_FMT_HEVC) || mem->key) {
+ 		gap->missed = false;
+ 		return false;
+ 	}
+diff --git a/src/ustreamer/http/server.c b/src/ustreamer/http/server.c
+index a9bd0c3..5aa6f1b 100644
+--- a/src/ustreamer/http/server.c
++++ b/src/ustreamer/http/server.c
+@@ -483,6 +483,17 @@ static void _http_callback_state(struct evhttp_request *req, void *v_server) {
+ 			fps);
+ 	}
+ 
++	if (stream->h265_sink != NULL) {
++		us_fpsi_meta_s meta;
++		const uint fps = us_fpsi_get(stream->run->http->h265_fpsi, &meta);
++		_A_EVBUFFER_ADD_PRINTF(
++			buf,
++			" \"h265\": {\"online\": %s, \"fps\": %u, \"has_clients\": %s},",
++			us_bool_to_string(meta.online),
++			fps,
++			us_bool_to_string(atomic_load(&stream->h265_sink->has_clients)));
++	}
++
+ 	if (stream->jpeg_sink != NULL || stream->h264_sink != NULL) {
+ 		_A_EVBUFFER_ADD_PRINTF(buf, " \"sinks\": {");
+ 		if (stream->jpeg_sink != NULL) {
+@@ -498,6 +509,12 @@ static void _http_callback_state(struct evhttp_request *req, void *v_server) {
+ 				(stream->jpeg_sink ? ", " : ""),
+ 				us_bool_to_string(atomic_load(&stream->h264_sink->has_clients)));
+ 		}
++		if (stream->h265_sink != NULL) {
++			_A_EVBUFFER_ADD_PRINTF(
++				buf,
++				", \"h265\": {\"has_clients\": %s}",
++				us_bool_to_string(atomic_load(&stream->h265_sink->has_clients)));
++		}
+ 		_A_EVBUFFER_ADD_PRINTF(buf, "},");
+ 	}
+ 
+diff --git a/src/ustreamer/m2m.c b/src/ustreamer/m2m.c
+index a15c115..aa283b3 100644
+--- a/src/ustreamer/m2m.c
++++ b/src/ustreamer/m2m.c
+@@ -88,6 +88,15 @@ us_m2m_encoder_s *us_m2m_h264_encoder_init(const char *name, const char *path, u
+ 	return _m2m_encoder_init(name, path, V4L2_PIX_FMT_H264, bitrate, gop, 0, true, boost);
+ }
+ 
++#ifdef WITH_MPP
++us_m2m_encoder_s *us_m2m_h265_encoder_init(const char *name, uint bitrate, uint gop) {
++	us_m2m_encoder_s *const enc = _m2m_encoder_init(
++		name, US_MPP_DEVICE_NAME, V4L2_PIX_FMT_HEVC, bitrate * 1000, gop, 0, true, false);
++	enc->mpp = us_mpp_h265_encoder_init(bitrate, gop);
++	return enc;
++}
++#endif
++
+ us_m2m_encoder_s *us_m2m_mjpeg_encoder_init(const char *name, const char *path, uint quality) {
+ 	const double b_min = 25;
+ 	const double b_max = 20000;
+diff --git a/src/ustreamer/m2m.h b/src/ustreamer/m2m.h
+index c5f5e61..5a800c1 100644
+--- a/src/ustreamer/m2m.h
++++ b/src/ustreamer/m2m.h
+@@ -71,6 +71,9 @@ typedef struct {
+ 
+ 
+ us_m2m_encoder_s *us_m2m_h264_encoder_init(const char *name, const char *path, uint bitrate, uint gop, bool boost);
++#ifdef WITH_MPP
++us_m2m_encoder_s *us_m2m_h265_encoder_init(const char *name, uint bitrate, uint gop); // MPP only
++#endif
+ us_m2m_encoder_s *us_m2m_mjpeg_encoder_init(const char *name, const char *path, uint quality);
+ us_m2m_encoder_s *us_m2m_jpeg_encoder_init(const char *name, const char *path, uint quality);
+ void us_m2m_encoder_destroy(us_m2m_encoder_s *enc);
+diff --git a/src/ustreamer/mpp.c b/src/ustreamer/mpp.c
+index 53224c1..cc1316f 100644
+--- a/src/ustreamer/mpp.c
++++ b/src/ustreamer/mpp.c
+@@ -37,6 +37,7 @@
+ 
+ 
+ struct us_mpp_encoder_s {
++	bool			h265; // H.264 if not
+ 	uint			bitrate; // bps
+ 	uint			gop;
+ 	uint			fps; // Of the source, 0 if unknown
+@@ -62,15 +63,16 @@ struct us_mpp_encoder_s {
+ };
+ 
+ 
+-#define _LOG_ERROR(x_msg, ...)	US_LOG_ERROR("H264: MPP: " x_msg, ##__VA_ARGS__)
+-#define _LOG_INFO(x_msg, ...)	US_LOG_INFO("H264: MPP: " x_msg, ##__VA_ARGS__)
+-#define _LOG_DEBUG(x_msg, ...)	US_LOG_DEBUG("H264: MPP: " x_msg, ##__VA_ARGS__)
++#define _NAME(x_enc)			((x_enc)->h265 ? "H265" : "H264")
++#define _LOG_ERROR(x_msg, ...)	US_LOG_ERROR("%s: MPP: " x_msg, _NAME(enc), ##__VA_ARGS__)
++#define _LOG_INFO(x_msg, ...)	US_LOG_INFO("%s: MPP: " x_msg, _NAME(enc), ##__VA_ARGS__)
++#define _LOG_DEBUG(x_msg, ...)	US_LOG_DEBUG("%s: MPP: " x_msg, _NAME(enc), ##__VA_ARGS__)
+ 
+ 
+ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame);
+ static void _mpp_encoder_cleanup(us_mpp_encoder_s *enc);
+ static int _mpp_frame_buffer(us_mpp_encoder_s *enc, const us_frame_s *src, MppBuffer *buf, bool *imported);
+-static bool _has_idr(const u8 *data, uz size);
++static bool _has_idr(const u8 *data, uz size, bool h265);
+ static int _rgb24_to_nv12(const us_frame_s *src, us_frame_s *dest);
+ 
+ 
+@@ -84,6 +86,12 @@ us_mpp_encoder_s *us_mpp_h264_encoder_init(uint bitrate, uint gop) {
+ 	return enc;
+ }
+ 
++us_mpp_encoder_s *us_mpp_h265_encoder_init(uint bitrate, uint gop) {
++	us_mpp_encoder_s *const enc = us_mpp_h264_encoder_init(bitrate, gop);
++	enc->h265 = true;
++	return enc;
++}
++
+ void us_mpp_encoder_destroy(us_mpp_encoder_s *enc) {
+ 	_LOG_INFO("Destroying encoder ...");
+ 	_mpp_encoder_cleanup(enc);
+@@ -152,7 +160,7 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+ 		|| enc->last_encode_ts + 0.5 < us_get_now_monotonic()
+ 	);
+ 
+-	us_frame_encoding_begin(src, dest, V4L2_PIX_FMT_H264);
++	us_frame_encoding_begin(src, dest, (enc->h265 ? V4L2_PIX_FMT_HEVC : V4L2_PIX_FMT_H264));
+ 
+ 	if (force_key) {
+ 		enc->mpi->control(enc->ctx, MPP_ENC_SET_IDR_FRAME, NULL);
+@@ -193,7 +201,7 @@ int us_mpp_encoder_compress(us_mpp_encoder_s *enc, const us_frame_s *src, us_fra
+ 	const u8 *data = mpp_packet_get_pos(packet);
+ 	const uz size = mpp_packet_get_length(packet);
+ 	us_frame_set_data(dest, data, size);
+-	dest->key = _has_idr(dest->data, size); // In the copy: the encoder's own buffer is not cached
++	dest->key = _has_idr(dest->data, size, enc->h265); // In the copy: the encoder's own buffer is not cached
+ 	dest->gop = enc->gop;
+ 	mpp_packet_deinit(&packet);
+ 
+@@ -236,7 +244,8 @@ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame)
+ 		}
+ 
+ 	CHECK(mpp_create(&enc->ctx, &enc->mpi), "create context");
+-	CHECK(mpp_init(enc->ctx, MPP_CTX_ENC, MPP_VIDEO_CodingAVC), "init H.264 encoder");
++	const MppCodingType coding = (enc->h265 ? MPP_VIDEO_CodingHEVC : MPP_VIDEO_CodingAVC);
++	CHECK(mpp_init(enc->ctx, MPP_CTX_ENC, coding), "init the encoder");
+ 	CHECK(mpp_enc_cfg_init(&enc->cfg), "init config");
+ 	CHECK(enc->mpi->control(enc->ctx, MPP_ENC_GET_CFG, enc->cfg), "get config");
+ 
+@@ -260,13 +269,20 @@ static int _mpp_encoder_prepare(us_mpp_encoder_s *enc, const us_frame_s *frame)
+ 	mpp_enc_cfg_set_s32(cfg, "rc:gop", enc->gop);
+ 	mpp_enc_cfg_set_s32(cfg, "rc:max_reenc_times", 0); // A second try to fit the size doubles the time
+ 
+-	// Constrained Baseline, as the other ustreamer H.264 encoders and the
+-	// WebRTC clients expect it. Level 5.1 covers 4K30 and 1080p120.
+-	mpp_enc_cfg_set_s32(cfg, "codec:type", MPP_VIDEO_CodingAVC);
+-	mpp_enc_cfg_set_s32(cfg, "h264:profile", 66);
+-	mpp_enc_cfg_set_s32(cfg, "h264:level", (frame->height > 1080 || fps > 60 ? 51 : 41));
+-	mpp_enc_cfg_set_s32(cfg, "h264:cabac_en", 0);
+-	mpp_enc_cfg_set_s32(cfg, "h264:trans8x8", 0);
++	mpp_enc_cfg_set_s32(cfg, "codec:type", coding);
++	if (enc->h265) {
++		// Main profile, Main tier, level 5.1 for every size: what kvmd-media tells the browsers
++		mpp_enc_cfg_set_s32(cfg, "h265:profile", 1);
++		mpp_enc_cfg_set_s32(cfg, "h265:tier", 0);
++		mpp_enc_cfg_set_s32(cfg, "h265:level", 153);
++	} else {
++		// Constrained Baseline, as the other ustreamer H.264 encoders and the
++		// WebRTC clients expect it. Level 5.1 covers 4K30 and 1080p120.
++		mpp_enc_cfg_set_s32(cfg, "h264:profile", 66);
++		mpp_enc_cfg_set_s32(cfg, "h264:level", (frame->height > 1080 || fps > 60 ? 51 : 41));
++		mpp_enc_cfg_set_s32(cfg, "h264:cabac_en", 0);
++		mpp_enc_cfg_set_s32(cfg, "h264:trans8x8", 0);
++	}
+ 
+ 	CHECK(enc->mpi->control(enc->ctx, MPP_ENC_SET_CFG, cfg), "set config");
+ 
+@@ -421,9 +437,17 @@ static int _rgb24_to_nv12(const us_frame_s *src, us_frame_s *dest) {
+ #undef _U
+ #undef _Y
+ 
+-static bool _has_idr(const u8 *data, uz size) {
++static bool _has_idr(const u8 *data, uz size, bool h265) {
+ 	for (uz i = 0; i + 3 < size; ++i) {
+ 		if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
++			if (h265) {
++				const uint h265_type = (data[i + 3] >> 1) & 0x3F;
++				if (h265_type < 32) { // A slice; the parameter sets come after these numbers
++					return (h265_type == 19 || h265_type == 20); // IDR_W_RADL, IDR_N_LP
++				}
++				i += 2;
++				continue;
++			}
+ 			const uint type = data[i + 3] & 0x1F;
+ 			if (type == 5) {
+ 				return true;
+diff --git a/src/ustreamer/mpp.h b/src/ustreamer/mpp.h
+index de94d05..164648c 100644
+--- a/src/ustreamer/mpp.h
++++ b/src/ustreamer/mpp.h
+@@ -27,6 +27,7 @@ typedef struct us_mpp_encoder_s us_mpp_encoder_s;
+ #define US_MPP_DEVICE_NAME "mpp"
+ 
+ us_mpp_encoder_s *us_mpp_h264_encoder_init(uint bitrate, uint gop);
++us_mpp_encoder_s *us_mpp_h265_encoder_init(uint bitrate, uint gop);
+ void us_mpp_encoder_destroy(us_mpp_encoder_s *enc);
+ ldf us_mpp_encoder_get_read_ts(const us_mpp_encoder_s *enc);
+ void us_mpp_encoder_set_rate(us_mpp_encoder_s *enc, float hz);
+diff --git a/src/ustreamer/options.c b/src/ustreamer/options.c
+index 4f0a1b0..637e8d1 100644
+--- a/src/ustreamer/options.c
++++ b/src/ustreamer/options.c
+@@ -131,6 +131,9 @@ enum _US_OPT_VALUES {
+ 	ADD_SINK(JPEG_SINK)
+ 	ADD_SINK(RAW_SINK)
+ 	ADD_SINK(H264_SINK)
++#	ifdef WITH_MPP
++	ADD_SINK(H265_SINK)
++#	endif
+ 	_O_H264_BITRATE,
+ 	_O_H264_GOP,
+ 	_O_H264_EXACT,
+@@ -251,6 +254,9 @@ static const struct option _LONG_OPTS[] = {
+ 	ADD_SINK("jpeg", JPEG_SINK)
+ 	ADD_SINK("raw", RAW_SINK)
+ 	ADD_SINK("h264", H264_SINK)
++#	ifdef WITH_MPP
++	ADD_SINK("h265", H265_SINK)
++#	endif
+ #	undef ADD_SINK
+ 	// Extra opts for H.264
+ 	{"h264-bitrate",			required_argument,	NULL,	_O_H264_BITRATE},
+@@ -343,6 +349,7 @@ void us_options_destroy(us_options_s *opts) {
+ 	US_DELETE(opts->jpeg_sink, us_memsink_destroy);
+ 	US_DELETE(opts->raw_sink, us_memsink_destroy);
+ 	US_DELETE(opts->h264_sink, us_memsink_destroy);
++	US_DELETE(opts->h265_sink, us_memsink_destroy);
+ 	US_DELETE(opts->preview, us_preview_destroy);
+ #	ifdef WITH_V4P
+ 	US_DELETE(opts->drm, us_drm_destroy);
+@@ -441,6 +448,9 @@ int us_options_parse(
+ 	ADD_SINK(jpeg_sink);
+ 	ADD_SINK(raw_sink);
+ 	ADD_SINK(h264_sink);
++#	ifdef WITH_MPP
++	ADD_SINK(h265_sink);
++#	endif
+ #	undef ADD_SINK
+ 
+ 	const char *preview_path = NULL;
+@@ -553,6 +563,9 @@ int us_options_parse(
+ 			ADD_SINK("jpeg", jpeg_sink, JPEG_SINK)
+ 			ADD_SINK("raw", raw_sink, RAW_SINK)
+ 			ADD_SINK("h264", h264_sink, H264_SINK)
++#			ifdef WITH_MPP
++			ADD_SINK("h265", h265_sink, H265_SINK)
++#			endif
+ #			undef ADD_SINK
+ 			case _O_H264_BITRATE:			OPT_NUMBER("--h264-bitrate", stream->h264_bitrate, 25, 20000, 0);
+ 			case _O_H264_GOP:				OPT_NUMBER("--h264-gop", stream->h264_gop, 0, 60, 0);
+@@ -641,6 +654,9 @@ int us_options_parse(
+ 	ADD_SINK("JPEG", jpeg_sink);
+ 	ADD_SINK("RAW", raw_sink);
+ 	ADD_SINK("H264", h264_sink);
++#	ifdef WITH_MPP
++	ADD_SINK("H265", h265_sink);
++#	endif
+ #	undef ADD_SINK
+ 	if (us_str_is_ok(preview_path)) {
+ 		if (!us_str_is_ok(preview_client_path) || !us_str_is_ok(preview_client_user)) {
+@@ -876,6 +892,9 @@ static void _help(
+ 	ADD_SINK("JPEG", "jpeg")
+ 	ADD_SINK("RAW", "raw")
+ 	ADD_SINK("H264", "h264")
++#	ifdef WITH_MPP
++	ADD_SINK("H265", "h265")
++#	endif
+ #	undef ADD_SINK
+ 	SAY("    --h264-bitrate <kbps>  ───────── H264 bitrate in Kbps. Default: %u.\n", stream->h264_bitrate);
+ 	SAY("    --h264-gop <N>  ──────────────── Interval between keyframes. Default: %u.\n", stream->h264_gop);
+diff --git a/src/ustreamer/options.h b/src/ustreamer/options.h
+index 9379141..2592555 100644
+--- a/src/ustreamer/options.h
++++ b/src/ustreamer/options.h
+@@ -42,6 +42,7 @@ typedef struct {
+ 	us_memsink_s	*jpeg_sink;
+ 	us_memsink_s	*raw_sink;
+ 	us_memsink_s	*h264_sink;
++	us_memsink_s	*h265_sink;
+ 	us_preview_s	*preview;
+ #	ifdef WITH_V4P
+ 	us_drm_s		*drm;
+diff --git a/src/ustreamer/stream.c b/src/ustreamer/stream.c
+index aa493dc..36eb375 100644
+--- a/src/ustreamer/stream.c
++++ b/src/ustreamer/stream.c
+@@ -81,6 +81,7 @@ static void *_jpeg_thread(void *v_ctx);
+ static void *_raw_thread(void *v_ctx);
+ static void *_preview_thread(void *v_ctx);
+ static void *_h264_thread(void *v_ctx);
++static void *_h265_thread(void *v_ctx);
+ #ifdef WITH_V4P
+ static void *_drm_thread(void *v_ctx);
+ #endif
+@@ -97,6 +98,7 @@ static void _stream_drm_ensure_no_signal(us_stream_s *stream);
+ static void _stream_expose_jpeg(us_stream_s *stream, const us_frame_s *frame);
+ static void _stream_expose_raw(us_stream_s *stream, const us_frame_s *frame);
+ static void _stream_encode_expose_h264(us_stream_s *stream, us_capture_hwbuf_s *hw, const us_frame_s *frame, bool force_key);
++static void _stream_encode_expose_h265(us_stream_s *stream, const us_frame_s *frame, bool force_key);
+ static uint _stream_get_take(const us_stream_s *stream, uint fps_limit);
+ static bool _stream_pace_h264(us_stream_s *stream, us_capture_hwbuf_s *hw);
+ static bool _stream_expose_exact_h264(us_stream_s *stream, us_capture_hwbuf_s *hw);
+@@ -113,6 +115,7 @@ us_stream_s *us_stream_init(us_capture_s *cap, us_encoder_s *enc) {
+ 	http->drm_fpsi = us_fpsi_init("DRM", true);
+ #	endif
+ 	http->h264_fpsi = us_fpsi_init("H264", true);
++	http->h265_fpsi = us_fpsi_init("H265", true);
+ 	US_RING_INIT_WITH_ITEMS(http->jpeg_ring, 4, us_frame_init);
+ 	atomic_init(&http->has_clients, false);
+ 	atomic_init(&http->snapshot_requested, 0);
+@@ -148,6 +151,7 @@ void us_stream_update_blank(us_stream_s *stream, const us_capture_s *cap) {
+ void us_stream_destroy(us_stream_s *stream) {
+ 	us_fpsi_destroy(stream->run->http->captured_fpsi);
+ 	US_RING_DELETE_WITH_ITEMS(stream->run->http->jpeg_ring, us_frame_destroy);
++	us_fpsi_destroy(stream->run->http->h265_fpsi);
+ 	us_fpsi_destroy(stream->run->http->h264_fpsi);
+ #	ifdef WITH_V4P
+ 	us_fpsi_destroy(stream->run->http->drm_fpsi);
+@@ -179,6 +183,13 @@ void us_stream_loop(us_stream_s *stream) {
+ 		}
+ 	}
+ 
++#	ifdef WITH_MPP
++	if (stream->h265_sink != NULL) {
++		run->h265_enc = us_m2m_h265_encoder_init("H265", stream->h264_bitrate, stream->h264_gop);
++		run->h265_dest = us_frame_init();
++	}
++#	endif
++
+ 	while (!_stream_init_loop(stream)) {
+ 		atomic_bool threads_stop;
+ 		atomic_init(&threads_stop, false);
+@@ -211,6 +222,7 @@ void us_stream_loop(us_stream_s *stream) {
+ 		CREATE_WORKER((stream->raw_sink != NULL), raw_ctx, _raw_thread, 2);
+ 		CREATE_WORKER((stream->preview != NULL), preview_ctx, _preview_thread, 2);
+ 		CREATE_WORKER((stream->h264_sink != NULL), h264_ctx, _h264_thread, cap->run->n_bufs);
++		CREATE_WORKER((run->h265_enc != NULL), h265_ctx, _h265_thread, cap->run->n_bufs);
+ #		ifdef WITH_V4P
+ 		CREATE_WORKER((stream->drm != NULL), drm_ctx, _drm_thread, cap->run->n_bufs);
+ #		endif
+@@ -260,6 +272,7 @@ void us_stream_loop(us_stream_s *stream) {
+ 			QUEUE_HW(raw_ctx);
+ 			QUEUE_HW(preview_ctx);
+ 			QUEUE_HW(h264_ctx);
++			QUEUE_HW(h265_ctx);
+ #			ifdef WITH_V4P
+ 			QUEUE_HW(drm_ctx);
+ #			endif
+@@ -294,6 +307,7 @@ void us_stream_loop(us_stream_s *stream) {
+ #		ifdef WITH_V4P
+ 		DELETE_WORKER(drm_ctx);
+ #		endif
++		DELETE_WORKER(h265_ctx);
+ 		DELETE_WORKER(h264_ctx);
+ 		DELETE_WORKER(preview_ctx);
+ 		DELETE_WORKER(raw_ctx);
+@@ -334,6 +348,8 @@ void us_stream_loop(us_stream_s *stream) {
+ 	US_DELETE(run->h264_tmp_src, us_frame_destroy);
+ 	US_DELETE(run->h264_dest, us_frame_destroy);
+ 	US_DELETE(run->h264_exact, us_exact264_flow_destroy);
++	US_DELETE(run->h265_enc, us_m2m_encoder_destroy);
++	US_DELETE(run->h265_dest, us_frame_destroy);
+ }
+ 
+ void us_stream_loop_break(us_stream_s *stream) {
+@@ -558,6 +574,44 @@ static void *_h264_thread(void *v_ctx) {
+ 	return NULL;
+ }
+ 
++// For the browsers that ask for H.265. Encodes only while one is watching, besides H.264 and not instead of it.
++static void *_h265_thread(void *v_ctx) {
++	US_THREAD_SETTLE("str_h265");
++	us_thread_set_urgent();
++	_worker_context_s *ctx = v_ctx;
++	us_stream_s *stream = ctx->stream;
++
++	uint step = 1;
++
++	while (!atomic_load(ctx->stop)) {
++		us_capture_hwbuf_s *hw = _get_latest_hw(ctx->q);
++		if (hw == NULL) {
++			continue;
++		}
++
++		if (!us_memsink_server_check(stream->h265_sink, NULL)) {
++			US_LOG_VERBOSE("H265: Passed encoding because nobody is watching");
++			goto decref;
++		}
++
++		const uint take = (stream->desired_fps > 0 ? _stream_get_take(stream, stream->desired_fps) : 1);
++		stream->run->h265_take = take;
++		if (step < take) {
++			++step;
++			goto decref;
++		}
++		step = 1;
++
++		if (us_capture_hwbuf_wait_filled(stream->cap, hw)) {
++			_stream_encode_expose_h265(stream, &hw->raw, false);
++		}
++
++	decref:
++		us_capture_hwbuf_decref(hw);
++	}
++	return NULL;
++}
++
+ #ifdef WITH_V4P
+ static void *_drm_thread(void *v_ctx) {
+ 	US_THREAD_SETTLE("str_drm");
+@@ -647,6 +701,7 @@ static bool _stream_has_any_clients_cached(us_stream_s *stream) {
+ 	return (
+ 		_stream_has_jpeg_clients_cached(stream)
+ 		|| (stream->h264_sink != NULL && atomic_load(&stream->h264_sink->has_clients))
++		|| (stream->h265_sink != NULL && atomic_load(&stream->h265_sink->has_clients))
+ 		|| (stream->raw_sink != NULL && atomic_load(&stream->raw_sink->has_clients))
+ 		|| (stream->preview != NULL && us_preview_has_client(stream->preview))
+ #		ifdef WITH_V4P
+@@ -673,6 +728,7 @@ static int _stream_init_loop(us_stream_s *stream) {
+ 		UPDATE_SINK(stream->jpeg_sink);
+ 		UPDATE_SINK(stream->raw_sink);
+ 		UPDATE_SINK(stream->h264_sink);
++		UPDATE_SINK(stream->h265_sink);
+ #		undef UPDATE_SINK
+ 
+ 		const bool has_any_clients = _stream_has_any_clients_cached(stream);
+@@ -692,6 +748,7 @@ static int _stream_init_loop(us_stream_s *stream) {
+ 			stream->enc->type == US_ENCODER_TYPE_M2M_VIDEO
+ 			|| stream->enc->type == US_ENCODER_TYPE_M2M_IMAGE
+ 			|| stream->h264_sink != NULL
++			|| stream->h265_sink != NULL
+ #			ifdef WITH_V4P
+ 			|| stream->drm != NULL
+ #			endif
+@@ -788,6 +845,7 @@ static int _stream_init_loop(us_stream_s *stream) {
+ 				_stream_expose_jpeg(stream, run->blank->jpeg);
+ 				_stream_expose_raw(stream, run->blank->raw);
+ 				_stream_encode_expose_h264(stream, NULL, run->blank->raw, true);
++				_stream_encode_expose_h265(stream, run->blank->raw, true);
+ 
+ #				ifdef WITH_V4P
+ 				_stream_drm_ensure_no_signal(stream);
+@@ -929,6 +987,27 @@ done:
+ 	us_fpsi_update(run->http->h264_fpsi, meta.online, &meta);
+ }
+ 
++static void _stream_encode_expose_h265(us_stream_s *stream, const us_frame_s *frame, bool force_key) {
++	us_stream_runtime_s *const run = stream->run;
++	if (run->h265_enc == NULL) {
++		return;
++	}
++
++	us_fpsi_meta_s meta = {.online = false};
++	if (run->h265_key_requested) {
++		US_LOG_INFO("H265: Requested keyframe by a sink client");
++		run->h265_key_requested = false;
++		force_key = true;
++	}
++	us_m2m_encoder_set_rate(run->h265_enc, stream->cap->run->hz / US_MAX(run->h265_take, 1u));
++	if (!us_m2m_encoder_compress(run->h265_enc, frame, run->h265_dest, force_key)) {
++		us_memsink_wants_s wants = {0};
++		meta.online = !us_memsink_server_put(stream->h265_sink, run->h265_dest, &wants);
++		run->h265_key_requested = us_memsinksh_makes_key(&run->h265_keys, run->h265_dest->key, wants.key);
++	}
++	us_fpsi_update(run->http->h265_fpsi, meta.online, &meta);
++}
++
+ static uint _stream_get_take(const us_stream_s *stream, uint fps_limit) {
+ 	// One frame in this many is within the limit. The source's own rate when it is known: the frames counted
+ 	// in a second can be one more than it, and that must not halve a stream limited to just that rate.
+diff --git a/src/ustreamer/stream.h b/src/ustreamer/stream.h
+index 83f5d0f..275a993 100644
+--- a/src/ustreamer/stream.h
++++ b/src/ustreamer/stream.h
+@@ -54,6 +54,7 @@ typedef struct {
+ 
+ 	atomic_bool		h264_online;
+ 	us_fpsi_s		*h264_fpsi;
++	us_fpsi_s		*h265_fpsi;
+ 
+ 	struct event	*jpeg_refresher;
+ 	us_ring_s		*jpeg_ring;
+@@ -79,6 +80,12 @@ typedef struct {
+ 	us_exact264_flow_s	*h264_exact; // NULL: every frame is the encoder's
+ 	us_memsink_keys_s	h264_keys;
+ 
++	us_m2m_encoder_s	*h265_enc;
++	us_frame_s			*h265_dest;
++	bool				h265_key_requested;
++	uint				h265_take;
++	us_memsink_keys_s	h265_keys;
++
+ 	us_blank_s			*blank;
+ 
+ 	us_fpsi_meta_s		notify_meta;
+@@ -113,6 +120,8 @@ typedef struct {
+ 	bool			h264_boost;
+ 	bool			h264_exact;
+ 
++	us_memsink_s	*h265_sink; // With the bitrate and the GOP of H.264
++
+ #	ifdef WITH_V4P
+ 	us_drm_s		*drm;
+ #	endif

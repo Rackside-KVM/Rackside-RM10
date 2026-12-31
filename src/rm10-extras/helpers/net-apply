@@ -6,6 +6,7 @@ itself: the caller is the extras service, not someone trusted.
   net-apply cable static <address/prefix> <gateway or -> <dns,dns or ->
   net-apply confirm        keep the cable change (the page could still reach the device)
   net-apply rollback       put back the previous cable settings (the timer runs it after 2 minutes)
+  net-apply share on|off   save whether the Wi-Fi is bridged to the cable (net-share does it)
   net-apply hostname <name>
   net-apply timezone <Region/City>   a zone of the system's zone table, or UTC
   net-apply ntp [server...]          time servers (names or addresses, up to 4); none: the defaults
@@ -29,6 +30,7 @@ import subprocess
 import sys
 
 DIR = "/userdata/system/network"
+SHARE_SETTLED = "/run/rm10-share-settled"  # net-share's
 RUN = "/run/systemd/network"
 CABLE = "20-eth0.network"
 PREV = os.path.join(DIR, CABLE + ".prev")
@@ -165,6 +167,24 @@ def rollback() -> None:
     else:
         return  # Nothing pending
     reload_cable()
+
+
+SHARE_UNIT = "rm10-share.service"
+
+
+def share(args: list[str]) -> None:
+    path = os.path.join(DIR, "share")
+    if args == ["on"]:
+        os.makedirs(DIR, exist_ok=True)
+        write(SHARE_SETTLED, "button\n")  # First: net-share's check after a start must not undo this press
+        write(path, "on\n")
+        # Without the Wi-Fi adapter the start waits for it and gives up; udev starts it when it is plugged in.
+        subprocess.run(["systemctl", "restart", "--no-block", SHARE_UNIT], check=True)
+    elif args == ["off"]:
+        _remove(path)
+        subprocess.run(["systemctl", "stop", SHARE_UNIT], check=True)
+    else:
+        raise Refused("usage: net-apply share on|off")
 
 
 def hostname(args: list[str]) -> None:
@@ -381,6 +401,8 @@ def main() -> None:
             confirm()
         elif cmd == "rollback" and not args:
             rollback()
+        elif cmd == "share":
+            share(args)
         elif cmd == "hostname":
             hostname(args)
         elif cmd == "timezone":
@@ -390,7 +412,7 @@ def main() -> None:
         elif cmd == "ap":
             ap(args)
         else:
-            raise Refused("usage: net-apply cable|confirm|rollback|hostname|timezone|ntp|ap ...")
+            raise Refused("usage: net-apply cable|confirm|rollback|share|hostname|timezone|ntp|ap ...")
     except Refused as ex:
         print(ex, file=sys.stderr)
         sys.exit(2)

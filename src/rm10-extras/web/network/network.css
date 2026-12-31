@@ -21,6 +21,7 @@ a.net-index { display: inline-block; margin-top: 4px; color: #9cc0de; text-decor
 	display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 6px;
 	background: var(--cs-page-default-bg);
 }
+.net-grow { flex: 1; min-width: 0; }
 .net-dot { width: 10px; height: 10px; border-radius: 5px; flex: none; background: var(--cs-page-obscure-fg); }
 .net-dot.on { background: var(--cs-window-button-special-fg); }
 .net-dot.busy { background: #e2c08d; }

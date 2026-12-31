@@ -20,6 +20,8 @@ kvmd:
         # Images on the media partition (/etc/fstab, X-kvmd.otgmsd-*), read-only except while kvmd writes
         type: otg
     streamer:
+        # Direct H.265 next to H.264, with its bitrate and GOP (patches/ustreamer 0014, patches/kvmd 0010)
+        h265: true
         h264_bitrate:
             # 20 Mbps: what the vendor uses in 4K; at kvmd's default the picture is visibly worse (patches/README.md)
             default: 20000
@@ -55,6 +57,9 @@ kvmd:
             - "--jpeg-sink-mode=0660"
             - "--h264-sink=kvmd::ustreamer::h264"
             - "--h264-sink-mode=0660"
+            # Encoded only while a browser watches it
+            - "--h265-sink=kvmd::ustreamer::h265"
+            - "--h265-sink-mode=0660"
             # The front screen's picture (docs/dev/front-screen.md), in a folder of its own that the group
             # kvmd cannot write (/run/rm10-preview, made by tmpfiles). Not read-write for the group: the
             # picture is not for it to change. The screen says it wants frames in a file of its own, which
@@ -73,6 +78,8 @@ media:
     memsink:
         h264:
             sink: "kvmd::ustreamer::h264"
+        h265:
+            sink: "kvmd::ustreamer::h265"
 
 ipmi:
     auth:

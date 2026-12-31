@@ -1,0 +1,2 @@
+# The services that follow the Wi-Fi adapter, each time it appears. rm10-share runs only when it is turned on.
+SUBSYSTEM=="net", KERNEL=="wlan0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="wpa_supplicant@wlan0.service rm10-share.service"

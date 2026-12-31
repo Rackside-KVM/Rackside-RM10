@@ -54,6 +54,9 @@ test kernel.
 
 ## The switch (phase 4)
 
+On a board without a front screen the Privacy page has the switch, and `port-apply` takes it from the web only after the
+reset button approved it (`port-apply serial request on|off`, then `serial on|off --id <id> --pressed`; `media` too).
+
 The front screen (Access, behind its PIN) turns both steps on and off together; the Privacy extras page only shows it, with the warning above (`src/rm10-extras`,
 helper `port-apply serial`). The one who logs in is `root`, with its password (decision of 2026-12-07):
 the switch only turns on after the administrator sets a password over SSH (`passwd`), and `kvmd-state`

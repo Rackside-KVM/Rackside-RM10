@@ -28,10 +28,10 @@ Everything else happens on your own network, between your browser and the device
 - **The setup Wi‑Fi** (**By phone**) only turns on from the front screen, uses a new password each
   time, and closes after 10 minutes.
 - **SSH** is off until an administrator adds a key and turns it on, and it never accepts a password. Adding a key from the web needs a code shown on the front screen (see below).
-- **The serial console** over USB is off unless an administrator turns it on, on the front screen (with a PIN) or over SSH. Not on the web. It needs a root
+- **The serial console** over USB is off unless an administrator turns it on, on the front screen (with a PIN) or over SSH. Not on the web, except on a device without a front screen, with its reset button ([Comet PoE](comet-poe.md#serial-console-and-virtual-media)). It needs a root
   password of at least 12 characters. After 10 failed login sessions it turns itself off and the bell
   tells you, so the connected computer cannot keep guessing.
-- **Virtual media** (the drives on the USB cable) can be taken off the cable on the front screen, with a PIN, or by an administrator over SSH. Not on the web.
+- **Virtual media** (the drives on the USB cable) can be taken off the cable on the front screen, with a PIN, or by an administrator over SSH. Not on the web, except on a device without a front screen, with its reset button ([Comet PoE](comet-poe.md#serial-console-and-virtual-media)).
 - **Updates are signed.** The device checks each new version's signature before it installs it, and
   warns you about a file that is not signed by the project. It still lets you install your own, with a
   code shown on the device's screen so that a web login alone cannot do it: it is your device ([Updates](update.md)).
@@ -76,6 +76,9 @@ control of the device, so adding one needs someone at the device:
    Three wrong codes spend the request, and each time that happens the next request waits longer (up to a day after ten in a row). A restart does not
    restart the wait: it goes on from the time left, and a wait you have already sat out does not come back. After a day's wait the next
    spent request costs one hour, not another day. **Refuse** on the screen cancels it.
+
+A device without a front screen asks for presses of its reset button instead of a code
+([Comet PoE](comet-poe.md#add-an-ssh-key)).
 
 Type the code only on the page where you asked for the key, and never read it to anyone. The comment is a label
 the key's owner wrote, not proof of who it is: the device shows it with any character it cannot draw safely as a `?`,

@@ -404,6 +404,11 @@ can approve, so this can annoy but never approve.
    again. Root typing `port-apply ssh add <key>` over SSH or the console (`is_root_direct`: euid 0 and no
    `SUDO_UID`) adds without a code. Removing keys and turning SSH on or off need no code.
 
+On a board without a front screen (`BUTTON_BOARDS`) the answer to `request` has `presses` instead: the page shows the
+number, `reset-button` reports each burst with `approval press`, and after both numbers the page posts
+`{"add": key, "id": id, "pressed": true}`, which runs `port-apply ssh add <key> --id <id> --pressed`. Root checks by itself
+that the presses came (`approval_core.confirm_pressed`); a code is refused there.
+
 A key's comment may be any printable ASCII `port-apply` takes (up to 100). The request binds the whole comment
 (by its sha256, which `confirm` compares), and the screen and the page show a cleaned one: only `A-Za-z0-9@._ -`,
 every other character as `?`, cut to 64 characters with `...`. Two comments that clean to the same text are still two
@@ -700,12 +705,14 @@ The daemon is a class with no I/O (`Gesture`: events and ticks in, actions out) 
 - A burst of 1 or more that is not 3, while a window is open and when it started 5 s or more after the window
   opened (contract a), runs `auth-apply claim-confirm <count>` as root (no sudo) and logs the burst and the
   result, never a token. A window the daemon finds (it was restarted, or a look failed) counts as just opened, so the 5 s run from
-  when it was found. Every other burst
-  is logged and ignored.
+  when it was found.
+- A burst of exactly 5 with no window open and no approval waiting runs `net-apply share off`: the bridge of the
+  Wi-Fi to the cable stops and its saved choice goes. Within 15 s after a burst for an approval it is ignored, as
+  one of 3 is. Every other burst is logged and ignored.
 - No exception ends the loop (each action fails alone and is logged). A missing input device at start is
   today's behavior: exit 1, and the unit restarts it.
-- For tests only, `RESET_BUTTON_ROOT`, `RESET_BUTTON_SYSTEMCTL`, `RESET_BUTTON_AUTH_APPLY` and
-  `RESET_BUTTON_FACTORY_RESET` move the paths and commands (a test checks that the unit sets none).
+- For tests only, `RESET_BUTTON_ROOT`, `RESET_BUTTON_SYSTEMCTL`, `RESET_BUTTON_AUTH_APPLY`,
+  `RESET_BUTTON_APPROVAL`, `RESET_BUTTON_NET_APPLY` and `RESET_BUTTON_FACTORY_RESET` move the paths and commands (a test checks that the unit sets none).
 
 **The view file** `/run/rm10/button-recovery.json` (`root:root 0644`, written atomically when it changes and at most
 once a second, no secret; a failed write is tried again) is what the front screen reads (the exact format it accepts is in

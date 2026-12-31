@@ -229,6 +229,20 @@ class UpdatesTest(unittest.TestCase):
         self.up.release["VERSION_ID"] = "0.3.0"
         self.assertIsNone(self.up.available())
 
+    def test_no_releases_for_another_board(self) -> None:
+        import asyncio
+        import sys
+        from unittest import mock
+        self.up._write_json("check.json", {"checked_at": 1, "latest": {"version": "0.3.0", "signed": True, "notes": []}})
+        self.up.release["BOARD"] = "rm10"
+        self.assertIsNotNone(self.up.available())
+        self.up.release["BOARD"] = "rm1pe"
+        self.assertIsNone(self.up.available())
+        with mock.patch.dict(sys.modules, {"aiohttp": mock.Mock(ClientSession=mock.Mock(side_effect=AssertionError))}):
+            result = asyncio.run(self.up.check())  # Asks GitHub nothing
+        self.assertIn("no releases for this device", result["error"])
+        self.assertNotIn("latest", result)
+
     def test_settings(self) -> None:
         self.assertEqual(self.up.state()["auto"], True)
         self.up.save_settings({"auto": False, "token": "github_pat_ABC_123"})
@@ -363,6 +377,19 @@ class UpdatesTest(unittest.TestCase):
         self.assertEqual(calls, [("out", ("install-update", "--id", ID, "--code", "-"), "482915\n")])
         self.assertNotIn("482915", json.dumps(calls[0][1]))
         self.assertNotIn("482915", json.dumps(self.up.state()))
+        self.assertEqual(self.up.job["state"], "installed")
+
+    def test_pressed_sends_no_code_and_an_early_one_keeps_the_request(self) -> None:
+        self._helpers(fail=BadRequest("The button was not pressed yet"))
+        self._approving()
+        with self.assertRaises(BadRequest):
+            asyncio.run(self.up.approve(ID, "", pressed=True))
+        self.assertEqual(self.up.job["state"], "approving")
+        with self.assertRaises(BadRequest):
+            asyncio.run(self.up.approve("0" * 16, "", pressed=True))
+        calls = self._helpers()
+        asyncio.run(self.up.approve(ID, "", pressed=True))
+        self.assertEqual(calls, [("out", ("install-update", "--id", ID, "--pressed"), None)])
         self.assertEqual(self.up.job["state"], "installed")
 
     def test_approve_validates_before_asking_root(self) -> None:

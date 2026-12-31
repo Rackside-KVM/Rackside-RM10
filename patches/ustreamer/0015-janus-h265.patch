@@ -1,0 +1,676 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: siraz1513 <19806636+siraz1513@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 21:45:00 +0000
+Subject: [PATCH] janus: H.265
+
+The plugin reads the H.265 sink too (video.h265_sink) and sends it to the clients that
+ask for it in the watch request ("video": "h265"). Each codec has a ring, threads and a
+keyframe request of its own, and a sink is read only while a client watches it, so the
+streamer does not encode H.265 for nobody. H.264 stays the default.
+---
+ janus/src/client.c |   4 ++
+ janus/src/client.h |   1 +
+ janus/src/config.c |   3 +
+ janus/src/config.h |   1 +
+ janus/src/plugin.c | 173 ++++++++++++++++++++++++++++++++++++-----------------
+ janus/src/rtp.h    |   1 +
+ janus/src/rtpv.c   |  36 +++++++----
+ janus/src/rtpv.h   |   3 +-
+ janus/src/sdp.c    |  16 +++--
+ janus/src/sdp.h    |   2 +-
+ 10 files changed, 167 insertions(+), 73 deletions(-)
+
+diff --git a/janus/src/client.c b/janus/src/client.c
+index 5f66380..9187e57 100644
+--- a/janus/src/client.c
++++ b/janus/src/client.c
+@@ -60,6 +60,7 @@ us_janus_client_s *us_janus_client_init(janus_callbacks *gw, janus_plugin_sessio
+ 	client->video_ssrc = us_get_ssrc();
+ 	client->audio_ssrc = us_get_ssrc();
+ 
++	atomic_init(&client->h265, false);
+ 	atomic_init(&client->transmit, false);
+ 	atomic_init(&client->transmit_acap, false);
+ 	atomic_init(&client->transmit_aplay, false);
+@@ -103,6 +104,9 @@ void us_janus_client_destroy(us_janus_client_s *client) {
+ }
+ 
+ void us_janus_client_send(us_janus_client_s *client, const us_rtp_s *rtp) {
++	if (rtp->video && atomic_load(&client->h265) != (rtp->payload == US_RTP_H265_PAYLOAD)) {
++		return; // Another codec
++	}
+ 	if (
+ 		atomic_load(&client->transmit)
+ 		&& (rtp->video || atomic_load(&client->transmit_acap))
+diff --git a/janus/src/client.h b/janus/src/client.h
+index 12ea7f8..a940566 100644
+--- a/janus/src/client.h
++++ b/janus/src/client.h
+@@ -43,6 +43,7 @@ typedef struct us_janus_client_sx {
+ 	u32			video_ssrc;
+ 	u32			audio_ssrc;
+ 
++	atomic_bool	h265; // Chosen by the client in the watch request
+ 	atomic_bool	transmit;
+ 	atomic_bool	transmit_acap;
+ 	atomic_bool	transmit_vplay;
+diff --git a/janus/src/config.c b/janus/src/config.c
+index 75cdd20..f456399 100644
+--- a/janus/src/config.c
++++ b/janus/src/config.c
+@@ -63,6 +63,8 @@ us_config_s *us_config_init(const char *config_dir_path) {
+ 		goto error;
+ 	}
+ 
++	config->video_h265_sink_name = _get_value(jcfg, "video", "h265_sink");
++
+ 	config->acap_dev_name = _get_value(jcfg, "acap", "device");
+ 	if (us_str_is_ok(config->acap_dev_name)) {
+ 		config->acap_hz = _get_uint(jcfg, "acap", "sampling_rate", 0, 10);
+@@ -92,6 +94,7 @@ ok:
+ 
+ void us_config_destroy(us_config_s *config) {
+ 	US_DELETE(config->video_sink_name, free);
++	US_DELETE(config->video_h265_sink_name, free);
+ 	US_DELETE(config->acap_dev_name, free);
+ 	US_DELETE(config->tc358743_dev_path, free);
+ 	US_DELETE(config->aplay_dev_name, free);
+diff --git a/janus/src/config.h b/janus/src/config.h
+index 2682f4a..cb88b6f 100644
+--- a/janus/src/config.h
++++ b/janus/src/config.h
+@@ -28,6 +28,7 @@
+ 
+ typedef struct {
+ 	char	*video_sink_name;
++	char	*video_h265_sink_name;
+ 
+ 	char	*acap_dev_name;
+ 	uint	acap_hz;
+diff --git a/janus/src/plugin.c b/janus/src/plugin.c
+index 3fb4d54..1b4daeb 100644
+--- a/janus/src/plugin.c
++++ b/janus/src/plugin.c
+@@ -64,15 +64,28 @@ static const useconds_t	_g_watchers_polling = 100000;
+ 
+ static us_janus_client_s	*_g_clients = NULL;
+ static janus_callbacks		*_g_gw = NULL;
+-static us_ring_s			*_g_video_ring = NULL;
+ static us_ring_s			*_g_vplay_ring = NULL;
+-static us_rtpv_s			*_g_rtpv = NULL;
+ static us_rtpa_s			*_g_rtpa = NULL;
+ 
+-static pthread_t		_g_video_rtp_tid;
+-static atomic_bool		_g_video_rtp_tid_created = false;
+-static pthread_t		_g_video_sink_tid;
+-static atomic_bool		_g_video_sink_tid_created = false;
++// Each codec has a sink, a ring and threads of its own, and reads its sink only while a client
++// watches it: the streamer doesn't encode what nobody has asked for.
++typedef struct {
++	const char	*name;
++	bool		h265;
++	const char	*sink_name; // NULL if not configured
++	us_ring_s	*ring;
++	us_rtpv_s	*rtpv;
++	pthread_t	rtp_tid;
++	atomic_bool	rtp_tid_created;
++	pthread_t	sink_tid;
++	atomic_bool	sink_tid_created;
++	atomic_bool	has_watchers;
++	atomic_bool	key_required;
++} _video_s;
++
++static _video_s			_g_h264 = {.name = "H264", .h265 = false};
++static _video_s			_g_h265 = {.name = "H265", .h265 = true};
++
+ static pthread_t		_g_vplay_tid;
+ static atomic_bool		_g_vplay_tid_created = false;
+ static pthread_t		_g_acap_tid;
+@@ -86,10 +99,8 @@ static pthread_mutex_t	_g_acap_lock = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_mutex_t	_g_aplay_lock = PTHREAD_MUTEX_INITIALIZER;
+ static atomic_bool		_g_ready = false;
+ static atomic_bool		_g_stop = false;
+-static atomic_bool		_g_has_watchers = false;
+ static atomic_bool		_g_has_listeners = false;
+ static atomic_bool		_g_has_speakers = false;
+-static atomic_bool		_g_key_required = false;
+ 
+ static struct {
+ 	bool	active;
+@@ -117,7 +128,7 @@ static struct {
+ 
+ #define _READY			atomic_load(&_g_ready)
+ #define _STOP			atomic_load(&_g_stop)
+-#define _HAS_WATCHERS	atomic_load(&_g_has_watchers)
++#define _HAS_WATCHERS	(atomic_load(&_g_h264.has_watchers) || atomic_load(&_g_h265.has_watchers))
+ #define _HAS_LISTENERS	atomic_load(&_g_has_listeners)
+ #define _HAS_SPEAKERS	atomic_load(&_g_has_speakers)
+ 
+@@ -127,63 +138,95 @@ static struct {
+ janus_plugin *create(void);
+ 
+ 
++static _video_s *_get_video(us_janus_client_s *client) {
++	return (atomic_load(&client->h265) ? &_g_h265 : &_g_h264);
++}
++
++static void _unsafe_update_watchers(void) { // Should be called under _g_video_lock
++	bool h264 = false;
++	bool h265 = false;
++	US_LIST_ITERATE(_g_clients, client, {
++		if (atomic_load(&client->transmit)) {
++			if (atomic_load(&client->h265)) {
++				h265 = true;
++			} else {
++				h264 = true;
++			}
++		}
++	});
++	atomic_store(&_g_h264.has_watchers, h264);
++	atomic_store(&_g_h265.has_watchers, h265);
++}
++
++static void _require_key(janus_plugin_session *session) {
++	_LOCK_VIDEO;
++	US_LIST_ITERATE(_g_clients, client, {
++		if (client->session == session) {
++			atomic_store(&_get_video(client)->key_required, true);
++			break;
++		}
++	});
++	_UNLOCK_VIDEO;
++}
++
++
+ static void *_video_rtp_thread(void *arg) {
+-	(void)arg;
+-	US_THREAD_SETTLE("us_p_rtpv");
+-	atomic_store(&_g_video_rtp_tid_created, true);
++	_video_s *const video = arg;
++	US_THREAD_SETTLE((video->h265 ? "us_p_rtpv5" : "us_p_rtpv"));
++	atomic_store(&video->rtp_tid_created, true);
+ 
+ 	while (!_STOP) {
+-		const int ri = us_ring_consumer_acquire(_g_video_ring, 0.1);
++		const int ri = us_ring_consumer_acquire(video->ring, 0.1);
+ 		if (ri >= 0) {
+-			const us_frame_s *const frame = _g_video_ring->items[ri];
++			const us_frame_s *const frame = video->ring->items[ri];
+ 			_LOCK_VIDEO;
+ 			const bool zero_playout_delay = (frame->gop == 0);
+-			us_rtpv_wrap(_g_rtpv, frame, zero_playout_delay);
++			us_rtpv_wrap(video->rtpv, frame, zero_playout_delay);
+ 			_UNLOCK_VIDEO;
+-			us_ring_consumer_release(_g_video_ring, ri);
++			us_ring_consumer_release(video->ring, ri);
+ 		}
+ 	}
+ 	return NULL;
+ }
+ 
+ static void *_video_sink_thread(void *arg) {
+-	(void)arg;
+-	US_THREAD_SETTLE("us_p_vcap");
+-	atomic_store(&_g_video_sink_tid_created, true);
++	_video_s *const video = arg;
++	US_THREAD_SETTLE((video->h265 ? "us_p_vcap5" : "us_p_vcap"));
++	atomic_store(&video->sink_tid_created, true);
+ 
+ 	us_frame_s *tmp = us_frame_init();
+ 	int once = 0;
+ 
+ 	while (!_STOP) {
+-		if (!_HAS_WATCHERS) {
+-			US_ONCE({ US_LOG_INFO("No active watchers, memsink disconnected"); });
++		if (!atomic_load(&video->has_watchers)) {
++			US_ONCE({ US_LOG_INFO("No active %s watchers, memsink disconnected", video->name); });
+ 			usleep(_g_watchers_polling);
+ 			continue;
+ 		}
+ 
+-		us_memsink_s *sink = us_memsink_init_opened("vcap", _g_config->video_sink_name, false, 0, false, 0, 1);
++		us_memsink_s *sink = us_memsink_init_opened("vcap", video->sink_name, false, 0, false, 0, 1);
+ 		if (sink == NULL) {
+ 			goto close_memsink;
+ 		}
+ 
+ 		once = 0;
+ 
+-		US_LOG_INFO("Memsink opened; reading frames ...");
+-		while (!_STOP && _HAS_WATCHERS) {
+-			const us_memsink_wants_s w_put = {.key = atomic_load(&_g_key_required)};
++		US_LOG_INFO("%s memsink opened; reading frames ...", video->name);
++		while (!_STOP && atomic_load(&video->has_watchers)) {
++			const us_memsink_wants_s w_put = {.key = atomic_load(&video->key_required)};
+ 			const int got = us_memsink_client_get(sink, tmp, NULL, &w_put);
+ 			if (got == 0) {
+-				const int ri = us_ring_producer_acquire(_g_video_ring, 0);
++				const int ri = us_ring_producer_acquire(video->ring, 0);
+ 				if (ri >= 0) {
+-					us_frame_s *dest = _g_video_ring->items[ri];
++					us_frame_s *dest = video->ring->items[ri];
+ 					us_frame_copy(tmp, dest);
+ 					if (tmp->key) {
+-						atomic_store(&_g_key_required, false);
++						atomic_store(&video->key_required, false);
+ 					}
+-					us_ring_producer_release(_g_video_ring, ri);
++					us_ring_producer_release(video->ring, ri);
+ 				} else {
+-					US_ONCE({ US_LOG_ERROR("Video ring is full"); });
+-					atomic_store(&_g_key_required, true); // The next frames are made from this one
++					US_ONCE({ US_LOG_ERROR("%s ring is full", video->name); });
++					atomic_store(&video->key_required, true); // The next frames are made from this one
+ 				}
+ 			} else if (got == US_ERROR_NO_DATA) {
+ 				usleep(1000);
+@@ -194,7 +237,7 @@ static void *_video_sink_thread(void *arg) {
+ 
+ 	close_memsink:
+ 		US_DELETE(sink, us_memsink_destroy);
+-		US_LOG_INFO("Memsink closed");
++		US_LOG_INFO("%s memsink closed", video->name);
+ 		sleep(1); // error_delay
+ 	}
+ 
+@@ -584,6 +627,19 @@ static void _alsa_quiet(const char *file, int line, const char *func, int err, c
+ 	(void)fmt;
+ }
+ 
++static void _video_start(_video_s *video, const char *sink_name) {
++	video->sink_name = sink_name;
++	US_RING_INIT_WITH_ITEMS(video->ring, 64, us_frame_init);
++	video->rtpv = us_rtpv_init(_relay_rtp_clients, video->h265);
++	US_THREAD_CREATE(video->rtp_tid, _video_rtp_thread, video);
++	US_THREAD_CREATE(video->sink_tid, _video_sink_thread, video);
++}
++
++static void _video_destroy(_video_s *video) { // The threads should be joined
++	US_RING_DELETE_WITH_ITEMS(video->ring, us_frame_destroy);
++	US_DELETE(video->rtpv, us_rtpv_destroy);
++}
++
+ static int _plugin_init(janus_callbacks *gw, const char *config_dir_path) {
+ 	// https://groups.google.com/g/meetecho-janus/c/xoWIQfaoJm8
+ 	// sysctl -w net.core.rmem_default=500000 
+@@ -604,9 +660,6 @@ static int _plugin_init(janus_callbacks *gw, const char *config_dir_path) {
+ 
+ 	snd_lib_error_set_handler(_alsa_quiet);
+ 
+-	US_RING_INIT_WITH_ITEMS(_g_video_ring, 64, us_frame_init);
+-	_g_rtpv = us_rtpv_init(_relay_rtp_clients);
+-
+ 	if (us_str_is_ok(_g_config->vplay_sink_name)) {
+ 		US_RING_INIT_WITH_ITEMS(_g_vplay_ring, 15, us_frame_init);
+ 		US_THREAD_CREATE(_g_vplay_tid, _vplay_thread, NULL);
+@@ -621,8 +674,10 @@ static int _plugin_init(janus_callbacks *gw, const char *config_dir_path) {
+ 		US_THREAD_CREATE(_g_aplay_tid, _aplay_thread, NULL);
+ 	}
+ 
+-	US_THREAD_CREATE(_g_video_rtp_tid, _video_rtp_thread, NULL);
+-	US_THREAD_CREATE(_g_video_sink_tid, _video_sink_thread, NULL);
++	_video_start(&_g_h264, _g_config->video_sink_name);
++	if (us_str_is_ok(_g_config->video_h265_sink_name)) {
++		_video_start(&_g_h265, _g_config->video_h265_sink_name);
++	}
+ 
+ 	atomic_store(&_g_ready, true);
+ 	return 0;
+@@ -636,8 +691,10 @@ static void _plugin_destroy(void) {
+ 	JOIN(_g_aplay_tid);
+ 	JOIN(_g_acap_tid);
+ 	JOIN(_g_vplay_tid);
+-	JOIN(_g_video_sink_tid);
+-	JOIN(_g_video_rtp_tid);
++	JOIN(_g_h264.sink_tid);
++	JOIN(_g_h264.rtp_tid);
++	JOIN(_g_h265.sink_tid);
++	JOIN(_g_h265.rtp_tid);
+ #	undef JOIN
+ 
+ 	US_LIST_ITERATE(_g_clients, client, {
+@@ -649,10 +706,10 @@ static void _plugin_destroy(void) {
+ 	});
+ 
+ 	US_RING_DELETE_WITH_ITEMS(_g_vplay_ring, us_frame_destroy);
+-	US_RING_DELETE_WITH_ITEMS(_g_video_ring, us_frame_destroy);
+ 
+ 	US_DELETE(_g_rtpa, us_rtpa_destroy);
+-	US_DELETE(_g_rtpv, us_rtpv_destroy);
++	_video_destroy(&_g_h264);
++	_video_destroy(&_g_h265);
+ 	US_DELETE(_g_config, us_config_destroy);
+ 
+ 	US_LOGGING_DESTROY;
+@@ -664,7 +721,7 @@ static void _plugin_create_session(janus_plugin_session *session, int *err) {
+ 	US_LOG_INFO("Creating session %p ...", session);
+ 	us_janus_client_s *const client = us_janus_client_init(_g_gw, session);
+ 	US_LIST_APPEND(_g_clients, client);
+-	atomic_store(&_g_has_watchers, true);
++	atomic_store(&_g_h264.has_watchers, true); // Until the watch request says the codec
+ 	_UNLOCK_ALL;
+ }
+ 
+@@ -672,7 +729,6 @@ static void _plugin_destroy_session(janus_plugin_session* session, int *err) {
+ 	_IF_DISABLED({ *err = -1; return; });
+ 	_LOCK_ALL;
+ 	bool found = false;
+-	bool has_watchers = false;
+ 	bool has_listeners = false;
+ 	bool has_speakers = false;
+ 	bool camera_lost = false;
+@@ -687,7 +743,6 @@ static void _plugin_destroy_session(janus_plugin_session* session, int *err) {
+ 			us_janus_client_destroy(client);
+ 			found = true;
+ 		} else {
+-			has_watchers = (has_watchers || atomic_load(&client->transmit));
+ 			has_listeners = (has_listeners || atomic_load(&client->transmit_acap));
+ 			has_speakers = (has_speakers || atomic_load(&client->transmit_aplay));
+ 		}
+@@ -696,7 +751,7 @@ static void _plugin_destroy_session(janus_plugin_session* session, int *err) {
+ 		US_LOG_ERROR("No session %p", session);
+ 		*err = -2;
+ 	}
+-	atomic_store(&_g_has_watchers, has_watchers);
++	_unsafe_update_watchers();
+ 	atomic_store(&_g_has_listeners, has_listeners);
+ 	atomic_store(&_g_has_speakers, has_speakers);
+ 	_UNLOCK_ALL;
+@@ -724,7 +779,6 @@ static void _set_transmit(janus_plugin_session *session, const char *msg, bool t
+ 	_IF_DISABLED({ return; });
+ 	_LOCK_ALL;
+ 	bool found = false;
+-	bool has_watchers = false;
+ 	US_LIST_ITERATE(_g_clients, client, {
+ 		if (client->session == session) {
+ 			const bool was_transmitting = atomic_exchange(&client->transmit, transmit);
+@@ -735,17 +789,16 @@ static void _set_transmit(janus_plugin_session *session, const char *msg, bool t
+ 				// client would then receive only P-frames and show a black screen
+ 				// until something (browser PLI or UI fallback) asks for a keyframe.
+ 				// Request one right when the media path is actually up.
+-				atomic_store(&_g_key_required, true);
++				atomic_store(&_get_video(client)->key_required, true);
+ 			}
+ 			// US_LOG_INFO("%s session %p", msg, session);
+ 			found = true;
+ 		}
+-		has_watchers = (has_watchers || atomic_load(&client->transmit));
+ 	});
+ 	if (!found) {
+ 		US_LOG_ERROR("No session %p", session);
+ 	}
+-	atomic_store(&_g_has_watchers, has_watchers);
++	_unsafe_update_watchers();
+ 	_UNLOCK_ALL;
+ }
+ 
+@@ -818,6 +871,7 @@ static struct janus_plugin_result *_plugin_handle_message(
+ 
+ 	} else if (!strcmp(request_str, "watch")) {
+ 		uint video_orient = 0;
++		bool with_h265 = false;
+ 		bool with_acap = false;
+ 		bool with_aplay = false;
+ 		bool with_vplay = false;
+@@ -834,6 +888,10 @@ static struct janus_plugin_result *_plugin_handle_message(
+ 				READ_BOOL(with_aplay, "mic", us_au_probe(_g_config->aplay_dev_name));
+ 				READ_BOOL(with_vplay, "camera", _is_camera_enabled());
+ #				undef READ_BOOL
++				{
++					const char *const video = json_string_value(json_object_get(params, "video"));
++					with_h265 = (video != NULL && !strcmp(video, "h265") && _g_h265.sink_name != NULL);
++				}
+ 				{
+ 					json_t *const obj = json_object_get(params, "orientation");
+ 					if (obj != NULL && json_is_integer(obj)) {
+@@ -849,7 +907,8 @@ static struct janus_plugin_result *_plugin_handle_message(
+ 
+ 		{
+ 			_LOCK_ALL;
+-			with_vplay = (with_vplay && _g_camera.active && !_g_camera.client);
++			// The camera comes in the same media section and only in H.264
++			with_vplay = (with_vplay && !with_h265 && _g_camera.active && !_g_camera.client);
+ 
+ 			bool has_listeners = false;
+ 			bool has_speakers = false;
+@@ -858,6 +917,7 @@ static struct janus_plugin_result *_plugin_handle_message(
+ 					char *const sdp = us_sdp_create(
+ 						client->video_ssrc,
+ 						client->audio_ssrc,
++						with_h265,
+ 						with_acap,
+ 						with_aplay,
+ 						with_vplay);
+@@ -866,6 +926,10 @@ static struct janus_plugin_result *_plugin_handle_message(
+ 					json_decref(offer_jsep);
+ 					free(sdp);
+ 
++					if (atomic_exchange(&client->h265, with_h265) != with_h265) {
++						_unsafe_update_watchers();
++					}
++					atomic_store(&_get_video(client)->has_watchers, true); // Open the sink before the media is up
+ 					atomic_store(&client->transmit_acap, with_acap);
+ 					atomic_store(&client->transmit_aplay, with_aplay);
+ 					atomic_store(&client->video_orient, video_orient);
+@@ -899,7 +963,8 @@ static struct janus_plugin_result *_plugin_handle_message(
+ 		_UNLOCK_VPLAY
+ 
+ 		json_t *const features = json_pack(
+-			"{s:b, s:b, s:{s:b, s:o*}, s:{s:s?}}",
++			"{s:b, s:b, s:b, s:{s:b, s:o*}, s:{s:s?}}",
++			"h265", (_g_h265.sink_name != NULL),
+ 			"audio", us_au_probe(_g_config->acap_dev_name),
+ 			"mic", us_au_probe(_g_config->aplay_dev_name),
+ 			"camera",
+@@ -914,7 +979,7 @@ static struct janus_plugin_result *_plugin_handle_message(
+ 
+ 	} else if (!strcmp(request_str, "key_required")) {
+ 		// US_LOG_INFO("Got key_required message");
+-		atomic_store(&_g_key_required, true);
++		_require_key(session);
+ 
+ 	} else {
+ 		PUSH_ERROR(405, "Not implemented");
+@@ -969,7 +1034,7 @@ static void _plugin_incoming_rtcp(janus_plugin_session *session, janus_plugin_rt
+ 		janus_rtcp_has_pli(packet->buffer, packet->length)
+ 		|| janus_rtcp_has_fir(packet->buffer, packet->length)
+ 	) {
+-		atomic_store(&_g_key_required, true);
++		_require_key(session);
+ 	}
+ 
+ 	janus_rtcp_header *header = (janus_rtcp_header *)packet->buffer;
+@@ -997,7 +1062,7 @@ static void _plugin_incoming_rtcp(janus_plugin_session *session, janus_plugin_rt
+ static int _plugin_get_api_compatibility(void)		{ return JANUS_PLUGIN_API_VERSION; }
+ static int _plugin_get_version(void)				{ return US_VERSION_U; }
+ static const char *_plugin_get_version_string(void)	{ return US_VERSION; }
+-static const char *_plugin_get_description(void)	{ return "PiKVM uStreamer Janus plugin for H.264 video"; }
++static const char *_plugin_get_description(void)	{ return "PiKVM uStreamer Janus plugin for H.264 and H.265 video"; }
+ static const char *_plugin_get_name(void)			{ return US_PLUGIN_NAME; }
+ static const char *_plugin_get_author(void)			{ return "Maxim Devaev <mdevaev@gmail.com>"; }
+ static const char *_plugin_get_package(void)		{ return US_PLUGIN_PACKAGE; }
+diff --git a/janus/src/rtp.h b/janus/src/rtp.h
+index edac4e7..c896890 100644
+--- a/janus/src/rtp.h
++++ b/janus/src/rtp.h
+@@ -39,6 +39,7 @@
+ #define US_RTP_PAYLOAD_SIZE		(US_RTP_TOTAL_SIZE - US_RTP_HEADER_SIZE)
+ 
+ #define US_RTP_H264_PAYLOAD		96
++#define US_RTP_H265_PAYLOAD		97
+ #define US_RTP_OPUS_PAYLOAD		111
+ 
+ #define US_RTP_OPUS_HZ			48000
+diff --git a/janus/src/rtpv.c b/janus/src/rtpv.c
+index 34452f0..1837ab0 100644
+--- a/janus/src/rtpv.c
++++ b/janus/src/rtpv.c
+@@ -44,11 +44,12 @@ static void _rtpv_process_nalu_small(us_rtpv_s *rtpv, const u8 *data, uz size, u
+ static void _rtpv_process_nalu_big(us_rtpv_s *rtpv, const u8 *data, uz size, u32 pts, bool first_nalu, bool last_nalu);
+ 
+ 
+-us_rtpv_s *us_rtpv_init(us_rtp_callback_f callback) {
++us_rtpv_s *us_rtpv_init(us_rtp_callback_f callback, bool h265) {
+ 	us_rtpv_s *rtpv;
+ 	US_CALLOC(rtpv, 1);
+ 	rtpv->rtp = us_rtp_init();
+-	us_rtp_assign(rtpv->rtp, US_RTP_H264_PAYLOAD, true);
++	us_rtp_assign(rtpv->rtp, (h265 ? US_RTP_H265_PAYLOAD : US_RTP_H264_PAYLOAD), true);
++	rtpv->h265 = h265;
+ 	rtpv->callback = callback;
+ 	return rtpv;
+ }
+@@ -61,7 +62,7 @@ void us_rtpv_destroy(us_rtpv_s *rtpv) {
+ #define _PRE 3 // Annex B prefix length
+ 
+ void us_rtpv_wrap(us_rtpv_s *rtpv, const us_frame_s *frame, bool zero_playout_delay) {
+-	US_A(frame->format == V4L2_PIX_FMT_H264);
++	US_A(frame->format == (rtpv->h265 ? V4L2_PIX_FMT_HEVC : V4L2_PIX_FMT_H264));
+ 
+ 	if (frame->used <= _PRE) {
+ 		return;
+@@ -83,6 +84,8 @@ void us_rtpv_wrap(us_rtpv_s *rtpv, const us_frame_s *frame, bool zero_playout_de
+ 	}
+ 	uz begin = offset_to_first + _PRE;
+ 
++	const uz header_size = (rtpv->h265 ? 2 : 1); // NALU header
++
+ 	bool first_nalu = true;
+ 	while (begin < frame->used) { // Find and iterate by NALUs
+ 		const u8 *const data = frame->data + begin;
+@@ -93,7 +96,7 @@ void us_rtpv_wrap(us_rtpv_s *rtpv, const us_frame_s *frame, bool zero_playout_de
+ 			if (size > 1 && data[size - 1] == 0) { // Check for extra trailing zero
+ 				--size;
+ 			}
+-			if (size > 1) { // Skip too short NALUs
++			if (size > header_size) { // Skip too short NALUs
+ 				_rtpv_process_nalu(rtpv, data, size, pts, first_nalu, false);
+ 				first_nalu = false;
+ 			}
+@@ -101,7 +104,7 @@ void us_rtpv_wrap(us_rtpv_s *rtpv, const us_frame_s *frame, bool zero_playout_de
+ 
+ 		} else { // Process the tail
+ 			const uz size = frame->used - begin;
+-			if (size > 1) {
++			if (size > header_size) {
+ 				_rtpv_process_nalu(rtpv, data, size, pts, first_nalu, true);
+ 				first_nalu = false;
+ 			}
+@@ -160,15 +163,19 @@ static void _rtpv_process_nalu_big(us_rtpv_s *rtpv, const u8 *data, uz size, u32
+ 	US_A(size > 1);
+ 	US_A(!_is_nalu_small(size));
+ 
+-	const uint ref_idc = (data[0] >> 5) & 3;
+-	const uint type = data[0] & 0x1F;
+ 	us_rtp_s *rtp = rtpv->rtp;
+ 	u8 *dg = rtp->datagram;
+ 
+-	const uz fu_overhead = US_RTP_HEADER_SIZE + 2; // FU-A overhead
++	// The NALU header is not sent as is: its fields go to the header of the fragment.
++	//   - H.264, FU-A: https://tools.ietf.org/html/rfc6184#section-5.8
++	//   - H.265, FU: https://tools.ietf.org/html/rfc7798#section-4.4.3
++	const uz nalu_header_size = (rtpv->h265 ? 2 : 1);
++	const uint type = (rtpv->h265 ? ((data[0] >> 1) & 0x3F) : (data[0] & 0x1F));
++
++	const uz fu_overhead = US_RTP_HEADER_SIZE + nalu_header_size + 1;
+ 
+-	const u8 *src = data + 1;
+-	sz remaining = size - 1;
++	const u8 *src = data + nalu_header_size;
++	sz remaining = size - nalu_header_size;
+ 
+ 	bool first = true;
+ 	while (remaining > 0) {
+@@ -180,7 +187,12 @@ static void _rtpv_process_nalu_big(us_rtpv_s *rtpv, const u8 *data, uz size, u32
+ 
+ 		us_rtp_write_header(rtp, pts, (last_nalu && last));
+ 
+-		dg[US_RTP_HEADER_SIZE] = 28 | (ref_idc << 5);
++		if (rtpv->h265) {
++			dg[US_RTP_HEADER_SIZE] = (data[0] & 0x81) | (49 << 1);
++			dg[US_RTP_HEADER_SIZE + 1] = data[1]; // The rest of the layer ID and the temporal ID
++		} else {
++			dg[US_RTP_HEADER_SIZE] = 28 | (data[0] & 0x60); // With ref_idc
++		}
+ 
+ 		u8 fu = type;
+ 		if (first) {
+@@ -189,7 +201,7 @@ static void _rtpv_process_nalu_big(us_rtpv_s *rtpv, const u8 *data, uz size, u32
+ 		if (last) {
+ 			fu |= 0x40;
+ 		}
+-		dg[US_RTP_HEADER_SIZE + 1] = fu;
++		dg[fu_overhead - 1] = fu;
+ 
+ 		memcpy(dg + fu_overhead, src, frag_size);
+ 		rtp->used = fu_overhead + frag_size;
+diff --git a/janus/src/rtpv.h b/janus/src/rtpv.h
+index f0a3932..34ff428 100644
+--- a/janus/src/rtpv.h
++++ b/janus/src/rtpv.h
+@@ -30,11 +30,12 @@
+ 
+ typedef struct {
+ 	us_rtp_s			*rtp;
++	bool				h265;
+ 	us_rtp_callback_f	callback;
+ } us_rtpv_s;
+ 
+ 
+-us_rtpv_s *us_rtpv_init(us_rtp_callback_f callback);
++us_rtpv_s *us_rtpv_init(us_rtp_callback_f callback, bool h265);
+ void us_rtpv_destroy(us_rtpv_s *rtpv);
+ 
+ void us_rtpv_wrap(us_rtpv_s *rtpv, const us_frame_s *frame, bool zero_playout_delay);
+diff --git a/janus/src/sdp.c b/janus/src/sdp.c
+index 47f3f56..f6d0542 100644
+--- a/janus/src/sdp.c
++++ b/janus/src/sdp.c
+@@ -34,18 +34,19 @@
+ #include "rtpa.h"
+ 
+ 
+-char *us_sdp_create(u32 video_ssrc, u32 audio_ssrc, bool acap, bool aplay, bool vplay) {
++char *us_sdp_create(u32 video_ssrc, u32 audio_ssrc, bool h265, bool acap, bool aplay, bool vplay) {
+ 	char *video_sdp;
+ 	{
+ 		// https://tools.ietf.org/html/rfc6184
+ 		// https://github.com/meetecho/janus-gateway/issues/2443
+-		const uint pl = US_RTP_H264_PAYLOAD;
++		// https://tools.ietf.org/html/rfc7798 - H.265, Main profile, up to the level 5.1 (4K60)
++		const uint pl = (h265 ? US_RTP_H265_PAYLOAD : US_RTP_H264_PAYLOAD);
+ 		US_ASPRINTF(
+ 			video_sdp,
+ 			"m=video 1 RTP/SAVPF %u" RN
+ 			"c=IN IP4 0.0.0.0" RN
+-			"a=rtpmap:%u H264/90000" RN
+-			"a=fmtp:%u profile-level-id=42E01F;packetization-mode=1" RN
++			"a=rtpmap:%u %s/90000" RN
++			"a=fmtp:%u %s" RN
+ 			"a=rtcp-fb:%u ccm fir" RN
+ 			"a=rtcp-fb:%u nack" RN
+ 			"a=rtcp-fb:%u nack pli" RN
+@@ -57,7 +58,12 @@ char *us_sdp_create(u32 video_ssrc, u32 audio_ssrc, bool acap, bool aplay, bool
+ 			"a=extmap:2/sendonly http://www.webrtc.org/experiments/rtp-hdrext/playout-delay" RN
+ 			"a=extmap:3/sendonly http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time" RN
+ 			"a=%s" RN,
+-			pl, pl, pl, pl, pl, pl, pl,
++			pl,
++			pl, (h265 ? "H265" : "H264"),
++			pl, (h265
++				? "level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST"
++				: "profile-level-id=42E01F;packetization-mode=1"),
++			pl, pl, pl, pl,
+ 			video_ssrc,
+ 			(vplay ? "sendrecv" : "sendonly"));
+ 	}
+diff --git a/janus/src/sdp.h b/janus/src/sdp.h
+index 32dd477..40d9086 100644
+--- a/janus/src/sdp.h
++++ b/janus/src/sdp.h
+@@ -25,4 +25,4 @@
+ #include "uslibs/types.h"
+ 
+ 
+-char *us_sdp_create(u32 video_ssrc, u32 audio_ssrc, bool acap, bool aplay, bool vplay);
++char *us_sdp_create(u32 video_ssrc, u32 audio_ssrc, bool h265, bool acap, bool aplay, bool vplay);

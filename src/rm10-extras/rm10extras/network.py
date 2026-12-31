@@ -19,6 +19,8 @@ from .wpa import Wpa, WpaError, wpa_psk
 CONNECT_TIMEOUT = 30.0
 HELPER = "/usr/libexec/rm10-extras/net-apply"
 SETTINGS = "/userdata/system/network"
+SHARE_STATUS = "/run/rm10-share.json"  # Written by net-share while its service runs
+SHARE_SETTLED = "/run/rm10-share-settled"  # net-share: whether it turned the choice off after a start
 ZONEINFO = "/usr/share/zoneinfo"
 
 
@@ -50,6 +52,7 @@ class Network:
                 "ip": addrs.get("eth0", []),
                 **_cable_settings(),
             },
+            "share": _share_settings(),
             "job": self.job,
         }
 
@@ -190,6 +193,9 @@ class Network:
     async def confirm(self) -> None:
         await _helper("confirm")
 
+    async def share(self, on: bool) -> None:
+        await _helper("share", "on" if on else "off")
+
     async def hostname(self, name: str) -> None:
         await _helper("hostname", name.strip())
 
@@ -242,6 +248,29 @@ def _cable_settings() -> dict:
     out["pending"] = any(os.path.exists(os.path.join(SETTINGS, f"20-eth0.network.{end}"))
                          for end in ("prev", "prev-none"))
     return out
+
+
+def _has_wifi() -> bool:
+    return os.path.exists("/sys/class/net/wlan0")
+
+
+def _share_settings() -> dict:
+    """The saved choice, and what net-share is doing about it now."""
+    if not os.path.exists(os.path.join(SETTINGS, "share")):
+        try:
+            with open(SHARE_SETTLED) as file:
+                gave_up = file.read(32).strip() == "gave-up"
+        except (OSError, ValueError):
+            gave_up = False
+        return {"on": False, "state": ("gave-up" if gave_up else "off"), "devices": []}
+    if not _has_wifi():
+        return {"on": True, "state": "no-adapter", "devices": []}
+    try:
+        with open(SHARE_STATUS) as file:
+            status = json.load(file)
+        return {"on": True, "state": str(status["state"]), "devices": [str(a) for a in status["devices"]]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"on": True, "state": "starting", "devices": []}
 
 
 def _offset(zone: str) -> int:
@@ -368,6 +397,14 @@ def setup(app: web.Application, net: (Network | None) = None) -> Network:
     async def post_confirm(_: web.Request) -> web.Response:
         await net.confirm()
         return web.json_response({})
+
+    @routes.post(f"{base}/share")
+    async def post_share(request: web.Request) -> web.Response:
+        on = (await body_of(request)).get("on")
+        if not isinstance(on, bool):
+            raise BadRequest("on must be true or false")
+        await net.share(on)
+        return web.json_response({"share": _share_settings()})
 
     @routes.get(f"{base}/timezones")
     async def get_timezones(_: web.Request) -> web.Response:

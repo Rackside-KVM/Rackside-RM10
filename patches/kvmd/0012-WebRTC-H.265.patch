@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: siraz1513 <19806636+siraz1513@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 21:45:00 +0000
+Subject: [PATCH] WebRTC H.265
+
+The KVM page shows "WebRTC H.265" when the streamer has H.265 and the browser says it can
+receive it over WebRTC. If the choice is not available any more the page goes back to
+WebRTC H.264.
+---
+ web/kvm/index.html               |  2 ++
+ web/kvm/navbar-system.pug        |  1 +
+ web/share/js/kvm/stream.js       |  8 +++++++-
+ web/share/js/kvm/stream_janus.js | 23 ++++++++++++++++++-----
+ 4 files changed, 28 insertions(+), 6 deletions(-)
+
+diff --git a/web/kvm/index.html b/web/kvm/index.html
+index d6258e7..7245233 100644
+--- a/web/kvm/index.html
++++ b/web/kvm/index.html
+@@ -330,6 +330,8 @@
+                     <div class="radio-box">
+                           <input type="radio" id="stream-mode-radio-janus" name="stream-mode-radio" value="janus">
+                           <label for="stream-mode-radio-janus">WebRTC<br>H.264</label>
++                          <input type="radio" id="stream-mode-radio-janus-h265" name="stream-mode-radio" value="janus-h265">
++                          <label class="hidden" id="stream-mode-radio-janus-h265-label" for="stream-mode-radio-janus-h265">WebRTC<br>H.265</label>
+                           <input type="radio" id="stream-mode-radio-media" name="stream-mode-radio" value="media">
+                           <label for="stream-mode-radio-media">Direct<br>H.264</label>
+                           <input type="radio" id="stream-mode-radio-media-h265" name="stream-mode-radio" value="media-h265">
+diff --git a/web/kvm/navbar-system.pug b/web/kvm/navbar-system.pug
+index 1d792d7..d7c3f00 100644
+--- a/web/kvm/navbar-system.pug
++++ b/web/kvm/navbar-system.pug
+@@ -87,6 +87,7 @@ li.right#system-dropdown
+ 				td
+ 					+menu_radio("stream-mode-radio", [
+ 						{title: "WebRTC<br>H.264", value: "janus"},
++						{title: "WebRTC<br>H.265", value: "janus-h265", hidden: true},
+ 						{title: "Direct<br>H.264", value: "media"},
+ 						{title: "Direct<br>H.265", value: "media-h265", hidden: true},
+ 						{title: "Legacy<br>MJPEG", value: "mjpeg", checked: true},
+diff --git a/web/share/js/kvm/stream.js b/web/share/js/kvm/stream.js
+index cb32e8f..79f1389 100644
+--- a/web/share/js/kvm/stream.js
++++ b/web/share/js/kvm/stream.js
+@@ -272,6 +272,7 @@ export function Streamer() {
+ 			let has_media = (f.h264 && sup_vd); // Don't check sup_h264 for sure
+ 			let has_media_h265 = !!(f.h265 && __sup_h265);
+ 			let has_janus = (__janus_imported && f.h264 && sup_webrtc); // Same
++			let has_janus_h265 = !!(has_janus && f.h265 && JanusStreamer.is_h265_available());
+ 
+ 			tools.info(
+ 				`Stream: Janus WebRTC state: features.h264=${f.h264},`
+@@ -301,9 +302,13 @@ export function Streamer() {
+ 			tools.feature.setEnabled($("stream-h264-bitrate"), f.h264);
+ 			tools.feature.setEnabled($("stream-h264-gop"), f.h264);
+ 			tools.feature.setEnabled($("stream-mode"), f.h264);
++			tools.hidden.setVisible($("stream-mode-radio-janus-h265-label"), has_janus_h265);
+ 			tools.hidden.setVisible($("stream-mode-radio-media-h265-label"), has_media_h265);
+ 
+ 			let mode = tools.storage.get("stream.mode", "janus");
++			if (mode === "janus-h265" && !has_janus_h265) {
++				mode = "janus";
++			}
+ 			if (mode === "janus" && !has_janus) {
+ 				mode = "media";
+ 			}
+@@ -399,6 +404,7 @@ export function Streamer() {
+ 		let args = [];
+ 		switch (mode) {
+ 			case "janus": cls = JanusStreamer; break;
++			case "janus-h265": cls = JanusStreamer; args = ["h265"]; break;
+ 			case "media": cls = MediaStreamer; break;
+ 			case "media-h265": cls = MediaStreamer; args = ["h265"]; break;
+ 		}
+@@ -417,7 +423,7 @@ export function Streamer() {
+ 		if (mode !== __streamer.getMode()) {
+ 			tools.hidden.setVisible($("stream-canvas"), (mode === "media" || mode === "media-h265"));
+ 			tools.hidden.setVisible($("stream-image"), (mode === "mjpeg"));
+-			tools.hidden.setVisible($("stream-video"), (mode === "janus"));
++			tools.hidden.setVisible($("stream-video"), (mode === "janus" || mode === "janus-h265"));
+ 			__resetStream(mode);
+ 		}
+ 	};
+diff --git a/web/share/js/kvm/stream_janus.js b/web/share/js/kvm/stream_janus.js
+index c0bfa23..8245b4e 100644
+--- a/web/share/js/kvm/stream_janus.js
++++ b/web/share/js/kvm/stream_janus.js
+@@ -31,7 +31,7 @@ import {wm} from "../wm.js";
+ var _Janus = null;
+ 
+ 
+-export function JanusStreamer(__setActive, __setInactive, __setInfo, __watchHook, __organizeHook) {
++export function JanusStreamer(__setActive, __setInactive, __setInfo, __watchHook, __organizeHook, __format="h264") {
+ 
+ 	var self = this;
+ 
+@@ -190,7 +190,7 @@ export function JanusStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 	};
+ 
+ 	self.getName = function() {
+-		let name = "WebRTC H.264";
++		let name = (__format === "h265" ? "WebRTC H.265" : "WebRTC H.264");
+ 		if (__has_audio && !!__use_audio) {
+ 			name += " + Audio";
+ 		}
+@@ -203,7 +203,7 @@ export function JanusStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 		}
+ 		return name;
+ 	};
+-	self.getMode = () => "janus";
++	self.getMode = () => (__format === "h265" ? "janus-h265" : "janus");
+ 
+ 	self.getResolution = function() {
+ 		let el = $("stream-video");
+@@ -421,10 +421,16 @@ export function JanusStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 						__setInfo(false, false, "");
+ 					} else if (msg.result.status === "features") {
+ 						let f = msg.result.features;
++						if (__format === "h265" && !f.h265) {
++							let msg = "No H.265 stream available for WebRTC on PiKVM";
++							__logError(msg);
++							__setInfo(false, false, msg);
++							return;
++						}
+ 						tools.feature.setEnabled($("stream-audio"), (__has_audio = f.audio));
+ 						tools.feature.setEnabled($("stream-mic"), (__has_mic = f.mic));
+ 						tools.feature.setEnabled($("stream-mic-raw"), (__has_mic && !tools.browser.is_safari));
+-						tools.feature.setEnabled($("stream-camera"), (__has_camera = (f.camera && f.camera.enabled)));
++						tools.feature.setEnabled($("stream-camera"), (__has_camera = (__format === "h264" && f.camera && f.camera.enabled)));
+ 						tools.feature.setEnabled($("stream-multimedia"), (__has_audio || __has_mic || __has_camera));
+ 						__ice = f.ice;
+ 						__camera_req = ((__has_camera && __use_camera && f.camera.request) ? f.camera.request : null);
+@@ -705,8 +711,9 @@ export function JanusStreamer(__setActive, __setInactive, __setInfo, __watchHook
+ 		if (__handle) {
+ 			let audio = (__has_audio && !!__use_audio);
+ 			let mic = (__has_mic && __use_mic ? __use_mic : null);
+-			__logInfo(`Sending WATCH(orient=${__orient}, audio=${audio}, mic=${mic}, camera=${__camera_req}) ...`);
++			__logInfo(`Sending WATCH(video=${__format}, orient=${__orient}, audio=${audio}, mic=${mic}, camera=${__camera_req}) ...`);
+ 			__handle.send({"message": {"request": "watch", "params": {
++				"video": __format,
+ 				"orientation": __orient,
+ 				"audio": audio,
+ 				"mic": !!mic,
+@@ -824,3 +831,9 @@ function _makeSmartCameraTrack(track, res) {
+ 
+ 	return canvas.captureStream().getVideoTracks()[0];
+ };
++
++JanusStreamer.is_h265_available = function() {
++	// Unlike H.264, it's only in some browsers and on some GPUs
++	let caps = window.RTCRtpReceiver?.getCapabilities?.("video");
++	return !!caps?.codecs.some((codec) => codec.mimeType.toLowerCase() === "video/h265");
++};

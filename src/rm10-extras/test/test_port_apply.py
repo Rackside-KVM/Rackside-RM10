@@ -464,6 +464,94 @@ class SshApprovalTest(unittest.TestCase):
             self.add(self.OTHER, req["id"], code)
         self.assertEqual(len(self.keys()), 1)
 
+    def test_the_reset_button_approves_a_key_without_a_code(self) -> None:
+        self.core.by_button = lambda: True
+        req = self.request()
+        self.assertIn("presses", req)
+
+        def add(key: str) -> None:
+            port_apply.ssh(["add", key, "--id", req["id"], "--pressed"])
+
+        def press(count: int) -> None:  # The button's daemon is root itself, not through sudo
+            self.core.is_root_direct = lambda: True
+            self.core.press(count)
+            self.core.is_root_direct = lambda: False
+
+        for _ in range(2):
+            with self.assertRaises(port_apply.Refused) as cm:
+                add(self.KEY)
+            self.assertIn("not pressed yet", str(cm.exception))
+            self.assertEqual(self.keys(), [])
+            press(self.core.status()["presses"]["n"])
+        with self.assertRaises(port_apply.Refused):  # Another key than the one asked for
+            add(self.OTHER)
+        self.assertEqual(self.keys(), [])
+        add(self.KEY)
+        self.assertEqual([k["comment"] for k in self.keys()], ["me@laptop"])
+        with self.assertRaises(port_apply.Refused):  # Once
+            add(self.OTHER)
+
+    def test_pressed_does_not_pass_where_the_code_is_asked(self) -> None:
+        req = self.request()
+        with self.assertRaises(port_apply.Refused):
+            port_apply.ssh(["add", self.KEY, "--id", req["id"], "--pressed"])
+        self.assertEqual(self.keys(), [])
+
+    def test_the_switches_need_the_button_where_there_is_no_screen(self) -> None:
+        import contextlib
+        import io
+        import json
+        from unittest import mock
+        done: list = []
+
+        def run(*args: str) -> str:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                (port_apply.serial if args[0] == "serial" else port_apply.media)(list(args[1:]))
+            return out.getvalue()
+
+        def press() -> None:
+            self.core.is_root_direct = lambda: True
+            self.core.press(self.core.status()["presses"]["n"])
+            self.core.is_root_direct = lambda: False
+
+        with mock.patch.object(port_apply, "_restart_usb", lambda: True), \
+                mock.patch.object(port_apply, "_gadget_has_drive", lambda: None), \
+                mock.patch.object(port_apply, "_set_media", done.append), \
+                mock.patch.object(port_apply, "ROOT_PASSWD", "/nonexistent"), \
+                mock.patch.object(port_apply, "DEV_YAML", "/nonexistent"):
+            # A board with a screen: as before, and no button there
+            self.core.by_button = lambda: False
+            run("media", "off")
+            self.assertEqual([False], done)
+            for args in (("request", "off"), ("off", "--id", "0" * 16, "--pressed")):
+                with self.assertRaises(port_apply.Refused):
+                    run("media", *args)
+            done.clear()
+            self.core.by_button = lambda: True
+            with self.assertRaises(port_apply.Refused):
+                run("media", "off")
+            with self.assertRaises(port_apply.Refused) as cm:  # No root password: nobody is asked to press
+                run("serial", "request", "on")
+            self.assertIn("root password", str(cm.exception))
+            req = json.loads(run("media", "request", "off"))
+            self.assertIn("presses", req)
+            press()
+            with self.assertRaises(port_apply.Refused):
+                run("media", "off", "--id", req["id"], "--pressed")
+            press()
+            for args in (("media", "on"), ("serial", "off")):  # Not what was approved
+                with self.assertRaises(port_apply.Refused):
+                    run(*args, "--id", req["id"], "--pressed")
+            self.assertEqual([], done)
+            run("media", "off", "--id", req["id"], "--pressed")
+            self.assertEqual([False], done)
+            with self.assertRaises(port_apply.Refused):  # Once
+                run("media", "off", "--id", req["id"], "--pressed")
+            self.core.is_root_direct = lambda: True  # Root over SSH needs no button
+            run("media", "on")
+            self.assertEqual([False, True], done)
+
     def test_the_code_is_for_that_key_only(self) -> None:
         req = self.request()
         with self.assertRaises(port_apply.Refused) as cm:

@@ -362,6 +362,9 @@ static void read_kvmd(void)
 		v = json_object_get(json_object_get(json_object_get(streamer, "sinks"), "h264"), "has_clients");
 		if (json_is_true(v))
 			watching++;
+		v = json_object_get(json_object_get(json_object_get(streamer, "sinks"), "h265"), "has_clients");
+		if (json_is_true(v))
+			watching++;
 	}
 	json_decref(root);
 	pthread_mutex_lock(&kvmd_lock);

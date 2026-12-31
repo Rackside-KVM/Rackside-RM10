@@ -63,7 +63,7 @@ NEEDS_CODE = ": it needs the code from the screen"  # What root says about a sig
 ENDED = {  # How a request that is not waiting any more ended, for the job's error
     "expired": "The code expired", "refused": "It was refused on the device", "cancelled": "It was cancelled",
     "burnt": "Too many wrong codes", "replaced": "A newer request replaced it", "done": "The request was used",
-    "none": "The request is gone",
+    "none": "The request is gone", "miscounted": "The button was pressed another number of times",
 }
 IMAGE_MAX = 512 * 1024 * 1024
 ROOM_SPARE = 64 * 1024 * 1024  # Left free on /userdata after a download, for the state and the logs
@@ -222,8 +222,14 @@ class Updates:
         return {"name": self.release.get("NAME", ""), "version": self.release.get("VERSION_ID", ""),
                 "build": self.release.get("BUILD_ID", "")}
 
+    def has_releases(self) -> bool:
+        """The project's releases are for the Comet Pro (rm10) only. os-slot refuses another board's image too."""
+        return self.release.get("BOARD", "rm10") == "rm10"
+
     def available(self) -> (dict | None):
         """The latest release when it is newer than this system."""
+        if not self.has_releases():
+            return None  # Also for a result saved before the check knew the board
         latest = self.check_result().get("latest")
         if latest and is_newer(latest.get("version", ""), self.current()["version"]):
             return latest
@@ -257,7 +263,9 @@ class Updates:
 
         repo = repo_of(self.release.get("HOME_URL", ""))
         result: dict = {"checked_at": time.time()}
-        if not repo:
+        if not self.has_releases():
+            result["error"] = "There are no releases for this device: install a new image with the recovery page"
+        elif not repo:
             result["error"] = "This system names no GitHub repository"
         else:
             try:
@@ -518,22 +526,26 @@ class Updates:
                     "why": before.get("why", ""), "size": before.get("size", 0), "sha256": before.get("sha256", ""),
                     "source": before.get("source", ""), "by": by}
 
-    async def approve(self, req_id: str, code: str, by: str = "web") -> None:
+    async def approve(self, req_id: str, code: str, by: str = "web", pressed: bool = False) -> None:
         """The code the person typed (the front screen showed it): root checks it against its own request and
-        installs the copy it holds. The code goes in stdin, never in the arguments."""
+        installs the copy it holds. The code goes in stdin, never in the arguments. pressed: the
+        reset button approved it (a device without a front screen), which root knows by itself; no code."""
         job = self.job
         if job.get("state") != "approving" or job.get("id") != req_id or job.get("by") != by:
             raise BadRequest("There is no install waiting for this code: ask again")
-        if not (approval.ID.fullmatch(req_id) and isinstance(code, str) and approval.CODE.fullmatch(code)):
+        if not pressed and not (approval.ID.fullmatch(req_id) and isinstance(code, str) and approval.CODE.fullmatch(code)):
             raise BadRequest("The code is six digits")
         version = job.get("version", "")
         self.job = {"state": "installing", "version": version, "signed": False}
         try:
-            await run_helper_out(SYS, "install-update", "--id", req_id, "--code", "-", stdin=code + "\n")
+            if pressed:
+                await run_helper_out(SYS, "install-update", "--id", req_id, "--pressed")
+            else:
+                await run_helper_out(SYS, "install-update", "--id", req_id, "--code", "-", stdin=code + "\n")
         except BadRequest as ex:
             reason = approval.reason_of(str(ex))
-            if reason == "wrong":
-                self.job = job  # The request lives on, with fewer tries
+            if reason in ("wrong", "unpressed"):
+                self.job = job  # The request lives on
             elif reason == "other":
                 self.job = {"state": "error", "error": "The install failed; the running version stays",
                             "version": version}
@@ -778,7 +790,9 @@ def setup(app: web.Application, updates: (Updates | None) = None) -> Updates:
     @routes.post(f"{BASE}/install")
     async def post_install(request: web.Request) -> web.Response:
         body = await body_of(request)
-        if "code" in body or "id" in body:
+        if body.get("pressed") is True:
+            await up.approve(body.get("id"), "", pressed=True)  # type: ignore[arg-type]
+        elif "code" in body or "id" in body:
             # The code goes in stdin: arguments land in sudo's log and the process list
             await up.approve(body.get("id"), body.get("code"))  # type: ignore[arg-type]
         else:

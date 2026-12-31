@@ -13,6 +13,7 @@ POLL=${OS_HEALTH_POLL:-5}
 WAIT=${OS_HEALTH_WAIT:-300}  # seconds
 SSH_ENABLED=${OS_HEALTH_SSH_ENABLED:-/userdata/system/ssh/enabled}
 SSH_DEV=${OS_HEALTH_SSH_DEV:-/usr/lib/systemd/system/sshd.service.d/90-dev.conf}
+SCREEN_UNIT=${OS_HEALTH_SCREEN_UNIT:-/usr/lib/systemd/system/rm10-screen.service}
 KVMD_SOCK=${OS_HEALTH_KVMD_SOCK:-/run/kvmd/kvmd.sock}
 EXTRAS_SOCK=${OS_HEALTH_EXTRAS_SOCK:-/run/rm10-extras/extras.sock}
 OS_DIR=${OS_HEALTH_DIR:-/userdata/system/os}
@@ -21,7 +22,9 @@ OS_SLOT=${OS_HEALTH_SLOT:-/usr/libexec/rm10/os-slot}
 # The units that must be active and stay up, on one line. sshd counts only while SSH is on: switched on
 # (sshd.service.d keeps it from starting otherwise) or always on, in the development image.
 units() {
-	u="kvmd.service kvmd-nginx.service rm10-extras.service rm10-screen.service reset-button.service"
+	u="kvmd.service kvmd-nginx.service rm10-extras.service reset-button.service"
+	# Not on a board without the front screen (the Comet PoE)
+	[ ! -e "$SCREEN_UNIT" ] || u="$u rm10-screen.service"
 	{ [ -e "$SSH_ENABLED" ] || [ -e "$SSH_DEV" ]; } && u="$u sshd.service"
 	echo "$u"
 }

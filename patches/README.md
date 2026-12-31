@@ -163,6 +163,16 @@ itself, with the pixels as they are. How and the numbers: [docs/dev/kernel.md](.
 `ustreamer/test/test_exact264.c`, whose streams FFmpeg has to decode to the same pixels, `test_exact264flow.c` (who writes each
 frame) and `test_memsink_gap.c`.
 
+### H.265 (2026-12-30)
+
+`0014-h265-sink.patch` (`--h265-sink`): a second MPP encoder, H.265 Main, with a memory sink and a thread of its own and the
+bitrate and GOP of H.264. It encodes only while the sink has a client. `--h264-exact` does not apply to it. Run on a
+Comet PoE, not yet on a Comet Pro.
+
+`0015-janus-h265.patch` (`video.h265_sink` in the plugin's settings): the Janus plugin sends the H.265 sink to the clients that ask
+for it. Each codec has its own ring, threads and keyframe requests. Test: `ustreamer/test/test_rtpv.c` puts the RTP packets together
+again and compares the NALUs, in both codecs.
+
 ## kvmd
 
 On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated with `git format-patch`:
@@ -176,6 +186,9 @@ On `pikvm/kvmd` `8cde212d` (4.242, 2026-12-06), one patch per topic, generated w
 | `0007` | Loads `share/js/hdr.js` (from `rm10-extras`) on the KVM page: the "HDR input" switch under Video mode, and the picture redrawn on the browser's GPU (HDR, or converted to SDR) |
 | `0008` | Direct H.264 on the web shows the newest frame when two come between refreshes of the screen; it showed the older one |
 | `0009` | A viewer that missed an H.264 frame (VNC, Direct H.264) waits for a keyframe; its picture stayed wrong until one came by chance |
+| `0010` | Direct H.265: offers ustreamer's H.265 sink (0014) to the browsers that can decode it; H.264 stays the default |
+| `0011` | The login check takes a request of any size and does not read its body, so a system image can be uploaded through it |
+| `0012` | WebRTC H.265: the same sink through the Janus plugin (ustreamer's 0015), for the browsers that can receive it |
 
 The original kvmd asks for Python 3.14 and uses features from 3.13 on: it does not run on the vendor
 image's Python 3.12. The system assembly (phase 4) needs Python 3.14.
@@ -236,6 +249,13 @@ build on a plain Linux kernel. The MAC comes from
 [scripts/device/wifi-mac.sh](../scripts/device/wifi-mac.sh), which reads the factory partition. The chip
 firmware comes from the OEM layer. Tested on the device on 2026-12-06 and 07 (connects by itself, right
 MAC).
+
+## rtw88
+
+Driver for USB Wi-Fi adapters with Realtek's RTL8812BU/RTL8822BU chip, from `lwfinger/rtw88`, commit
+`f1dd7c3`: Linux 6.1 has rtw88 without its USB part. `0001-usb-8822b-only.patch` builds only the modules these
+adapters need, without LEDs (the kernel has no LED class) and debugfs. The firmware comes from
+`linux-firmware`. Tested on a Comet PoE with an ASUS adapter (`0b05:184c`), on 2.4 GHz.
 
 ## janus-gateway
 

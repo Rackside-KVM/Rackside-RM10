@@ -1,0 +1,408 @@
+#!/usr/bin/python3 -I
+"""Bridges the Wi-Fi to the device plugged into the cable (rm10-share.service, rm10-share-boot.service, root).
+
+  net-share run      follow the Wi-Fi and the cable, and bridge while both allow it
+  net-share clear    stop, and give the cable its own settings back (ExecStopPost)
+  net-share boot     once after the device starts: turn the saved choice off if there is no Wi-Fi
+
+The network page's button saves the choice (net-apply share on|off). The service is bound to wlan0: without
+the Wi-Fi adapter it does not run, and the cable works as usual.
+
+An access point takes frames only from the hardware address that joined it, so a kernel bridge does not work
+over a Wi-Fi client. This does the same at the IP level: DHCP requests from the cable are relayed to the Wi-Fi's
+router, so the wired device gets an address of that network, and the kernel answers ARP for each side on the
+other (proxy ARP) and passes the packets, with no NAT. IPv4 only; broadcasts and multicast (mDNS) do not cross.
+
+On a cable that leads to a router this would join two networks. So each time a cable is plugged in, the cable
+first asks for an address as usual: if a router answers, nothing is bridged.
+
+Without a Wi-Fi connection nothing is bridged either: the cable has its own settings until the Wi-Fi is back.
+After the device's start, the saved choice itself is turned off when the Wi-Fi adapter is missing or the Wi-Fi does
+not connect within 5 minutes. That check is a service of its own, since the bridge's does not run without the adapter.
+Otherwise only the page's button and 5 presses of the reset button (reset-button) change it.
+"""
+
+import ipaddress
+import json
+import os
+import selectors
+import socket
+import subprocess
+import sys
+import time
+
+CABLE = "eth0"
+WIFI = "wlan0"
+SAVED_CABLE = "/userdata/system/network/20-eth0.network"
+# Sorts before 20-eth0.network, so it wins while it exists and the cable's own settings stay as they are.
+CONF = "/run/systemd/network/10-eth0-share.network"
+CONF_TEXT = f"""# Written by net-share while the Wi-Fi is bridged to the cable: no address of its own.
+[Match]
+Name={CABLE}
+
+[Network]
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+"""
+CHOICE = "/userdata/system/network/share"  # Written by the page's button (net-apply share)
+# Exists once this start of the device is past its first check: the Wi-Fi connected, the button was
+# pressed, or (GAVE_UP) the choice was turned off. In /run, so each start of the device checks again.
+SETTLED = "/run/rm10-share-settled"
+GAVE_UP = "gave-up\n"
+BOOT_SECONDS = 300  # How long the Wi-Fi has to connect after the device starts
+MISSING_SECONDS = 30  # How long the adapter may be missing then: USB takes a moment to find it
+UNIT = "rm10-share.service"
+STATUS = "/run/rm10-share.json"  # Read by the network page
+POLL_SECONDS = 3
+WIFI_GRACE_SECONDS = 20  # A shorter Wi-Fi drop (roaming, a router's hiccup) does not stop the bridge
+PROBE_SECONDS = 15  # How long a router on the cable has to answer
+MAX_DEVICES = 32
+ETH_P_ARP = 0x0806
+
+
+def decide(sharing: bool, fixed: bool, wifi: bool, carrier: bool, lease: bool, waited: float,
+           offline: float = 0.0) -> str:
+    """What to do now. "on" is the only answer that bridges. offline: for how long the Wi-Fi has been gone."""
+    if fixed:
+        return "fixed"  # A fixed address never asks for one, so a router on the cable would go unseen
+    if not carrier:
+        return "no-cable"
+    if sharing:
+        return "on" if wifi or offline < WIFI_GRACE_SECONDS else "no-wifi"
+    if lease:
+        return "router"
+    if not wifi:
+        return "no-wifi"
+    return "on" if waited >= PROBE_SECONDS else "checking"
+
+
+def boot_check(settled: bool, wifi: bool, waited: float, missing: float) -> str:
+    """After the device's start: "settled" (nothing more to check), "wait", or "give-up" (turn the choice off).
+    missing: for how long the adapter has been gone."""
+    if settled or wifi:
+        return "settled"
+    return "give-up" if waited >= BOOT_SECONDS or missing >= MISSING_SECONDS else "wait"
+
+
+def relay_request(data: bytes, own: str) -> (bytes | None):
+    """A client's DHCP message, marked as relayed by us (RFC 1542): giaddr is where the server answers. It is
+    asked to broadcast the answer: the client has no address yet."""
+    if len(data) < 240 or data[0] != 1 or data[3] >= 4 or data[24:28] != bytes(4):
+        return None
+    flags = bytes([data[10] | 0x80, data[11]])
+    return data[:3] + bytes([data[3] + 1]) + data[4:10] + flags + data[12:24] + socket.inet_aton(own) + data[28:]
+
+
+def reply_address(data: bytes, own: str) -> (str | None):
+    """A server's answer to a message we relayed: the address it gives when it is an ACK, "" for the other
+    answers, None when it is not for us."""
+    if len(data) < 240 or data[0] != 2 or data[24:28] != socket.inet_aton(own):
+        return None
+    pos = 240
+    while pos + 1 < len(data) and data[pos] != 255:
+        if data[pos] == 0:
+            pos += 1
+            continue
+        if data[pos] == 53 and data[pos + 2:pos + 3] == b"\x05" and data[16:20] != bytes(4):
+            return socket.inet_ntoa(data[16:20])
+        pos += 2 + data[pos + 1]
+    return ""
+
+
+def arp_sender(data: bytes) -> (str | None):
+    """The address an ARP packet (Ethernet, IPv4) comes from; None for a probe, which has none yet."""
+    if len(data) < 28 or data[:6] != b"\x00\x01\x08\x00\x06\x04" or data[14:18] == bytes(4):
+        return None
+    return socket.inet_ntoa(data[14:18])
+
+
+def acceptable(address: str, wifi: ipaddress.IPv4Interface, router: str) -> bool:
+    """An address the wired side may have: of the Wi-Fi's network, and neither ours nor the router's."""
+    ip = ipaddress.IPv4Address(address)
+    net = wifi.network
+    return ip in net and ip not in (net.network_address, net.broadcast_address, wifi.ip) and address != router
+
+
+def _ip(*args: str) -> list[dict]:
+    out = subprocess.run(["ip", "-j", "-4", *args], capture_output=True, text=True, check=True).stdout
+    return json.loads(out or "[]")
+
+
+def addresses(shown: list[dict], iface: str) -> list[dict]:
+    return [a for link in shown if link.get("ifname") == iface for a in link.get("addr_info", [])
+            if a.get("scope") == "global"]
+
+
+def _wifi_address(shown: list[dict]) -> (ipaddress.IPv4Interface | None):
+    for a in addresses(shown, WIFI):
+        return ipaddress.IPv4Interface(f"{a['local']}/{a['prefixlen']}")
+    return None
+
+
+def _dhcp_server() -> (str | None):
+    """The server that gave the Wi-Fi its address (networkd's lease file), else the Wi-Fi's gateway."""
+    try:
+        with open(f"/run/systemd/netif/leases/{socket.if_nametoindex(WIFI)}") as file:
+            for line in file:
+                if line.startswith("SERVER_ADDRESS="):
+                    return str(ipaddress.IPv4Address(line.partition("=")[2].strip()))
+    except (OSError, ValueError):
+        pass
+    for route in _ip("route", "show", "default", "dev", WIFI):
+        if "gateway" in route:
+            return route["gateway"]
+    return None
+
+
+def _carrier(iface: str = CABLE) -> bool:
+    try:
+        with open(f"/sys/class/net/{iface}/carrier") as file:
+            return file.read().strip() == "1"
+    except OSError:
+        return False
+
+
+def _fixed() -> bool:
+    try:
+        with open(SAVED_CABLE) as file:
+            return any(line.startswith("Address=") for line in file)
+    except OSError:
+        return False
+
+
+def _sysctls(on: bool) -> None:
+    # Only on these two: the system-wide forwarding switch would include the own Wi-Fi (ap0).
+    names = [("conf", "forwarding"), ("conf", "proxy_arp")]
+    for iface in (CABLE, WIFI):
+        try:
+            for (group, name) in names:
+                with open(f"/proc/sys/net/ipv4/{group}/{iface}/{name}", "w") as file:
+                    file.write("1" if on else "0")
+            if on:  # Answer at once: the default waits up to 0.8 s
+                with open(f"/proc/sys/net/ipv4/neigh/{iface}/proxy_delay", "w") as file:
+                    file.write("0")
+        except FileNotFoundError:
+            pass  # The adapter is gone
+
+
+def _write(path: str, text: str) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as file:
+        file.write(text)
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+
+
+def _reload(check: bool) -> None:
+    subprocess.run(["networkctl", "reload"], check=check)
+    subprocess.run(["networkctl", "reconfigure", CABLE], check=check)
+
+
+def _dhcp_socket(iface: str) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface.encode())
+    sock.bind(("", 67))
+    sock.setblocking(False)
+    return sock
+
+
+class Bridge:
+    """One Wi-Fi address joined to the cable, from start to stop."""
+
+    def __init__(self, wifi: ipaddress.IPv4Interface, server: str) -> None:
+        self.wifi = wifi
+        self.server = server
+        self.devices: list[str] = []
+        self.__sel = selectors.DefaultSelector()
+        self.__cable = _dhcp_socket(CABLE)
+        self.__wlan = _dhcp_socket(WIFI)
+        self.__arp = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(ETH_P_ARP))
+        self.__arp.bind((CABLE, ETH_P_ARP))
+        self.__arp.setblocking(False)
+        for (sock, handler) in ((self.__cable, self.__from_cable), (self.__wlan, self.__from_wifi),
+                                (self.__arp, self.__from_arp)):
+            self.__sel.register(sock, selectors.EVENT_READ, handler)
+
+    def close(self) -> None:
+        self.__sel.close()
+        for sock in (self.__cable, self.__wlan, self.__arp):
+            sock.close()
+
+    def serve(self, seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
+            for (key, _) in self.__sel.select(left):
+                try:
+                    key.data()
+                except OSError as ex:  # An interface went down: the next check decides
+                    print(f"net-share: {ex}", file=sys.stderr, flush=True)
+                    time.sleep(0.2)
+
+    def keep(self) -> None:
+        """Again at every check: networkd clears routes that are not its own when it sets up the cable."""
+        _sysctls(True)
+        for address in self.devices:
+            self.__route(address)
+
+    def __route(self, address: str) -> None:
+        subprocess.run(["ip", "route", "replace", f"{address}/32", "dev", CABLE, "src", str(self.wifi.ip)],
+                       check=False)
+
+    def __learn(self, address: str) -> None:
+        if address in self.devices or len(self.devices) >= MAX_DEVICES \
+                or not acceptable(address, self.wifi, self.server):
+            return
+        self.devices.append(address)
+        self.__route(address)
+
+    def __from_cable(self) -> None:
+        data = relay_request(self.__cable.recv(4096), str(self.wifi.ip))
+        if data is not None:
+            self.__wlan.sendto(data, (self.server, 67))
+
+    def __from_wifi(self) -> None:
+        (data, sender) = self.__wlan.recvfrom(4096)
+        address = reply_address(data, str(self.wifi.ip))
+        if address is None or sender[0] != self.server:
+            return
+        if address:
+            self.__learn(address)  # Before the client hears it, or we would answer its first ARP for it
+        self.__cable.sendto(data, ("255.255.255.255", 68))
+
+    def __from_arp(self) -> None:
+        # A device that kept its address (we restarted) or has a fixed one.
+        address = arp_sender(self.__arp.recv(256))
+        if address is not None:
+            self.__learn(address)
+
+
+def _replug() -> None:
+    """Drops the cable's link for a moment, so the wired device asks for an address now."""
+    subprocess.run(["ip", "link", "set", CABLE, "down"], check=True)
+    time.sleep(2)
+    subprocess.run(["ip", "link", "set", CABLE, "up"], check=True)
+    for _ in range(20):
+        if _carrier():
+            return
+        time.sleep(0.5)
+
+
+def start(wifi: ipaddress.IPv4Interface, server: str) -> Bridge:
+    _write(CONF, CONF_TEXT)
+    _reload(check=True)
+    bridge = Bridge(wifi, server)
+    try:
+        bridge.keep()
+        _replug()
+    except BaseException:
+        bridge.close()
+        raise
+    return bridge
+
+
+def stop() -> None:
+    """Safe to repeat. The routes to the wired devices go with the cable's old settings."""
+    _sysctls(False)
+    subprocess.run(["ip", "-4", "route", "flush", "dev", CABLE, "proto", "boot"], check=False)
+    if os.path.exists(CONF):
+        os.unlink(CONF)
+        _reload(check=False)
+
+
+def _give_up() -> None:
+    """Turns the saved choice off, as the page's button does."""
+    _write(SETTLED, GAVE_UP)
+    try:
+        os.unlink(CHOICE)
+    except FileNotFoundError:
+        return
+    fd = os.open(os.path.dirname(CHOICE), os.O_RDONLY)  # It has to outlive a power cut
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def boot() -> None:
+    began = seen = time.monotonic()  # seen: when the adapter was last there
+    while os.path.exists(CHOICE):
+        now = time.monotonic()
+        present = os.path.exists(f"/sys/class/net/{WIFI}")
+        if present:
+            seen = now
+        wifi = present and _carrier(WIFI) and _wifi_address(_ip("addr", "show")) is not None
+        settled = os.path.exists(SETTLED)
+        check = boot_check(settled, wifi, now - began, now - seen)
+        if check == "give-up":
+            _give_up()
+            print("net-share: no Wi-Fi after the start:", "not connected" if present else "no adapter", flush=True)
+            subprocess.run(["systemctl", "stop", UNIT], check=True)
+            return
+        if check == "settled":
+            if not settled:
+                _write(SETTLED, "connected\n")
+            return
+        time.sleep(POLL_SECONDS)
+
+
+def run() -> None:
+    bridge: (Bridge | None) = None
+    plugged = time.monotonic()
+    online = time.monotonic()  # When the Wi-Fi was last connected
+    said = None
+    while True:
+        shown = _ip("addr", "show")
+        wifi = _wifi_address(shown) if _carrier(WIFI) else None  # The address may outlive the connection
+        if wifi is not None:
+            online = time.monotonic()
+        carrier = _carrier()
+        if not carrier:
+            plugged = time.monotonic()
+        state = decide(bridge is not None, _fixed(), wifi is not None, carrier,
+                       any(a.get("dynamic") for a in addresses(shown, CABLE)), time.monotonic() - plugged,
+                       time.monotonic() - online)
+        if bridge is not None and (state != "on" or (wifi is not None and wifi != bridge.wifi)):
+            bridge.close()  # Unplugged, or the Wi-Fi is gone or another network now
+            bridge = None
+            stop()
+            plugged = time.monotonic()  # Look for a router again before bridging again
+            state = "checking" if state == "on" else state
+        if state == "on" and bridge is None and wifi is not None:
+            server = _dhcp_server()
+            if server is None:
+                state = "no-wifi"
+            else:
+                bridge = start(wifi, server)
+        status = {"state": state, "devices": bridge.devices[:] if bridge is not None else []}
+        if status != said:
+            _write(STATUS, json.dumps(status) + "\n")
+            print("net-share:", state, *status["devices"], flush=True)
+            said = status
+        if bridge is not None:
+            bridge.keep()
+            bridge.serve(POLL_SECONDS)
+        else:
+            time.sleep(POLL_SECONDS)
+
+
+def main() -> None:
+    if sys.argv[1:] == ["run"]:
+        run()
+    elif sys.argv[1:] == ["boot"]:
+        boot()
+    elif sys.argv[1:] == ["clear"]:
+        stop()
+        try:
+            os.unlink(STATUS)
+        except FileNotFoundError:
+            pass
+    else:
+        print("usage: net-share run|clear|boot", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,5 @@
 [Unit]
-Description=Reset button: factory reset (held 10 s) and the recovery gesture (3 quick presses)
+Description=Reset button: factory reset (held 10 s), the recovery gesture (3 quick presses) and bridge off (5)
 
 [Service]
 ExecStart=/usr/libexec/rm10/reset-button

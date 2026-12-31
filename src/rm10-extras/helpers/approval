@@ -3,6 +3,7 @@
 
   approval status                                    prints JSON without the code
   approval refuse <id>                               drops the request the screen shows (its Refuse button)
+  approval press <count>                             a burst the button's daemon counted; root only, never sudo
   approval reset                                     forgets wrong codes and waits; root over SSH only
   approval reset-web                                 also drops the live request, for the web reset; root only
 
@@ -38,6 +39,8 @@ def main() -> None:
             out = core.status()
         elif len(args) == 2 and args[0] == "refuse":
             out = core.refuse(args[1])
+        elif len(args) == 2 and args[0] == "press" and args[1].isascii() and args[1].isdigit() and len(args[1]) <= 3:
+            out = {"result": core.press(int(args[1]))}
         elif args == ["reset"]:
             core.reset()
             out = {"state": "none"}
@@ -48,7 +51,7 @@ def main() -> None:
             core.reset_web()
             out = {"state": "none"}
         else:
-            raise core.Refused("usage: approval status | refuse <id> | reset | reset-web | tick")
+            raise core.Refused("usage: approval status | refuse <id> | press <count> | reset | reset-web | tick")
         print(json.dumps(out))
     except core.Refused as ex:
         print(ex, file=sys.stderr)
