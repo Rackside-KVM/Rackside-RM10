@@ -48,6 +48,7 @@ MANIFEST_MAX = 64 * 1024
 SIG_MAX = 16 * 1024  # ML-DSA-65: 3309 bytes
 REBOOT = "/usr/libexec/rm10/reboot-self"
 RESET = "/usr/libexec/rm10/factory-reset"
+LATER = ("systemd-run", "--quiet", "--collect", "--on-active=2s", "--timer-property=AccuracySec=100ms")
 LOG_MAX = 8 * 1024 * 1024  # Per saved log file
 
 
@@ -641,6 +642,18 @@ def logs() -> bytes:
     return buf.getvalue()
 
 
+def soon(path: str) -> None:
+    """Runs a script that ends in a restart 2 seconds from now, in a unit of its own. The restart stops the pages'
+    service, and this helper with it: run at once, the page gets nginx's 502 instead of the answer. When systemd
+    does not take it, it runs here and now: the restart matters more than the answer."""
+    try:
+        if subprocess.run([*LATER, path], check=False, capture_output=True, timeout=10).returncode == 0:
+            return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    os.execv(path, [path])
+
+
 def main() -> None:
     args = sys.argv[1:]
     sweep()
@@ -660,14 +673,14 @@ def main() -> None:
             if proc.returncode != 0:
                 raise Refused(proc.stderr.strip() or "Could not mark the other image")
             subprocess.run(["sync"], check=False)
-            os.execv(REBOOT, [REBOOT])
+            soon(REBOOT)
         elif args == ["restart"]:
             why = restart_refusal(slot_state(subprocess.run([OS_SLOT, "status"], check=True, capture_output=True,
                                                             text=True).stdout))
             if why:
                 raise Refused(why)
             subprocess.run(["sync"], check=False)
-            os.execv(REBOOT, [REBOOT])
+            soon(REBOOT)
         elif args == ["factory-reset"]:
             # The same wait as the restart: the reset ends in one, and on an unconfirmed trial that boots the
             # active image. The reset button calls factory-reset directly and is not held back.
@@ -675,7 +688,7 @@ def main() -> None:
                                                             text=True).stdout))
             if why:
                 raise Refused(why)
-            os.execv(RESET, [RESET])
+            soon(RESET)
         elif args[:1] == ["install-update"]:
             install_update(args[1:])
         elif args == ["install-request"]:

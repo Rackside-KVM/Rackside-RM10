@@ -73,7 +73,7 @@ class SysApplyTest(unittest.TestCase):
                 mock.patch.object(sys_apply.subprocess, "run", run), \
                 mock.patch.object(sys_apply, "_release_of", lambda _image: other), \
                 mock.patch.object(sys_apply, "_running_level", lambda: 1), \
-                mock.patch.object(sys_apply.os, "execv", lambda *_: run_log.append(["execv"])), \
+                mock.patch.object(sys_apply, "soon", lambda _path: run_log.append(["soon"])), \
                 mock.patch.object(sys_apply.os, "stat", lambda _p: mock.Mock(st_mtime_ns=1, st_size=1, st_ino=1)):
             try:
                 sys_apply.main()
@@ -86,33 +86,47 @@ class SysApplyTest(unittest.TestCase):
         log: list = []
         self.assertEqual(self._main(["rollback"], state, {"NAME": "x"}, log), 2)  # Older image
         self.assertFalse(any(c[:2] == [sys_apply.OS_SLOT, "try"] for c in log))
-        self.assertNotIn(["execv"], log)
+        self.assertNotIn(["soon"], log)
         log = []
         self.assertEqual(self._main(["rollback"], state, {"NAME": "x", "ACCESS_POLICY": "1"}, log), 0)
         self.assertIn([sys_apply.OS_SLOT, "try"], log)
-        self.assertIn(["execv"], log)
+        self.assertIn(["soon"], log)
 
     def test_restart_refused_during_a_trial_of_a_newer_policy(self) -> None:
         trial = "booted=b active=a trial=b tried=1 failed=\n"
         log: list = []
         self.assertEqual(self._main(["restart"], trial, {"NAME": "x"}, log), 2)  # Active image is level 0
-        self.assertNotIn(["execv"], log)
+        self.assertNotIn(["soon"], log)
         log = []
         self.assertEqual(self._main(["restart"], trial, {"NAME": "x", "ACCESS_POLICY": "1"}, log), 0)
-        self.assertIn(["execv"], log)
+        self.assertIn(["soon"], log)
         log = []  # Not a trial: nothing to wait for
         self.assertEqual(self._main(["restart"], "booted=a active=a trial= tried=0 failed=\n", {"NAME": "x"}, log), 0)
         # The web's factory reset waits the same way; it execs the reset only when allowed
         log = []
         self.assertEqual(self._main(["factory-reset"], trial, {"NAME": "x"}, log), 2)
-        self.assertNotIn(["execv"], log)
+        self.assertNotIn(["soon"], log)
         log = []
         self.assertEqual(self._main(["factory-reset"], trial, {"NAME": "x", "ACCESS_POLICY": "1"}, log), 0)
-        self.assertIn(["execv"], log)
+        self.assertIn(["soon"], log)
         self.assertEqual(sys_apply.restart_refusal(sys_apply.slot_state(trial.replace("trial=b", "trial="))), "")
         with mock.patch.object(sys_apply, "_release_of", mock.Mock(side_effect=OSError)), \
                 mock.patch.object(sys_apply, "_running_level", lambda: 1):
             self.assertEqual(sys_apply.restart_refusal(sys_apply.slot_state(trial)), sys_apply.RESTART_WAIT)
+
+    def test_restart_waits_for_the_answer_to_leave(self) -> None:
+        execv = mock.Mock()
+        with mock.patch.object(sys_apply.os, "execv", execv):
+            for (result, now) in ((mock.Mock(returncode=0), False), (mock.Mock(returncode=1), True)):
+                with mock.patch.object(sys_apply.subprocess, "run", return_value=result) as run:
+                    sys_apply.soon(sys_apply.REBOOT)
+                self.assertEqual(run.call_args.args[0], [*sys_apply.LATER, sys_apply.REBOOT])
+                self.assertEqual(execv.called, now)  # At once only when systemd refused it
+            for error in (OSError, sys_apply.subprocess.TimeoutExpired("systemd-run", 10)):
+                execv.reset_mock()
+                with mock.patch.object(sys_apply.subprocess, "run", side_effect=error):
+                    sys_apply.soon(sys_apply.RESET)
+                execv.assert_called_once_with(sys_apply.RESET, [sys_apply.RESET])
 
     def test_firmware_reports_why_a_rollback_is_refused(self) -> None:
         def release(image: str) -> dict:
@@ -446,7 +460,7 @@ class UnsignedTest(InstallBase):
 
     def test_the_reset_button_approves_on_a_board_without_a_screen(self) -> None:
         data = self.stage()
-        with mock.patch.object(self.core, "by_button", lambda _k: True):
+        with mock.patch.object(self.core, "by_button", lambda: True):
             req = self.request()
         (rc, _, err) = self.run_main("install-update", "--id", req["id"], "--pressed")
         self.assertEqual(rc, 2)
