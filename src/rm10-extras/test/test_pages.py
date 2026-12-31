@@ -105,7 +105,7 @@ class PagesTest(unittest.TestCase):
             ("GET", "/api/extras/privacy/state"), ("POST", "/api/extras/privacy/hdmi"),
             ("GET", "/api/extras/privacy/ssh"), ("POST", "/api/extras/privacy/ssh"),
             ("POST", "/api/extras/privacy/ssh/keys"), ("GET", "/api/extras/privacy/ssh/approval"),
-            ("POST", "/api/extras/privacy/ssh/cancel"),
+            ("POST", "/api/extras/privacy/ssh/cancel"), ("POST", "/api/extras/privacy/switch"),
             ("GET", "/api/extras/privacy/screen-pin"), ("POST", "/api/extras/privacy/screen-pin"),
         })
         get = [f for (m, p, f) in app.routes if p == "/api/extras/privacy/state"][0]
@@ -161,6 +161,37 @@ class PagesTest(unittest.TestCase):
         finally:
             (ports.body_of, ports.run_helper, ports.run_helper_out, ports._ssh) = saved
         return calls
+
+    def test_a_switch_is_asked_then_set_with_the_button(self) -> None:
+        app = _App()
+        ports.setup(app)
+        post = [f for (m, p, f) in app.routes if p.endswith("/switch")][0]
+        calls: list = []
+        req = "0123456789abcdef"
+
+        async def out(path, *args, stdin=None):  # type: ignore[no-untyped-def]
+            calls.append(args)
+            return '{"id": "%s", "kind": "media", "what": "x", "expires_in": 300, "presses": {"step": 1, "n": 6}}' % req
+
+        async def helper(path, *args):  # type: ignore[no-untyped-def]
+            calls.append(args)
+
+        def send(body: dict) -> dict:
+            async def body_of(_):  # type: ignore[no-untyped-def]
+                return body
+            with mock.patch.multiple(ports, body_of=body_of, run_helper=helper, run_helper_out=out):
+                return asyncio.run(post(None))
+
+        self.assertEqual({"step": 1, "n": 6}, send({"name": "media", "on": False})["data"]["presses"])
+        send({"name": "media", "on": False, "id": req})
+        send({"name": "serial", "id": req, "cancel": True})
+        self.assertEqual([("media", "request", "off"), ("media", "off", "--id", req, "--pressed"),
+                          ("serial", "cancel", req)], calls)
+        for bad in ({"name": "ssh", "on": True}, {"name": "media"}, {"name": "media", "on": 1},
+                    {"name": "media", "on": True, "id": "--x"}):
+            with self.assertRaises(ports.BadRequest):
+                send(bad)
+        self.assertEqual(3, len(calls))
 
     def test_key_cancel_ends_the_request_by_its_id(self) -> None:
         app = _App()

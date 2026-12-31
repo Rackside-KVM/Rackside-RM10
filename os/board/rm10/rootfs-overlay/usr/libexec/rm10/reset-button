@@ -3,7 +3,7 @@
 earlier cancels; the front screen reads the same button to show the countdown). Short presses make bursts, and a
 burst of 3 is the recovery gesture of docs/dev/system.md, "Button recovery": it runs the web reset, then opens
 a 10 minute window (/run/rm10/presence.json). While a window is open, the other bursts go to
-`auth-apply claim-confirm`. While an install asked on the web waits for presses (a device without a front screen),
+`auth-apply claim-confirm`. While a request from the web waits for presses (a device without a front screen),
 every burst goes to `approval press`, one of 3 too. With neither, a burst of 5 turns the bridge of the Wi-Fi
 to the cable off (`net-apply share off`). /run/rm10/button-recovery.json tells the front screen what is going on.
 

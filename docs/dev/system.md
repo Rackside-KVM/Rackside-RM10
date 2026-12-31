@@ -404,6 +404,11 @@ can approve, so this can annoy but never approve.
    again. Root typing `port-apply ssh add <key>` over SSH or the console (`is_root_direct`: euid 0 and no
    `SUDO_UID`) adds without a code. Removing keys and turning SSH on or off need no code.
 
+On a board without a front screen (`BUTTON_BOARDS`) the answer to `request` has `presses` instead: the page shows the
+number, `reset-button` reports each burst with `approval press`, and after both numbers the page posts
+`{"add": key, "id": id, "pressed": true}`, which runs `port-apply ssh add <key> --id <id> --pressed`. Root checks by itself
+that the presses came (`approval_core.confirm_pressed`); a code is refused there.
+
 A key's comment may be any printable ASCII `port-apply` takes (up to 100). The request binds the whole comment
 (by its sha256, which `confirm` compares), and the screen and the page show a cleaned one: only `A-Za-z0-9@._ -`,
 every other character as `?`, cut to 64 characters with `...`. Two comments that clean to the same text are still two

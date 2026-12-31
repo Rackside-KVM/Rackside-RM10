@@ -569,7 +569,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	$("rollback-go").addEventListener("click", (ev) => act("rollback", ev.currentTarget,
 		"Restarting into the older version. This page works again in about a minute; reload it then."));
 	$("reset-go").addEventListener("click", (ev) => act("factory-reset", ev.currentTarget,
-		"Erasing and restarting. In about a minute the web asks for a new password, with a code from the front screen."));
+		"Erasing and restarting. In about a minute the web asks for a new password, with a code from the front screen (or presses of the reset button, on a device without a screen)."));
 	$("ntp").addEventListener("input", () => editing = true);
 	$("ntp-form").addEventListener("submit", async (ev) => {
 		ev.preventDefault();

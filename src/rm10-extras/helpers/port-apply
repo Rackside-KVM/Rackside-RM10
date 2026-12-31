@@ -8,6 +8,13 @@ every value itself.
   port-apply serial check      exit 0 when root's password has such a hash (serial-login, kvmd-state, the web)
   port-apply serial lockout    off, and a notice: serial-login runs it after too many failed logins
   port-apply media on|off      virtual media (mass storage) in the USB gadget; kvmd-state repeats it at boot
+  port-apply serial|media request on|off
+                               on a device without a front screen: asks for presses of the reset button for this
+                               change; prints JSON (id, kind, what, expires_in, presses)
+  port-apply serial|media on|off --id <id> --pressed
+                               makes the change once the button approved it. There, through sudo, it is the only way
+  port-apply serial|media cancel <id>
+                               ends that request
   port-apply screen-pin status prints on or off: whether the front screen has a PIN
   port-apply screen-pin off    removes the front screen's PIN (the screen app rereads its settings)
   port-apply ssh status        prints JSON: on, forced (development image) and the keys that can log in
@@ -19,6 +26,9 @@ every value itself.
                                request; the code is read from stdin, so it never lands in a process list or the
                                sudo log (an argument is refused unless root types it, not through sudo). Root over
                                SSH or the console adds without a code.
+  port-apply ssh add <key> --id <id> --pressed
+                               the same on a device without a front screen, once its reset button approved the
+                               request (root counted the presses); no code
   port-apply ssh cancel <id>   ends the request of that id (the page's Cancel); no pause follows
   port-apply ssh remove <fp>   removes the key with that SHA256 fingerprint; the last one turns SSH off
 """
@@ -105,18 +115,57 @@ def root_hash_ok(shadow: (str | None) = None) -> bool:
     return False
 
 
-def serial(args: list[str]) -> None:
-    if args not in (["on"], ["off"], ["lockout"], ["check"]):
-        raise Refused("usage: serial on|off|lockout|check")
-    if args == ["check"]:
-        sys.exit(0 if root_hash_ok() else 1)
+def _switch(kind: str, args: list[str]) -> (list[str] | None):
+    """On a device without a front screen (whose PIN guards these switches elsewhere) the web's change of the serial
+    console or of virtual media needs the reset button. Returns what is left to do, None after a request."""
+    asks = len(args) == 2 and args[0] == "request" and args[1] in ("on", "off")
+    cancels = len(args) == 2 and args[0] == "cancel"
+    pressed = len(args) == 4 and args[0] in ("on", "off") and args[1] == "--id" and args[3] == "--pressed"
+    if not (asks or cancels or pressed or args in (["on"], ["off"])):
+        return args
+    core = _approval()
+    if not (asks or cancels or pressed):
+        if core.by_button() and not core.is_root_direct():
+            raise Refused("This device asks for its reset button first")
+        return args
+    if not core.by_button():
+        raise Refused("This is changed on the front screen")
+    try:
+        if cancels:
+            core.cancel(kind, args[1])
+            return None
+        on = (args[1] if asks else args[0]) == "on"
+        if kind == "serial":
+            _serial_allowed(on)  # Refused first, so nobody presses for nothing
+        if asks:
+            print(json.dumps(core.request(kind, {"on": on})))
+            return None
+        core.confirm_pressed(kind, {"on": on}, args[2])  # Spent, whatever happens next
+    except core.Refused as ex:
+        raise Refused(str(ex)) from ex
+    return args[:1]
+
+
+def _serial_allowed(on: bool) -> None:
     if os.path.exists(DEV_YAML):
         raise Refused("The development image keeps the serial console on")
-    on = (args == ["on"])
     if on and not os.path.exists(ROOT_PASSWD):
         raise Refused("Set a root password first (passwd, over SSH)")
     if on and not root_hash_ok():
         raise Refused("Root's password is hashed with a weak method: set it again with passwd")
+
+
+def serial(args: list[str]) -> None:
+    left = _switch("serial", args)
+    if left is None:
+        return
+    args = left
+    if args not in (["on"], ["off"], ["lockout"], ["check"]):
+        raise Refused("usage: serial on|off|lockout|check")
+    if args == ["check"]:
+        sys.exit(0 if root_hash_ok() else 1)
+    on = (args == ["on"])
+    _serial_allowed(on)
     lockout = (args == ["lockout"])
     try:
         with open(SERIAL_FLAG) as file:
@@ -170,6 +219,10 @@ def _set_serial(on: bool) -> None:
 
 
 def media(args: list[str]) -> None:
+    left = _switch("media", args)
+    if left is None:
+        return
+    args = left
     if args not in (["on"], ["off"]):
         raise Refused("usage: media on|off")
     on = (args == ["on"])
@@ -449,11 +502,15 @@ def _ssh_add(line: str, rest: list[str]) -> None:
     if not rest and core.is_root_direct():
         key = _new_key(line)  # Root at a console or over SSH: no code to ask for
     else:
-        if len(rest) != 4 or rest[0] != "--id" or rest[2] != "--code":
+        pressed = len(rest) == 3 and rest[0] == "--id" and rest[2] == "--pressed"
+        if not pressed and (len(rest) != 4 or rest[0] != "--id" or rest[2] != "--code"):
             raise Refused("A key is added with the code from the front screen: ssh add <key> --id <id> --code <code>")
         key = _new_key(line)
-        try:
-            core.confirm("ssh-key", _subject(key), rest[1], _code_from(core, rest[3]))  # Spent, whatever happens next
+        try:  # Spent, whatever happens next
+            if pressed:
+                core.confirm_pressed("ssh-key", _subject(key), rest[1])
+            else:
+                core.confirm("ssh-key", _subject(key), rest[1], _code_from(core, rest[3]))
         except core.Refused as ex:
             raise Refused(str(ex)) from ex
     new = " ".join(x for x in (key["type"], key["key"], key["comment"]) if x)
@@ -495,7 +552,7 @@ def ssh(args: list[str]) -> None:
         if not read_keys() and not os.path.exists(SSH_DEV):
             _ssh_server(False)
     else:
-        raise Refused("usage: port-apply ssh status | on | off | request <key> | add <key> --id <id> --code - | cancel <id> | remove <fingerprint>")
+        raise Refused("usage: port-apply ssh status | on | off | request <key> | add <key> --id <id> --code -|--pressed | cancel <id> | remove <fingerprint>")
 
 
 def main() -> None:

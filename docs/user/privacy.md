@@ -77,6 +77,9 @@ control of the device, so adding one needs someone at the device:
    restart the wait: it goes on from the time left, and a wait you have already sat out does not come back. After a day's wait the next
    spent request costs one hour, not another day. **Refuse** on the screen cancels it.
 
+A device without a front screen asks for presses of its reset button instead of a code
+([Comet PoE](comet-poe.md#add-an-ssh-key)).
+
 Type the code only on the page where you asked for the key, and never read it to anyone. The comment is a label
 the key's owner wrote, not proof of who it is: the device shows it with any character it cannot draw safely as a `?`,
 cut to 64 characters on the page (the front screen, which has one line of about 25 characters for it, may cut it shorter), and the key is added with its whole comment. **Later** on the screen hides the code on the

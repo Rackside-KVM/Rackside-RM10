@@ -1231,7 +1231,7 @@ class ApprovalEndToEndTest(unittest.TestCase):
         assert spec is not None and spec.loader is not None
         core = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(core)
-        core.by_button = lambda _k: True
+        core.by_button = lambda: True
         core.is_root_direct = lambda: True
         rb = load()
         shim = tmp.name + "/approval"

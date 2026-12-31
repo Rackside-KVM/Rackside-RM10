@@ -10,9 +10,21 @@ import time
 
 from .errors import HelperError
 
+OS_RELEASE = "/usr/lib/os-release"
+BUTTON_BOARDS = ("rm1pe",)  # As in helpers/approval_core.py, which decides; here only for what the page shows
 APPROVAL_STATUS = "/run/rm10-approval-status/status.json"  # Root writes it, without the code; 0644
 ID = re.compile(r"[0-9a-f]{16}")
 CODE = re.compile(r"[0-9]{6}")
+
+
+def by_button() -> bool:
+    """This device has no front screen: its reset button approves what is asked."""
+    try:
+        with open(OS_RELEASE) as file:
+            boards = re.findall(r"^BOARD=(.*)$", file.read(65536), re.M)
+    except OSError:
+        return False
+    return boards[:1] != [] and boards[0] in BUTTON_BOARDS
 
 
 def asked(out: str) -> dict:

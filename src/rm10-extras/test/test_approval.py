@@ -699,7 +699,7 @@ class TimerFilesTest(unittest.TestCase):
 
 
 class PressTest(Base):
-    """A board without a front screen: the reset button approves an install, two numbers in a row."""
+    """A board without a front screen: the reset button approves a request, two numbers in a row."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -776,12 +776,22 @@ class PressTest(Base):
             self.core.press(6)
         self.assertEqual({"step": 1, "n": 6}, self.core.status()["presses"])
 
-    def test_a_board_with_a_screen_and_an_ssh_key_keep_the_code(self) -> None:
+    def test_an_ssh_key_is_approved_the_same_way(self) -> None:
+        req = self.ask("ssh-key")
+        self.assertEqual({"step": 1, "n": 6}, req["presses"])
+        self.assertEqual("mismatch", self.reason(req, CODE, "ssh-key"))
+        self.core.press(6)
+        self.core.press(8)
+        with self.assertRaises(self.core.Refused):  # Not for an install
+            self.core.confirm_pressed("install", self.subject("install"), req["id"])
+        self.assertTrue(self.core.confirm_pressed("ssh-key", self.subject("ssh-key"), req["id"]))
+
+    def test_a_board_with_a_screen_keeps_the_code(self) -> None:
+        self.board("rm10")
         with mock.patch("secrets.randbelow", return_value=int(CODE)):
             key = self.core.request("ssh-key", self.subject("ssh-key"))
         self.assertNotIn("presses", key)
         self.t += 3600
-        self.board("rm10")
         with mock.patch("secrets.randbelow", return_value=int(CODE)):
             req = self.core.request("install", self.subject("install"))
         self.assertNotIn("presses", req)

@@ -10,7 +10,7 @@ typed. The person reads the code on the front screen, which reads request.json t
   /userdata/system/approval/budget.json   0600 root               wrong codes and waits, across requests and boots
   /userdata/system/approval/lock          0600 root               flock around every read-modify-write
 
-On a board without a front screen (BUTTON_BOARDS) an install is approved with the reset button instead: the page
+On a board without a front screen (BUTTON_BOARDS) a request is approved with the reset button instead: the page
 shows a number, the person presses the button that many times, twice over, and the button's daemon reports the
 count (press). The number is no secret, the presses are the proof; a code is not taken there.
 
@@ -40,7 +40,7 @@ STATUS_DIR = "/run/rm10-approval-status"
 STATE_DIR = "/userdata/system/approval"
 SCREEN_GROUP = "rm10-screen"  # RM10_APPROVAL_GROUP overrides it, for tests
 
-KINDS = ("ssh-key", "install")
+KINDS = ("ssh-key", "install", "serial", "media")  # The last two only where the reset button approves
 OS_RELEASE = "/usr/lib/os-release"
 BUTTON_BOARDS = ("rm1pe",)  # BOARD of the devices without a front screen; any other asks for the code
 PRESS_MIN = 5  # Never 3, the recovery gesture's count, nor one press away from it
@@ -105,10 +105,8 @@ def _boot_id() -> str:
         return ""
 
 
-def by_button(kind: str) -> bool:
-    """Whether the reset button approves this kind of request here. In doubt it is the code."""
-    if kind != "install":
-        return False
+def by_button() -> bool:
+    """Whether the reset button approves requests here. In doubt it is the code."""
     try:
         with open(OS_RELEASE) as file:
             boards = re.findall(r"^BOARD=(.*)$", file.read(65536), re.M)
@@ -342,7 +340,13 @@ def _subject(kind: str, info: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if not (isinstance(size, str) and _SIZE.fullmatch(size)):
             raise Refused("The size must be a positive number of bytes")
         return ({"sha256": digest, "size": int(size)}, f"sha256 {digest[:16]}, {size} bytes")
-    raise Refused("The kind must be ssh-key or install")
+    if kind in ("serial", "media"):
+        on = info.get("on")
+        if not isinstance(on, bool):
+            raise Refused("on must be true or false")
+        name = "Serial console over USB" if kind == "serial" else "Virtual media over USB"
+        return ({"on": on}, f"{name}: turn {'on' if on else 'off'}")
+    raise Refused("The kind must be ssh-key, install, serial or media")
 
 
 # Status
@@ -436,7 +440,7 @@ def request(kind: str, info: dict[str, Any]) -> dict[str, Any]:
             "id": secrets.token_hex(8), "kind": kind, "what": what, "subject": subject, "code": code,
             "expires_at": _now() + LIFETIME, "tries": TRIES - budget["wrong"] % TRIES,
         }
-        if by_button(kind):
+        if by_button():
             req["presses"] = [PRESS_MIN + secrets.randbelow(PRESS_MAX - PRESS_MIN + 1) for _ in range(2)]
             req["step"] = 0
         previous = {"id": old["id"], "state": "replaced"} if old else None

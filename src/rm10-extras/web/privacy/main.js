@@ -45,7 +45,11 @@ function render(state) {
 	$("hdmi-now").textContent = now;
 
 	renderSsh(state.ssh);
-	// The serial console and virtual media are changed on the front screen (Access) or over SSH: read only here.
+	// The serial console and virtual media are changed on the front screen (Access) or over SSH: read only here. A
+	// device without a front screen has their switches on this page, and asks for presses of its reset button.
+	const screen = (state.screen !== false);
+	document.querySelectorAll(".with-screen").forEach((el) => el.hidden = !screen);
+	document.querySelectorAll(".no-screen").forEach((el) => el.hidden = screen);
 	const serial = state.serial;
 	$("serial-title").textContent = serial.on ? "On" : "Off";
 	if (serial.forced) {
@@ -61,6 +65,10 @@ function render(state) {
 	}
 	// What the USB gadget really has wins over the saved switch when they disagree (as on the front screen).
 	const media = (typeof state.media.gadget === "boolean") ? state.media.gadget : state.media.on;
+	$("serial").hidden = $("media").hidden = screen;
+	$("serial").setAttribute("aria-checked", String(serial.on));
+	$("serial").disabled = serial.forced || (!serial.on && !serial.root_password);
+	$("media").setAttribute("aria-checked", String(media));
 	$("media-title").textContent = media ? "On" : "Off";
 	$("media-detail").textContent = media ? "Drives from the web page" : "No drive on the USB cable";
 }
@@ -126,21 +134,29 @@ async function sshKeys(body, button) {
 // Adding a key: the device shows a one-time code on its front screen, and the person types it here. The page
 // asks (request), shows what is asked as the screen does, polls the state every 2 s only while the dialog is
 // open, and sends the key again with the request's id and the code. The code never comes through this page's
-// server except as what the person typed.
+// server except as what the person typed. A device without a front screen shows no code: the page shows a number,
+// and the person presses its reset button that many times, twice over.
 const APPROVAL_ENDED = {
-	expired: "The code expired. Ask again.",
+	expired: "The request expired. Ask again.",
 	refused: "Refused on the device.",
 	burnt: "Too many wrong codes: this request is spent. Wait a little, then ask again.",
 	replaced: "A newer request replaced this one. Ask again.",
+	miscounted: "The button was pressed another number of times. Nothing was changed. Wait half a minute, then ask again.",
 	done: "This request was already used.",
 	none: "This request is gone. Ask again.",
 };
-let ap = null;  // {key, id, timer, sending, ended} while the dialog is open
+let ap = null;  // {want, id, timer, sending, ended}, want: {key} or {name, on} (a switch), while the dialog is open
 
 // As the front screen shows it: SHA256:, the first 8 and the last 6 of the digest
 function shortFingerprint(what) {
 	const fp = String(what).split(" ")[0];
 	return (/^SHA256:[A-Za-z0-9+/]{43}$/.test(fp)) ? `${fp.slice(0, 15)}\u2026${fp.slice(-6)}` : fp;
+}
+
+// Kept until the next try: the 3 s read of the page's state clears the banner, not this
+function showSwitchError(text) {
+	$("switch-error").hidden = !text;
+	$("switch-error").textContent = text || "";
 }
 
 function showAddError(text) {
@@ -183,13 +199,17 @@ function closeApproval() {
 	showApprovalError(null);
 }
 
-function openApproval(key, asked) {
+function openApproval(want, asked) {
 	closeApproval();
-	ap = {key: key, id: asked.id, timer: null, sending: false, ended: false};
+	const box = $("ap-box");
+	(want.key ? $("ssh-add") : $(want.name).closest(".net-card")).after(box);  // Under what was asked
+	box.classList.toggle("ap-alone", !want.key);
+	$("ap-title").textContent = want.key ? "Allow this SSH key on the device" : "Allow this change on the device";
+	ap = {want: want, id: asked.id, timer: null, sending: false, ended: false};
 	const what = String(asked.what);
 	const comment = what.includes(" ") ? what.slice(what.indexOf(" ") + 1) : "";
-	$("ap-what").textContent = shortFingerprint(what);
-	$("ap-comment").textContent = comment ? `Comment in the key (written by whoever made it): "${comment}"` : "The key has no comment.";
+	$("ap-what").textContent = want.key ? shortFingerprint(what) : what;
+	$("ap-comment").textContent = !want.key ? "" : comment ? `Comment in the key (written by whoever made it): "${comment}"` : "The key has no comment.";
 	$("ap-code").disabled = false;
 	$("ap-code").value = "";
 	$("ap-confirm").hidden = false;
@@ -197,9 +217,57 @@ function openApproval(key, asked) {
 	$("ap-again").hidden = true;
 	$("ap-left").textContent = "";
 	showApprovalError(null);
+	const button = Boolean(asked.presses);
+	$("ap-button").hidden = !button;
+	for (const id of ["ap-code-text", "ap-code-label", "ap-code", "ap-confirm"]) {
+		$(id).hidden = button;
+	}
+	$("ap-cancel").hidden = false;
 	$("ap-box").hidden = false;
-	$("ap-code").focus();
+	if (button) {
+		showPresses(asked.presses);
+	} else {
+		$("ap-code").focus();
+	}
 	ap.timer = setInterval(pollApproval, 2000);
+}
+
+function showPresses(presses) {
+	$("ap-n").textContent = String(presses.n);
+	$("ap-press-text").textContent = presses.step === 1
+		? `Press the device's reset button ${presses.n} times, about once a second, then wait. Only do this for something you asked for yourself.`
+		: `Good. Now press it ${presses.n} times.`;
+}
+
+// Both numbers were pressed: root knows it, this only tells it to go on
+async function addPressed(mine) {
+	mine.sending = true;
+	$("ap-n").textContent = "\u2713";
+	$("ap-press-text").textContent = "Confirmed. Making the change...";
+	$("ap-cancel").hidden = true;
+	try {
+		if (!mine.want.key) {
+			busy = true;  // kvmd restarts meanwhile: the page's reads would only fail
+			await call("POST", "switch", {name: mine.want.name, on: mine.want.on, id: mine.id});
+			if (ap === mine) {
+				closeApproval();
+			}
+			return;
+		}
+		const state = await call("POST", "ssh/keys", {add: mine.want.key, id: mine.id, pressed: true});
+		if (ap === mine) {
+			closeApproval();
+		}
+		$("ssh-key").value = "";
+		renderSsh(state);
+	} catch (ex) {
+		if (ap === mine) {
+			$("ap-cancel").hidden = false;
+			approvalEnded(ex.message);
+		}
+	} finally {
+		busy = false;
+	}
 }
 
 async function pollApproval() {
@@ -220,20 +288,26 @@ async function pollApproval() {
 		approvalEnded(APPROVAL_ENDED[doc.state === "none" ? "none" : "replaced"]);
 	} else if (doc.state !== "waiting") {
 		approvalEnded(APPROVAL_ENDED[doc.state] || APPROVAL_ENDED.none);
+	} else if (doc.approved) {
+		addPressed(mine);
 	} else {
+		if (doc.presses) {
+			showPresses(doc.presses);
+		}
 		const left = Math.max(0, Number(doc.expires_in) || 0);
 		$("ap-left").textContent = `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
 			+ (doc.tries_left < 3 ? `. ${doc.tries_left} ${doc.tries_left === 1 ? "try" : "tries"} left.` : "");
 	}
 }
 
-async function askKey(key, button) {
+async function ask(want, button) {
+	const show = want.key ? showAddError : showSwitchError;
 	button.disabled = true;
 	try {
-		showAddError(null);
-		openApproval(key, await call("POST", "ssh/keys", {request: key}));
+		show(null);
+		openApproval(want, await (want.key ? call("POST", "ssh/keys", {request: want.key}) : call("POST", "switch", want)));
 	} catch (ex) {
-		showAddError(ex.message);
+		show(ex.message);
 	} finally {
 		button.disabled = false;
 	}
@@ -253,7 +327,7 @@ async function sendCode() {
 	$("ap-confirm").disabled = true;
 	showApprovalError(null);
 	try {
-		const state = await call("POST", "ssh/keys", {add: mine.key, id: mine.id, code: code});
+		const state = await call("POST", "ssh/keys", {add: mine.want.key, id: mine.id, code: code});
 		if (ap === mine) {
 			closeApproval();
 		}
@@ -440,9 +514,14 @@ document.addEventListener("DOMContentLoaded", () => {
 		ev.preventDefault();
 		const key = $("ssh-key").value.trim();
 		if (key) {
-			askKey(key, $("ssh-add-button"));
+			ask({key: key}, $("ssh-add-button"));
 		}
 	});
+	for (const name of ["serial", "media"]) {
+		$(name).addEventListener("click", (ev) => {
+			ask({name: name, on: ev.currentTarget.getAttribute("aria-checked") !== "true"}, ev.currentTarget);
+		});
+	}
 	$("ap-form").addEventListener("submit", (ev) => {
 		ev.preventDefault();
 		sendCode();
@@ -452,17 +531,18 @@ document.addEventListener("DOMContentLoaded", () => {
 		closeApproval();
 		if (mine && !mine.ended) {
 			try {
-				await call("POST", "ssh/cancel", {id: mine.id});  // The device lets go of the code at once
+				await (mine.want.key ? call("POST", "ssh/cancel", {id: mine.id})
+					: call("POST", "switch", {name: mine.want.name, id: mine.id, cancel: true}));  // The device lets go of the code at once
 			} catch {
 				// It expires by itself
 			}
 		}
 	});
 	$("ap-again").addEventListener("click", () => {
-		const key = ap ? ap.key : "";
+		const want = ap ? ap.want : null;
 		closeApproval();
-		if (key) {
-			askKey(key, $("ssh-add-button"));
+		if (want) {
+			ask(want, want.key ? $("ssh-add-button") : $(want.name));
 		}
 	});
 	$("pin-remove").addEventListener("click", async (ev) => {

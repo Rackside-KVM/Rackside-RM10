@@ -133,12 +133,28 @@ button presses, 5 presses answer the page and do not turn the bridge off.
 
 Bridging was tested on one device. The rules in this table were tested in a simulated network, not yet on a device.
 
+## Add an SSH key
+
+1. On **Privacy and ports**, paste your public key in **SSH** and press **Add key**.
+2. The page shows a number. Press the reset button that many times, about once a second, then wait.
+3. The page shows a second number. Do the same again. The key is added.
+4. Turn SSH on, then log in as `root`.
+
+You have 5 minutes. If you press another number of times, no key is added: wait half a minute and ask again.
+Short presses only: holding the button for 10 seconds erases your settings. More in
+[Privacy](privacy.md#ssh-keys).
+
+## Serial console and virtual media
+
+The Comet Pro changes these two on its front screen. Here they are switches on **Privacy and ports**: click one, then
+press the reset button as many times as the page shows, twice over. The change restarts the KVM service, so you may
+have to log in again. The serial console needs a root password first (turn SSH on, log in and run `passwd`).
+
 ## What does not work yet
 
 - **Downloading updates from the web page.** The releases are for the Comet Pro, so the System page does not
   offer them here, and the device refuses to install an image made for another device. An image you built yourself
   installs from a file: the page shows a number, and you press the reset button that many times, twice over.
-- **Adding an SSH key from the web**, because it needs a code from the front screen.
 
 ## Back to GL.iNet's firmware
 

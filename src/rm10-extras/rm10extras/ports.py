@@ -1,6 +1,6 @@
 """Privacy and ports page: the HDMI loop-out mode (lt86102d reads it every 500 ms), SSH and its keys, the front
 screen's PIN (removed from here when it is lost), and the state of the USB serial console and of virtual media,
-which only the front screen changes (behind its PIN)."""
+which only the front screen changes (behind its PIN), or this page with the reset button on a device without one."""
 
 import asyncio
 import glob
@@ -215,6 +215,7 @@ def setup(app: web.Application) -> None:
             "serial": await _serial(),
             "ssh": await _ssh(),
             "media": _media(),
+            "screen": not approval.by_button(),
         })
 
     @routes.post(f"{base}/hdmi")
@@ -229,7 +230,8 @@ def setup(app: web.Application) -> None:
 
     # Web only: a key is pasted, which the screen cannot do. Adding takes two steps: "request" makes the front
     # screen show a code (root makes it, this service never sees it), then "add" with the request's id and the
-    # code the person typed. Or remove a key by its fingerprint.
+    # code the person typed. A device without a front screen asks for presses of its reset button instead: "add" then
+    # has "pressed", and root knows by itself whether they came. Or remove a key by its fingerprint.
     @routes.post(f"{base}/ssh/keys")
     async def post_ssh_keys(request: web.Request) -> web.Response:
         body = await body_of(request)
@@ -240,16 +242,40 @@ def setup(app: web.Application) -> None:
             (req_id, code) = (body.get("id"), body.get("code"))
             if not (isinstance(req_id, str) and approval.ID.fullmatch(req_id)):
                 raise BadRequest("The request id is missing or not valid: ask again")
-            if not (isinstance(code, str) and approval.CODE.fullmatch(code)):
+            if body.get("pressed") is True:
+                await run_helper_out(HELPER, "ssh", "add", body["add"], "--id", req_id, "--pressed")
+            elif isinstance(code, str) and approval.CODE.fullmatch(code):
+                # The code goes in stdin: arguments land in sudo's log and the process list
+                await run_helper_out(HELPER, "ssh", "add", body["add"], "--id", req_id, "--code", "-", stdin=code + "\n")
+            else:
                 raise BadRequest("The code is six digits")
-            # The code goes in stdin: arguments land in sudo's log and the process list
-            await run_helper_out(HELPER, "ssh", "add", body["add"], "--id", req_id, "--code", "-", stdin=code + "\n")
         elif isinstance(body.get("remove"), str):
             await run_helper(HELPER, "ssh", "remove", body["remove"])
         else:
-            raise BadRequest('Send {"request": "<public key>"}, {"add": "<public key>", "id": ..., "code": ...} '
+            raise BadRequest('Send {"request": "<public key>"}, {"add": "<public key>", "id": ..., "code": ... or "pressed": true} '
                              'or {"remove": "<fingerprint>"}')
         return web.json_response(await _ssh())
+
+    # A device without a front screen only (root refuses it on the others): the serial console and virtual media, in
+    # the same two steps as a key, with the reset button.
+    @routes.post(f"{base}/switch")
+    async def post_switch(request: web.Request) -> web.Response:
+        body = await body_of(request)
+        (name, on, req_id) = (body.get("name"), body.get("on"), body.get("id"))
+        if name not in ("serial", "media"):
+            raise BadRequest("name must be serial or media")
+        if req_id is not None and not (isinstance(req_id, str) and approval.ID.fullmatch(req_id)):
+            raise BadRequest("The request id is not valid: ask again")
+        if req_id is not None and body.get("cancel") is True:
+            await run_helper(HELPER, name, "cancel", req_id)
+            return web.json_response({})
+        if not isinstance(on, bool):
+            raise BadRequest("on must be true or false")
+        value = "on" if on else "off"
+        if req_id is None:
+            return web.json_response(approval.asked(await run_helper_out(HELPER, name, "request", value)))
+        await run_helper(HELPER, name, value, "--id", req_id, "--pressed")
+        return web.json_response({})
 
     # The page's Cancel: the request ends at once (and the screen lets go of its code) instead of at its expiry
     @routes.post(f"{base}/ssh/cancel")

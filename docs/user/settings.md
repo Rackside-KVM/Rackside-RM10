@@ -38,7 +38,8 @@ Sign in on the device's page. Next to **KVM**, the start page has the device's o
 - **Serial console over USB**: for administrators. It adds a serial port on the same USB cable, to
   reach the device when the network fails. It is off at first and needs a root password: turn SSH on,
   log in and run `passwd`. The page only shows it: it is turned on and off on the front screen
-  (**Access**) or over SSH.
+  (**Access**) or over SSH. The [Comet PoE](comet-poe.md#serial-console-and-virtual-media) has no screen: it is a
+  switch on the page, approved with the reset button.
 - **Virtual media over USB**: whether the virtual drives (CD-ROM and flash drive) exist on the USB cable.
   On at first. The page only shows it: it is turned off and on on the front screen (**Access**, needs a
   PIN) or, by an administrator, over SSH (`/usr/libexec/rm10-extras/port-apply media on` or `off`, as root). Turning it off removes the drives from the cable; the USB devices reconnect, so the keyboard and mouse
